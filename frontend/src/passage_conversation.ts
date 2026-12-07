@@ -1,34 +1,26 @@
 import {api, ApiError, button, clientId, el, operation, report} from './client';
 import {motion} from './motion';
-import {timestamp} from './dates';
-import {renderNoteBody} from './note_body';
 import {ExternalReviewPane} from './external_reviews';
-import {ThreadComposer, type SourceNoteAnchor} from './thread_composer';
-import {closeReasonDialog, postHistory, type ThreadNote} from './note_threads';
+import {ThreadComposer, type NoteAnchor, type SourceNoteAnchor} from './thread_composer';
+import {ACKNOWLEDGED, ThreadView, cap, counted, hash, list, noteThread, noteWho, prose, spell, wordingChange,
+  type AnchorSpan, type Thread, type ThreadNote, type ThreadOwner, type Who} from './thread_view';
+import {finalEdit, reasonOf, rounds, roundOffers, spanText, takerOf, scalars, type Review, type Revision} from './passage_history';
 import type {Note, NoteTools} from './editorial';
-import type {CarriedRecord, MemorySuggestion, PassageMemory, Proposal, SegmentState} from './types';
+import type {MemorySuggestion, PassageMemory, Proposal, SegmentState} from './types';
 
-/** The passage conversation, the Review tab: everything raised, answered, changed and checked about one passage,
- * told as threads. A sentence says where the passage stands. A new thread starts at the top. Open threads follow,
- * newest first and never reordered while you read, and each says whose turn it is; resolved ones fold to a line.
- * A review finding is a thread, and the round that answered it (the revision and the next review) is told in it.
- * Ready, in the inspector's foot, acknowledges what is still open (main.ts). Nothing here holds a rule: every
- * decision goes through the operations the earlier Review and Notes tabs used. */
+export {cap, counted, spell} from './thread_view';
 
-export type Who = 'you' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import' | 'unattributed';
-const names: Record<Who, string> = {you: 'You', translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
-  checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence', import: 'Import', unattributed: 'Unattributed'};
-const agents = new Set<Who>(['translator', 'reviewer', 'editor', 'agent']);
+/** The passage conversation, the Review tab: what is open about one passage, and your conversations about it. A line
+ * says where the passage stands, with chips that count whose turn each open thread is and filter the list. A new note
+ * starts at the top. Open threads follow, newest first and never reordered while you read; resolved notes fold to a
+ * line. How the passage got here (versions, earlier review rounds, carried wording, settled suggestions) is told once,
+ * in History (passage_history.ts). Ready, in the inspector's foot, acknowledges what is still open (main.ts). Nothing
+ * here holds a rule: every decision goes through the same operations as the project's Notes. */
 
-export interface Finding {code: string; note: string; source_token_ids: number[]; target_spans: {start: number; end: number}[]; suggestion: string | null}
-export interface Review {review_event_id?: string; reviewer_kind: string; outcome: string; findings: Finding[]; created_at?: string;
-  reused_from_review_id?: string | null; superseded?: boolean; policy_outdated?: boolean | null; policy_collections?: {name: string; revision: number}[]}
-interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[];
-  /** Who made it: for a taken suggestion whoever took it, otherwise whoever committed it. */ by?: 'agent' | 'human' | null;
-  imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}}
 interface Comments {thread: ThreadNote; entries: ThreadNote[]; next_after: number | null}
 interface Page {entries: ThreadNote[]; total: number; next_before: number | null}
 interface WordDraftPreview {edition_name: string; before: string; after: string; preview_ref: string}
+type Turn = 'you' | 'translator' | 'open';
 
 /** What the inspector's foot says about the open threads. */
 export interface PassageSummary {editionId: string; segmentId: number; yours: number; translator: number; open: number; writing: boolean}
@@ -47,6 +39,8 @@ export interface ConversationHost {
   /** What every note can do beyond the conversation: details, history, a new anchor, variant readings. */
   notes: NoteTools;
   currentPassage: () => void | Promise<void>;
+  /** Marks the words a thread is about in the passage, or clears the mark. */
+  highlight?: (spans: AnchorSpan[] | null) => void;
 }
 export interface VariantConversationHost extends Pick<ConversationHost, 'projectId' | 'editionId' | 'libraryId' | 'segmentId' | 'prepare'> {
   sourceAnchor: SourceNoteAnchor;
@@ -54,21 +48,7 @@ export interface VariantConversationHost extends Pick<ConversationHost, 'project
   notesChanged?: (total: number) => void;
 }
 
-const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
-export const spell = (n: number) => NUMBERS[n] ?? String(n);
-export const counted = (n: number, one: string, many: string) => `${spell(n)} ${n === 1 ? one : many}`;
-export const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
-const ACKNOWLEDGED = 'Acknowledged at Ready';
-/** Who took an accepted suggestion, as a sentence names them; null when no taker was recorded, which is never you (#373). */
-const takerOf = (proposal: Proposal) => proposal.decided_by === 'agent' ? 'the agent' : proposal.decided_by === 'human' ? 'you' : null;
-/** Who made a revision that took a suggestion: only a recorded human is you. */
-const byWho = (by: Revision['by']): Who => by === 'agent' ? 'agent' : by === 'human' ? 'you' : 'unattributed';
 const times = (n: number) => n === 1 ? 'once' : n === 2 ? 'twice' : `${spell(n)} times`;
-const list = (parts: string[]) => parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] ?? '';
-const FINAL_EDIT = 'Final edit · ';
-const finalEdit = (proposal: Proposal) => proposal.reason.startsWith(FINAL_EDIT);
-const reasonOf = (proposal: Proposal) => finalEdit(proposal) ? proposal.reason.slice(FINAL_EDIT.length) : proposal.reason;
-const noteState = (note: Note) => note.state === 'resolved' ? 'completed' : note.state;
 const humanize = (code: string) => code.replaceAll('_', ' ').toLowerCase();
 /** Why the earlier English was not carried across the source correction, as carry_forward.py decided. */
 const MEMORY_REASONS: Record<string, string> = {
@@ -86,247 +66,20 @@ const MEMORY_REASONS: Record<string, string> = {
   no_translation: 'The earlier edition had no English for this passage.',
   no_lineage: 'Kanava could not match this passage to the earlier source.',
 };
-const hash = (text: string) => {let value = 0; for (const char of text) value = (value * 31 + char.codePointAt(0)!) | 0; return (value >>> 0).toString(36);};
+/** The chips over the list: whose turn the open threads are. */
+const CHIPS: [Turn, string, string][] = [['you', 'for you', 'for you'], ['translator', 'with the translator', 'with the translator'], ['open', 'open note', 'open notes']];
 
-/** Who wrote a note: the translator, the editor's final pass, another agent, an import, or you. */
-export function noteWho(note: Note): Who {
-  if (note.actor === 'translator-ai') return 'translator';
-  if (note.actor === 'completed-package-import') return 'imported';
-  if (note.actor === 'agent') return note.tags?.includes('Final edit') ? 'editor' : 'agent';
-  return 'you';
-}
-
-/** The change between two wordings, word by word: removed words struck through, new ones underlined. */
-export function wordingChange(before: string, after: string) {
-  const root = el('span', 'conv-change');
-  if (!before || before === after) {root.textContent = after; return root;}
-  const a = before.split(' '), b = after.split(' '), n = a.length, m = b.length;
-  if (n * m > 250_000) {root.append(el('del', '', before), ' ', el('ins', '', after)); return root;}
-  const lcs = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-  const parts: Node[] = []; let i = 0, j = 0, removed: string[] = [], added: string[] = [];
-  const flush = () => {
-    if (removed.length) parts.push(el('del', '', removed.join(' ')));
-    if (added.length) parts.push(el('ins', '', added.join(' ')));
-    removed = []; added = [];
-  };
-  while (i < n || j < m) {
-    if (i < n && j < m && a[i] === b[j]) {flush(); parts.push(document.createTextNode(a[i])); i++; j++;}
-    else if (j < m && (i >= n || lcs[i][j + 1] >= lcs[i + 1][j])) added.push(b[j++]);
-    else removed.push(a[i++]);
-  }
-  flush();
-  parts.forEach((part, index) => {if (index) root.append(' '); root.append(part);});
-  return root;
-}
-
-/** Offsets from the server count Unicode scalar values, not UTF-16 units. */
-const scalars = (text: string) => Array.from(text);
-function spanText(text: string, spans: {start: number; end: number}[]) {
-  const chars = scalars(text);
-  return spans.map(span => chars.slice(span.start, span.end).join('').trim()).filter(Boolean).join(' … ');
-}
 function applied(current: string, proposal: Proposal) {
   const chars = scalars(current);
   return chars.slice(proposal.start, proposal.end).join('') === proposal.old_text
     ? chars.slice(0, proposal.start).join('') + proposal.new_text + chars.slice(proposal.end).join('') : null;
 }
 
-interface Anchor {en?: string; bo?: string; whole?: boolean; label?: string; from?: string}
-interface Message {key: string; who: Who; what?: string; meta?: string[]; time?: string; body: () => Node[]; replyTo?: Note}
-interface Thread {
-  key: string; open: boolean; created: string; order: number; anchor: Anchor;
-  state: {text: string; tone?: 'you' | 'working'}; turn: 'you' | 'translator' | 'open' | null;
-  messages: Message[]; signature: string; note?: ThreadNote; writing?: string;
-}
-
-/** A thread on screen. Its reply field and actions survive the updates that rewrite its messages. */
-class ThreadView {
-  readonly root = el('article', 'conv-thread');
-  private head = el('div', 'conv-thread-head'); private body = el('div', 'conv-thread-body');
-  private messages = el('div', 'conv-messages'); private foot = el('div', 'conv-thread-foot');
-  private editBox = el('div'); private replyBox = el('div', 'conv-reply-box'); private actionsBox = el('div', 'conv-thread-actions'); private replying = el('p', 'conv-replying');
-  private signature = ''; private expanded = false; private unfolded = false; private more = false; private busy = false; private deferred = false;
-  private composer: ThreadComposer | null = null; private composerFor = ''; private replyParent: string | null = null; private editing: ThreadComposer | null = null;
-  private shown = new Set<string>(); private nodes = new Map<string, HTMLElement>();
-  thread: Thread;
-  constructor(private owner: PassageConversation, thread: Thread) {
-    this.thread = thread; this.root.dataset.thread = thread.key;
-    this.foot.append(this.editBox, this.replyBox, this.actionsBox); this.body.append(this.messages, this.foot); this.root.append(this.head, this.body);
-    this.messages.addEventListener('focusout', () => queueMicrotask(() => {
-      if (this.deferred && !this.busy && !this.messages.contains(document.activeElement)) {this.deferred = false; this.update(this.thread, true);}
-    }));
-    this.update(thread, true);
-  }
-  update(thread: Thread, force = false) {
-    const signature = thread.signature + (this.expanded ? ':x' : '') + (this.unfolded ? ':u' : '') + (this.more ? ':m' : '');
-    if (!force && signature === this.signature) {this.thread = thread; return;}
-    // A decision in progress, or focus on a message's control, keeps the messages still until the next update.
-    if (!force && (this.busy || this.messages.contains(document.activeElement) && thread.open === this.thread.open)) {this.thread = thread; this.deferred = true; return;}
-    this.deferred = false;
-    this.thread = thread; this.signature = signature;
-    this.root.dataset.state = thread.open ? 'open' : 'done'; this.root.dataset.turn = thread.turn ?? '';
-    if (thread.note) {this.root.dataset.status = noteState(thread.note); this.root.dataset.assigned = thread.note.assigned_to ?? 'reviewer';}
-    const anchor = anchorNode(thread.anchor, thread.open), state = el('span', 'conv-state', thread.state.text);
-    if (thread.state.tone) state.dataset.tone = thread.state.tone;
-    if (thread.open) {this.head.replaceChildren(anchor, state); this.body.hidden = false;}
-    else {
-      const line = button('', () => {this.expanded = !this.expanded; this.update(this.thread, true);}, 'conv-thread-line');
-      line.setAttribute('aria-expanded', String(this.expanded)); line.append(anchor, state);
-      this.head.replaceChildren(line); this.body.hidden = !this.expanded;
-      if (!this.expanded) {this.dropComposer(); this.replyBox.replaceChildren(); return;}
-    }
-    this.renderMessages(thread); this.renderFoot(thread);
-  }
-  private renderMessages(thread: Thread) {
-    const all = thread.messages, keep = new Set<number>([0]), seenAt = this.owner.seenAt, openedAt = this.owner.openedAt;
-    const unseen = (message: Message) => !!seenAt && message.who !== 'you' && !!message.time && message.time > seenAt && message.time <= openedAt;
-    for (let index = Math.max(0, all.length - 4); index < all.length; index++) keep.add(index);
-    all.forEach((message, index) => {if (unseen(message)) keep.add(index);});
-    const unfold = all.length <= 6 || this.unfolded;
-    const nodes: Node[] = [], used = new Map<string, HTMLElement>(); let folded = 0, marked = false;
-    const flush = () => {
-      if (!folded) return;
-      nodes.push(button(cap(counted(folded, 'earlier message', 'earlier messages')), () => {this.unfolded = true; this.update(this.thread, true);}, 'conv-fold'));
-      folded = 0;
-    };
-    all.forEach((message, index) => {
-      if (!unfold && !keep.has(index)) {folded++; return;}
-      flush();
-      if (!marked && unseen(message)) {nodes.push(el('p', 'conv-new', 'New since you last looked')); marked = true;}
-      // A message that has not changed keeps its node, so a selection in it, or its place, survives the update.
-      let node = this.nodes.get(message.key);
-      if (!node) {
-        node = this.messageNode(message);
-        if (!this.shown.has(message.key) && message.time && message.time > openedAt) node.classList.add('conv-arrived');
-      }
-      this.shown.add(message.key); used.set(message.key, node); nodes.push(node);
-    });
-    flush();
-    if (thread.writing) nodes.push(el('p', 'conv-writing', thread.writing));
-    this.nodes = used;
-    let previous: Node | null = null;
-    for (const node of nodes) {
-      const next: ChildNode | null = previous ? previous.nextSibling : this.messages.firstChild;
-      if (next !== node) this.messages.insertBefore(node, next);
-      previous = node;
-    }
-    while (previous ? previous.nextSibling : this.messages.firstChild) (previous ? previous.nextSibling! : this.messages.firstChild!).remove();
-  }
-  private messageNode(message: Message) {
-    const node = el('div', 'conv-message'), head = el('p', 'conv-message-head');
-    node.dataset.who = message.who; node.dataset.message = message.key;
-    head.append(el('span', 'conv-who', names[message.who]));
-    if (agents.has(message.who)) head.append(el('span', 'conv-ai', 'ai'));
-    const parts = [message.what ? el('span', 'conv-what', message.what) : null, ...(message.meta ?? []).map(meta => el('span', 'conv-meta', meta))].filter(Boolean) as HTMLElement[];
-    parts.forEach((part, index) => {head.append(index ? el('span', 'conv-sep', '·') : ' ', part);});
-    // Answering one message in particular: its Reply sits on the message's own line, beside the time, until you need it.
-    const note = message.replyTo, time = message.time ? timestamp(message.time, 'conv-time') : null;
-    if (note && this.thread.open && this.thread.note) {
-      const reply = button('Reply', () => this.replyTo(note), 'conv-reply');
-      reply.setAttribute('aria-label', `Reply to ${names[noteWho(note)]}`); head.append(reply);
-    }
-    if (time) head.append(time);
-    node.append(head, ...message.body());
-    return node;
-  }
-  private dropComposer() {this.composer?.root.remove(); this.composer = null; this.composerFor = '';}
-  private replyTo(note: Note) {
-    if (!this.thread.note) return;
-    this.replyParent = note.annotation_id; this.update(this.thread, true); this.composer?.focus();
-  }
-  private renderFoot(thread: Thread) {
-    const note = thread.note;
-    this.foot.hidden = !note;
-    if (!note) {this.dropComposer(); this.editBox.replaceChildren(); this.replyBox.replaceChildren(); this.actionsBox.replaceChildren(); return;}
-    const focused = this.actionsBox.contains(document.activeElement) ? document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent : null;
-    // The edit and reply fields keep their place, so an update never takes the caret from someone writing.
-    if (this.editing ? this.editBox.firstChild !== this.editing.root : this.editBox.firstChild) this.editBox.replaceChildren(...this.editing ? [this.editing.root] : []);
-    const reply: Node[] = [];
-    if (thread.open) {
-      const parent = this.replyParent && this.owner.findNote(note.annotation_id, this.replyParent) || note;
-      if (!this.composer || this.composerFor !== parent.annotation_id) {
-        this.dropComposer(); this.composerFor = parent.annotation_id;
-        this.composer = new ThreadComposer({projectId: this.owner.host.projectId, editionId: note.translation_edition_id ?? this.owner.host.editionId,
-          libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare, sourceAnchor: this.owner.sourceAnchor,
-          posted: async () => {if (this.replyParent) {this.replyParent = null; this.update(this.thread, true);} await this.owner.refreshNotes();}}, parent, undefined, 'conversation');
-      }
-      if (parent !== note) {
-        this.replying.replaceChildren(`Replying to ${names[noteWho(parent)]} `, button('Cancel', () => {this.replyParent = null; this.update(this.thread, true); this.composer?.focus();}, 'conv-link'));
-        reply.push(this.replying);
-      }
-      reply.push(this.composer.root);
-    } else {this.replyParent = null; this.dropComposer();}
-    if (reply.length !== this.replyBox.childNodes.length || reply.some((node, index) => this.replyBox.childNodes[index] !== node)) this.replyBox.replaceChildren(...reply);
-    const actions = el('div', 'conv-actions'), assigned = note.assigned_to ?? 'reviewer', task = note.task, rows: Node[] = [];
-    const act = (label: string, run: () => Promise<unknown>, className = 'conv-link') => {
-      const control = button(label, async () => {
-        if (this.busy) return; this.busy = true; actions.querySelectorAll('button').forEach(b => b.disabled = true);
-        try {await run();} finally {this.busy = false; this.update(this.thread, true);}
-      }, className);
-      control.disabled = this.busy; return control;
-    };
-    if (thread.open) {
-      if (!this.owner.sourceAnchor) {
-        const ask = act('Ask the translator', () => this.owner.changeNote(note, {assigned_to: assigned === 'translator' ? 'reviewer' : 'translator'}), 'conv-toggle');
-        ask.setAttribute('aria-pressed', String(assigned === 'translator'));
-        actions.append(ask);
-      }
-      actions.append(act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
-      if (!this.owner.sourceAnchor) {
-        if (task && ['queued', 'running'].includes(task.state)) actions.append(act('Pause the translator', () => this.owner.pauseTask(task.id)));
-        else if (task && assigned === 'translator' && ['paused', 'failed', 'blocked', 'cancelled'].includes(task.state)) actions.append(act('Try again', () => this.owner.retryNote(note)));
-      }
-    } else actions.append(act('Reopen', () => this.owner.changeNote(note, {state: 'open'})));
-    const toggle = button(this.more ? 'Less' : 'More', () => {this.more = !this.more; this.update(this.thread, true);}, 'conv-link conv-more');
-    toggle.setAttribute('aria-expanded', String(this.more)); actions.append(toggle);
-    if (this.owner.hasMoreComments(note.annotation_id)) actions.append(act('Load more replies', () => this.owner.loadMoreComments(note.annotation_id)));
-    if (task?.error && thread.open && assigned === 'translator') rows.push(el('p', 'conv-error', task.error.message));
-    rows.push(actions);
-    if (this.more) {
-      const extra = el('div', 'conv-actions conv-extra');
-      extra.append(button('Edit note', () => this.edit(note), 'conv-link'), button('Note history', () => postHistory(this.owner.host.projectId, note), 'conv-link'));
-      const tools = (this.owner.host as Partial<ConversationHost>).notes;
-      if (tools && !this.owner.sourceAnchor) {
-        extra.append(button('Edit note details', () => tools.edit(note), 'conv-link'), button('Reattach to the selected text', () => tools.reattach(note), 'conv-link'));
-        note.variants.forEach((variant, index) => extra.append(button(`Apply ${variant.witness || 'variant'} reading`, () => tools.variant(note, index), 'conv-link')));
-      }
-      if (thread.open) extra.append(button('Close without resolving…', () => closeReasonDialog(async reason => {
-        return this.owner.changeNote(note, {state: 'closed', reason}, note.entity_version);
-      }), 'conv-link'));
-      if (thread.open && !this.owner.sourceAnchor && assigned !== 'unassigned') extra.append(act('Unassign', () => this.owner.changeNote(note, {assigned_to: 'unassigned'})));
-      rows.push(extra);
-    }
-    this.actionsBox.replaceChildren(...rows);
-    if (focused) [...this.actionsBox.querySelectorAll<HTMLElement>('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === focused)?.focus({preventScroll: true});
-  }
-  private edit(note: ThreadNote) {
-    if (this.editing) {this.editing.root.remove(); this.editing = null; this.update(this.thread, true); return;}
-    const editor = new ThreadComposer({projectId: this.owner.host.projectId, editionId: note.translation_edition_id ?? this.owner.host.editionId,
-      libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare,
-      sourceAnchor: this.owner.sourceAnchor, posted: () => this.owner.refreshNotes()}, undefined, note);
-    editor.root.addEventListener('thread:edited', () => {this.editing?.root.remove(); this.editing = null; void this.owner.refreshNotes();});
-    this.editing = editor; this.update(this.thread, true); editor.focus();
-  }
-  focusComposer() {this.composer?.focus();}
-  dispose() {this.dropComposer(); this.editing?.root.remove(); this.root.remove();}
-}
-
-function anchorNode(anchor: Anchor, open: boolean) {
-  const node = el('span', 'conv-anchor');
-  if (anchor.label) {node.append(el('span', 'conv-anchor-label', anchor.label)); return node;}
-  if (anchor.whole || !anchor.en && !anchor.bo) {node.append(el('span', 'conv-whole', 'On the whole passage')); return node;}
-  if (!open && anchor.from !== undefined && anchor.en !== undefined) {node.append(el('del', '', anchor.from), ' ', anchor.en); return node;}
-  if (anchor.en) node.append(`“${anchor.en}”`);
-  if (anchor.bo) {const bo = el('span', 'conv-bo', anchor.bo); bo.lang = 'bo'; node.append(bo);}
-  return node;
-}
-const prose = (text: string, className = 'conv-body') => el('div', className, text);
-
-export class PassageConversation {
+export class PassageConversation implements ThreadOwner {
   readonly root = el('section', 'conversation');
   readonly seenAt: string; readonly openedAt = new Date().toISOString();
-  private overview = el('p', 'conv-overview'); private composer: ThreadComposer;
+  private status = el('div', 'conv-status'); private standing = el('p', 'conv-standing'); private chips = el('div', 'conv-chips');
+  private composer: ThreadComposer; private filter: Turn | null = null;
   private wordDraftOffer = el('div');
   private openList = el('div', 'conv-threads'); private doneGroup = el('p', 'conv-group', 'Resolved');
   private doneList = el('div', 'conv-threads'); private empty = el('p', 'conv-empty'); private colophon = el('div', 'conv-colophon');
@@ -346,17 +99,19 @@ export class PassageConversation {
     this.seenAt = seen;
     this.composer = new ThreadComposer({projectId: host.projectId, editionId: host.editionId, libraryId: host.libraryId, segmentId: host.segmentId,
       sourceAnchor: anchor, prepare: host.prepare, posted: () => this.refreshNotes(),
-      details: 'notes' in host && host.notes ? (type, body) => (host as ConversationHost).notes.edit(undefined, undefined, {type, body}) : undefined}, undefined, undefined, 'conversation');
+      details: 'notes' in host && host.notes ? (type, body) => (host as ConversationHost).notes.edit(undefined, undefined, {type, body}) : undefined});
     this.composer.root.classList.add('conv-start');
     this.problem.hidden = true; this.problem.setAttribute('role', 'status'); this.doneGroup.hidden = true;
     this.overflow.hidden = true;
     this.wordDraftOffer.hidden = true;
+    this.chips.setAttribute('role', 'group'); this.chips.setAttribute('aria-label', 'Show open threads');
+    this.status.append(this.standing, this.chips);
     this.root.append(this.composer.root, this.problem, this.empty, this.openList, this.doneGroup, this.doneList, this.overflow);
     if ('currentPassage' in host) {
       this.external = new ExternalReviewPane(host.editionId, host.segmentId, host.currentPassage);
       const tools = el('div', 'conv-tools'), references = button('References', () => host.references(), 'conv-link');
       tools.append(button('All project notes', () => host.allNotes(), 'conv-link'), references);
-      this.root.prepend(this.overview, this.wordDraftOffer);
+      this.root.prepend(this.status, this.wordDraftOffer);
       this.root.append(this.colophon, this.external.root, tools);
     } else this.overflow.replaceChildren(button('Load more notes', async () => {
       this.noteLimit += 100;
@@ -375,15 +130,17 @@ export class PassageConversation {
     } catch (error) {this.fail(error);}
     this.render(); this.poll();
   }
-  focusComposer() {this.composer.focus();}
+  /** Focuses the new-note field; with words selected in the passage, the note is about them. */
+  focusComposer(anchor?: NoteAnchor | null) {if (anchor !== undefined) this.composer.setAnchor(anchor); this.composer.focus();}
   /** Shows a note's thread, once it has loaded. */
   show(noteId: string) {this.reveal = noteId; this.revealNow();}
   findNote(rootId: string, id: string) {
     if (rootId === id) return this.notes.find(note => note.annotation_id === id);
     return this.comments.get(rootId)?.entries.find(note => note.annotation_id === id);
   }
+  highlight(spans: AnchorSpan[] | null) {if ('highlight' in this.host) this.host.highlight?.(spans);}
   dispose() {
-    this.alive = false; clearTimeout(this.timer); this.external?.dispose();
+    this.alive = false; clearTimeout(this.timer); this.external?.dispose(); this.highlight(null);
     for (const view of this.views.values()) view.dispose(); this.views.clear();
   }
 
@@ -503,23 +260,21 @@ export class PassageConversation {
     await this.refreshState().catch(report);
   }
 
-  /* The threads, from the passage's state, its history and its notes. */
+  /* The threads: what is open about the passage, from its state, and its notes. */
   private current() {return this.state?.draft?.text ?? this.state?.head?.target_text ?? '';}
-  private tibetan(ids: number[]) {
-    const tokens = this.state?.source_tokens?.tokens ?? [], wanted = new Set(ids);
-    return tokens.filter(token => wanted.has(token.token_id)).sort((a, b) => a.start - b.start).map(token => token.text).join('').trim();
+  private tokens(ids: number[]) {
+    const wanted = new Set(ids);
+    return (this.state?.source_tokens?.tokens ?? []).filter(token => wanted.has(token.token_id)).sort((a, b) => a.start - b.start);
   }
-  /** AI review rounds, oldest first: a review carried to a later revision without change is the same round. */
-  private rounds() {
-    const rounds: {review: Review; revision: Revision}[] = [];
-    for (const revision of this.revisions) for (const review of revision.reviews) {
-      if (review.reviewer_kind === 'ai' && !review.reused_from_review_id) rounds.push({review, revision});
-    }
-    return rounds;
+  private tibetan(ids: number[]) {return this.tokens(ids).map(token => token.text).join('').trim();}
+  /** The Tibetan words a finding or doubt names, as spans of the source text. */
+  private sourceSpans(ids: number[]): AnchorSpan[] {
+    const source = scalars(this.state?.segment.source_text ?? '');
+    return this.tokens(ids).map(token => ({side: 'source' as const, start: token.start, end: token.end, text: source.slice(token.start, token.end).join('')}));
   }
   private roundOf(review: Review) {
-    const index = this.rounds().findIndex(round => round.review.review_event_id && round.review.review_event_id === (review.reused_from_review_id ?? review.review_event_id));
-    return index < 0 ? this.rounds().length || 1 : index + 1;
+    const found = rounds(this.revisions), index = found.findIndex(round => round.review.review_event_id && round.review.review_event_id === (review.reused_from_review_id ?? review.review_event_id));
+    return index < 0 ? found.length || 1 : index + 1;
   }
   private fixActive() {return ['queued', 'running', 'paused', 'blocked', 'failed'].includes(this.state?.fix?.state ?? '');}
   private fixWords() {
@@ -528,23 +283,11 @@ export class PassageConversation {
     if (fix.state === 'blocked' || fix.state === 'failed') return 'Revision stopped';
     return fix.stage === 'fix_review' ? 'Reviewer checking…' : 'Translator revising…';
   }
-  /** Who made a revision, and what they did, read from its origin (and, for an agent's, from the review before it). */
-  private revisedBy(revision: Revision, previous: Revision | undefined): [Who, string] {
-    const afterReview = previous?.reviews.some(review => review.reviewer_kind === 'ai' && review.outcome !== 'pass');
-    // Imported English is accepted exactly as delivered; only its word links are the model's.
-    if (revision.imported) return ['import', `supplied this English unchanged (${revision.imported.source_pair_id}); ${revision.imported.alignment_model ? `word links by ${revision.imported.alignment_model}` : 'accepted without word links'}`];
-    switch (revision.origin) {
-      case 'ai': return ['translator', previous ? 'made a new draft' : 'made the first draft'];
-      case 'ai_annotation': return ['translator', 'revised the wording in a thread'];
-      case 'agent': return afterReview ? ['translator', 'revised the wording'] : ['agent', previous ? 'revised the wording' : 'supplied the first draft'];
-      case 'accepted_suggestion': return [byWho(revision.by), 'took a suggested wording'];
-      case 'memory_reuse': return this.state?.memory?.carried.revision?.record_id === revision.pair_revision_id
-        ? ['memory', 'carried the wording forward from the earlier source'] : ['memory', previous ? 'supplied a reused wording' : 'supplied the first draft'];
-      default: return ['you', previous ? 'edited the wording' : 'wrote the first draft'];
-    }
-  }
   private threads(): Thread[] {
-    if (!this.state) return this.notes.map(note => this.noteThread(note, false));
+    const acknowledged = (note: ThreadNote) => !!this.state?.ready && !!this.state.ready_at && (note.created_at ?? note.updated_at) <= this.state.ready_at;
+    const notes = this.notes.map(note => noteThread(note, {comments: this.comments.get(note.annotation_id)?.entries ?? [], more: this.hasMoreComments(note.annotation_id),
+      acknowledged: acknowledged(note), sourceAnchor: this.sourceAnchor, wordOffer: comment => this.canPreviewNoteInWord(comment) ? () => this.wordDraftControl(comment.annotation_id) : null}));
+    if (!this.state) return notes;
     const state = this.state, head = state.head, threads: Thread[] = [], ready = state.ready;
     const fixing = this.fixWords(), current = this.current();
     // Ready acknowledges what was open when it was decided; a note or suggestion that arrives later stays open.
@@ -555,10 +298,9 @@ export class PassageConversation {
     const openState = (...arrived: Arrival): Thread['state'] => covered(...arrived) ? {text: ACKNOWLEDGED} : fixing ? {text: fixing, tone: fixing.endsWith('…') ? 'working' : undefined} : {text: 'Your turn', tone: 'you'};
     const matched = new Set<string>();
     const proposalNode = (proposal: Proposal, editor: boolean) => this.proposalNode(proposal, current, editor, !!head && (proposal.base_revision ?? head.revision) < head.revision);
-    // The current review's findings. A superseded review's stay readable as history; a suggestion it made stays decidable on its own.
-    const reviews = state.reviews as unknown as Review[];
+    // The current review's findings. A superseded review is History's; a suggestion it made stays decidable on its own.
+    const reviews = (state.reviews as unknown as Review[]).filter(review => !review.superseded);
     reviews.forEach((review, r) => {
-      const past = !!review.superseded;
       const who: Who = review.reviewer_kind === 'ai' ? 'reviewer' : 'you', round = review.reviewer_kind === 'ai' ? this.roundOf(review) : 0;
       const outcome = review.outcome === 'pass' ? 'passed it' : review.outcome === 'uncertain' ? 'is uncertain' : 'asks for a change';
       const meta = round ? [`round ${spell(round)}`] : [];
@@ -568,14 +310,16 @@ export class PassageConversation {
         ...collections ? [el('p', 'conv-aside', `Reviewed with ${collections}.`)] : []];
       const findings = review.findings.length ? review.findings : review.outcome === 'pass' ? [] : [null];
       findings.forEach((finding, index) => {
-        const proposal = finding?.suggestion && !past ? state.proposals.find(p => !matched.has(p.proposal_id) && p.reason === finding.note && p.new_text === finding.suggestion
+        const proposal = finding?.suggestion ? state.proposals.find(p => !matched.has(p.proposal_id) && p.reason === finding.note && p.new_text === finding.suggestion
           && (finding.target_spans.length !== 1 || p.start === finding.target_spans[0].start && p.end === finding.target_spans[0].end)) : undefined;
         if (proposal) matched.add(proposal.proposal_id);
         const taken = proposal?.state === 'accepted', key = `finding:${review.review_event_id ?? r}:${index}`, version = `${proposal?.state ?? ''}:${hash(current)}:${hash(JSON.stringify([finding, review.outcome, meta, collections, review.policy_outdated]))}:${ready}:${fixing ?? ''}`;
-        threads.push({key, open: !past, created: review.created_at ?? head?.created_at ?? '', order: index,
+        const spans: AnchorSpan[] = finding ? [...head ? finding.target_spans.map(span => ({side: 'target' as const, start: span.start, end: span.end, text: scalars(head.target_text).slice(span.start, span.end).join('')})) : [],
+          ...this.sourceSpans(finding.source_token_ids)] : [];
+        threads.push({key, open: true, created: review.created_at ?? head?.created_at ?? '', order: index, spans,
           anchor: finding ? {en: head ? spanText(head.target_text, finding.target_spans) || undefined : undefined, bo: this.tibetan(finding.source_token_ids) || undefined} : {whole: true},
-          state: past ? {text: 'Superseded by a later review'} : taken && !fixing && !ready ? {text: 'Wording taken'} : openState(), turn: past ? null : settledTurn(taken ? null : 'you'),
-          signature: JSON.stringify([finding, review.outcome, meta, proposal, ready, fixing, current, past]),
+          state: taken && !fixing && !ready ? {text: 'Wording taken'} : openState(), turn: settledTurn(taken ? null : 'you'),
+          signature: JSON.stringify([finding, review.outcome, meta, proposal, ready, fixing, current]),
           messages: [{key: `${key}:m:${version}`, who, what: index === 0 || !finding ? outcome : undefined, meta: [...meta, ...finding?.code ? [humanize(finding.code)] : []], time: review.created_at,
             body: () => [prose(finding?.note || (review.outcome === 'uncertain' ? 'The reviewer could not settle this passage.' : 'The reviewer asks for changes.')), ...index === 0 ? under() : [],
               ...proposal ? [proposalNode(proposal, false)] : finding?.suggestion ? [el('p', 'conv-aside', `Suggested: ${finding.suggestion}`)] : []]}]});
@@ -585,7 +329,7 @@ export class PassageConversation {
     (head?.translation_issues ?? []).forEach((issue, index) => {
       const key = `issue:${head!.revision}:${index}`;
       threads.push({key, open: true, created: head!.created_at, order: 100 + index, anchor: {bo: this.tibetan(issue.source_token_ids) || undefined, whole: !issue.source_token_ids.length},
-        state: openState(), turn: settledTurn('you'), signature: JSON.stringify([issue, ready, fixing]),
+        spans: this.sourceSpans(issue.source_token_ids), state: openState(), turn: settledTurn('you'), signature: JSON.stringify([issue, ready, fixing]),
         messages: [{key: key + ':m', who: 'translator', what: 'was unsure', meta: [humanize(issue.code)], time: head!.created_at, body: () => [prose(issue.note)]}]});
     });
     // Kanava's own checks: validation and the glossary.
@@ -596,127 +340,32 @@ export class PassageConversation {
         signature: JSON.stringify([checks, ready, fixing]),
         messages: checks.map((check, index) => ({key: `${key}:${index}:${hash(JSON.stringify(check))}`, who: 'checks' as Who, what: check.what, body: () => [prose(check.text)]}))});
     }
-    // Earlier rounds, each told from the finding to the revision and the next review. A suggestion made in a round that
-    // a later revision answered belongs to that round's thread, not to the open ones.
-    const rounds = this.rounds(), carried = new Set(reviews.map(review => review.reused_from_review_id).filter(Boolean));
-    rounds.forEach(({review, revision}, index) => {
-      if (!head || revision.revision >= head.revision || review.outcome === 'pass' || carried.has(review.review_event_id)) return;
-      const at = this.revisions.indexOf(revision), next = this.revisions[at + 1], key = `round:${review.review_event_id ?? index}`;
-      const verdict = next?.reviews.find(r => r.reviewer_kind === 'ai');
-      const [who, what] = next ? this.revisedBy(next, revision) : ['you' as Who, ''];
-      const offered = review.findings.map(finding => finding.suggestion ? state.proposals.find(p => !matched.has(p.proposal_id) && p.reason === finding.note
-        && p.new_text === finding.suggestion && (p.base_revision ?? revision.revision) <= revision.revision) : undefined);
-      offered.forEach(proposal => {if (proposal) matched.add(proposal.proposal_id);});
-      const messages: Message[] = [{key: key + ':review', who: 'reviewer', what: review.outcome === 'uncertain' ? 'was uncertain' : 'asked for changes', meta: [`round ${spell(index + 1)}`],
-        time: review.created_at, body: () => review.findings.length ? review.findings.map((finding, f) => {
-          const quoted = spanText(revision.target_text, finding.target_spans), node = el('div', 'conv-body');
-          if (quoted) node.append(el('span', 'conv-quote', `“${quoted}” `)); node.append(finding.note);
-          const proposal = offered[f];
-          if (finding.suggestion) node.append(el('span', 'conv-quote', ` Suggested “${finding.suggestion}”${proposal?.state === 'accepted' ? (takerOf(proposal) ? `, which ${takerOf(proposal)} took` : ', which was taken (who took it was not recorded)') : proposal?.state === 'declined' ? ', which you kept out' : ''}.`));
-          return node;
-        }) : [prose('No finding was recorded.')]}];
-      if (next) messages.push({key: key + ':revision', who, what, time: next.created_at, body: () => {
-        const node = el('div', 'conv-body conv-revision'); node.append(wordingChange(revision.target_text, next.target_text)); return [node];
-      }});
-      if (next && verdict) messages.push({key: key + ':verdict', who: 'reviewer', what: verdict.outcome === 'pass' ? 'passed it' : verdict.outcome === 'uncertain' ? 'was uncertain' : 'asked for more changes',
-        meta: [`round ${spell(index + 2)}`], time: verdict.created_at, body: () => []});
-      threads.push({key, open: false, created: review.created_at ?? revision.created_at, order: 0, signature: JSON.stringify([review, next?.revision, verdict?.outcome, offered.map(p => p?.state)]),
-        anchor: {label: `Round ${spell(index + 1)} · ${counted(review.findings.length || 1, 'point', 'points')}`},
-        state: {text: next ? who === 'unattributed' ? 'Changed; who changed it was not recorded' : `${names[who]} ${who === 'you' ? 'changed it' : 'revised it'}` : 'Superseded'}, turn: null, messages});
-    });
-    // Suggestions that no finding names: the editor's final pass, research and external review corrections.
+    // Suggestions an earlier round made belong to that round, in History.
+    roundOffers(this.revisions, state, matched);
+    // Suggestions no finding names, still undecided: the editor's final pass, research and external review corrections.
     for (const proposal of state.proposals) {
-      if (matched.has(proposal.proposal_id)) continue;
-      const editor = finalEdit(proposal), settled = proposal.state === 'accepted' || proposal.state === 'declined', key = `proposal:${proposal.proposal_id}`;
+      if (matched.has(proposal.proposal_id) || proposal.state === 'accepted' || proposal.state === 'declined') continue;
+      const editor = finalEdit(proposal), key = `proposal:${proposal.proposal_id}`;
       const whole = proposal.start === 0 && proposal.old_text === (head?.target_text ?? proposal.old_text);
-      threads.push({key, open: !settled, created: proposal.created_at ?? '', order: 300, signature: JSON.stringify([proposal, ready, fixing, current]),
-        anchor: settled ? (whole ? {label: editor ? 'The editor’s final pass' : 'A suggested wording'} : {from: proposal.old_text, en: proposal.new_text}) : whole ? {whole: true} : {en: proposal.old_text},
-        state: settled ? {text: proposal.state === 'accepted' ? 'Wording taken' : 'Kept the earlier wording'} : openState(proposal.created_at), turn: settled ? null : settledTurn('you', proposal.created_at),
+      const spans: AnchorSpan[] = whole ? [] : [{side: 'target', start: proposal.start, end: proposal.end, text: proposal.old_text}];
+      threads.push({key, open: true, created: proposal.created_at ?? '', order: 300, signature: JSON.stringify([proposal, ready, fixing, current]), spans,
+        anchor: whole ? {whole: true} : {en: proposal.old_text}, state: openState(proposal.created_at), turn: settledTurn('you', proposal.created_at),
         messages: [{key: `${key}:m:${proposal.state}:${hash(current)}`, who: editor ? 'editor' : 'agent', what: editor ? 'suggests a final wording' : 'suggests a wording', time: proposal.created_at,
           body: () => [...reasonOf(proposal) ? [prose(reasonOf(proposal))] : [], proposalNode(proposal, editor)]}]});
     }
-    // Translation memory: where the wording came from across a source correction, and earlier English offered here.
+    // Earlier English the translation memory offers instead of carrying it, while it differs from the wording.
     const memory = state.memory;
-    for (const kind of ['revision', 'draft'] as const) {
-      const carried = memory?.carried[kind];
-      if (!carried) continue;
-      const key = `memory:carried:${carried.record_id}`;
-      threads.push({key, open: false, created: carried.created_at, order: 400, signature: JSON.stringify([carried, ready]),
-        anchor: {label: kind === 'revision' ? 'Carried from the earlier source' : 'Working draft carried from the earlier source'},
-        state: {text: carried.current ? 'Kept unchanged' : 'Revised since'}, turn: null,
-        messages: [{key: `${key}:m`, who: 'memory', time: carried.created_at,
-          what: kind === 'revision' ? 'carried the accepted wording forward' : 'carried the working draft forward',
-          body: () => this.carriedNodes(carried)}]});
-    }
     for (const suggestion of memory?.suggestions ?? []) {
+      if (suggestion.current) continue;
       const key = `memory:suggestion:${suggestion.record_id}`;
-      threads.push({key, open: !suggestion.current, created: memory!.carried.revision?.created_at ?? '', order: 410,
-        anchor: {label: 'Earlier English for this passage'}, turn: null,
-        state: suggestion.current ? {text: 'Same as the current wording'} : {text: 'Offered'},
+      threads.push({key, open: true, created: memory!.carried.revision?.created_at ?? '', order: 410,
+        anchor: {label: 'Earlier English for this passage'}, turn: null, state: {text: 'Offered'},
         signature: JSON.stringify([suggestion, memory!.reason, current, ready]),
         messages: [{key: `${key}:m:${hash(current)}`, who: 'memory', what: 'offers the earlier wording', meta: [suggestion.edition_name],
           body: () => this.suggestionNodes(memory!, suggestion, current)}]});
     }
-    // Notes and their comments.
-    for (const note of this.notes) threads.push(this.noteThread(note, covered(note.created_at ?? note.updated_at)));
+    threads.push(...notes);
     return threads;
-  }
-  private noteThread(note: ThreadNote, ready: boolean): Thread {
-    const comments = this.comments.get(note.annotation_id)?.entries ?? [], status = noteState(note), who = noteWho(note);
-    const assigned = note.assigned_to ?? 'reviewer', task = note.task, last = comments.at(-1) ?? note;
-    const writing = status === 'open' && assigned === 'translator' && !!task && ['queued', 'running'].includes(task.state);
-    let state: Thread['state'], turn: Thread['turn'];
-    if (status === 'closed') {state = {text: 'Closed'}; turn = null;}
-    else if (status === 'completed') {state = {text: 'Resolved'}; turn = null;}
-    else if (ready) {state = {text: ACKNOWLEDGED}; turn = null;}
-    else if (writing) {state = {text: 'Translator writing…', tone: 'working'}; turn = 'translator';}
-    else if (assigned === 'translator' && task && ['paused', 'blocked', 'failed', 'cancelled'].includes(task.state)) {state = {text: task.state === 'paused' ? 'Translator paused' : 'Translator stopped', tone: 'you'}; turn = 'you';}
-    else if (assigned === 'translator') {state = noteWho(last) === 'translator' ? {text: 'Your turn', tone: 'you'} : {text: 'Waiting for the translator'}; turn = noteWho(last) === 'translator' ? 'you' : 'translator';}
-    else if (noteWho(last) !== 'you') {state = {text: 'Your turn', tone: 'you'}; turn = 'you';}
-    else {state = {text: 'Open'}; turn = 'open';}
-    let body = note.body, anchor: Anchor = note.anchor_text ? (note.anchor_side === 'source' ? {bo: note.anchor_text} : {en: note.anchor_text})
-      : this.sourceAnchor ? {label: 'Insertion point'} : {whole: true};
-    const quoted = who === 'editor' ? /^“([^”]+)”\n\n([\s\S]+)$/.exec(note.body) : null;
-    if (quoted) {anchor = {en: quoted[1]}; body = quoted[2];}
-    const rootMessage: Message = {key: `note:${note.annotation_id}:${note.entity_version}:${hash(JSON.stringify([note.body, note.body_marks, note.state, note.closure_reason, note.assigned_to, note.anchor_status]))}`, who, time: note.created_at ?? note.updated_at,
-      what: who === 'editor' ? 'asks before the final pass' : undefined,
-      meta: [...who === 'you' && assigned === 'translator' ? ['to the translator'] : [], ...note.segment_id === null ? ['project-wide'] : [], ...note.anchor_status === 'unresolved' ? ['on an earlier wording'] : []],
-      body: () => {
-        const nodes: Node[] = [renderNoteBody({...note, body}, 'conv-body')];
-        if (note.raw_apparatus) {const raw = el('p', 'conv-body conv-bo', note.raw_apparatus); raw.lang = 'bo'; nodes.push(raw);}
-        if (note.reference) {
-          const reference = el('details', 'conv-details'); reference.append(el('summary', '', 'Reference · ' + (note.reference.title || 'Earlier text')),
-            el('p', 'conv-aside', [note.reference.author, note.reference.locator].filter(Boolean).join(' · ')), el('blockquote', 'conv-body', note.reference.passage));
-          nodes.push(reference);
-        }
-        if (note.variants?.length) {
-          const variants = el('details', 'conv-details'); variants.append(el('summary', '', 'Variant readings'));
-          for (const variant of note.variants) {const reading = el('p', 'conv-body conv-bo', variant.reading); reading.lang = 'bo'; variants.append(el('small', 'conv-aside', variant.witness + ' · ' + variant.locator), reading);}
-          nodes.push(variants);
-        }
-        if (status === 'closed' && note.closure_reason) nodes.push(el('p', 'conv-aside', `Closed: ${note.closure_reason}`));
-        return nodes;
-      }};
-    const messages = [rootMessage, ...comments.map((comment): Message => {
-      const by = noteWho(comment), result = comment.translator_result;
-      const offerWord = this.canPreviewNoteInWord(comment);
-      const parent = comment.parent_annotation_id && comment.parent_annotation_id !== note.annotation_id ? comments.find(c => c.annotation_id === comment.parent_annotation_id) : undefined;
-      return {key: `note:${comment.annotation_id}:${comment.entity_version}${offerWord ? ':word' : ''}`, who: by, time: comment.created_at ?? comment.updated_at, replyTo: comment,
-        what: result ? (result.applied ? 'revised the working draft' : result.stale ? 'replied, without changing the draft' : 'replied') : undefined,
-        meta: parent ? [`to ${names[noteWho(parent)]}`] : [],
-        body: () => {
-          const nodes: Node[] = [renderNoteBody(comment, 'conv-body')];
-          if (result && (result.applied || result.proposed_after !== undefined && result.proposed_after !== result.captured_before)) {
-            const change = el('div', 'conv-body conv-revision'); change.append(wordingChange(result.captured_before ?? result.before, result.proposed_after ?? result.after));
-            nodes.push(change, el('p', 'conv-aside', result.applied ? 'Saved as a working draft, not yet accepted.' : 'Not applied: the passage changed first.'));
-            if (offerWord) nodes.push(this.wordDraftControl(comment.annotation_id));
-          }
-          return nodes;
-        }};
-    })];
-    return {key: `note:${note.annotation_id}`, open: status === 'open', created: note.created_at ?? note.updated_at, order: 0, anchor, state, turn, note, messages,
-      writing: writing ? 'The translator is writing…' : undefined,
-      signature: JSON.stringify([note, messages.map(message => message.key), this.comments.get(note.annotation_id)?.nextAfter, ready, state])};
   }
   private canPreviewNoteInWord(note: ThreadNote): boolean {
     const state = this.state, result = note.translator_result;
@@ -776,20 +425,6 @@ export class PassageConversation {
     this.wordDraftOffer.hidden = !key;
     this.wordDraftOffer.replaceChildren(...(key ? [this.wordDraftControl()] : []));
   }
-  /** What a carried wording kept, from where, and what Kanava checked before keeping it. */
-  private carriedNodes(carried: CarriedRecord) {
-    const origin = carried.origin, counts = carried.carried;
-    const from = origin.kind === 'pair_revision' ? `${origin.edition_name}, revision ${origin.revision}` : `the working draft in ${origin.edition_name}`;
-    const nodes: Node[] = [prose(`From ${from}, passage ${origin.segment_id} of the earlier source. The correction left the Tibetan, its neighbouring passages, the glossary and guidelines, the language and the edition’s purpose unchanged.`)];
-    if (carried.policy_current === false) nodes.push(el('p', 'conv-aside', carried.policy_current_when_carried === false
-      ? 'It was translated under earlier glossary or guideline instructions, as before the correction. Check it against the current ones.'
-      : 'The glossary or guidelines have changed since it was carried. Check it against the current ones.'));
-    const kept = [counts.alignment_groups ? counted(counts.alignment_groups, 'alignment group', 'alignment groups') : '',
-      counts.marks ? counted(counts.marks, 'mark', 'marks') : '', counts.translation_issues ? counted(counts.translation_issues, 'translator’s note', 'translator’s notes') : ''].filter(Boolean);
-    if (kept.length) nodes.push(el('p', 'conv-aside', `Kept ${list(kept)}, checked again against the corrected source.`));
-    if (origin.human_ready_revision) nodes.push(el('p', 'conv-aside', 'It was marked Ready in the earlier edition. Ready does not carry over: mark it here once it has been checked.'));
-    return nodes;
-  }
   /** Earlier English the memory offers instead of carrying it, and why it was not carried. */
   private suggestionNodes(memory: PassageMemory, suggestion: MemorySuggestion, current: string) {
     const box = el('div', 'conv-proposal'); box.dataset.memory = suggestion.record_id;
@@ -838,59 +473,43 @@ export class PassageConversation {
     return box;
   }
 
-  /* Where the passage stands, in a sentence or two. */
-  private overviewText() {
-    if (!this.state) return '';
-    const state = this.state, head = state.head, revisions = this.revisions, rounds = this.rounds();
+  /* Where the passage stands, in one line; the story is History's. */
+  private standingText() {
+    const state = this.state; if (!state) return '';
+    const head = state.head, reviewed = rounds(this.revisions).length, fixing = this.fixWords(), parts: string[] = [];
     if (!head) {
       const carried = state.memory?.carried.draft;
-      // Word links that travelled with the draft were checked again against the corrected source; only a draft without
-      // them still needs aligning.
-      if (carried?.current) return `The translation memory carried this working draft forward from ${carried.origin.edition_name}. ${carried.carried.alignment_groups && state.draft?.alignment_valid ? 'Its word links were checked again; it is waiting to be accepted.' : 'It is waiting to be aligned and accepted.'}`;
-      return state.draft?.text ? 'A working draft is waiting to be accepted. Nothing has been reviewed yet.'
-        : state.memory?.suggestions.length ? 'Not translated yet. The earlier English is offered below.' : 'Not translated yet.';
+      if (carried?.current) return `Working draft carried from ${carried.origin.edition_name} · ${carried.carried.alignment_groups && state.draft?.alignment_valid ? 'waiting to be accepted' : 'waiting to be aligned and accepted'}`;
+      return state.draft?.text ? 'Working draft · not accepted yet' : state.memory?.suggestions.some(s => !s.current) ? 'Not translated yet · earlier English offered below' : 'Not translated yet';
     }
-    const first = revisions[0] ?? head, parts: string[] = [];
-    const [who, what] = this.revisedBy(first as Revision, undefined);
-    parts.push(who === 'you' ? `you ${what}` : who === 'unattributed' ? `someone not recorded ${what}` : `the ${names[who].toLowerCase()} ${what}`);
-    if (rounds.length) parts.push(rounds.length === 1 ? 'the reviewer reviewed it once' : `the reviewer reviewed it in ${spell(rounds.length)} rounds`);
-    const since = revisions.slice(1), tally = (test: (revision: Revision) => boolean) => since.filter(test).length;
-    const fixes = tally(revision => this.revisedBy(revision, revisions[revisions.indexOf(revision) - 1])[0] === 'translator');
-    const edits = tally(revision => revision.origin === 'human');
-    const takenBy = (who: Who) => tally(revision => revision.origin === 'accepted_suggestion' && byWho(revision.by) === who);
-    const taken = takenBy('you'), agentTaken = takenBy('agent'), unattributedTaken = takenBy('unattributed');
-    if (fixes) parts.push(`the translator revised it ${times(fixes)}`);
-    if (agentTaken) parts.push(`the agent took ${counted(agentTaken, 'suggested wording', 'suggested wordings')}`);
-    if (taken) parts.push(`you took ${counted(taken, 'suggested wording', 'suggested wordings')}`);
-    if (unattributedTaken) parts.push(`${counted(unattributedTaken, 'suggested wording was', 'suggested wordings were')} taken without a recorded taker`);
-    if (edits) parts.push(`you edited it ${times(edits)}`);
-    const sentences = [cap(list(parts)) + '.'];
-    const latest = [...state.reviews as unknown as Review[]].reverse().find(review => review.reviewer_kind === 'ai');
-    const fixing = this.fixWords();
-    if (state.ready) sentences.push(state.needs_policy_review ? 'You marked it Ready; the glossary or guidelines have changed since.' : 'You marked it Ready.');
-    else if (fixing) sentences.push(fixing.startsWith('Reviewer') ? 'The reviewer is checking the revision now.' : fixing.startsWith('Translator') ? 'The translator is revising it now.' : `${fixing}.`);
-    else if (latest) {
-      const n = latest.findings.length;
-      sentences.push(latest.outcome === 'pass' ? 'The latest review passed.' : latest.outcome === 'uncertain' ? `The reviewer is uncertain${n ? ` about ${counted(n, 'point', 'points')}` : ''}.`
-        : `The latest review asks for changes${n ? ` in ${counted(n, 'place', 'places')}` : ''}.`);
-    } else if (rounds.length) sentences.push('The current wording has not been reviewed yet.');
-    else sentences.push('It has not been reviewed yet.');
-    if (!state.ready && latest?.policy_outdated) sentences.push('That review was made under earlier glossary or guideline instructions.');
-    if (!state.ready && state.memory?.carried.revision?.current && state.memory.carried.revision.origin.human_ready_revision) sentences.push('Ready in the earlier edition does not carry over.');
-    const editor = state.proposals.filter(p => finalEdit(p));
-    if (editor.some(p => p.state === 'pending')) sentences.push('The editor suggests a final wording.');
-    else if (editor.some(p => p.state === 'accepted')) sentences.push('You took the editor’s final wording.');
-    if (state.draft && state.draft.text !== head.target_text) sentences.push('The working draft differs from the accepted wording.');
-    return sentences.join(' ');
+    // Wording carried across a source correction says where it came from until someone changes it.
+    const carried = state.memory?.carried.revision;
+    parts.push(carried?.current ? `Carried from ${carried.origin.edition_name}` : 'Translated', reviewed ? `reviewed ${times(reviewed)}` : 'not reviewed yet');
+    if (state.ready) parts.push('marked Ready');
+    else if (fixing) parts.push(fixing[0].toLowerCase() + fixing.slice(1));
+    if (state.draft && state.draft.text !== head.target_text) parts.push('working draft not accepted yet');
+    if (!state.ready && state.memory?.carried.revision?.current && state.memory.carried.revision.origin.human_ready_revision) parts.push('Ready in the earlier edition does not carry over');
+    return parts.join(' · ');
   }
   private colophonNodes() {
-    const rounds = this.rounds().length, parts = ['translated'];
-    if (rounds) parts.push(rounds === 1 ? 'reviewed once' : `reviewed in ${spell(rounds)} rounds`);
+    const reviewed = rounds(this.revisions).length, parts = ['translated'];
+    if (reviewed) parts.push(reviewed === 1 ? 'reviewed once' : `reviewed in ${spell(reviewed)} rounds`);
     if (this.state?.proposals.some(p => finalEdit(p) && p.state === 'accepted')) parts.push('given a final edit');
     if (this.notes.some(note => noteWho(note) === 'you')) parts.push('settled with you');
     const open = [...this.views.values()].filter(view => view.thread.open && view.thread.state.text === ACKNOWLEDGED).length;
     return [el('span', 'conv-mark'), el('p', 'conv-colophon-head', 'You marked it Ready.'),
       el('p', '', cap(list(parts)) + '.' + (open ? ` ${cap(counted(open, 'open thread', 'open threads'))} acknowledged.` : ''))];
+  }
+  /** The chips: whose turn the open threads are, each filtering the list to its own. */
+  private renderChips(counts: Record<Turn, number>) {
+    if (this.filter && !counts[this.filter]) this.filter = null;
+    const focused = this.chips.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.turn : undefined;
+    const chips = CHIPS.filter(([turn]) => counts[turn]).map(([turn, one, many]) => {
+      const n = counts[turn], chip = button(turn === 'open' ? `${n} ${n === 1 ? one : many}` : `${n} ${one}`, () => {this.filter = this.filter === turn ? null : turn; this.render();}, 'conv-chip');
+      chip.dataset.turn = turn; chip.setAttribute('aria-pressed', String(this.filter === turn)); return chip;
+    });
+    this.chips.replaceChildren(...chips); this.chips.hidden = !chips.length;
+    if (focused) this.chips.querySelector<HTMLElement>(`[data-turn="${focused}"]`)?.focus({preventScroll: true});
   }
 
   private render() {
@@ -912,14 +531,19 @@ export class PassageConversation {
       }
     };
     place(this.openList, open); place(this.doneList, done);
-    this.doneGroup.hidden = !done.length; this.overflow.hidden = !this.moreNotes;
+    const turns = (turn: Thread['turn']) => open.filter(thread => thread.turn === turn).length;
+    const counts = {you: turns('you'), translator: turns('translator'), open: turns('open')};
+    this.renderChips(counts);
+    // A chip shows only its own open threads; the resolved ones wait until it is pressed again.
+    for (const thread of open) this.views.get(thread.key)!.root.hidden = !!this.filter && thread.turn !== this.filter;
+    this.doneList.hidden = !!this.filter;
+    this.doneGroup.hidden = !done.length || !!this.filter; this.overflow.hidden = !this.moreNotes;
     this.empty.hidden = !!threads.length || !!this.sourceAnchor;
-    this.empty.textContent = this.state?.head ? 'Nothing has been raised on this passage.' : 'Nothing has been said about this passage yet.';
-    this.overview.textContent = this.overviewText();
+    this.empty.textContent = this.state?.head ? 'Nothing is open on this passage.' : 'Nothing has been said about this passage yet.';
+    this.standing.textContent = this.standingText(); this.status.hidden = !this.standing.textContent && this.chips.hidden;
     this.renderWordDraftOffer();
     this.colophon.hidden = !this.state?.ready; if (this.state?.ready) this.colophon.replaceChildren(...this.colophonNodes());
-    const turns = (turn: Thread['turn']) => open.filter(thread => thread.turn === turn).length;
-    if ('summarized' in this.host) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId, yours: turns('you'), translator: turns('translator'), open: turns('open'),
+    if ('summarized' in this.host) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId, yours: counts.you, translator: counts.translator, open: counts.open,
       writing: open.some(thread => !!thread.writing)});
     // Only what was on screen counts as seen.
     if (!this.root.closest('[hidden], [inert]')) try {localStorage.setItem(this.seenKey, new Date().toISOString());} catch {/* Seen marks are a convenience. */}
@@ -928,6 +552,7 @@ export class PassageConversation {
   private revealNow() {
     if (!this.reveal) return;
     const view = this.views.get(`note:${this.reveal}`); if (!view) return;
+    if (this.filter) {this.filter = null; this.render(); return;}
     this.reveal = ''; view.root.scrollIntoView({block: 'nearest'});
     view.root.animate({backgroundColor: ['var(--selected)', 'transparent']}, motion('slow'));
   }

@@ -18,7 +18,7 @@ test('QC an uncertain pair autosave replays exactly once and preserves later typ
 test('QC switching projects dismisses the old context panes without losing note drafts',async({page})=>{
   const first=await setup(page),second=await(await page.request.post('/__test/alignment/project',{headers})).json();
   // Project notes are a dialog, closed before moving on; its unfinished note is kept per project.
-  await menuCommand(page, 'Notes');const composer=page.getByRole('region', {name: 'Notes', exact: true}).getByRole('textbox',{name:'Write a note',exact:true});await composer.fill('Draft belonging only to the first project.');await page.keyboard.press('Escape');
+  await menuCommand(page, 'Notes');const composer=page.getByRole('region', {name: 'Notes', exact: true}).getByRole('textbox',{name:'New note',exact:true});await composer.fill('Draft belonging only to the first project.');await page.keyboard.press('Escape');
   await row(page).hover();await row(page).getByRole('button',{name:'History',exact:true}).click();await expect(page.locator('.version-inspector')).toBeVisible();
   await chooseProject(page,new RegExp(second.project.title));await expect(page.locator('.inspector')).toBeHidden();await expect(page.locator('.version-inspector')).toHaveCount(0);
   await menuCommand(page, 'Notes');await expect(composer).toHaveValue('');await page.keyboard.press('Escape');

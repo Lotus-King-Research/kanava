@@ -164,6 +164,13 @@ class NoteThreads:
                     fail('TARGET_MISMATCH', 'Source commentary belongs to an exact source passage and uses editorial roles.')
                 anchor = request.source_anchor
                 value.update(start=anchor.start, end=anchor.end, anchor_text=anchor.text, tags=['golden-edition'])
+            if request.anchor:
+                # A note made from a selection is anchored from the start, under the same exact-range rules as a reattachment.
+                if request.segment_id is None or request.parent_id or request.source_anchor:
+                    fail('TARGET_MISMATCH', 'Words selected for a note belong to one passage, on a new note.')
+                anchor = request.anchor
+                value.update(anchor_side=anchor.side, start=anchor.start, end=anchor.end, anchor_text=anchor.text, revision=anchor.revision,
+                             draft_sequence=anchor.draft_sequence if anchor.side == 'target' else None)
             if not request.parent_id:
                 self.r.save_setting(db, request.note_id, 'annotation_edition', request.edition_id, 0)
             result = self.s.annotations.save_in(db, project_id, request.note_id, AnnotationSave(

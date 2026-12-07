@@ -236,7 +236,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(composer).toHaveJSProperty('selectionStart', comment.length - 1);
   const posted = page.waitForResponse(response => response.ok() && response.request().method() === 'POST' &&
     response.url().endsWith(`/api/projects/${preparation.project_id}/threads`));
-  await inspector.getByRole('button', {name: 'Post note', exact: true}).click();
+  await inspector.getByRole('button', {name: 'Add note', exact: true}).click();
   const {annotation_id: threadId} = await (await posted).json();
   const thread = inspector.locator(`[data-thread="note:${threadId}"]`);
   await expect(thread.getByText('Compare this reading with the facsimile.')).toBeVisible();

@@ -51,15 +51,19 @@ test('a localized source correction keeps unchanged English with its provenance 
 
   // Provenance: where the carried wording came from, what was checked, and that Ready did not travel.
   await show(page, 1);
-  await expect(conversation(page).locator('.conv-overview')).toContainText('carried the wording forward from the earlier source');
-  const carried = conversation(page).locator('.conv-thread[data-state=done]').filter({hasText: 'Carried from the earlier source'});
-  await expect(carried).toBeVisible(); await carried.locator('.conv-thread-head').click();
+  // Review says where the wording stands; History tells where it came from.
+  await expect(conversation(page).locator('.conv-standing')).toContainText('Carried from');
+  await expect(conversation(page).locator('.conv-standing')).toContainText('Ready in the earlier edition does not carry over');
+  await page.getByRole('tab', {name: /^History/}).click();
+  const carried = page.locator('#translation-versions .history-event').filter({hasText: 'carried the accepted wording forward'});
+  await expect(carried).toBeVisible();
   await expect(carried).toContainText('revision 1, passage 1 of the earlier source');
   await expect(carried).toContainText('Kept one alignment group');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.origin).toBe('memory_reuse'); expect(state.ready).toBe(false);
   expect(state.memory.carried.revision.origin.translation_edition_id).toBe(parent); expect(state.memory.carried.revision.origin.human_ready_revision).toBe(1);
   await expect(carried).toContainText('It was marked Ready in the earlier edition. Ready does not carry over');
+  await page.getByRole('tab', {name: /^Review/}).click();
 
   // The corrected line offers the earlier English explicitly; taking it makes a guarded working draft.
   await show(page, 3);
@@ -131,8 +135,9 @@ test('a carried working draft whose word links travelled is only waiting to be a
   expect(memory.carried.draft.carried.alignment_groups).toBeGreaterThan(0); expect(memory.carried.draft.checks).toContain('mapping_revalidated');
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByLabel('Translation edition', {exact: true}).selectOption(child); await show(page, 1);
-  await expect(conversation(page).locator('.conv-overview')).toContainText('Its word links were checked again; it is waiting to be accepted.');
-  await expect(conversation(page).locator('.conv-overview')).not.toContainText('aligned');
+  await expect(conversation(page).locator('.conv-standing')).toContainText('Working draft carried from');
+  await expect(conversation(page).locator('.conv-standing')).toContainText('waiting to be accepted');
+  await expect(conversation(page).locator('.conv-standing')).not.toContainText('aligned');
 });
 
 test('Finish names what every new edition kept and left for translation, never one edition’s counts alone', async ({page}) => {

@@ -23,5 +23,9 @@
   .version-inspector .pair-disclosure p { line-height: var(--leading-prose); }
   .version-entry .pair-disclosure-content { padding-left: var(--space-3); border-left: 1px solid var(--border); }
   .version-more { width: 100%; margin: var(--space-3) 0; }
+  /* What happened between saved versions: review rounds, carried wording, settled suggestions and Ready (passage_history.ts). */
+  .history-event { min-width: 0; }
+  .history-event .conv-message-head { margin-bottom: var(--space-1); }
+  .version-restore { min-height: var(--control-sm); }
   .version-fresh { position: sticky; top: 0; z-index: var(--layer-raised); width: 100%; border-bottom: 1px solid var(--hairline); background: var(--ground); color: var(--accent-text); }
 }

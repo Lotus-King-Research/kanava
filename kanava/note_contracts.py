@@ -12,6 +12,17 @@ class SourceNoteAnchor(Model):
     text: str
 
 
+class PassageNoteAnchor(Model):
+    """The words a new passage note is about, as selected: in the Tibetan or in the translation. A translation anchor
+    names the accepted revision, or the working draft, its offsets count in; the annotation rules check them exactly."""
+    side: Literal['source', 'target']
+    start: Offset
+    end: Offset
+    text: Annotated[str, Field(min_length=1)]
+    revision: Offset | None = None
+    draft_sequence: Offset | None = None
+
+
 class ThreadPost(Model):
     operation_id: Identity
     note_id: Identity
@@ -21,6 +32,7 @@ class ThreadPost(Model):
     body: Annotated[str, Field(min_length=1, max_length=100000)]
     assigned_to: Literal['reviewer', 'translator', 'unassigned'] = 'translator'
     source_anchor: SourceNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
+    anchor: PassageNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ThreadUpdate(Model):

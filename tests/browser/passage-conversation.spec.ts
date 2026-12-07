@@ -1,8 +1,9 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
 
-// The passage conversation: the Review tab tells a passage's review rounds, the editor's final pass and its notes as
-// threads, and the inspector's foot says what is open and whose turn it is. Fixtures are synthetic; nothing calls a model.
+// The passage conversation: the Review tab shows what is open on a passage, as threads, and History tells its story
+// (review rounds among the saved versions). The inspector's foot says what is open and whose turn it is. Fixtures are
+// synthetic; nothing calls a model.
 const headers = {'X-Kanava-Client': 'passage-conversation'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
@@ -56,7 +57,7 @@ test('Readable Notes can preview Word and approve a draft with current word link
   expect(wordState.ready).toBe(false);
 });
 
-test('a review round is told as one thread: the finding, the revision and the next review', async ({page}) => {
+test('review rounds are told in History among the saved versions, and Review keeps only what is open', async ({page}) => {
   const {eid} = await open(page);
   expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
   const path = `/api/editions/${eid}/segments/1`, state = await (await page.request.get(path)).json();
@@ -69,17 +70,23 @@ test('a review round is told as one thread: the finding, the revision and the ne
   expect(committed.ok(), await committed.text()).toBeTruthy();
   expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
   await page.reload(); await show(page);
-  await expect(conversation(page).locator('.conv-overview')).toContainText('the reviewer reviewed it in two rounds');
-  await expect(conversation(page).locator('.conv-overview')).toContainText('The latest review passed.');
-  await expect(conversation(page).locator('.conv-overview')).not.toContainText('It has not been reviewed yet.');
-  const round = conversation(page).locator('.conv-thread[data-state=done]').filter({hasText: 'Round one'});
-  await expect(round.locator('.conv-state')).toHaveText('You changed it');
-  await round.locator('.conv-thread-line').click();
-  const messages = round.locator('.conv-message'); await expect(messages).toHaveCount(3);
-  await expect(messages.nth(0)).toContainText('asked for changes'); await expect(messages.nth(0)).toContainText('round one');
-  await expect(messages.nth(0)).toContainText('Review the proposed wording in this retained fixture.');
-  await expect(messages.nth(1).locator('del')).toHaveText('Tibetan'); await expect(messages.nth(1).locator('ins')).toHaveText('Written');
-  await expect(messages.nth(2)).toContainText('passed it'); await expect(messages.nth(2)).toContainText('round two');
+  // Review says where the passage stands, once, and lists nothing that is settled.
+  await expect(conversation(page).locator('.conv-standing')).toHaveText('Translated · reviewed twice');
+  await expect(conversation(page).locator('.conv-thread')).toHaveCount(0);
+  await expect(conversation(page).locator('.conv-empty')).toHaveText('Nothing is open on this passage.');
+  // History is one timeline, newest first: the passing round, the revision it reviewed, the round that asked for it.
+  await page.getByRole('tab', {name: /^History/}).click();
+  const history = page.locator('#translation-versions .version-list > *');
+  const events = page.locator('#translation-versions .history-event');
+  await expect(events).toHaveCount(2);
+  await expect(events.nth(0)).toContainText('passed it'); await expect(events.nth(0)).toContainText('round two');
+  await expect(events.nth(1)).toContainText('asked for changes'); await expect(events.nth(1)).toContainText('round one');
+  await expect(events.nth(1)).toContainText('Review the proposed wording in this retained fixture.');
+  await expect(history.first()).toHaveClass(/history-event/);
+  // The versions name the revision the events speak of, and an earlier accepted one can come back as a draft.
+  const revision = page.locator('#translation-versions .version-entry').filter({hasText: 'Accepted revision 2'});
+  await expect(revision.getByRole('button', {name: 'Restore as a new draft', exact: true})).toBeVisible();
+  await page.getByRole('tab', {name: /^Review/}).click();
   await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready for your review');
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('Nothing is open.');
 });
@@ -148,7 +155,7 @@ test('a failed history read retries without another state change', async ({page}
     else await route.continue();
   });
   expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
-  await expect(conversation(page).locator('.conv-overview')).toContainText('The latest review passed.', {timeout: 10000});
+  await expect(conversation(page).locator('.conv-standing')).toHaveText('Translated · reviewed once', {timeout: 10000});
   expect(attempts).toBeGreaterThanOrEqual(2);
 });
 
@@ -207,7 +214,7 @@ test('a slower comments refresh cannot replace newer replies', async ({page}) =>
     await expect(thread).toContainText('Newer reply');
     release(); await done;
     expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
-    await expect(conversation(page).locator('.conv-overview')).toContainText('The latest review passed.', {timeout: 10000});
+    await expect(conversation(page).locator('.conv-standing')).toHaveText('Translated · reviewed once', {timeout: 10000});
     await expect(thread).toContainText('Newer reply'); await expect(thread).not.toContainText('Older reply');
   } finally {release();}
 });
@@ -223,10 +230,11 @@ test('the editor’s final pass arrives as a question and a wording, each its ow
   const wording = conversation(page).locator('.conv-thread').filter({hasText: 'Let the line land on its noun.'});
   await expect(wording.locator('.conv-message-head')).toContainText('suggests a final wording');
   await expect(wording.locator('.conv-proposal-label')).toHaveText('The editor’s wording');
-  await expect(conversation(page).locator('.conv-overview')).toContainText('The editor suggests a final wording.');
+  await expect(conversation(page).locator('.conv-chip[data-turn=you]')).toHaveText('2 for you');
   await wording.getByRole('button', {name: 'Use this wording', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan, plainly said.');
-  await expect(conversation(page).locator('.conv-thread[data-state=done]').filter({hasText: 'The editor’s final pass'}).locator('.conv-state')).toHaveText('Wording taken');
+  // A taken wording is settled: it leaves Review, and History tells it.
+  await expect(wording).toHaveCount(0); await expect(conversation(page).locator('.conv-chip[data-turn=you]')).toHaveText('1 for you');
   // Answering the editor is a reply; resolving the question settles it.
   await query.getByRole('textbox', {name: 'Reply to this note', exact: true}).fill('Keep the name; it is the established term.');
   await query.getByRole('button', {name: 'Reply', exact: true}).click(); await expect(query.locator('.conv-message')).toHaveCount(2);
@@ -322,11 +330,12 @@ test('a later passing review settles superseded findings, and Ready covers only 
   expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
   expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
   await show(page);
-  // #330: the earlier review's finding is history, not your turn. (Its suggestion stays decidable on its own.)
-  const earlier = conversation(page).locator('.conv-thread').filter({has: page.locator('.conv-state', {hasText: 'Superseded by a later review'})});
-  await expect(earlier).toHaveCount(1);
-  await expect(earlier).not.toHaveAttribute('data-state', 'open');
-  await expect(conversation(page).locator('.conv-thread[data-state=open]', {hasText: 'asks for a change'})).toHaveCount(0);
+  // #330: the earlier review's finding is history, not your turn: History tells it as round one, and Review leaves it out.
+  // (Its suggestion stays decidable on its own.)
+  await expect(conversation(page).locator('.conv-thread', {hasText: 'asks for a change'})).toHaveCount(0);
+  await page.getByRole('tab', {name: /^History/}).click();
+  await expect(page.locator('#translation-versions .history-event').filter({hasText: 'round one'})).toContainText('asked for changes');
+  await page.getByRole('tab', {name: /^Review/}).click();
   await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
   await expect(row(page)).toHaveAttribute('data-ready', 'true');
   await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
@@ -357,12 +366,13 @@ test('a suggestion with no recorded taker is never yours, and one with no arriva
     await route.fulfill({json: state});
   });
   await show(page);
-  await conversation(page).getByRole('button', {name: 'The editor’s final pass Wording taken', exact: true}).click();
-  const taken = conversation(page).locator('.conv-proposal[data-state=accepted]');
-  await expect(taken.locator('.conv-proposal-label')).toHaveText('This wording was taken; who took it was not recorded.');
   const untimed = conversation(page).locator('.conv-thread', {has: page.locator('.conv-proposal[data-proposal="untimed"]')});
   await expect(untimed.locator('.conv-state')).toHaveText('Your turn');
   await expect(untimed).toHaveAttribute('data-state', 'open');
+  // The taken wording is settled, so History tells it, and never names you as the one who took it.
+  await page.getByRole('tab', {name: /^History/}).click();
+  const taken = page.locator('#translation-versions .history-event').filter({hasText: 'suggested a final wording'});
+  await expect(taken).toContainText('It was taken; who took it was not recorded.'); await expect(taken).not.toContainText('You took it');
 });
 
 test('Check word links asks about the draft the flush saved, not the one shown before it (#374)', async ({page}) => {

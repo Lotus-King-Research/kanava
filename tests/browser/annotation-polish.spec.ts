@@ -72,8 +72,8 @@ test('AI completion never overwrites typing whose draft save is still in flight'
 
 test('opening an anchored note from another edition follows the same pair thread',async({page})=>{
   const {pid,eid,p}=await open(page);const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;await create(page,pid,other,'Belongs to the other edition.');
-  await menuCommand(page, 'Notes');await expect(page.locator('.thread-card')).toHaveCount(1);
-  await page.locator('.thread-card').getByRole('button',{name:'Passage 1',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
+  await menuCommand(page, 'Notes');const notes=page.getByRole('region', {name: 'Notes', exact: true}).locator('.conv-thread');await expect(notes).toHaveCount(1);
+  await notes.getByRole('button',{name:'Passage 1',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
   await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');await expect(threads(page)).toContainText('Belongs to the other edition.');
   await pane(page).getByRole('textbox',{name:'New note',exact:true}).fill('Continue in the destination pair.');await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(threads(page)).toHaveCount(2);
 });

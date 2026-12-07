@@ -7,7 +7,9 @@ import {NoteTools, type Note, type NoteInput} from './editorial';
 import {prepareGoldenEdition, showSourceEvidence, type GoldenPreparationOptions} from './golden_edition';
 import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
-import {flushThreadInput,threadComposing} from './thread_composer';
+import {passageEvents, type Revision} from './passage_history';
+import {flushThreadInput,threadComposing,type NoteAnchor} from './thread_composer';
+import type {AnchorSpan} from './thread_view';
 import {ProjectSettings, type ProjectSection} from './management';
 import {processingControls} from './processing_controls';
 import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage, wordMatchingHint} from './project_pipeline';
@@ -57,12 +59,11 @@ import {layouts, readIndexForOpening, TextViewport, type Item, type ReadingIndex
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
 import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, notifyUndo, operation, report, select, retryRead, type PlaceSave} from './client';
-import {count, originLabel, passageLabel} from './labels';
+import {count, passageLabel} from './labels';
 import {findRanges, markCurrent, markFinds} from './find_marks';
 import {motion} from './motion';
-import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
-import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
+import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, textPoint, type TextSelection} from './text';
 import type {Alignment, CorpusEntry, Draft, Edition, MemoryEntry, Pair, Phonetic, Project, ProjectDetail, Row, SegmentState, Token} from './types';
 
 /** The passage inspector shows only the selected passage, in three tabs. Notes are threads in Review. */
@@ -162,7 +163,7 @@ class Workbench {
   private notesTools: NoteTools | null = null; private noteToolsFor = ''; private threadPane: ThreadPane | null = null;
   private referencesShow: ((kind: 'bibliography' | 'witness') => Promise<void>) | null = null;
   private settingsReload: (() => Promise<void>) | null = null; private settingsRefreshPicker: (() => void) | null = null;
-  private conversation: PassageConversation | null = null; private summary: PassageSummary | null = null; private composeIntent = false; private noteIntent = '';
+  private conversation: PassageConversation | null = null; private summary: PassageSummary | null = null; private composeIntent: boolean | NoteAnchor = false; private noteIntent = '';
   private tabIntent: {tab: InspectorTab; id: number; eid: string; focus: WordsFocus} | null = null;
   private noteCounts=new Map<number,{total:number;open:number}>();
   private noteCountEdition='';private noteCountAt=0;private noteCountBusy=false;
@@ -206,7 +207,8 @@ class Workbench {
   // The command layer: one registry for the palette, the keyboard, tooltips and the shortcuts dialog.
   private readonly commands = new Commands(); private readonly quick = new QuickOpen(); private findBar: FindBar | null = null; private findOpen = false;
   private pipelineWrite = 0; private pipelineSaving = false; private pipelineFlight: Promise<unknown> = Promise.resolve();
-  private readonly bubble = new SelectionBubble(command => this.formatSelection(command), command => command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`));
+  private readonly bubble = new SelectionBubble(command => this.formatSelection(command), command => command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`),
+    () => void this.noteOnSelection().catch(report));
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>(); private historyTimer = 0; private restoring = false; private jumping = false; private bubbleFrame = 0;
   private depth = 0; private departure: Place | null = null; private skipPop = 0; private closingPlace = false;
   private historyFlight: Promise<void> = Promise.resolve(); private historyIntent = 0;
@@ -385,7 +387,7 @@ class Workbench {
         }},
       {id: 'tab.review', title: 'Review tab', group: 'Passage', keys: 'F', aliases: ['Findings', 'Suggestions'], when: passage, run: tab('review')},
       {id: 'tab.words', title: 'Words tab', group: 'Passage', keys: 'W', aliases: ['Dictionaries', 'Glossary terms', 'Counterpart', 'Translation memory'], when: passage, run: tab('words')},
-      {id: 'tab.notes', title: 'New note', group: 'Passage', keys: 'N', aliases: ['Notes', 'Annotations', 'Passage notes', 'Start a new thread', 'Ask the translator'], when: passage, run: () => this.composeThread(this.active!, eid())},
+      {id: 'tab.notes', title: 'New note', group: 'Passage', keys: 'N', aliases: ['Notes', 'Annotations', 'Passage notes', 'Start a new thread', 'Ask the translator'], when: passage, run: () => this.newNote(this.active!, eid())},
       {id: 'tab.history', title: 'History tab', group: 'Passage', keys: 'H', aliases: ['Versions', 'Revisions'], when: passage, run: tab('history')},
       {id: 'research', title: 'Research', group: 'Passage', chords: [{key: 'r', mod: true, alt: true}], aliases: ['Ask AI', 'AI commands', 'Lookup word', 'Find examples'], when: text, run: ({keyboard}) => this.keyboardResearch(keyboard)},
       {id: 'alignment', title: 'Alignment', group: 'Passage', chords: [{key: 'm', mod: true, alt: true}], aliases: ['Relationships', 'Mapping', 'Word links'], when: passage, run: ({keyboard}) => this.toggleTab('words', this.active!, eid(), 'alignment', keyboard)},
@@ -689,7 +691,7 @@ class Workbench {
     const id = Number(row.dataset.segment), eid = this.edition.translation_edition_id, key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const actions: Record<string, () => unknown> = {
       j: () => this.stepLevel(1), ArrowDown: () => this.stepLevel(1), k: () => this.stepLevel(-1), ArrowUp: () => this.stepLevel(-1), Enter: () => this.editPassage(id),
-      r: () => this.markReady(id), f: () => this.openTab('review', id, eid, '', false), w: () => this.openTab('words', id, eid, '', false), n: () => this.composeThread(id, eid), h: () => this.openTab('history', id, eid, '', false),
+      r: () => this.markReady(id), f: () => this.openTab('review', id, eid, '', false), w: () => this.openTab('words', id, eid, '', false), n: () => this.newNote(id, eid), h: () => this.openTab('history', id, eid, '', false),
       '/': () => this.openFind(), ']': () => this.moveUnresolved(1, true), '[': () => this.moveUnresolved(-1, true),
     };
     const action = actions[key]; if (!action) return;
@@ -799,10 +801,13 @@ class Workbench {
   private updateBubble() {
     const selection = getSelection(), anchor = selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement;
     const node = anchor?.closest<HTMLElement>('.target-text[contenteditable="true"]');
-    if (!selection || selection.isCollapsed || !selection.rangeCount || !node || document.activeElement !== node || !node.contains(selection.focusNode) || this.view !== 'editor' || [...this.sessions.values()].some(session => session.composing)) {this.bubble.hide(); return;}
+    // A selection in a passage's Tibetan offers a note; one in its translation offers formatting too.
+    const source = !node ? anchor?.closest<HTMLElement>('.segment-row [data-side="source"]') : null;
+    if (!selection || selection.isCollapsed || !selection.rangeCount || this.view !== 'editor' || !!this.sourceEditor || [...this.sessions.values()].some(session => session.composing)
+      || (node ? document.activeElement !== node || !node.contains(selection.focusNode) : !source || !this.scroll.contains(source) || !source.contains(selection.focusNode))) {this.bubble.hide(); return;}
     const rect = selection.getRangeAt(0).getBoundingClientRect(), bounds = this.scroll.getBoundingClientRect();
     if (!rect.width || rect.bottom < bounds.top || rect.top > bounds.bottom) {this.bubble.hide(); return;}
-    this.bubble.show(rect);
+    this.bubble.show(rect, !!node);
   }
   /** Everyday adjustments act on the text at once, at the layer each value comes from, and say what they did. */
   private step(keys: readonly (readonly [string, number])[], direction: number) {
@@ -2003,14 +2008,15 @@ class Workbench {
       },
       summarized: summary => {this.summary = summary; this.syncInspector();},
       allNotes: async () => {await this.projectNotes();}, references: async () => {await this.openFullscreen('references');}, notes: this.noteTools(),
-      currentPassage: async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);}}, state);
+      currentPassage: async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);},
+      highlight: spans => {if (this.active === id && this.edition?.translation_edition_id === eid) this.highlightThread(spans);}}, state);
     this.conversation = conversation;
     if (this.hasGoldenEvidence()) this.inspectorBody.append(button('Golden Edition readings', () =>
       this.openSourceEvidence(id, state.segment.source_text), 'quiet golden-source-link'));
     this.inspectorBody.append(conversation.root);
     if (this.noteIntent) {conversation.show(this.noteIntent); this.noteIntent = '';}
     await conversation.mount();
-    if (this.composeIntent && this.conversation === conversation) {this.composeIntent = false; conversation.focusComposer();}
+    if (this.composeIntent && this.conversation === conversation) {const intent = this.composeIntent; this.composeIntent = false; conversation.focusComposer(intent === true ? undefined : intent);}
   }
   private async decideSuggestion(id: number, eid: string, proposalId: string, decision: 'accept' | 'decline') {
     let session: DraftSession | undefined;
@@ -2064,12 +2070,49 @@ class Workbench {
     if (this.project) void this.pollProcessing().catch(report);
     await this.conversation?.refresh();
   }
-  /** N: the Review tab, with its new thread field focused. */
-  private async composeThread(id: number, eid: string) {
-    if (this.inspectorMotion.open && this.tab === 'review' && this.active === id && this.conversation) {this.conversation.focusComposer(); return;}
-    this.composeIntent = true;
+  /** N: the Review tab, with its new thread field focused; with words selected, the note is about them. */
+  private async composeThread(id: number, eid: string, anchor?: NoteAnchor | null) {
+    if (this.inspectorMotion.open && this.tab === 'review' && this.active === id && this.conversation) {this.conversation.focusComposer(anchor); return;}
+    this.composeIntent = anchor ?? true;
     await this.openTab('review', id, eid, '', false);
-    if (this.composeIntent && this.conversation && this.active === id) {this.composeIntent = false; this.conversation.focusComposer();}
+    if (this.composeIntent && this.conversation && this.active === id) {const intent = this.composeIntent; this.composeIntent = false; this.conversation.focusComposer(intent === true ? undefined : intent);}
+  }
+  /** A new note in the Review tab, about the words selected in the passage now, if there are any. */
+  private async newNote(id: number, eid: string) {
+    const live = !!getSelection()?.toString().trim();
+    await this.composeThread(id, eid, live ? await this.selectionAnchor(id, eid).catch(() => null) : null);
+  }
+  /** The selection bubble's Note: the passage the selection is in, with the selected words as the note's anchor. */
+  private async noteOnSelection() {
+    const id = this.selectionSegment, eid = this.edition?.translation_edition_id;
+    if (!id || !eid || this.selectionEdition !== eid) return;
+    const anchor = await this.selectionAnchor(id, eid); this.bubble.hide();
+    if (this.active !== id) await this.activate(id, false);
+    await this.composeThread(id, eid, anchor);
+  }
+  /** The words selected in a passage as a new note's anchor, checked against the passage as saved: offsets in the
+   * Tibetan, or in the translation's working draft or accepted revision. Null when the selection no longer matches. */
+  private async selectionAnchor(id: number, eid: string): Promise<NoteAnchor | null> {
+    const selected = this.selected, side = this.selectedSide;
+    if (!selected || !selected.text.trim() || this.selectionSegment !== id || this.selectionEdition !== eid) return null;
+    await this.flush();
+    const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`);
+    const text = side === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
+    if (this.selectionBase !== text || side === 'target' && !state.draft && !state.head) return null;
+    return {side, start: selected.start, end: selected.end, text: selected.text, revision: state.head?.revision ?? null,
+      draft_sequence: side === 'target' ? state.draft?.sequence ?? null : null};
+  }
+  /** Marks the words a thread is about in the active passage, where they still read as they did. */
+  private highlightThread(spans: AnchorSpan[] | null) {
+    if (typeof Highlight === 'undefined' || !CSS.highlights) return;
+    const row = this.active ? this.scroll.querySelector(`[data-segment="${this.active}"]`) : null;
+    const ranges = (spans ?? []).flatMap(span => {
+      const node = row?.querySelector<HTMLElement>(`[data-side="${span.side}"]`); if (!node) return [];
+      const text = readText(node), chars = Array.from(text);
+      if (chars.slice(span.start, span.end).join('') !== span.text || span.start >= span.end) return [];
+      const range = document.createRange(); range.setStart(...textPoint(node, span.start)); range.setEnd(...textPoint(node, span.end)); return [range];
+    });
+    if (ranges.length) CSS.highlights.set('kanava-note', new Highlight(...ranges)); else CSS.highlights.delete('kanava-note');
   }
   /** The selection in the active passage. A selection made before the passage's text changed has no counterpart. */
   private wordsSelection(state: SegmentState): WordsSelection | null {
@@ -2147,9 +2190,16 @@ class Workbench {
     await this.openFullscreen('glossary');
     this.fullscreen?.body.querySelector<HTMLInputElement>('.glossary-quick-fields input[aria-label="English"]')?.focus({preventScroll: true});
   }
+  /** History: one timeline of the passage's versions, review rounds and decisions (translation_versions.ts, passage_history.ts). */
   private async historyTab() {
-    const pane = new TranslationVersionsPane(this.edition!.translation_edition_id, this.active!); this.versionsPane = pane; this.inspectorBody.append(pane.root);
-    await Promise.all([pane.mount(), this.historyPanel(this.inspectorBody)]);
+    const eid = this.edition!.translation_edition_id, id = this.active!, state = this.activeState;
+    const pane = new TranslationVersionsPane(eid, id, {restore: revision => this.restoreRevision(id, eid, revision)}); this.versionsPane = pane; this.inspectorBody.append(pane.root);
+    const events = async () => {
+      if (!state || state.segment.segment_id !== id) return;
+      const revisions = await api<Revision[]>(`/editions/${eid}/segments/${id}/history`);
+      if (this.versionsPane === pane) pane.setEvents(passageEvents([...revisions].sort((a, b) => a.revision - b.revision), state));
+    };
+    await Promise.all([pane.mount(), events().catch(report)]);
   }
 
   /** The passage the Appearance preview shows: the active one, or the first in view. */
@@ -2751,31 +2801,11 @@ class Workbench {
     if (!this.sessions.has(id)) await this.viewport?.jump(id);
     const session = this.sessions.get(id); if (!session) throw new Error('This passage could not be opened for editing.'); return session;
   }
-  private async historyPanel(container: HTMLElement) {
-    if (!this.edition || !this.active) return;
-    const eid = this.edition.translation_edition_id, id = this.active, root = el('section', 'pane-section translation-history'), heading = el('div', 'pane-section-header');
-    heading.append(el('h3', 'pane-section-label', 'Accepted revisions')); root.append(heading); root.setAttribute('aria-label', 'Accepted revisions'); container.append(root);
-    let before = 0, loading = false;
-    const more = button('Older translation revisions', () => load(), 'quiet');
-    const load = async () => {
-      if (loading) return; loading = true; more.disabled = true;
-      try {
-        const page = await api<{items: Pair[]; next_before: number | null}>(`/editions/${eid}/segments/${id}/history-page?before=${before}&limit=30`);
-        if (!root.isConnected || this.edition?.translation_edition_id !== eid || this.active !== id) return;
-        more.remove();
-        for (const pair of page.items) {
-          const item = el('article', 'history-entry');
-          item.append(el('h3', '', `Revision ${pair.revision}`), stamped(el('small', 'muted', `${originLabel(pair.imported ? 'imported' : pair.origin)} · `), pair.created_at), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
-            const session = await this.editableSession(id, eid); await session.flush();
-            const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null});
-            session.replace(draft); notify('Earlier text restored as a draft.');
-          }, 'quiet')); root.append(item);
-        }
-        if (!before && !page.items.length) root.append(el('p', 'muted', 'No revision accepted yet.'));
-        before = page.next_before ?? 0; if (page.next_before !== null) root.append(more);
-      } finally {loading = false; more.disabled = false;}
-    };
-    await load();
+  /** An accepted revision, back as a new draft over the current one; the draft it replaces stays in History. */
+  private async restoreRevision(id: number, eid: string, revision: number) {
+    const session = await this.editableSession(id, eid); await session.flush();
+    const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null});
+    session.replace(draft); notify('Earlier text restored as a draft.');
   }
   private researchPanel(container: HTMLElement) {
     if (!this.project || !this.edition || !this.active) return;

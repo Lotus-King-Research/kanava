@@ -82,9 +82,10 @@
     pointer-events: none;
   }
 
-  /* Formatting over a selection in a translation. */
+  /* Over a selection: formatting in a translation, and a note about the selected words in either script. */
   .selection-bubble { position: fixed; inset: auto; margin: 0; padding: var(--space-1); color: var(--ink); background: var(--overlay); border: 1px solid var(--border); border-radius: var(--radius-container); box-shadow: var(--shadow-popover); }
   .selection-bubble:popover-open { display: flex; gap: 0; }
+  .selection-bubble > :not([hidden]) ~ .selection-note { margin-inline-start: var(--space-1); box-shadow: inset 1px 0 var(--hairline); }
 
   /* Text size and measure: a brief readout of the new values. */
   .hud {

@@ -3,14 +3,20 @@ import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {renderText} from './text';
 import {timestamp} from './dates';
+import {eventNode, type HistoryEvent} from './passage_history';
 import type {Mark} from './types';
 
 interface Version {record_id:string;cursor:number;version:number;kind:'draft'|'accepted';text:string;text_sha256:string;
-  timestamp:string;author:string;saved_by:string;activity:string;text_changed:boolean;current:boolean;marks:Mark[]}
+  timestamp:string;author:string;saved_by:string;activity:string;text_changed:boolean;current:boolean;marks:Mark[];accepted_revision?:number|null}
 interface Page {items:Version[];total:number;current_id:string|null;edition_name:string;next_before:number|null}
-const role=(value:string)=>value==='translator'?'Translator · AI':value==='reviewer'?'Reviewer · human':value==='agent'?'Agent · AI':'Authorship not recorded';
+/** Who made a version: the person using Kanava is You; the AI roles keep their names. */
+const role=(value:string)=>value==='translator'?'Translator · AI':value==='reviewer'?'You':value==='agent'?'Agent · AI':'Authorship not recorded';
+/** What the History tab can do beyond reading: restore an accepted revision as a new draft (main.ts). */
+export interface HistoryHost {restore?:(revision:number)=>Promise<void>}
 
-/** Read-only history; viewing and copying never touch translation or Ready state. It is a section of the passage inspector's History tab. */
+/** The passage inspector's History tab: one timeline, newest first, of every saved version (drafts, autosaves and
+ * accepted revisions) with the review rounds, carried wording, settled suggestions and Ready placed among them by time.
+ * Viewing and copying never touch translation or Ready state; restoring makes a new draft. */
 export class TranslationVersionsPane {
   readonly root=el('section','pane-section version-inspector');
   private scroll=el('div','version-scroll');private list=el('div','version-list');
@@ -18,25 +24,38 @@ export class TranslationVersionsPane {
   private more=button('Older versions',()=>this.loadOlder(),'quiet version-more');
   private fresh=button('New versions · show latest',()=>this.refresh(),'quiet version-fresh');
   private items=new Map<string,{value:Version;node:HTMLElement;comparison:PairDisclosure}>();
+  private events:HistoryEvent[]=[];private eventNodes=new Map<string,HTMLElement>();
   private help=new PairDisclosure('version-help');private alive=true;private ticket=0;private loading=false;
   private timer=0;private before:number|null=null;private total=0;private latest=0;
   private endpoint:string;
-  constructor(readonly editionId:string,readonly segmentId:number){
+  constructor(readonly editionId:string,readonly segmentId:number,private host:HistoryHost={}){
     this.endpoint=`/editions/${editionId}/segments/${segmentId}/versions`;
     this.root.id='translation-versions';this.root.setAttribute('aria-label','Translation versions');
-    const heading=el('div','pane-section-header version-pane-header'),title=el('h3','pane-section-label','Saved versions'),tools=el('div','pane-actions version-pane-tools');
+    const heading=el('div','pane-section-header version-pane-header'),title=el('h3','pane-section-label','Timeline'),tools=el('div','pane-actions version-pane-tools');
     tools.role='group';tools.setAttribute('aria-label','Version history actions');
     const info=iconButton('info','About versions',async()=>{const open=!this.help.open;info.setAttribute('aria-expanded',String(open));await this.help.set(open);});
     info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
     tools.append(info);heading.append(title,tools);
-    this.help.content.append(el('p','','History includes saved edits, undo, AI changes, and accepted revisions.'),
+    this.help.content.append(el('p','','History includes saved edits, undo, AI changes, accepted revisions and review rounds, newest first.'),
       el('p','','Authorship, saving, and acceptance are recorded separately.'),
       el('p','','Details show the text fingerprint. Hover a timestamp for the exact time.'));
     this.status.role='status';this.status.textContent='Loading saved versions…';this.fresh.hidden=true;this.more.hidden=true;
     this.scroll.append(this.help.node,this.context,this.status,this.fresh,this.list,this.more);this.root.append(heading,this.scroll);
   }
   async mount(){try{await this.refresh();}finally{this.poll();}}
-  private clear(){for(const item of this.items.values())item.comparison.dispose();this.items.clear();this.list.replaceChildren();}
+  private clear(){for(const item of this.items.values())item.comparison.dispose();this.items.clear();this.eventNodes.clear();this.list.replaceChildren();}
+  /** The passage's other events, placed among the versions by time once the versions around them are shown. */
+  setEvents(events:HistoryEvent[]){this.events=events;this.arrange();}
+  private arrange(){
+    const versions=[...this.items.values()].sort((a,b)=>b.value.cursor-a.value.cursor),oldest=versions.at(-1)?.value.timestamp??'';
+    const events=this.events.filter(event=>this.before===null||!oldest||event.time>=oldest).sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:0);
+    const nodes:HTMLElement[]=[];let next=0;
+    const place=(event:HistoryEvent)=>{let node=this.eventNodes.get(event.key);if(!node){node=eventNode(event,time=>timestamp(time,'conv-time'));this.eventNodes.set(event.key,node);}nodes.push(node);};
+    for(const item of versions){while(next<events.length&&events[next].time>item.value.timestamp)place(events[next++]);nodes.push(item.node);}
+    while(next<events.length)place(events[next++]);
+    const shown=new Set(nodes);for(const [key,node] of this.eventNodes)if(!shown.has(node)){node.remove();this.eventNodes.delete(key);}
+    nodes.forEach((node,position)=>{if(this.list.children[position]!==node)this.list.insertBefore(node,this.list.children[position]??null);});
+  }
   private async copy(text:string,label:string){await navigator.clipboard.writeText(text);this.status.textContent=label+' copied';}
   private card(value:Version){
     const node=el('article','pane-section version-entry');node.dataset.version=value.record_id;node.dataset.ordinal=String(value.version);
@@ -44,7 +63,9 @@ export class TranslationVersionsPane {
     badge.hidden=!value.current;heading.append(name,badge);
     const time=timestamp(value.timestamp,'version-time');
     const attribution=el('p','version-author',role(value.author));attribution.dataset.role=value.author;
-    const activity=el('p','version-activity',value.activity+(value.text_changed?'':' · text unchanged'));
+    // An accepted revision says its number, as the review events among the versions do.
+    const named=value.kind==='accepted'&&value.accepted_revision&&value.activity==='Accepted revision'?`Accepted revision ${value.accepted_revision}`:value.activity;
+    const activity=el('p','version-activity',named+(value.text_changed?'':' · text unchanged'));
     if(value.saved_by!==value.author)activity.append(document.createTextNode(` · saved by ${role(value.saved_by)}`));
     const text=el('div','version-text');renderText(text,value.text,value.marks);if(!value.text)text.append(el('span','version-empty','Empty translation'));
     // The fingerprint is there for checking, behind Details, not at eye level (S5).
@@ -66,20 +87,23 @@ export class TranslationVersionsPane {
       }await moving;
     });compare.disabled=value.version===1;compare.setAttribute('aria-expanded','false');compare.setAttribute('aria-controls',comparison.node.id);
     actions.append(compare,iconButton('copy','Copy version text',()=>this.copy(value.text,'Translation')));
+    // An accepted revision can come back as a new draft; nothing it replaced is lost.
+    const restore=this.host.restore,revision=value.accepted_revision;
+    if(value.kind==='accepted'&&restore&&revision)actions.append(button('Restore as a new draft',async()=>{await restore(revision);},'quiet version-restore'));
     node.append(heading,time,attribution,activity,text,hash,actions,comparison.node);
     return {value,node,comparison};
   }
   private insert(page:Page){
     for(const value of page.items)if(!this.items.has(value.record_id)){const item=this.card(value);this.items.set(value.record_id,item);}
     const ordered=[...this.items.values()].sort((a,b)=>b.value.cursor-a.value.cursor);
-    for(const [position,item] of ordered.entries()){item.node.querySelector<HTMLElement>('.version-current')!.hidden=item.value.record_id!==page.current_id;if(this.list.children[position]!==item.node)this.list.insertBefore(item.node,this.list.children[position]??null);}
+    for(const item of ordered)item.node.querySelector<HTMLElement>('.version-current')!.hidden=item.value.record_id!==page.current_id;
     this.total=page.total;this.latest=ordered[0]?.value.cursor??0;this.context.textContent=page.edition_name;
     this.status.textContent=`${page.total} saved ${page.total===1?'version':'versions'} · autosaves included`;
   }
   async refresh(){
     const ticket=++this.ticket;this.loading=true;this.more.disabled=true;this.root.setAttribute('aria-busy','true');
     try{const page=await api<Page>(this.endpoint);if(!this.alive||ticket!==this.ticket)return;
-      this.clear();this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;this.fresh.hidden=true;
+      this.clear();this.insert(page);this.before=page.next_before;this.arrange();this.more.hidden=this.before===null;this.fresh.hidden=true;
       if(!page.total)this.list.append(el('p','pane-empty version-empty','No saved translation for this passage.'));
     }catch(error){if(this.alive&&ticket===this.ticket)this.status.textContent='Could not load versions. Kanava tries again shortly.';throw error;}
     finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
@@ -88,7 +112,7 @@ export class TranslationVersionsPane {
     // Busy while the older page loads, as on a refresh: what is shown is about to grow.
     if(this.loading||this.before===null)return;const ticket=++this.ticket;this.loading=true;this.more.disabled=true;this.root.setAttribute('aria-busy','true');
     try{const page=await api<Page>(this.endpoint+'?before='+this.before);if(!this.alive||ticket!==this.ticket)return;
-      this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;
+      this.insert(page);this.before=page.next_before;this.arrange();this.more.hidden=this.before===null;
     }finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }
   private poll(){clearTimeout(this.timer);this.timer=window.setTimeout(async()=>{
