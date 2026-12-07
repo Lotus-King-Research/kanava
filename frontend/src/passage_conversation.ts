@@ -15,9 +15,9 @@ import type {CarriedRecord, MemorySuggestion, PassageMemory, Proposal, SegmentSt
  * Ready, in the inspector's foot, acknowledges what is still open (main.ts). Nothing here holds a rule: every
  * decision goes through the operations the earlier Review and Notes tabs used. */
 
-export type Who = 'you' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import';
+export type Who = 'you' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import' | 'unattributed';
 const names: Record<Who, string> = {you: 'You', translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
-  checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence', import: 'Import'};
+  checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence', import: 'Import', unattributed: 'Unattributed'};
 const agents = new Set<Who>(['translator', 'reviewer', 'editor', 'agent']);
 
 export interface Finding {code: string; note: string; source_token_ids: number[]; target_spans: {start: number; end: number}[]; suggestion: string | null}
@@ -59,8 +59,10 @@ export const spell = (n: number) => NUMBERS[n] ?? String(n);
 export const counted = (n: number, one: string, many: string) => `${spell(n)} ${n === 1 ? one : many}`;
 export const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
 const ACKNOWLEDGED = 'Acknowledged at Ready';
-/** Who took an accepted suggestion, as a sentence names them. */
-const takerOf = (proposal: Proposal) => proposal.decided_by === 'agent' ? 'the agent' : 'you';
+/** Who took an accepted suggestion, as a sentence names them; null when no taker was recorded, which is never you (#373). */
+const takerOf = (proposal: Proposal) => proposal.decided_by === 'agent' ? 'the agent' : proposal.decided_by === 'human' ? 'you' : null;
+/** Who made a revision that took a suggestion: only a recorded human is you. */
+const byWho = (by: Revision['by']): Who => by === 'agent' ? 'agent' : by === 'human' ? 'you' : 'unattributed';
 const times = (n: number) => n === 1 ? 'once' : n === 2 ? 'twice' : `${spell(n)} times`;
 const list = (parts: string[]) => parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] ?? '';
 const FINAL_EDIT = 'Final edit · ';
@@ -535,7 +537,7 @@ export class PassageConversation {
       case 'ai': return ['translator', previous ? 'made a new draft' : 'made the first draft'];
       case 'ai_annotation': return ['translator', 'revised the wording in a thread'];
       case 'agent': return afterReview ? ['translator', 'revised the wording'] : ['agent', previous ? 'revised the wording' : 'supplied the first draft'];
-      case 'accepted_suggestion': return [revision.by === 'agent' ? 'agent' : 'you', 'took a suggested wording'];
+      case 'accepted_suggestion': return [byWho(revision.by), 'took a suggested wording'];
       case 'memory_reuse': return this.state?.memory?.carried.revision?.record_id === revision.pair_revision_id
         ? ['memory', 'carried the wording forward from the earlier source'] : ['memory', previous ? 'supplied a reused wording' : 'supplied the first draft'];
       default: return ['you', previous ? 'edited the wording' : 'wrote the first draft'];
@@ -546,9 +548,11 @@ export class PassageConversation {
     const state = this.state, head = state.head, threads: Thread[] = [], ready = state.ready;
     const fixing = this.fixWords(), current = this.current();
     // Ready acknowledges what was open when it was decided; a note or suggestion that arrives later stays open.
-    const covered = (created?: string | null) => ready && !(state.ready_at && created && created > state.ready_at);
-    const settledTurn = (turn: Thread['turn'], created?: string | null) => covered(created) ? null : turn;
-    const openState = (created?: string | null): Thread['state'] => covered(created) ? {text: ACKNOWLEDGED} : fixing ? {text: fixing, tone: fixing.endsWith('…') ? 'working' : undefined} : {text: 'Your turn', tone: 'you'};
+    // Without an argument the item belongs to the approved wording; with one, an arrival that was not recorded is not covered (#373).
+    type Arrival = [] | [string | null | undefined];
+    const covered = (...arrived: Arrival) => ready && (!arrived.length || !!state.ready_at && !!arrived[0] && arrived[0] <= state.ready_at);
+    const settledTurn = (turn: Thread['turn'], ...arrived: Arrival) => covered(...arrived) ? null : turn;
+    const openState = (...arrived: Arrival): Thread['state'] => covered(...arrived) ? {text: ACKNOWLEDGED} : fixing ? {text: fixing, tone: fixing.endsWith('…') ? 'working' : undefined} : {text: 'Your turn', tone: 'you'};
     const matched = new Set<string>();
     const proposalNode = (proposal: Proposal, editor: boolean) => this.proposalNode(proposal, current, editor, !!head && (proposal.base_revision ?? head.revision) < head.revision);
     // The current review's findings. A superseded review's stay readable as history; a suggestion it made stays decidable on its own.
@@ -608,7 +612,7 @@ export class PassageConversation {
           const quoted = spanText(revision.target_text, finding.target_spans), node = el('div', 'conv-body');
           if (quoted) node.append(el('span', 'conv-quote', `“${quoted}” `)); node.append(finding.note);
           const proposal = offered[f];
-          if (finding.suggestion) node.append(el('span', 'conv-quote', ` Suggested “${finding.suggestion}”${proposal?.state === 'accepted' ? `, which ${takerOf(proposal)} took` : proposal?.state === 'declined' ? ', which you kept out' : ''}.`));
+          if (finding.suggestion) node.append(el('span', 'conv-quote', ` Suggested “${finding.suggestion}”${proposal?.state === 'accepted' ? (takerOf(proposal) ? `, which ${takerOf(proposal)} took` : ', which was taken (who took it was not recorded)') : proposal?.state === 'declined' ? ', which you kept out' : ''}.`));
           return node;
         }) : [prose('No finding was recorded.')]}];
       if (next) messages.push({key: key + ':revision', who, what, time: next.created_at, body: () => {
@@ -618,7 +622,7 @@ export class PassageConversation {
         meta: [`round ${spell(index + 2)}`], time: verdict.created_at, body: () => []});
       threads.push({key, open: false, created: review.created_at ?? revision.created_at, order: 0, signature: JSON.stringify([review, next?.revision, verdict?.outcome, offered.map(p => p?.state)]),
         anchor: {label: `Round ${spell(index + 1)} · ${counted(review.findings.length || 1, 'point', 'points')}`},
-        state: {text: next ? `${names[who]} ${who === 'you' ? 'changed it' : 'revised it'}` : 'Superseded'}, turn: null, messages});
+        state: {text: next ? who === 'unattributed' ? 'Changed; who changed it was not recorded' : `${names[who]} ${who === 'you' ? 'changed it' : 'revised it'}` : 'Superseded'}, turn: null, messages});
     });
     // Suggestions that no finding names: the editor's final pass, research and external review corrections.
     for (const proposal of state.proposals) {
@@ -818,7 +822,7 @@ export class PassageConversation {
     box.dataset.proposal = proposal.proposal_id; box.dataset.state = proposal.state;
     // An undecided suggestion takes focus, so ⌘⌥Y and ⌘⌥N can decide it (main.ts focusedDecision).
     if (!settled) {box.tabIndex = 0; box.setAttribute('aria-label', editor ? 'The editor’s suggested wording' : 'Suggested wording');}
-    box.append(el('p', 'conv-proposal-label', settled ? (proposal.state === 'accepted' ? `${cap(takerOf(proposal))} took this wording.` : 'You kept the current wording instead.') : editor ? 'The editor’s wording' : 'Another wording'));
+    box.append(el('p', 'conv-proposal-label', settled ? (proposal.state === 'accepted' ? (takerOf(proposal) ? `${cap(takerOf(proposal)!)} took this wording.` : 'This wording was taken; who took it was not recorded.') : 'You kept the current wording instead.') : editor ? 'The editor’s wording' : 'Another wording'));
     const wording = el('p', 'conv-proposal-wording'), after = applied(current, proposal);
     if (settled) wording.textContent = proposal.new_text || 'The words were removed.';
     else wording.append(after !== null ? wordingChange(current, after) : wordingChange(proposal.old_text, proposal.new_text));
@@ -848,16 +852,17 @@ export class PassageConversation {
     }
     const first = revisions[0] ?? head, parts: string[] = [];
     const [who, what] = this.revisedBy(first as Revision, undefined);
-    parts.push(who === 'you' ? `you ${what}` : `the ${names[who].toLowerCase()} ${what}`);
+    parts.push(who === 'you' ? `you ${what}` : who === 'unattributed' ? `someone not recorded ${what}` : `the ${names[who].toLowerCase()} ${what}`);
     if (rounds.length) parts.push(rounds.length === 1 ? 'the reviewer reviewed it once' : `the reviewer reviewed it in ${spell(rounds.length)} rounds`);
     const since = revisions.slice(1), tally = (test: (revision: Revision) => boolean) => since.filter(test).length;
     const fixes = tally(revision => this.revisedBy(revision, revisions[revisions.indexOf(revision) - 1])[0] === 'translator');
     const edits = tally(revision => revision.origin === 'human');
-    const taken = tally(revision => revision.origin === 'accepted_suggestion' && revision.by !== 'agent');
-    const agentTaken = tally(revision => revision.origin === 'accepted_suggestion' && revision.by === 'agent');
+    const takenBy = (who: Who) => tally(revision => revision.origin === 'accepted_suggestion' && byWho(revision.by) === who);
+    const taken = takenBy('you'), agentTaken = takenBy('agent'), unattributedTaken = takenBy('unattributed');
     if (fixes) parts.push(`the translator revised it ${times(fixes)}`);
     if (agentTaken) parts.push(`the agent took ${counted(agentTaken, 'suggested wording', 'suggested wordings')}`);
     if (taken) parts.push(`you took ${counted(taken, 'suggested wording', 'suggested wordings')}`);
+    if (unattributedTaken) parts.push(`${counted(unattributedTaken, 'suggested wording was', 'suggested wordings were')} taken without a recorded taker`);
     if (edits) parts.push(`you edited it ${times(edits)}`);
     const sentences = [cap(list(parts)) + '.'];
     const latest = [...state.reviews as unknown as Review[]].reverse().find(review => review.reviewer_kind === 'ai');

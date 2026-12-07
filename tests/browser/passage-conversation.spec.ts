@@ -343,3 +343,48 @@ test('a later passing review settles superseded findings, and Ready covers only 
   await expect(question).toHaveAttribute('data-state', 'open');
   await expect(colophon).toContainText(acknowledged);
 });
+
+test('a suggestion with no recorded taker is never yours, and one with no arrival time stays open after Ready (#373)', async ({page}) => {
+  const {eid} = await open(page);
+  expect((await page.request.post(`/__test/final-edit/${eid}/1`, {headers})).ok()).toBeTruthy();
+  const path = `/api/editions/${eid}/segments/1`;
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const state = await (await route.fetch()).json(), [proposal] = state.proposals;
+    const {created_at: _, ...untimed} = proposal;
+    state.ready = true; state.ready_at = new Date().toISOString();
+    state.proposals = [{...proposal, state: 'accepted', decided_by: null}, {...untimed, proposal_id: 'untimed', state: 'pending'}];
+    await route.fulfill({json: state});
+  });
+  await show(page);
+  await conversation(page).getByRole('button', {name: 'The editor’s final pass Wording taken', exact: true}).click();
+  const taken = conversation(page).locator('.conv-proposal[data-state=accepted]');
+  await expect(taken.locator('.conv-proposal-label')).toHaveText('This wording was taken; who took it was not recorded.');
+  const untimed = conversation(page).locator('.conv-thread', {has: page.locator('.conv-proposal[data-proposal="untimed"]')});
+  await expect(untimed.locator('.conv-state')).toHaveText('Your turn');
+  await expect(untimed).toHaveAttribute('data-state', 'open');
+});
+
+test('Check word links asks about the draft the flush saved, not the one shown before it (#374)', async ({page}) => {
+  const {eid} = await open(page);
+  const path = `/api/editions/${eid}/segments/1`, box = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await box.fill('Tibetan writing.');
+  await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity', 'saved');
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const state = await (await route.fetch()).json();
+    await route.fulfill({json: {...state, ready_draft: {status: 'needs_links', alignment_request_id: null}}});
+  });
+  await show(page);
+  const check = foot(page).getByRole('button', {name: 'Check word links', exact: true});
+  await expect(check).toBeEnabled();
+  // An edit still waiting to be saved when Check word links is pressed: the flush saves it first.
+  await box.press('End'); await box.pressSequentially(' Again');
+  const proposed = page.waitForResponse(response => response.url().endsWith(`${path}/alignment-proposals`) && response.request().method() === 'POST');
+  await check.click();
+  const response = await proposed;
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const saved = (await (await page.request.get(path)).json()).draft;
+  expect(saved.text).toBe('Tibetan writing. Again');
+  expect(response.request().postDataJSON().expected_sequence).toBe(saved.sequence);
+});

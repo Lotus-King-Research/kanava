@@ -24,7 +24,9 @@ const providerNames: Record<string, string> = {codex: 'Codex', claude: 'Claude',
 export function connectionMessage(result: ConnectionCheck) {
   const name = (provider?: string | null) => provider ? providerNames[provider] ?? provider : 'the AI';
   const checked = `The translation AI is connected: ${name(result.provider)} (${result.cli_version}).`;
-  if (!result.review_provider || result.review_provider === result.provider) return checked + ' Reviews use the same connection.';
+  // No review provider means the review slot is unknown or unavailable, never that reviews are covered (#386).
+  if (!result.review_provider) return checked + ' The review connection is unknown or unavailable, so this check does not cover reviews.';
+  if (result.review_provider === result.provider) return checked + ' Reviews use the same connection.';
   return `${checked} Reviews use ${name(result.review_provider)}, which this check does not cover.`;
 }
 

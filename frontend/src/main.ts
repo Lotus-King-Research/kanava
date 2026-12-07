@@ -1943,8 +1943,11 @@ class Workbench {
         try {
           await this.flush();
           if (!eid || this.edition?.translation_edition_id !== eid || this.active !== id) return;
+          // A flush that saved pending edits moved the draft on: ask for links on the draft as it now stands (#374).
+          const session = this.sessions.get(id);
+          const sequence = Math.max(session?.sequence ?? 0, state.draft.sequence), revision = Math.max(session?.revision ?? 0, state.head?.revision ?? 0);
           await api(`/editions/${eid}/segments/${id}/alignment-proposals`, 'POST', {
-            operation_id: operation(), expected_sequence: state.draft.sequence, expected_parent_revision: state.head?.revision ?? 0,
+            operation_id: operation(), expected_sequence: sequence, expected_parent_revision: revision,
             expected_source_snapshot_id: state.source_tokens.token_snapshot_id,
           });
           if (this.edition?.translation_edition_id === eid && this.active === id) await this.activate(id);
