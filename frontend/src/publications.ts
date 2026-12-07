@@ -1,6 +1,7 @@
 import {api, ApiError, button, dialog, dialogActions, el, field, notify, operation, report, select} from './client';
 import {count} from './labels';
 import {stamped} from './dates';
+import {iconButton} from './navigation_icons';
 import type {Appearance} from './appearance';
 import type {Edition, ProjectDetail} from './types';
 
@@ -253,7 +254,9 @@ export class Publications {
       const item = button('', () => {this.live = false; this.showSaved(row);}, 'publication-history-item'); item.dataset.publication = row.snapshot.publication_id;
       item.append(el('strong', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${row.document.edition_name || row.document.source_name}`), el('span', '', layouts[row.document.layout]), stamped(el('small', 'muted'), row.snapshot.created_at));
       const card = el('div', 'publication-history-card');
-      card.append(item, button('Delete', () => this.deleteSaved(row), 'quiet'));
+      const remove = iconButton('close', 'Delete saved publication', () => this.deleteSaved(row));
+      remove.classList.add('publication-history-delete');
+      card.append(item, remove);
       this.history.append(card);
     }
     this.markSelected();
