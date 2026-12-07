@@ -114,6 +114,34 @@ def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_
     assert all(point['decision'] is None for point in points(s, eid))
 
 
+@pytest.mark.parametrize('checks, term, place', [
+    # Recorded before a new check came ahead of it.
+    (('letters', 'text', 'script'), 'script', -1),
+    # Recorded on the second of two identical checks, which are one check now.
+    (('text', 'text', 'script'), 'text', 1),
+])
+def test_an_answer_recorded_at_another_place_of_a_check_stays_with_it(passage, monkeypatch, checks, term, place):
+    """Before #393 a check's place among the checks named its point; an answer recorded at another place of the same
+    check is still its answer (#396)."""
+    s, _, eid = passage
+    glossary_checks(monkeypatch, s, *checks)
+    finding = points(s, eid)[0]
+    decide(s, eid, finding['point_id'], 'keep', 'As it is.')
+    check = next(point for point in points(s, eid) if point['voices'][0].get('headword') == term)
+    voice = check['voices'][0]
+    repo = s.workspace.repo
+    with repo.transaction() as db:
+        data, version = repo.setting(db, eid, KEY.format(1), {})
+        elsewhere = _point_id(data['pair_revision_ref'], [{**voice, 'index': voice['index'] + place}], legacy=True)
+        answer = {**data['decisions'][finding['point_id']], 'reason': 'The term is right here.'}
+        repo.save_setting(db, eid, KEY.format(1), {**data, 'decisions': {**data['decisions'], elsewhere: answer}}, version)
+    assert next(point for point in points(s, eid) if point['point_id'] == check['point_id'])['decision'] == answer
+    decide(s, eid, finding['point_id'], 'reopen')
+    with repo.connection() as db:
+        data, _ = repo.setting(db, eid, KEY.format(1), {})
+    assert data['decisions'] == {check['point_id']: answer}
+
+
 def test_keeping_a_point_is_recorded_with_its_reason_and_can_be_reopened(passage):
     s, _, eid = passage
     point = points(s, eid)[0]

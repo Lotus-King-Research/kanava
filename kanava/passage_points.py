@@ -133,16 +133,22 @@ def _point_id(pair_ref, group, *, legacy=False):
     return digest(json_bytes({"pair_revision_ref": pair_ref, "voices": [_identity(voice, legacy=legacy) for voice in group]}))
 
 
-def _legacy_id(pair_ref, group):
-    """The id a point had before #393 when it was the same point then, so what was decided on it stays its decision."""
-    return _point_id(pair_ref, group, legacy=True) if len(merge(group, checks_join=False)) == 1 else None
+# How far past the passage's voices a check's earlier place among the checks is looked for (#396).
+LEGACY_PLACES = 32
 
 
-def _decision(decisions, pair_ref, point_id, group):
-    if point_id in decisions:
-        return decisions[point_id]
-    legacy = _legacy_id(pair_ref, group)
-    return decisions.get(legacy) if legacy else None
+def _legacy(decisions, orphans, pair_ref, group, places):
+    """The answer recorded on a check before #393, when its place among the checks named its point. That place may have
+    moved since, or two identical checks become one (#396), so any earlier place counts; the first answered one wins.
+    Only a point that was one check then is looked for: a finding or a doubt kept its id, and a point that joins voices
+    was not one point before."""
+    if not orphans or len(group) != 1 or group[0]["kind"] != "check":
+        return None
+    for index in range(places + LEGACY_PLACES):
+        legacy = _point_id(pair_ref, [{**group[0], "index": index}], legacy=True)
+        if legacy in orphans:
+            return decisions[legacy]
+    return None
 
 
 def _record(repo, db, edition_id, segment_id, pair_ref):
@@ -154,14 +160,18 @@ def _record(repo, db, edition_id, segment_id, pair_ref):
 def points(repo, db, edition_id, segment_id, pair_ref, found):
     """The passage's points, each with its stable id and the decision recorded on it, if any."""
     decisions, _ = _record(repo, db, edition_id, segment_id, pair_ref)
+    groups = merge(found)
+    ids = [_point_id(pair_ref, group) for group in groups]
+    # Answers no current point claims: recorded under an id from before #393, or about evidence that is gone.
+    orphans = set(decisions) - set(ids)
     result = []
-    for group in merge(found):
-        point_id = _point_id(pair_ref, group)
+    for group, point_id in zip(groups, ids, strict=True):
         spans = sorted({(s["start"], s["end"]) for voice in group for s in voice["target_spans"]})
         result.append({"point_id": point_id, "voices": group,
                        "source_token_ids": sorted({token for voice in group for token in voice["source_token_ids"]}),
                        "target_spans": [{"start": start, "end": end} for start, end in spans],
-                       "decision": _decision(decisions, pair_ref, point_id, group)})
+                       "decision": decisions[point_id] if point_id in decisions
+                       else _legacy(decisions, orphans, pair_ref, group, len(found))})
     return result
 
 
