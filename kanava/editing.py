@@ -102,7 +102,7 @@ class Editor:
         else:
             diagnostics = [Diagnostic(code="ALIGNMENT_INCOMPLETE", path="alignment", message="Text is saved; alignment needs review.")]
         if not valid and not self.w.word_matching(db, edition.project_id):
-            alignment, valid, diagnostics = [], True, []  # Word matching is off: a draft is complete without word links.
+            alignment, valid, diagnostics = alignment or [], True, []
         origin = "agent" if AUDIT_ACTOR.get() == "agent" and request.origin == "human" else request.origin
         if origin not in {"human", "agent"} and request.provenance_ref is None:
             fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")

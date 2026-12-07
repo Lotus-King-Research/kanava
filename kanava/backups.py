@@ -45,8 +45,9 @@ from .contracts import (
     TokenSnapshot,
 )
 from .errors import KanavaError, fail
-from .integrity import digest, json_bytes, validate_alignment, validate_manifest, validate_tokens
+from .integrity import digest, json_bytes, validate_manifest, validate_tokens
 from .storage import SCHEMA_VERSIONS, Repository, identity, now
+from .word_matching import validate_accepted_alignment
 
 MAX_ARCHIVE = 64 * 1024**3
 MAX_EXPANDED = 256 * 1024**3
@@ -401,8 +402,7 @@ def audit_snapshot(db):
                 or digest(pair.target_text) != target.text_sha256
             ):
                 fail("BACKUP_INTEGRITY", "An accepted translation does not match its token snapshots.")
-            if pair.alignment:  # Accepted while word matching was off: no word links to check.
-                validate_alignment(source.tokens, target.tokens, pair.alignment, hashes)
+            validate_accepted_alignment(db, pair, source.tokens, target.tokens, hashes)
         for table in ["entities", "drafts"]:
             for row in db.execute(
                 f"SELECT data,content FROM {table} JOIN records ON record_id=records.id JOIN artifacts ON artifact_ref=hash"

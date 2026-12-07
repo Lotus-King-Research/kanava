@@ -44,6 +44,7 @@ from .errors import KanavaError, fail
 from .golden_collation import passage_variants
 from .integrity import digest, target_tokens, validate_alignment
 from .storage import AUDIT_ACTOR, identity, now
+from .word_matching import validate_accepted_alignment
 
 SETTING = 'carry_forward'
 # Segment fields the translation prompt reads besides the Tibetan itself.
@@ -257,8 +258,7 @@ class CarryForward:
         origin = PairRevision.model_validate(head)
         source = self.w.load_snapshot(db, origin.source_token_snapshot_id, origin.text_version_id, origin.segment_id, 'source')
         tokens = target_tokens(origin.target_text, ctx['child'].target_language, self.w.character(db))
-        # A revision accepted while word matching was off has no links to revalidate.
-        notices = validate_alignment(source.tokens, tokens, origin.alignment, self.w.phonetic_profiles) if origin.alignment else []
+        notices = validate_accepted_alignment(db, origin, source.tokens, tokens, self.w.phonetic_profiles)
         owned = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
         if any(not set(issue.source_token_ids) <= owned for issue in origin.translation_issues):
             fail('ALIGNMENT_REFERENCE_INVALID', 'A carried translation issue references an unavailable source token.')

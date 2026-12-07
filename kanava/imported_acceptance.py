@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from .batch_processing import AlignmentBatchResponse, BatchProcessing, compact_context
+from .batch_processing import AlignmentBatchResponse, BatchProcessing, compact_context, passage_of
 from .completed_contracts import ImportedAcceptanceStart
 from .contracts import AlignmentResponse, DraftCommit, DraftSave, ExecutionProfile, Mark, SourceEdition
 from .errors import KanavaError, fail
@@ -234,10 +234,12 @@ class ImportedAcceptance:
             for index, segment_id in enumerate(segment_ids, 1):
                 if cancel.is_set():
                     raise Interrupted()
-                self._accept_unlinked(context, segment_id)
+                if not self._accept_unlinked(context, segment_id):
+                    break  # Matching is back on. The alignment path picks up pending passages.
                 if index % PROGRESS_EVERY == 0:
                     context['run'] = run = pipeline._update(run, **self._progress(context))
-            return self._finish(context, segment_ids)
+            else:
+                return self._finish(context, segment_ids)
         context['run'] = run = pipeline._update(run, current_stage='alignment')
         with self.r.connection() as db:
             steps = [step for step in self.r.entities(db, 'run_step', run.pipeline_run_id) if step['key'].startswith('alignment:')]
@@ -353,9 +355,9 @@ class ImportedAcceptance:
         return model_catalog.resolve(self.r, db, 'alignment', base)
 
     def _group(self, context, group):
-        if not self._word_matching(context):  # Switched off during the run: the rest needs no model.
-            for segment_id in group:
-                self._accept_unlinked(context, segment_id)
+        if not self._word_matching(context):
+            group = [segment_id for segment_id in group if not self._accept_unlinked(context, segment_id)]
+        if not group:
             return
         requests = [self.s.realignment.model_request(request_id) for request_id in self._members(context, group)]
         for part in self._fit(context, requests) if requests else []:
@@ -427,8 +429,14 @@ class ImportedAcceptance:
                                 apply_member=lambda db, response, child: self._accept(db, context, response, child),
                                 stop_member=lambda db, member_id, exc, _child: stop(db, member_id, exc))
 
+        def without_model(batch_context):
+            if not self._word_matching(context):
+                return {'failed_members': {item['request_id']: {} for item in batch_context['items']
+                                           if not self._accept_unlinked(context, passage_of(item, batch_context))}}
+
         try:
-            result = pipeline._step(run, key, request, AlignmentBatchResponse, context['profile'], context['preflight'], apply)
+            result = pipeline._step(run, key, request, AlignmentBatchResponse, context['profile'], context['preflight'],
+                                    apply, without_model=without_model)
             batch_error = result.get('batch_error')
             remaining = list(result.get('failed_members', {}))
         except KanavaError as exc:
@@ -465,12 +473,17 @@ class ImportedAcceptance:
                 pipeline.guard(run.job_id)(db)
                 return self._accept(db, context, value, execution)
 
+        def without_model(_):
+            if not self._word_matching(context) and self._accept_unlinked(context, item['segment_id']):
+                return {'word_matching': False}
+
         repair = {'error': batch_error, 'candidate': None,
                   'instruction': 'The batch did not supply a valid unique alignment for this passage. Return only this '
                                  'passage alignment using its exact retained context and response schema.'} if batch_error else None
         try:
             pipeline._step(run, f"alignment:{item['segment_id']}", lambda: self.s.realignment.model_request(request_id),
-                           AlignmentResponse, context['profile'], context['preflight'], apply, initial_repair=repair)
+                           AlignmentResponse, context['profile'], context['preflight'], apply,
+                           initial_repair=repair, without_model=without_model)
         except KanavaError as exc:
             if exc.code not in STOP_CODES and not self._retryable(exc):
                 raise
@@ -505,7 +518,7 @@ class ImportedAcceptance:
                 'ai_review': 'not performed', 'human_ready': False, 'external_review': 'delivered evidence only'}
 
     def _accept_unlinked(self, context, segment_id):
-        """Word matching is off: commit one unchanged imported draft as it stands, with no model call."""
+        """Settle an unchanged import locally. Return False if it still needs model alignment."""
         edition, mapping, run = context['edition'], context['mappings'][segment_id], context['run']
         token = AUDIT_ACTOR.set('agent')  # Automated work for the owner who started the run; never a human's.
         try:
@@ -513,7 +526,9 @@ class ImportedAcceptance:
                 context['pipeline'].guard(run.job_id)(db)
                 state, draft, _ = self._passage(db, edition, mapping)
                 if state != 'pending':
-                    return
+                    return True
+                if self.w.word_matching(db, edition.project_id):
+                    return False
                 key = digest(f'{run.job_id}:{segment_id}')[:32]
                 provenance = self.r.artifact(db, {**self._provenance(context, mapping), 'kind': 'imported_english_acceptance',
                                                   'word_matching': 'off'})
@@ -531,6 +546,7 @@ class ImportedAcceptance:
                 self.w.audit(db, edition.translation_edition_id, 'imported_acceptance.accepted', {
                     'segment_id': segment_id, 'pair_revision_id': pair.pair_revision_id,
                     'operation_id': context['settings']['operation_id'], 'word_matching': False})
+                return True
         finally:
             AUDIT_ACTOR.reset(token)
 

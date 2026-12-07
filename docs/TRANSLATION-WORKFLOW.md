@@ -120,11 +120,11 @@ It is not an automation stage: **Fully automatic** leaves it alone. `GET /api/pr
 When it is off:
 
 - **Accepting.** A passage is accepted without word links. Links that validate are kept; any others are dropped, and none are required. A passage without its word grouping gets it locally when accepted. The accepted change records `word_matching: off`.
-- **Drafts.** A saved draft is complete without links, so no passage shows *alignment needs review*.
+- **Drafts.** A saved draft is complete without links, so no passage shows *alignment needs review*. Saved manual links remain available while you work on the mapping.
 - **Ready.** Unchanged: a human decision only. In the app, **Mark Ready** on an edited passage first accepts the edit.
-- **Translation.** The model is told to return no word links, and a translation is never retried or held back for its links.
+- **Translation.** The model is told to return no word links. Its response can still be accepted without links if the setting changes during the call.
 - **Word linking.** Nothing is queued automatically. Waiting automatic requests finish without a model call. An editor can still ask for links on one passage.
-- **Imported English.** Accepted as it stands, without any model call ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).
+- **Imported English.** Accepted as it stands, without any model call. An active run uses the current setting for the remaining passages ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).
 - **Publishing, backups and new source versions.** A revision accepted without links publishes, restores and carries across a source checkpoint like any other.
 
 Policy checks, AI review and every other requirement for Ready for review are unchanged. Switching it back on requires links again from the next edit. Passages already accepted without links keep none, and nothing is queued to add them; a passage gets links when it is next edited, or when an editor asks for them.

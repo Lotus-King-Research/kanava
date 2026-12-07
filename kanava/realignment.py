@@ -119,8 +119,9 @@ class Realignment:
         self._supersede(db, edition.translation_edition_id, draft.segment_id)
         prior_text = previous['text'] if previous else head['target_text'] if head else ''
         prior_source = previous['source_token_snapshot_id'] if previous else head['source_token_snapshot_id'] if head else None
+        missing_links = draft.alignment is None or (draft.alignment == [] and head is not None and head['alignment'] == [])
         if (draft.text.strip() and draft.source_token_snapshot_id and not draft.alignment_valid
-                and (draft.alignment is None or draft.text != prior_text or draft.source_token_snapshot_id != prior_source)
+                and (missing_links or draft.text != prior_text or draft.source_token_snapshot_id != prior_source)
                 and self.w.word_matching(db, edition.project_id)):
             self._queue(db, edition, draft.segment_id, automatic=True)
 
