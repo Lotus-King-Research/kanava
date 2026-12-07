@@ -74,3 +74,21 @@ def test_policy_cache_is_bounded_without_truncating_matching():
         assert matcher.fingerprint(str(number)) == expected
     assert len(matcher.sources) == 32768
     assert matcher.fingerprint('initial') == expected
+
+
+def test_glossary_checks_name_their_rendering_only_when_asked(library):
+    """The Review tab asks which rendering a check is about; model requests and retained records keep their shape (#393)."""
+    s, _, _, _ = library
+    entries = [{**GlossaryEntry(entry_id='term-text', headword='ཡིག', preferred='text', allowed=['script'],
+                                discouraged=['texts']).model_dump(), 'precedence': 0,
+                'collection_id': 'retained', 'collection_revision': 1}]
+    snapshot = {'entries': entries, 'baseline': {'fidelity': 'exact'}, 'target_language': 'en', 'guidelines': []}
+    plain = s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan texts.')
+    assert [check['code'] for check in plain] == ['TERMINOLOGY_REVIEW', 'DISCOURAGED_RENDERING']
+    assert all('form' not in check for check in plain)
+    named = s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan texts.', forms=True)
+    assert [check['form'] for check in named] == ['text', 'texts']
+    assert [{key: value for key, value in check.items() if key != 'form'} for check in named] == plain
+    # An allowed rendering satisfies the entry, with or without forms.
+    assert s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan script.') == []
+    assert s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan script.', forms=True) == []

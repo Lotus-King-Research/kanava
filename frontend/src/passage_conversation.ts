@@ -635,6 +635,7 @@ export class PassageConversation implements ThreadOwner {
     // A note about a point is told in the point's thread.
     const note = this.notes.find(item => item.annotation_id === this.reveal), point = note ? pointOf(note) : undefined;
     const view = this.views.get(`note:${this.reveal}`) ?? (point ? this.views.get(`point:${point}`) : undefined); if (!view) return;
+    // A chip filter hiding it is cleared: render() shows every thread again and ends here once more, to scroll to it.
     if (this.filter) {this.filter = null; this.render(); return;}
     this.reveal = ''; view.root.scrollIntoView({block: 'nearest'});
     view.root.animate({backgroundColor: ['var(--selected)', 'transparent']}, motion('slow'));
