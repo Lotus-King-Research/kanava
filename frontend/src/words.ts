@@ -64,36 +64,33 @@ function section(kind: string, label: string) {
   heading.append(el('h3', 'pane-section-label', label)); node.append(heading); node.setAttribute('aria-label', label);
   return {node, heading};
 }
-function answer(kind: string, label: string) {
-  const node = el('div', `words-answer words-${kind}`), body = el('div', 'words-answer-body');
-  node.append(el('h4', 'words-answer-label', label), body); return {node, body};
-}
-
-/** Instant answers for a selection: its counterpart and glossary terms, the offline dictionaries, and translation
- * memory. Dictionaries and memory are searched with the Tibetan side, so an English selection looks up the Tibetan it
- * is aligned with. The dictionary section also takes a typed query, in Tibetan or Wylie. */
-export function selectionAnswers(context: WordsContext) {
-  const {state, selection} = context, root = el('div', 'words-answers'); let alive = true;
+/** What a selection answers, as three sections the Words tab places (weak spots E3): the selection with its counterpart,
+ * its earlier translations (memory), and the offline dictionaries. The glossary terms it meets are marked in the
+ * passage's terms. Without a selection, one line says what selecting does, and memory, with nothing to search, is
+ * hidden. Dictionaries and memory are searched with the Tibetan side, so an English selection looks up the Tibetan it is
+ * aligned with. The dictionary section also takes a typed query, in Tibetan or Wylie. */
+export interface WordsAnswers {selection: HTMLElement; memory: HTMLElement; lookup: HTMLElement; tibetan: string; english: string; dispose: () => void}
+export function selectionAnswers(context: WordsContext): WordsAnswers {
+  const {state, selection} = context; let alive = true;
   const other = selection ? counterpart(state, selection.side, selection.start, selection.end) : '';
   const tibetan = selection ? (selection.side === 'source' ? selection.text : other).trim() : '', english = selection ? (selection.side === 'target' ? selection.text : other).trim() : '';
 
-  const chosen = section('selection', 'Selection'); root.append(chosen.node);
-  if (!selection) chosen.node.append(el('p', 'muted words-hint', 'Select words in this passage, on either side, to see their counterpart, glossary terms and dictionary entries here.'));
+  const chosen = section('selection', 'Selection');
+  if (!selection) chosen.node.replaceChildren(el('p', 'muted words-hint', 'Select words in this passage, on either side, to see their counterpart, glossary terms, earlier translations and dictionary entries here.'));
   else {
     const add = button('Add to glossary', () => context.addTerm(tibetan, english), 'quiet words-add-term'); add.disabled = !tibetan; chosen.heading.append(add);
     const quote = el('blockquote', selection.side === 'source' ? 'selection-preview tibetan' : 'selection-preview', selection.text); if (selection.side === 'source') quote.lang = 'bo';
-    const pair = answer('counterpart', selection.side === 'source' ? 'Translation' : 'Tibetan'), text = el('p', 'words-counterpart-text' + (other ? '' : ' muted') + (selection.side === 'target' && other ? ' tibetan' : ''), other || 'Not aligned yet');
-    if (selection.side === 'target' && other) text.lang = 'bo'; pair.body.append(text);
-    const glossary = answer('glossary', 'Glossary'), terms = matchingTerms(state.terms ?? [], tibetan, english);
-    glossary.body.append(...(terms.length ? terms.map(term => termCard(term, true)) : [el('p', 'muted', 'No glossary term matches the selection.')]));
-    chosen.node.append(quote, pair.node, glossary.node);
+    // The counterpart reads as a word link does in Alignment: the selection, ↔, the words it is linked to.
+    const pair = el('p', 'words-counterpart'), text = el('span', 'words-counterpart-text' + (other ? '' : ' muted') + (selection.side === 'target' && other ? ' tibetan' : ''), other || 'Not aligned yet');
+    if (selection.side === 'target' && other) text.lang = 'bo';
+    pair.append(el('span', 'mapping-arrow', '↔'), text); chosen.node.append(quote, pair);
   }
 
   const dictionaries = section('dictionary', 'Dictionaries'), form = el('form', 'words-lookup');
   const query = input(tibetan, 'Tibetan or Wylie'); query.type = 'search'; query.setAttribute('aria-label', 'Dictionary query');
   const mode = select([{label: 'Headword', value: 'exact'}, {label: 'Part of a headword', value: 'partial'}, {label: 'In a definition', value: 'description'}], 'exact'); mode.setAttribute('aria-label', 'Lookup mode');
   const status = el('p', 'muted dictionary-status'), results = el('div', 'dictionary-results'); status.setAttribute('role', 'status');
-  form.append(query, mode); dictionaries.heading.append(button('Manage', context.catalogue, 'quiet words-catalogue')); dictionaries.node.append(form, status, results); root.append(dictionaries.node);
+  form.append(query, mode); dictionaries.heading.append(button('Manage', context.catalogue, 'quiet words-catalogue')); dictionaries.node.append(form, status, results);
   let serial = 0;
   // The way forward when the chosen dictionaries are not installed: install them here, with their size, and follow the
   // install on the status line until the lookup can run again (coherence review W6).
@@ -139,9 +136,10 @@ export function selectionAnswers(context: WordsContext) {
   query.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); run(); } };
   if (tibetan) run(); else if (selection) status.textContent = 'Align this translation to look up its Tibetan, or type a query.';
 
-  const memory = section('memory', 'Translation memory'), found = el('div', 'words-memory-results'); memory.node.append(found); root.append(memory.node);
-  if (!tibetan) { found.append(el('p', 'muted', selection ? 'Align this translation to find its Tibetan in earlier work.' : 'Earlier translations of a selection appear here.')); }
-  else void (async () => {
+  const memory = section('memory', 'Translation memory'), found = el('div', 'words-memory-results'); memory.node.append(found);
+  // Without the selection's Tibetan there is nothing to search: the section stays hidden in its place.
+  memory.node.hidden = !tibetan;
+  if (tibetan) void (async () => {
     found.append(el('p', 'muted', 'Searching…'));
     const data = await api<{entries: MemoryEntry[]}>('/memory?' + new URLSearchParams({q: tibetan, limit: '20', per_passage: 'true'})); if (!alive) return;
     // This passage's own versions are in History. Every other passage once, at its best-ranked version; the same passage
@@ -162,13 +160,14 @@ export function selectionAnswers(context: WordsContext) {
       found.append(card);
     }
   })().catch(error => { if (alive) found.replaceChildren(el('p', 'muted', 'Translation memory could not be searched.')); report(error); });
-  return {node: root, tibetan, english, dispose: () => { alive = false; }};
+  return {selection: chosen.node, memory: memory.node, lookup: dictionaries.node, tibetan, english, dispose: () => { alive = false; }};
 }
 
-/** The glossary terms that apply to the passage, those meeting the selection first. */
+/** The glossary terms that apply to the passage, those meeting the selection first and marked. Hidden when none apply;
+ * the section keeps its place, so a glossary change can fill it. */
 export function passageTerms(terms: Term[], tibetan: string, english: string) {
-  const {node} = section('terms', `Terms in this passage · ${terms.length}`);
-  if (!terms.length) { node.append(el('p', 'muted', 'No glossary term applies to this passage.')); return node; }
+  const {node} = section('terms', `Glossary terms · ${terms.length}`);
+  node.hidden = !terms.length;
   const matched = new Set(matchingTerms(terms, tibetan, english).map(term => term.entry_id));
   for (const term of [...terms].sort((a, b) => Number(matched.has(b.entry_id)) - Number(matched.has(a.entry_id)))) node.append(termCard(term, matched.has(term.entry_id)));
   return node;

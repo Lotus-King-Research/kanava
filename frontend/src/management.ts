@@ -98,7 +98,7 @@ export class ProjectSettings {
 
     await this.sources(this.section('sources', project.archived ? 'Restore the project to edit its sources.' : 'The Tibetan each edition translates. Source edits save as a draft.'));
     await this.editions(this.section('editions', 'Each edition is one translation of a source, with its own glossary and guidelines.'));
-    if (!project.archived && !detail.shared_by) this.section('archive', 'Archived projects are hidden from the Library. Its table lists them under Show archived, to restore.').append(button('Archive project…', () => this.archive(true), 'quiet'));
+    if (!project.archived && !detail.shared_by) this.section('archive', 'Archived projects are hidden from the Library. Its Archived filter lists them, to restore.').append(button('Archive project…', () => this.archive(true), 'quiet'));
   }
   private mountAccess() {
     const sharedBy = this.detail.shared_by;

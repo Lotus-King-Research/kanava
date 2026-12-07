@@ -1,6 +1,6 @@
 # Tibetan concordance
 
-Agents, translators, and editors can look for wording variants and observable grammatical cues in the same corpus. The passage inspector's Words tab offers Tibetan concordance under Ask AI. Agents use the native API or CLI.
+Agents, translators, and editors can look for wording variants and observable grammatical cues in the same corpus. The passage inspector's Words tab offers Tibetan concordance under Research. Agents use the native API or CLI.
 
 ## Install a corpus revision
 

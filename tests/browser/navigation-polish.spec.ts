@@ -46,7 +46,7 @@ test('keyboard formatting uses the selected pair and preserves its exact Unicode
     getSelection()!.setBaseAndExtent(node.firstChild!,4,node.firstChild!,11);document.dispatchEvent(new Event('selectionchange'));
   });
   // The selection offers its formatting in the bubble; from the keyboard it is ⌘I (Ctrl+I), on the selection itself.
-  await expect(page.getByRole('toolbar',{name:'Formatting',exact:true})).toBeVisible();
+  await expect(page.getByRole('toolbar',{name:'Selection',exact:true})).toBeVisible();
   await target.press('ControlOrMeta+i');
   await expect(target.locator('em,i')).toHaveText('Tibetan');await expect(page.locator('[data-segment="1"] .target-text em')).toHaveCount(0);
   await target.press('ControlOrMeta+z');await expect(target.locator('em,i')).toHaveCount(0);

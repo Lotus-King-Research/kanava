@@ -325,7 +325,9 @@ class Policies:
                 "current_ref": digest(json_bytes(current)), "retained_ref": policy_ref,
                 "conflicts": [c for c in current["conflicts"] if c["headword"] in source]}
 
-    def checks(self, snapshot: dict, source: str, target: str) -> list[dict]:
+    def checks(self, snapshot: dict, source: str, target: str, *, forms: bool = False) -> list[dict]:
+        """Glossary checks of a translation. With forms, each also names the rendering it is about, for the Review tab
+        (weak spots T9); what model requests and retained records hold is unchanged."""
         findings = []
         folded = target.casefold()
         def occurs(form):
@@ -333,12 +335,14 @@ class Policies:
         for entry in self.applicable(snapshot, source):
             forms = [entry["preferred"], *entry["allowed"]]
             if entry["mandatory"] and not any(occurs(form) for form in forms):
-                findings.append({"code": "TERMINOLOGY_REVIEW", "entry_id": entry["entry_id"],
-                                 "headword": entry["headword"], "message": f"Preferred rendering '{entry['preferred']}' was not found; review context and inflection."})
+                findings.append({"code": "TERMINOLOGY_REVIEW", "entry_id": entry["entry_id"], "headword": entry["headword"],
+                                 **({"form": entry["preferred"]} if forms else {}),
+                                 "message": f"Preferred rendering '{entry['preferred']}' was not found; review context and inflection."})
             for form in entry["discouraged"]:
                 if occurs(form):
-                    findings.append({"code": "DISCOURAGED_RENDERING", "entry_id": entry["entry_id"],
-                                     "headword": entry["headword"], "message": f"Discouraged rendering '{form}' occurs in the translation."})
+                    findings.append({"code": "DISCOURAGED_RENDERING", "entry_id": entry["entry_id"], "headword": entry["headword"],
+                                     **({"form": form} if forms else {}),
+                                     "message": f"Discouraged rendering '{form}' occurs in the translation."})
         return findings
 
     def impact(self, policy_id: str) -> dict:

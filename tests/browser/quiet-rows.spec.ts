@@ -79,7 +79,7 @@ test('the gutter shows state by shape: findings are marked, and each stage has i
   const status = row(page, 20).locator('.save-status');
   await expect(status).toHaveAttribute('data-activity', 'saved'); await expect(status).toHaveText('Draft · alignment needs review');
   await expect(row(page, 20).locator('.passage-state')).toHaveAttribute('data-shape', 'alignment');
-  await row(page, 19).locator('.target-text').click(); await row(page, 19).getByRole('button', {name: 'Mark Ready', exact: true}).click();
+  await row(page, 19).locator('.target-text').click(); await page.keyboard.press('ControlOrMeta+Alt+Enter');
   await expect(row(page, 19).locator('.passage-state')).toHaveAttribute('data-shape', 'ready'); await expect(row(page, 19).locator('.save-status')).toHaveText('');
   // Shapes, not hues: every state draws different geometry.
   const shapes = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('.pair-row .passage-state')].map(node => [node.dataset.shape, node.querySelector('svg')!.innerHTML])));

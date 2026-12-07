@@ -174,7 +174,7 @@ test('the pane kit gives the inspector and full-screen views one header, section
   await open(page);await tab(page,'history',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();});
   const inspector=page.locator('#passage-inspector');await expect(inspector.locator('.pane-header .pane-title')).toHaveText('Passage 1');await expect(inspector.locator('.pane-header .pane-context')).not.toBeEmpty();
   await expect(inspector.locator('.pane-footer')).toContainText('Mark Ready');await expect(inspector.locator('.pane-body')).toBeVisible();
-  const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-section-label').first()).toHaveText('Saved versions');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
+  const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-section-label').first()).toHaveText('Timeline');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
   const time=versions.locator('.version-entry time').first();await expect(time).toHaveText(/^\d{1,2}:\d{2}( [AP]M)?$/);await expect(time).toHaveAttribute('title',/\d{4}/);await expect(time).toHaveAttribute('datetime',/T.*Z$/);
   await expect(inspector.locator('.pane-header')).toHaveCSS('height','48px');
   await view(page,'glossary',()=>menuCommand(page, 'Glossary'));

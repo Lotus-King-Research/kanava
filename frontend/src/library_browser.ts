@@ -33,7 +33,7 @@ interface Row {
 }
 const SHOWS: [Show, string][] = [['active', 'Active'], ['waiting', 'Waiting for you'], ['archived', 'Archived'], ['all', 'All']];
 const ORDERS: [Order, string][] = [['activity', 'Last activity'], ['title', 'Title'], ['notes', 'Open notes']];
-/** Editions, project, text present, accepted, Ready, waiting, open notes, processing & attention, last activity, actions. */
+/** Editions, project, translated, accepted, Ready, waiting, open notes, processing & attention, last activity, actions. */
 const COLUMNS = 10;
 const short = (name: string) => /^(readable|word) translation$/i.test(name) ? name.split(' ')[0] : name;
 const tibetan = (text: string) => /[ༀ-࿿]/u.test(text);
@@ -95,18 +95,23 @@ export class LibraryBrowser {
     const find = el('div', 'library-find'); find.append(this.search, this.shows, this.order, button('Refresh', () => {void this.loadWaiting().catch(() => {}); return this.load();}, 'quiet library-refresh'));
     this.table.setAttribute('aria-label', 'Projects');
     const head = el('tr');
-    const heading = (label: string, className: string, order?: Order, name?: string) => {
-      const th = el('th', className); th.scope = 'col'; if (name) th.setAttribute('aria-label', name);
+    // Each head says what it counts where you point at it, so the ledger needs no footnote (weak spots E5).
+    const heading = (label: string, className: string, order?: Order, name?: string, about?: string) => {
+      const th = el('th', className); th.scope = 'col'; if (name) th.setAttribute('aria-label', name); if (about) th.dataset.tooltip = about;
       if (order) {th.append(button(label, () => this.ordered(order), 'quiet ledger-sort')); this.heads.set(order, th);} else th.textContent = label;
       head.append(th);
     };
-    heading('', 'ledger-plus', undefined, 'Editions'); heading('Project', 'ledger-project', 'title'); heading('Text present', 'col-text num');
-    heading('Accepted', 'col-accepted num'); heading('Ready', 'col-ready num'); heading('Waiting', 'col-waiting num'); heading('Open notes', 'col-notes num', 'notes');
-    heading('Processing & attention', 'col-status'); heading('Last activity', 'col-last', 'activity'); heading('', 'ledger-actions', undefined, 'Actions');
+    heading('', 'ledger-plus', undefined, 'Editions'); heading('Project', 'ledger-project', 'title');
+    heading('Translated', 'col-text num', undefined, undefined, 'Passages with a translation, of all passages in the current editions. + shows each edition.');
+    heading('Accepted', 'col-accepted num', undefined, undefined, 'Passages with an accepted revision.');
+    heading('Ready', 'col-ready num', undefined, undefined, 'Passages you marked Ready.');
+    heading('Waiting', 'col-waiting num', undefined, undefined, 'Passages waiting for you. The number opens the first.');
+    heading('Open notes', 'col-notes num', 'notes', undefined, 'Open notes on the project, on any version of its source. Replies are not counted.');
+    heading('Processing & attention', 'col-status', undefined, undefined, 'What processing is doing, and the first thing that needs attention.');
+    heading('Last activity', 'col-last', 'activity'); heading('', 'ledger-actions', undefined, 'Actions');
     const thead = el('thead'); thead.append(head); this.table.append(thead, this.body); this.list.append(this.table);
-    const caption = el('p', 'muted ledger-caption', 'Counts add up the current editions of each project\'s selected source; + shows each edition. Open notes count project review obligations across all source versions; replies are excluded. Ready counts passages a person marked Ready.');
     this.root.classList.add('library-browser'); const line = el('p', 'library-line muted'); line.append(this.count, this.totals);
-    this.root.replaceChildren(this.strip, find, line, this.error, this.list, this.footer, caption);
+    this.root.replaceChildren(this.strip, find, line, this.error, this.list, this.footer);
     this.sync();
     this.search.oninput = () => {clearTimeout(this.timer); this.ticket++; this.list.inert = true; this.footer.replaceChildren(); this.footer.inert = true; this.root.setAttribute('aria-busy', 'true'); this.timer = window.setTimeout(() => void this.load().catch(report), 180);};
     this.search.onkeydown = event => {
@@ -327,7 +332,7 @@ export class LibraryBrowser {
     const link = button(n(count), () => this.host.openPassage!(row.project.project_id, edition, segment), 'quiet ledger-waits');
     link.setAttribute('aria-label', `${row.project.title}: ${waits(count)}`); return link;
   }
-  /** The Ready count; where the Accepted and Text present columns fold away, the cell carries their share too. */
+  /** The Ready count; where the Accepted and Translated columns fold away, the cell carries their share too. */
   private ready(ready: number, accepted: number, withText: number, total: number | null) {
     if (total === null) return [document.createTextNode('—')];
     const fold = el('span', 'ledger-fold'); fold.append(el('span', '', ` / ${n(total)}`), meter(ready, accepted, withText, total), el('small', 'muted', `${n(accepted)} accepted`));

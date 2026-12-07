@@ -118,7 +118,7 @@ test.describe('Stage 1 · one page kit', () => {
     }
     // A passage with no external review shows no section for it.
     await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
-    await expect(page.locator('.conv-overview')).toBeVisible();
+    await expect(page.locator('.conv-standing')).toBeVisible();
     await expect(page.locator('#passage-inspector .external-reviews')).toBeHidden();
   });
 
@@ -145,7 +145,7 @@ test.describe('Stage 1 · one page kit', () => {
     await rhythm(page);
     await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
     const family = (selector: string) => page.locator(selector).first().evaluate(node => getComputedStyle(node).fontFamily);
-    expect(await family('.conv-overview')).not.toContain('Lora');
+    expect(await family('.conv-standing')).not.toContain('Lora');
     expect(await family('.inspector-sentence')).not.toContain('Lora');
     expect(await family('article[aria-label="Passage 9"] [role=textbox]')).toContain('Lora');
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
@@ -185,7 +185,7 @@ test.describe('Stage 2 · one language', () => {
     await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding/}).click();
     await expect(page.locator('.inspector-header .pane-title')).toHaveText('Passage 9');
     await page.getByRole('tab', {name: /^History/}).first().click();
-    await expect(page.locator('.history-entry small').first()).toContainText('Translator · AI');
+    await expect(page.locator('.version-entry .version-author').first()).toContainText('Translator · AI');
   });
 
   test('V4: a count says what it counts', async ({page}) => {
@@ -375,7 +375,7 @@ test.describe('Stage 0 · defects', () => {
   test('B2: the Review summary wraps plainly in the narrow inspector', async ({page}) => {
     await rhythm(page);
     await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
-    const overview = page.locator('.conv-overview');
+    const overview = page.locator('.conv-standing');
     await expect(overview).toBeVisible();
     expect(await overview.evaluate(node => getComputedStyle(node).getPropertyValue('text-wrap-style'))).not.toBe('pretty');
     expect(await page.locator('.inspector-sentence').first().evaluate(node => getComputedStyle(node).getPropertyValue('text-wrap-style'))).not.toBe('pretty');

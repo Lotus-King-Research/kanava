@@ -24,7 +24,8 @@ _ROUTES = {
         'PUT': ('workspace', 'annotations/{annotation_id}', 'bibliography/{reference_id}', 'witnesses/{witness_id}', 'glossary', 'ready-decisions'),
         'PATCH': ('', 'management', 'pipeline', 'threads/{note_id}'),
         'POST': ('editions', 'languages', 'ready', 'threads', 'threads/{note_id}/retry', 'process', 'processing/resume',
-                 'publication-preview', 'publication-documents', 'publication-tasks', 'publications', 'glossary/collections'),
+                 'publication-preview', 'publication-problems', 'publication-documents', 'publication-tasks', 'publications',
+                 'glossary/collections'),
     },
     'editions': {
         'GET': ('summary', 'segments', 'reading-index', 'unresolved', 'reading-position', 'editing-position',
@@ -40,7 +41,7 @@ _ROUTES = {
                  'segments/{segment_id}/alignment-proposals', 'segments/{segment_id}/source-tokens',
                  'segments/{segment_id}/source-tokens/adopt', 'segments/{segment_id}/fix',
                  'segments/{segment_id}/translation-issues/resolve', 'segments/{segment_id}/memory-suggestions', 'segments/{segment_id}/word-draft',
-                 'carry-forward'),
+                 'carry-forward', 'review-again'),
     },
     'source-editions': {
         'GET': ('phonetics', 'phonetics/{segment_id}', 'phonetics/{segment_id}/editor', 'phonetic-exceptions'),

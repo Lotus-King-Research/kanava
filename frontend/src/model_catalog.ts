@@ -25,7 +25,7 @@ export async function modelsPanel(panel: HTMLElement) {
   let saved = await api<Catalog>('/settings/models');
   let draft = structuredClone(saved);
   const form = el('fieldset', 'model-settings');
-  const slots = el('div', 'model-fields'), roles = el('div', 'model-fields');
+  const slots = el('div', 'model-fields'), roles = el('div', 'model-roles');
   const message = el('p', 'muted'), count = el('p', 'muted');
   message.setAttribute('role', 'status');
   const custom = el('div'), addForm = el('details', 'details');
@@ -104,16 +104,18 @@ export async function modelsPanel(panel: HTMLElement) {
       };
       slots.append(field(title(slot), control));
     }
+    // One line for each role: its name, the slot it uses, and that slot's model beside it (weak spots X3). The slots
+    // name their models once, above.
     for (const [role, name] of Object.entries(saved.role_labels)) {
-      const control = select(Object.entries(draft.slots).map(([slot, id]) => ({
-        value: slot, label: title(slot) + ' · ' + describe(id)
-      })), draft.roles[role]);
+      const control = select(Object.keys(draft.slots).map(slot => ({value: slot, label: title(slot)})), draft.roles[role]);
       for (const option of Array.from(control.options)) {
         const choice = entries.get(draft.slots[option.value]);
         option.disabled = !choice || !saved.providers[role].includes(choice.provider);
+        if (choice && option.disabled) option.textContent += ' · not for this role';
       }
-      control.onchange = () => {draft.roles[role] = control.value; status();};
-      roles.append(field(name, control));
+      const line = field(name, control, describe(draft.slots[draft.roles[role]])), model = line.querySelector('small')!;
+      control.onchange = () => {draft.roles[role] = control.value; model.textContent = describe(draft.slots[control.value]); status();};
+      roles.append(line);
     }
     for (const choice of draft.custom) {
       const row = el('div', 'settings-actions');

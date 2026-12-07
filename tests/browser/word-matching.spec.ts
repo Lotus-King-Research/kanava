@@ -80,12 +80,8 @@ test('With word matching off, imported English is accepted without AI and an edi
   const row = page.locator('.pair-row[data-segment="1"]');
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   await expect(row.locator('.passage-state')).toHaveAttribute('aria-label', 'Draft');
-  await row.hover(); await row.getByRole('button', {name: 'Mark Ready', exact: true}).click();
-  const acknowledge = page.getByRole('button', {name: 'Mark Ready and acknowledge findings', exact: true});
-  const marked = page.getByText('Passage marked Ready.', {exact: true});
-  await expect(marked.or(acknowledge)).toBeVisible();
-  if (await acknowledge.isVisible()) await acknowledge.click();
-  await expect(marked).toBeVisible();
+  await passage.press('ControlOrMeta+Alt+Enter');
+  await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
   const state = await (await page.request.get(`/api/editions/${imported.edition_id}/segments/1`)).json();
   expect(state.head.revision).toBe(2);
   expect(state.head.target_text).toMatch(/ Edited\.$/);
@@ -113,11 +109,7 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
   const commit = page.waitForResponse(r => r.request().method() === 'POST' && /\/segments\/1\/commit$/.test(r.url()));
   await expect(ready).toBeEnabled(); await ready.click();
   const eid = /\/editions\/([^/]+)\/segments\/1\/commit$/.exec((await commit).url())![1];
-  const acknowledge = page.getByRole('button', {name: 'Mark Ready and acknowledge findings', exact: true});
-  const marked = page.getByText('Passage marked Ready.', {exact: true});
-  await expect(marked.or(acknowledge)).toBeVisible();
-  if (await acknowledge.isVisible()) await acknowledge.click();
-  await expect(marked).toBeVisible();
+  await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.revision).toBe(1);
   expect(state.head.target_text).toBe('Tibetan writing.');
@@ -147,10 +139,10 @@ test('With word matching off, Ready after accepting never undoes another window 
   });
   await row.hover(); await row.getByRole('button', {name: 'Review', exact: true}).click();
   await page.locator('#passage-inspector .inspector-ready').click();
-  await expect(page.getByText('Passage marked Ready.', {exact: true})).toBeVisible();
+  await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
   await expect(row).toHaveAttribute('data-ready', 'true');
   // No stale Mark Ready is left to undo the other window's mark (#308).
-  await expect(row.locator('.ready-action')).toHaveAttribute('aria-label', 'Reopen review');
+  await expect(row.locator('.ready-action')).toHaveAttribute('aria-label', 'Ready');
   await expect(page.locator('#passage-inspector .inspector-ready')).toHaveText('Reopen review');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.revision).toBe(1);

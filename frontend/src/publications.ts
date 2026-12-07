@@ -1,5 +1,5 @@
 import {api, ApiError, button, dialog, dialogActions, el, field, notify, operation, report, select} from './client';
-import {count} from './labels';
+import {count, passageLabel} from './labels';
 import {stamped} from './dates';
 import {iconButton} from './navigation_icons';
 import type {Appearance} from './appearance';
@@ -11,8 +11,12 @@ type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'sourc
 type Finding = {code: string; path: string; message: string};
 type Snapshot = {publication_id: string; created_at: string; outputs: {format: Format; byte_count: number; content_ref: string}[]};
 type ReaderPublication = {pull_request_url: string; reader_url: string};
-type History = {snapshot: Snapshot; document: {document_id: string; title: string; source_name: string; edition_name: string | null; target_language: string | null; layout: Layout; mode: 'draft' | 'final'; created_at: string}; unit_count: number; ready_count: number; annotation_count: number; diagnostics: Finding[]; reader_publication: ReaderPublication | null};
+type History = {snapshot: Snapshot; document: {document_id: string; title: string; source_name: string; translation_edition_id?: string | null; edition_name: string | null; target_language: string | null; layout: Layout; mode: 'draft' | 'final'; created_at: string}; unit_count: number; ready_count: number; annotation_count: number; diagnostics: Finding[]; reader_publication: ReaderPublication | null};
 type Preview = {html: string; total_units: number; shown_units: number; next_start: number | null; diagnostics: Finding[]};
+/** Every problem that keeps the whole text from a final publication with the setup (publication-problems). */
+type Problems = {total_units: number; diagnostics: Finding[]};
+/** Passages named on each line of the problems before "and N more". */
+const named = 12;
 const layouts: Record<Layout, string> = {target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan', target_source: 'Translation + Tibetan'};
 const formats: Record<Format, string> = {pdf: 'PDF', docx: 'Word', html: 'HTML', text: 'Text', markdown: 'Markdown'};
 /** Passages in one page of the live preview. */
@@ -31,6 +35,8 @@ export class Publications {
   private result = el('div', 'publication-result'); private frame = el('iframe', 'publication-preview'); private previewLabel = el('p', 'muted publication-preview-label');
   private liveStatus = el('p', 'muted publication-live-status'); private pages = el('div', 'publication-pages');
   private status = el('p', 'publish-status'); private findings = el('div', 'publish-findings');
+  /** The whole text's problems for a final publication, counted once for each setup rather than for each page (E2). */
+  private problems = el('div', 'publication-problems'); private problemsFor = ''; private problemsEpoch = 0;
   private controls = el('fieldset', 'publication-controls'); private notes = el('fieldset', 'publication-checks'); private files = el('fieldset', 'publication-checks');
   private includeMetadata = el('input'); private printFriendly = el('input');
   private typography = el('details', 'publish-typography'); private typographyBody = el('div', 'publish-typography-body');
@@ -40,7 +46,8 @@ export class Publications {
   /** Where the frame was scrolled when Publish was last hidden: a hidden frame forgets it. */
   private frameScroll = 0;
 
-  constructor(private project: ProjectDetail, private current: Edition, private flush: () => Promise<void>, private appearance: Appearance) {
+  constructor(private project: ProjectDetail, private current: Edition, private flush: () => Promise<void>, private appearance: Appearance,
+    private openPassage: (edition: string | null, id: number) => Promise<void>) {
     this.source = select(project.source_editions.map(s => ({label: s.name, value: s.source_edition_id})), current.source_edition_id);
     this.edition = select([], current.translation_edition_id);
     this.layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), 'target_source');
@@ -86,7 +93,7 @@ export class Publications {
     output.setAttribute('aria-label', 'Preview');
     this.result.append(el('h3', '', 'Preview'));
     titles.append(this.result, this.previewLabel, this.liveStatus);
-    tools.append(this.pages, button('Refresh preview', () => this.live ? this.preview(this.start, true) : this.preview()));
+    tools.append(this.pages, button('Refresh preview', () => {this.problemsFor = ''; return this.live ? this.preview(this.start, true) : this.preview();}));
     header.append(titles, tools);
     this.frame.title = 'Publication preview'; this.frame.sandbox.add('allow-same-origin'); this.frame.hidden = true;
     output.append(header, this.frame); root.append(setup, output);
@@ -100,7 +107,8 @@ export class Publications {
     clearInterval(this.poll); this.poll = window.setInterval(() => {if (this.shown) void this.loadTasks(this.taskCursor).catch(() => {});}, 1000);
     // Settings may have drawn the appearance controls since; they come back on the publication layer.
     if (this.typography.open) await this.appearance.publicationPanel(this.typographyBody).catch(report);
-    if (this.live && !this.pending && this.shown) this.schedulePreview(0, this.start, true);
+    // The text may have changed meanwhile: its problems are counted again.
+    if (this.live && !this.pending && this.shown) {this.problemsFor = ''; this.schedulePreview(0, this.start, true);}
     try { await this.refresh(); await this.loadTasks(this.taskCursor); } catch (error) { this.status.textContent = error instanceof Error ? error.message : 'History is unavailable.'; }
   }
   /** Another mode is on screen: what Publish holds stays, and an export it started keeps running. */
@@ -170,7 +178,7 @@ export class Publications {
     } catch (error) {
       if (this.disposed) return;
       this.status.textContent = error instanceof Error ? error.message : 'Publication could not finish.';
-      if (error instanceof ApiError) this.renderFindings(this.findings, error.diagnostics as Finding[]);
+      if (error instanceof ApiError) this.renderProblems(this.findings, (error.diagnostics ?? []) as Finding[], request.translation_edition_id);
       if (!this.shown) notify(this.status.textContent, true);
     } finally { this.pending = false; this.controls.disabled = false; this.syncEdition(); this.syncFiles(); this.root.removeAttribute('aria-busy'); }
   }
@@ -186,6 +194,8 @@ export class Publications {
     this.live = true; this.selected = null; this.markSelected(); this.liveStatus.textContent = 'Preparing preview…';
     try {
       await this.flush();
+      const setup = JSON.stringify(request);
+      if (setup !== this.problemsFor) void this.countProblems(request, setup);
       const result = await api<Preview>(`/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`, 'POST', request);
       if (ticket !== this.previewEpoch || this.pending || this.disposed || !this.live) return;
       // The same page keeps its place in the frame when the preview is drawn again.
@@ -194,7 +204,7 @@ export class Publications {
       this.frame.removeAttribute('src'); this.frame.srcdoc = result.html; this.frameScroll = 0;
       this.start = start; this.frame.hidden = false;
       this.result.replaceChildren(el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout]}`));
-      const details = el('div'); this.renderFindings(details, result.diagnostics); this.result.append(details);
+      this.result.append(this.problems);
       this.previewLabel.textContent = `Unsaved · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}`;
       this.liveStatus.textContent = '';
       this.pages.replaceChildren();
@@ -235,12 +245,50 @@ export class Publications {
     if (!result.items.length) this.taskList.append(el('p', 'muted', 'No export tasks.'));
   }
 
-  private renderFindings(container: HTMLElement, diagnostics: Finding[]) {
+  /** Counts the whole text's problems for a final publication with this setup, beside the preview's page. */
+  private async countProblems(request: ReturnType<Publications['request']>, setup: string) {
+    const ticket = ++this.problemsEpoch; this.problemsFor = setup;
+    this.problems.setAttribute('aria-busy', 'true');
+    if (!this.problems.childElementCount) this.problems.append(el('p', 'muted', 'Counting problems for a final publication…'));
+    try {
+      const result = await api<Problems>(`/projects/${this.projectId}/publication-problems`, 'POST', request);
+      if (ticket !== this.problemsEpoch || this.disposed) return;
+      this.renderProblems(this.problems, result.diagnostics, request.translation_edition_id);
+      if (!result.diagnostics.length) this.problems.append(el('p', 'muted', 'No problems for a final publication.'));
+    } catch (error) {
+      if (ticket !== this.problemsEpoch) return;
+      this.problemsFor = '';
+      this.problems.replaceChildren(el('p', 'muted', error instanceof Error ? error.message : 'The problems could not be counted.'));
+    } finally {if (ticket === this.problemsEpoch) this.problems.removeAttribute('aria-busy');}
+  }
+
+  /** What keeps a publication from being final, in one word: problems (E2). One line for each kind says how many
+   * passages it holds and links to them; a problem with a note names no passage. */
+  private renderProblems(container: HTMLElement, diagnostics: Finding[], edition: string | null | undefined) {
     container.replaceChildren(); if (!diagnostics.length) return;
+    const kinds = new Map<string, {message: string; passages: number[]; others: number}>();
+    for (const item of diagnostics) {
+      const kind = kinds.get(item.code) ?? {message: item.message, passages: [], others: 0}; kinds.set(item.code, kind);
+      const passage = /^segments\.(\d+)$/.exec(item.path)?.[1];
+      if (passage) kind.passages.push(Number(passage)); else kind.others++;
+    }
     const list = el('ul', 'publication-findings');
-    for (const item of diagnostics.slice(0, 100)) list.append(el('li', '', `${item.path ? item.path + ' · ' : ''}${item.message}`));
+    for (const kind of kinds.values()) {
+      const row = el('li'), shown = kind.passages.slice(0, named);
+      const many = kind.passages.length ? count(kind.passages.length, 'passage') : kind.others > 1 ? `${kind.others}` : '';
+      row.append(el('span', 'publication-finding-what', `${kind.message.replace(/\.$/, '')}${many ? ` · ${many}` : ''}`));
+      if (shown.length) {
+        const links = el('span', 'publication-finding-passages');
+        for (const id of shown) {
+          const link = button(String(id), () => this.openPassage(edition ?? null, id).catch(report), 'quiet publication-passage');
+          link.setAttribute('aria-label', passageLabel(id)); link.dataset.tooltip = `Open ${passageLabel(id)} in Translate`; links.append(link);
+        }
+        if (kind.passages.length > shown.length) links.append(el('span', 'muted', `and ${kind.passages.length - shown.length} more`));
+        row.append(links);
+      }
+      list.append(row);
+    }
     const details = el('details'); details.append(el('summary', '', `${count(diagnostics.length, 'problem')} for a final publication`), list);
-    if (diagnostics.length > 100) details.append(el('p', 'muted', 'Showing the first 100 problems.'));
     container.append(details);
   }
 
@@ -313,7 +361,7 @@ export class Publications {
     this.result.append(title, stamped(el('p', 'muted', `${row.document.edition_name || row.document.source_name} · ${row.unit_count} passages · ${row.annotation_count} notes · `), row.snapshot.created_at));
     const links = el('nav', 'publication-downloads'); links.setAttribute('aria-label', 'Download publication');
     for (const output of row.snapshot.outputs) { const link = el('a', 'publication-download', formats[output.format]); link.href = `/api/publications/${row.snapshot.publication_id}/outputs/${output.format}`; link.download = ''; link.title = `${formats[output.format]} · ${Math.ceil(output.byte_count / 1024)} KB`; links.append(link); }
-    this.result.append(links); const details = el('div'); this.renderFindings(details, row.diagnostics); this.result.append(details);
+    this.result.append(links); const details = el('div'); this.renderProblems(details, row.diagnostics, row.document.translation_edition_id); this.result.append(details);
     if (row.reader_publication) {
       const link = el('a', 'publication-download', 'Reader pull request');
       link.href = row.reader_publication.pull_request_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link);

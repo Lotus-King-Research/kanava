@@ -1,5 +1,5 @@
-import {el, select} from './client';
-import {count} from './labels';
+import {button, el, report, select} from './client';
+import {changedInstructions, count} from './labels';
 import {iconButton} from './navigation_icons';
 import type {Item, Layout} from './viewport';
 
@@ -19,7 +19,13 @@ export interface RailHost {
   place(): {current: number | null; first: number | null; last: number | null};
   /** Hides or shows the rail: a column collapses to its strip, and a strip opens or closes over the text. */
   toggle(): void;
+  /** Whether passages can be reviewed again under the current instructions: Auto-review is on (weak spots T6). */
+  canReviewAgain(): boolean;
+  /** Reviews the edition's passages again under its current instructions. */
+  reviewAgain(): Promise<void>;
 }
+/** The passages whose latest review was made under earlier instructions, and what changed since (weak spots T6). */
+export interface Earlier {count: number; changes: readonly string[]}
 export interface ReaderControls {layout: Layout; layouts: Record<Layout, string>; setLayout(layout: Layout): void; review: boolean; setReview(shown: boolean): void}
 
 const level = (item: Item) => Number(item.formatting[1]) || 1;
@@ -33,6 +39,8 @@ export class OutlineRail {
   private readonly where = el('p', 'rail-position');
   private readonly findings = el('button', 'quiet rail-findings');
   private readonly ready = el('p', 'rail-ready');
+  /** Passages reviewed under earlier instructions, said once for the edition rather than on each passage (T6). */
+  private readonly earlier = el('div', 'rail-earlier'); private reviewedBefore: Earlier = {count: 0, changes: []};
   private readonly reader = el('div', 'rail-reader');
   private readonly toggle: HTMLButtonElement; private readonly previous: HTMLButtonElement; private readonly next: HTMLButtonElement;
   private items: Item[] = []; private indices = new Map<number, number>(); private total = 0;
@@ -50,7 +58,7 @@ export class OutlineRail {
     const steps = el('div', 'rail-steps');
     this.previous = iconButton('previous', 'Previous unresolved', async () => { await this.host.unresolved(-1); }); this.next = iconButton('next', 'Next unresolved', async () => { await this.host.unresolved(1); });
     steps.append(this.previous, this.next);
-    const legend = el('div', 'rail-legend'); legend.append(this.where, this.findings, this.ready, steps);
+    const legend = el('div', 'rail-legend'); legend.append(this.where, this.findings, this.ready, this.earlier, steps);
     // The map and its legend side by side, under the headings.
     this.nav.hidden = true; this.nav.append(this.map, legend);
     const body = el('div', 'rail-body'); body.append(this.headings, this.nav, this.reader);
@@ -66,8 +74,9 @@ export class OutlineRail {
   bind(bind: (control: HTMLElement, id: string) => unknown) {
     bind(this.toggle, 'contents.toggle'); bind(this.findings, 'finding.next'); bind(this.previous, 'unresolved.previous'); bind(this.next, 'unresolved.next');
   }
-  /** Every passage of the text, whatever the find shows, with its statuses. */
-  set(items: readonly Item[], total: number) {
+  /** Every passage of the text, whatever the find shows, with its statuses, and those reviewed under earlier instructions. */
+  set(items: readonly Item[], total: number, earlier: Earlier = this.reviewedBefore) {
+    this.reviewedBefore = earlier;
     this.items = [...items]; this.total = total; this.indices = new Map(this.items.map((item, index) => [item.segment_id, index]));
     this.nav.hidden = !total;
     this.map.setAttribute('aria-valuemax', String(Math.max(1, total)));
@@ -75,6 +84,7 @@ export class OutlineRail {
     this.findings.replaceChildren(el('span', 'rail-mark', '◆'), count(findings, 'passage with findings', 'passages with findings')); this.findings.hidden = !findings;
     this.findings.dataset.tooltip = 'Next passage with findings'; this.findings.setAttribute('aria-label', `${findings} ${findings === 1 ? 'passage' : 'passages'} with findings · go to the next`);
     this.ready.replaceChildren(el('span', 'rail-mark', '✓'), `${ready} Ready`);
+    this.renderEarlier();
     this.headings.replaceChildren(...this.items.flatMap(item => [
       ...(item.source_content?.heading ? [{item, text: item.source_content.heading, rank: 1}] : []),
       ...(item.heading ? [{item, text: item.heading, rank: level(item)}] : []),
@@ -84,6 +94,20 @@ export class OutlineRail {
       control.addEventListener('click', () => void this.host.go(item.segment_id)); return control;
     }));
     this.headings.hidden = !this.headings.childElementCount; this.marked = null; this.update();
+  }
+  /** What changed in the instructions, once for the edition, with the way to review those passages again (T6). */
+  private renderEarlier() {
+    const {count: earlier, changes} = this.reviewedBefore;
+    this.earlier.hidden = !earlier; if (!earlier) {this.earlier.replaceChildren(); return;}
+    const line = el('p', 'rail-earlier-text', `${count(earlier, 'passage', 'passages')} reviewed under earlier instructions`);
+    line.dataset.tooltip = `Reviewed before ${changedInstructions(changes)} changed.`;
+    if (!this.host.canReviewAgain()) {line.dataset.tooltip += ' Auto-review is off, so they are not reviewed again.'; this.earlier.replaceChildren(line); return;}
+    const again = button('Review again', async () => {
+      again.disabled = true;
+      try {await this.host.reviewAgain();} catch (error) {report(error);} finally {again.disabled = false;}
+    }, 'quiet rail-earlier-action');
+    again.dataset.tooltip = `Review these passages under the current instructions. Those already reviewed under them keep their review.`;
+    this.earlier.replaceChildren(line, again);
   }
   /** A passage's statuses changed, such as a Ready decision; the map and counts follow at once. */
   patch(id: number, statuses: string[]) { const index = this.indices.get(id); if (index === undefined) return; this.items[index] = {...this.items[index], statuses}; this.set(this.items, this.total); }

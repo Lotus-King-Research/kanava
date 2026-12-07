@@ -18,6 +18,7 @@ from .contracts import Mark, PublicationDocument
 from .publication_content import (
     component_language,
     components,
+    draft_status,
     note_label,
     note_numbers,
     note_text,
@@ -219,7 +220,7 @@ def image_html(ref, alt, assets):
 
 
 def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False,
-                numbers=None, for_pdf=False):
+                numbers=None, for_pdf=False, scope=None):
     escape = html.escape
     font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
     parts = [
@@ -242,12 +243,7 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
             + "</p>",
         ])
     if document.mode == "draft":
-        parts.append(
-            '<p class="draft-status">Draft publication · '
-            + str(len(document.diagnostics))
-            + " unresolved checks."
-            + "</p>"
-        )
+        parts.append('<p class="draft-status">Draft publication · ' + escape(draft_status(document, scope)) + "</p>")
     if numbers is None:
         numbers = note_numbers(document)
     attached = notes_by_segment(document, numbers)
@@ -316,7 +312,7 @@ def render_text(document, markdown=False):
         if document.author:
             parts.append(escape(document.author))
     if document.mode == "draft":
-        parts.append("DRAFT PUBLICATION — " + str(len(document.diagnostics)) + " unresolved checks.")
+        parts.append("DRAFT PUBLICATION — " + draft_status(document))
     attached = notes_by_segment(document)
     for unit in document.units:
         group = []

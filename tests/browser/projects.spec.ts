@@ -64,7 +64,9 @@ test('the Library sums a project, opens its details, and returns to the exact wo
   await expect(line.locator('.library-text')).toHaveAttribute('aria-current', 'page');
   const detail = await expand(view, p.project.project_id, p.project.title);
   await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
-  await expect(detail).toContainText('No usage recorded');
+  // Runs and the tokens they used are Processing's, inside the text, not the Library's (weak spots E5).
+  await expect(detail).not.toContainText('tokens'); await expect(view.locator('.ledger-caption')).toHaveCount(0);
+  await expect(view.locator('th.col-text')).toHaveAttribute('data-tooltip', /^Passages with a translation/);
   await page.screenshot({path: 'test-results/projects-wide.png'});
   // Settings opened from the Library is its child: Close returns to the Library, and the Library's Close to the text.
   await detail.getByRole('button', {name: 'Project settings', exact: true}).click();
@@ -154,14 +156,8 @@ test('refresh keeps expanded rows, exposes failures, and narrow windows fold col
     title: current.project.title, author: current.project.author, description: current.project.description,
     archived: false, processing: {mode: 'batch', batch_size: 11},
   }}); expect(saved.ok()).toBeTruthy();
-  await page.route(`**/api/projects/${p.project.project_id}/token-usage?*`, route => route.fulfill({json: {
-    totals: {items: 1, coverage: {reported: 1, partial: 0, unknown: 0, not_started: 0},
-      tokens: {input_tokens: {reported_tokens: 100, unknown_items: 0}, output_tokens: {reported_tokens: 20, unknown_items: 0}}},
-    by_operation: {},
-  }}));
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   await expect(detail).toContainText('Processing: Batch · 11 passages');
-  await expect(detail).toContainText('120 reported tokens');
   await page.route('**/api/library/desk?*overview=true*', route => route.fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}}));
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   await expect(view.getByRole('alert').filter({hasText: 'Could not refresh projects'})).toBeVisible();

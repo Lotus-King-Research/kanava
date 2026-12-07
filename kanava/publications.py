@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from functools import cache, lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 
 from .backups import FONTS
 from .contracts import (
@@ -29,6 +30,11 @@ from .phonetics import input_fingerprint
 from .publication_content import note_order_fields, note_segment, order_note_ids
 from .storage import identity, now
 from .word_matching import validate_accepted_alignment
+
+
+def passages(first, last):
+    """The passages a preview page holds, as its draft line names them."""
+    return f'in passage {first}' if first == last else f'in passages {first}–{last}'
 
 
 class _UnsavedPreview(Exception):
@@ -129,7 +135,7 @@ class Publications:
                 if policy_changed(state['policy_ref'], segment.source_text):
                     ready = False
                     diagnostics.append(Diagnostic(code='POLICY_OUTDATED', path=f'segments.{segment.segment_id}',
-                                                  message='The translation was reviewed under a different applicable policy.'))
+                                                  message='Marked Ready under earlier instructions.'))
         if draft:
             dirty = not head or any([
                 draft['text'] != head['target_text'], draft['alignment'] != head['alignment'],
@@ -142,13 +148,13 @@ class Publications:
                 draft_ref = self.r.reference(db, row[0])
                 text, marks, policy_ref, ready = draft['text'], draft['marks'], draft['policy_snapshot_ref'], False
                 diagnostics.append(Diagnostic(code='UNACCEPTED_DRAFT', path=f'segments.{segment.segment_id}',
-                                              message='This unit includes an unaccepted translation draft.'))
+                                              message='Has a translation draft that is not accepted.'))
         if text is None or not text.strip():
             diagnostics.append(Diagnostic(code='TRANSLATION_MISSING', path=f'segments.{segment.segment_id}',
-                                          message='This unit has no translation.'))
+                                          message='Not translated.'))
         if not ready:
             diagnostics.append(Diagnostic(code='NOT_READY', path=f'segments.{segment.segment_id}',
-                                          message='Translation is not Ready under the current glossary and guidelines.'))
+                                          message='Not Ready under the current instructions.'))
         self.s.editor._marks(text or '', [Mark.model_validate(mark) for mark in marks])
         return dict(target_text=text, target_marks=marks, pair_revision_ref=pair_ref, draft_ref=draft_ref,
                     policy_snapshot_ref=policy_ref, ready_event_ref=ready_ref, ready=ready, diagnostics=diagnostics)
@@ -156,7 +162,7 @@ class Publications:
     def phonetic(self, db, source_edition, segment):
         phonetic = self.s.phonetics.current(db, segment.text_version_id, segment.segment_id)
         if phonetic is None:
-            return None, None, [Diagnostic(code='PHONETICS_MISSING', path=f'segments.{segment.segment_id}', message='Phonetics are not available for this unit.')]
+            return None, None, [Diagnostic(code='PHONETICS_MISSING', path=f'segments.{segment.segment_id}', message='Has no phonetics.')]
         if phonetic.source_sha256 != segment.source_sha256:
             fail('PUBLICATION_INVALID', 'The phonetic revision belongs to different source text.')
         # Complete source and output spans must cover every scalar, including explicit unresolved units.
@@ -177,10 +183,10 @@ class Publications:
                                                 phonetic.profile_ref, digest(json_bytes(exceptions))) if snapshot else None
         if phonetic.profile_ref not in self.w.phonetic_profiles or phonetic.input_fingerprint != current_fingerprint:
             diagnostics.append(Diagnostic(code='PHONETICS_OUTDATED', path=f'segments.{segment.segment_id}',
-                                          message='Phonetics were produced with different word grouping, conventions or exceptions.'))
+                                          message='Has phonetics made with earlier word grouping, conventions or exceptions.'))
         if phonetic.unresolved_token_ids or any(u.unresolved for u in phonetic.units):
             diagnostics.append(Diagnostic(code='PHONETICS_UNRESOLVED', path=f'segments.{segment.segment_id}',
-                                          message='This unit has unresolved source-linked phonetics.'))
+                                          message='Has unresolved phonetics.'))
         return self.r.reference(db, phonetic.phonetic_revision_id), phonetic.output_text, diagnostics
 
     def annotations(self, db, project_id, request, version_id, units):
@@ -254,62 +260,73 @@ class Publications:
                 assets[ref] = raw
         return assets
 
+    def _contents(self, db, project_id: str, request: PublicationRequest, page=None):
+        """The passages and notes a publication with this setup holds, and the problems that keep it from being final.
+        It only reads `db`. `page` (start, limit) holds one preview page of passages; notes are numbered over the whole
+        text either way."""
+        project, _ = self.r.entity(db, project_id, Project, 'project')
+        source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
+        if source.project_id != project_id:
+            fail('TARGET_MISMATCH', 'Choose a source edition from this project.')
+        edition = self.w.edition(db, request.translation_edition_id) if request.translation_edition_id else None
+        if edition and (edition.project_id != project_id or edition.source_edition_id != source.source_edition_id):
+            fail('TARGET_MISMATCH', 'The selected translation uses a different source edition.')
+        needs_target, needs_phonetics = request.layout != 'source', 'phonetics' in request.layout
+        if needs_target and edition is None:
+            fail('TARGET_MISMATCH', 'Choose a translation edition for this layout.')
+        if not needs_target and edition:
+            fail('SCHEMA_INVALID', 'Tibetan-only publication does not select a translation edition.')
+        # A translation can retain an older version of its source edition. Pin its actual version.
+        version_id = edition.text_version_id if edition else source.active_text_version_id
+        version = self.w.version(db, version_id)
+        manifest, manifest_ref = self.w.manifest(db, version_id)
+        validate_manifest(version, manifest)
+        policy = self.s.policies.effective(db, edition) if edition else None
+        policy_changed = self.policy_checker(db, lambda: policy)
+        units = []
+        selected_segments = manifest.segments if page is None else manifest.segments[page[0]:page[0] + page[1]]
+        if page is not None and not selected_segments:
+            fail("SCHEMA_INVALID", "The preview page is outside this source.")
+        for segment in selected_segments:
+            target = self.target(db, edition, segment, policy_changed) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
+                     draft_ref=None, policy_snapshot_ref=None, ready_event_ref=None, ready=False, diagnostics=[])
+            phonetic_ref, phonetic_text, phonetic_diagnostics = self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
+            formatting, _ = self.r.setting(db, version_id, f'formatting:{segment.segment_id}', None)
+            formatting_row = db.execute('SELECT record_id FROM settings WHERE scope=? AND key=?',
+                                        (version_id, f'formatting:{segment.segment_id}')).fetchone()
+            units.append(PublicationUnit(segment_id=segment.segment_id, source_start=segment.source_start, source_end=segment.source_end,
+                         source_text=segment.source_text, source_content=segment.source_content, type=segment.type, formatting=formatting['formatting'] if formatting else segment.initial_formatting,
+                         formatting_ref=self.r.reference(db, formatting_row[0]) if formatting_row else None, list_item_id=segment.list_item_id,
+                         phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
+                         **{**target, 'diagnostics': target['diagnostics'] + phonetic_diagnostics}))
+        annotations, note_numbers = self._annotations(db, project_id, request, version_id, units, source_segments=manifest.segments)
+        diagnostics = [d for unit in units for d in unit.diagnostics]
+        diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
+                                   message='An included note no longer matches the text it was attached to.') for a in annotations if a.anchor_status == 'unresolved']
+        return SimpleNamespace(project=project, source=source, edition=edition, version_id=version_id,
+                               manifest_ref=manifest_ref, total=len(manifest.segments), policy=policy, units=units,
+                               annotations=annotations, note_numbers=note_numbers, diagnostics=diagnostics)
+
     def capture(self, project_id: str, request: PublicationRequest, operation_id: str, *, _preview=None):
         payload = {'project_id': project_id, 'request': request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return PublicationDocument.model_validate(previous)
-            project, _ = self.r.entity(db, project_id, Project, 'project')
-            source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
-            if source.project_id != project_id:
-                fail('TARGET_MISMATCH', 'Choose a source edition from this project.')
-            edition = self.w.edition(db, request.translation_edition_id) if request.translation_edition_id else None
-            if edition and (edition.project_id != project_id or edition.source_edition_id != source.source_edition_id):
-                fail('TARGET_MISMATCH', 'The selected translation uses a different source edition.')
-            needs_target, needs_phonetics = request.layout != 'source', 'phonetics' in request.layout
-            if needs_target and edition is None:
-                fail('TARGET_MISMATCH', 'Choose a translation edition for this layout.')
-            if not needs_target and edition:
-                fail('SCHEMA_INVALID', 'Tibetan-only publication does not select a translation edition.')
-            # A translation can retain an older version of its source edition. Pin its actual version.
-            version_id = edition.text_version_id if edition else source.active_text_version_id
-            version = self.w.version(db, version_id)
-            manifest, manifest_ref = self.w.manifest(db, version_id)
-            validate_manifest(version, manifest)
-            policy = self.s.policies.effective(db, edition) if edition else None
-            policy_ref = self.r.artifact(db, policy) if policy else None
-            policy_changed = self.policy_checker(db, lambda: policy)
-            units = []
-            selected_segments = manifest.segments if _preview is None else manifest.segments[_preview[0]:_preview[0] + _preview[1]]
-            if _preview is not None and not selected_segments:
-                fail("SCHEMA_INVALID", "The preview page is outside this source.")
-            for segment in selected_segments:
-                target = self.target(db, edition, segment, policy_changed) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
-                         draft_ref=None, policy_snapshot_ref=None, ready_event_ref=None, ready=False, diagnostics=[])
-                phonetic_ref, phonetic_text, phonetic_diagnostics = self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
-                formatting, _ = self.r.setting(db, version_id, f'formatting:{segment.segment_id}', None)
-                formatting_row = db.execute('SELECT record_id FROM settings WHERE scope=? AND key=?',
-                                            (version_id, f'formatting:{segment.segment_id}')).fetchone()
-                units.append(PublicationUnit(segment_id=segment.segment_id, source_start=segment.source_start, source_end=segment.source_end,
-                             source_text=segment.source_text, source_content=segment.source_content, type=segment.type, formatting=formatting['formatting'] if formatting else segment.initial_formatting,
-                             formatting_ref=self.r.reference(db, formatting_row[0]) if formatting_row else None, list_item_id=segment.list_item_id,
-                             phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
-                             **{**target, 'diagnostics': target['diagnostics'] + phonetic_diagnostics}))
-            annotations, note_numbers = self._annotations(db, project_id, request, version_id, units, source_segments=manifest.segments)
-            diagnostics = [d for unit in units for d in unit.diagnostics]
-            diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
-                                       message='Included note no longer matches the text it was attached to.') for a in annotations if a.anchor_status == 'unresolved']
+            held = self._contents(db, project_id, request, _preview)
+            project, source, edition, version_id = held.project, held.source, held.edition, held.version_id
+            units, annotations, diagnostics = held.units, held.annotations, held.diagnostics
+            policy_ref = self.r.artifact(db, held.policy) if held.policy else None
             # Unsaved previews show the requested layout and return checks separately;
             # only a persisted final publication confers publication eligibility.
             if _preview is None and request.mode == 'final' and diagnostics:
-                raise KanavaError('PUBLICATION_NOT_READY', 'Final publication blocked. Resolve the listed checks for this layout.',
+                raise KanavaError('PUBLICATION_NOT_READY', 'Final publication blocked. Resolve the listed problems for this layout.',
                      409, diagnostics)
             appearance = self.s.appearance.resolve(db, project_id, 'publication')
             font_manifest_ref, fonts = self.fonts(db)
             document = PublicationDocument(document_id=identity('document_'), project_id=project_id, project_ref=self.entity_ref(db, project_id),
                         title=project.title, author=project.author, source_edition_id=source.source_edition_id, source_edition_ref=self.entity_ref(db, source.source_edition_id),
-                        source_name=source.name, text_version_id=version_id, text_version_ref=self.r.reference(db, version_id), manifest_ref=manifest_ref,
+                        source_name=source.name, text_version_id=version_id, text_version_ref=self.r.reference(db, version_id), manifest_ref=held.manifest_ref,
                         translation_edition_id=edition.translation_edition_id if edition else None,
                         translation_edition_ref=self.entity_ref(db, edition.translation_edition_id) if edition else None,
                         edition_name=edition.name if edition else None, target_language=edition.target_language if edition else None,
@@ -319,7 +336,7 @@ class Publications:
                         include_metadata=request.include_metadata, print_friendly_pdf=request.print_friendly_pdf)
             if _preview is not None:
                 raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts},
-                                      len(manifest.segments), _preview[0], self.assets(db, document), note_numbers)
+                                      held.total, _preview[0], self.assets(db, document), held.note_numbers)
             self.r.record(db, document.document_id, 'publication_document', document)
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
             return document
@@ -338,15 +355,29 @@ class Publications:
                 bundled = json.loads((FONTS / 'manifest.json').read_bytes())['resources']
                 captured = {font.filename: font.content_ref for font in result.document.fonts}
                 workbench_fonts = all(captured.get(font['file']) == font['sha256'] for font in bundled)
-            return {'html': render_html(result.document, result.style, result.fonts, result.assets,
-                                        workbench_fonts=workbench_fonts, numbers=result.note_numbers).decode('utf-8'),
-                'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
-                'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
+            shown = len(result.document.units)
+            # The draft line counts this page's problems and says so; Publish counts the whole text beside it (E2).
+            return {'html': render_html(result.document, result.style, result.fonts, result.assets, workbench_fonts=workbench_fonts,
+                                        numbers=result.note_numbers, scope=passages(result.start + 1, result.start + shown)).decode('utf-8'),
+                'total_units': result.total, 'start': result.start, 'shown_units': shown,
+                'next_start': result.start + shown if result.start + shown < result.total else None,
                 'diagnostics': [d.model_dump() for d in result.document.diagnostics],
                 'mode': f'unsaved_{request.mode}_preview', 'requested_mode': request.mode,
                 'text_version_id': result.document.text_version_id,
                 'preview_content_sha256': digest(json_bytes([u.model_dump() for u in result.document.units]))}
         raise RuntimeError('The preview transaction did not roll back.')
+
+    def problems(self, project_id: str, request: PublicationRequest):
+        """Every problem that keeps the whole text from a final publication with this setup (weak spots E2): the checks
+        Create publication runs, read in one consistent snapshot that takes no write lock, so the automated work and
+        other windows go on meanwhile. Nothing is saved."""
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            try:
+                held = self._contents(db, project_id, request)
+            finally:
+                db.rollback()
+        return {'total_units': held.total, 'diagnostics': [d.model_dump() for d in held.diagnostics]}
 
     def render(self, project_id, request: PublicationRender, operation_id, *, guard=None, completed=None):
         from . import publication_render as renderer
@@ -437,8 +468,8 @@ class Publications:
             for snapshot in snapshots:
                 document = PublicationDocument.model_validate(self.r.document(db, snapshot.document_ref))
                 result.append({'snapshot': snapshot, 'document': {
-                    key: getattr(document, key) for key in ['document_id', 'title', 'source_name', 'edition_name', 'target_language',
-                                                          'layout', 'mode', 'created_at', 'style_profile_ref']},
+                    key: getattr(document, key) for key in ['document_id', 'title', 'source_name', 'translation_edition_id', 'edition_name',
+                                                          'target_language', 'layout', 'mode', 'created_at', 'style_profile_ref']},
                     'unit_count': len(document.units), 'ready_count': sum(u.ready for u in document.units),
                     'annotation_count': len(document.annotations), 'diagnostics': document.diagnostics,
                     'reader_publication': self.r.setting(db, snapshot.publication_id, 'reader_publication')[0]})

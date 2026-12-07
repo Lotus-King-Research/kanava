@@ -21,7 +21,8 @@
   .bar-title-text[lang=bo] { font-weight: normal; line-height: 1.7; }
   .bar-subtitle { color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-tight); }
   .bar-title-text[lang=bo] + .bar-subtitle { line-height: 1; }
-  .app-bar .edition-menu { flex: 0 1 auto; min-width: 0; max-inline-size: 16em; border-color: var(--hairline); background: transparent; color: var(--muted); font-size: var(--text-sm); text-overflow: ellipsis; }
+  /* The edition is never cut to a fragment: the title gives way first (weak spots E6). */
+  .app-bar .edition-menu { flex: none; min-width: 0; max-inline-size: 16em; border-color: var(--hairline); background: transparent; color: var(--muted); font-size: var(--text-sm); text-overflow: ellipsis; }
   .app-bar .edition-menu:hover { color: var(--ink); background: var(--control); }
   .bar-progress { display: flex; flex: none; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bar-meter, .processing-progress { inline-size: var(--space-16); block-size: var(--space-1); margin: 0; border: 0; border-radius: var(--radius-control); background: var(--hairline); overflow: hidden; appearance: none; }
@@ -157,6 +158,10 @@
   .rail-legend > p { margin: 0; }
   .rail-position { color: var(--ink); font-size: var(--text-sm); }
   .rail-findings { min-height: var(--control-sm); margin-inline-start: calc(var(--space-1) * -1); padding-inline: var(--space-1); font-size: inherit; }
+  /* Passages reviewed under earlier instructions: said once for the edition, with the way to review them again (T6). */
+  .rail-earlier { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+  .rail-earlier-text { margin: 0; }
+  .rail-earlier-action { min-height: var(--control-sm); margin-inline-start: calc(var(--space-1) * -1); padding-inline: var(--space-1); color: var(--accent-text); font-size: inherit; }
   .rail-mark { margin-inline-end: var(--space-1); color: var(--accent-text); }
   .rail-ready > .rail-mark { color: var(--ink); }
   .rail-steps { position: relative; inset-inline-start: calc(var(--icon-inset) * -1); display: flex; gap: var(--space-1); }
@@ -176,7 +181,7 @@
   .continue-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; min-height: var(--control-md); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); text-align: start; white-space: normal; }
   .continue-card:hover { background: var(--control-hover); }
   .continue-card .project-title { font-size: var(--text-md); line-height: var(--leading-ui); }
-  .continue-card .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .continue-card .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo-line); }
   .continue-place { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   /* Waiting for you, in the strip: its totals open a list of each text and edition with passages that are yours. */
   .library-waiting { position: relative; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -186,7 +191,7 @@
   .library-waiting-list { position: absolute; inset-block-start: calc(100% + var(--space-2)); inset-inline-start: 0; z-index: var(--layer-pane); display: flex; flex-direction: column; gap: var(--space-1); inline-size: min(36rem, 90vw); max-block-size: 60vh; overflow-y: auto; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--overlay); box-shadow: var(--shadow-popover); }
   .library-waiting-text { display: flex; flex-direction: column; align-items: flex-start; gap: 0; min-height: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); text-align: start; white-space: normal; }
   .library-waiting-text:hover { background: var(--control-hover); }
-  .library-waiting-text .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .library-waiting-text .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo-line); }
   .library-waiting-detail { color: var(--muted); font-size: var(--text-sm); }
   .library-waiting-foot { display: flex; justify-content: flex-end; padding-top: var(--space-1); border-top: 1px solid var(--hairline); }
   .library-find { position: sticky; top: 0; z-index: var(--layer-raised); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-block: var(--space-2); background: var(--ground); }

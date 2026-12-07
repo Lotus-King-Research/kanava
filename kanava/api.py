@@ -51,6 +51,7 @@ from .contracts import (
     PassageFixInput,
     PhoneticEdit,
     PhoneticException,
+    PointDecision,
     PolicyDraftAction,
     PolicyDraftMerge,
     PolicyDraftRecover,
@@ -167,6 +168,7 @@ class Services:
         from .note_tasks import NoteTasks
         from .note_threads import NoteThreads
         self.note_threads = NoteThreads(self)
+        self.editor.settle_notes = self.note_threads.settle_point_in
         self.note_tasks = NoteTasks(self)
         self.annotations.on_saved = self.note_tasks.changed
         from .external_reviews import ExternalReviews
@@ -481,12 +483,13 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get('/api/editions/{edition_id}/reading-index')
     def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all',
-                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None):
+                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None, items: bool = True):
         # The index already contains JSON values, even for its largest documents.
         if view:
             index, position, first_window = services.reading.opening(edition_id, query, scope, status, view, recovered_segment)
             return JSONResponse({**index, 'workspace_position': position, 'first_window': jsonable_encoder(first_window)})
-        return JSONResponse(services.reading.index(edition_id, query, scope, status))
+        # Without items, only the counts: what the Contents rail reads again after a change (weak spots T6).
+        return JSONResponse(services.reading.index(edition_id, query, scope, status, items=items))
 
     @app.get('/api/editions/{edition_id}/unresolved')
     def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '',
@@ -549,6 +552,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/ready")
     def ready(edition_id: str, segment_id: int, body: ReadyInput, x_operation_id: str = Header()):
         return services.editor.ready(edition_id, segment_id, body, x_operation_id)
+
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}")
+    def decide_point(edition_id: str, segment_id: int, point_id: str, body: PointDecision):
+        return services.editor.decide_point(edition_id, segment_id, point_id, body)
 
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
     def preview_word_draft(edition_id: str, segment_id: int, note_id: str | None = None):
@@ -1088,6 +1095,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def carry_forward_report(edition_id: str, after: int = 0, limit: int = 100,
                              outcome: Literal["carried", "translate", "kept"] | None = None):
         return services.carry_forward.report(edition_id, after=after, limit=limit, outcome=outcome)
+
+    @app.post("/api/editions/{edition_id}/review-again")
+    def review_again(edition_id: str, x_operation_id: str = Header()):
+        return services.pipeline.review_again(edition_id, x_operation_id)
 
     @app.post("/api/editions/{edition_id}/carry-forward")
     def carry_forward(edition_id: str, body: MemoryCarryForward):

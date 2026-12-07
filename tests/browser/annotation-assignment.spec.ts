@@ -1,8 +1,8 @@
 import {test,expect,type Page,type Locator} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'assignment-test'};
-const roles=(root:Locator)=>({ai:root.getByRole('button',{name:'Assign to Translator · AI',exact:true}),human:root.getByRole('button',{name:'Assign to Reviewer',exact:true})});
-// The passage conversation's new thread, and the project notes' composer, which keeps the classic assignment icons.
+// The passage conversation's new thread and the project notes' composer are one composer: whom a note is for is its To choice.
+const to=(root:Locator)=>root.getByRole('combobox',{name:'Send to',exact:true});
 const pane=(page:Page)=>page.locator('#passage-inspector .conversation');
 const start=(page:Page)=>pane(page).locator('.conv-start');
 const notesComposer=(page:Page)=>page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane > .thread-composer');
@@ -12,27 +12,28 @@ async function open(page:Page){
   await page.goto('/');await chooseProject(page,new RegExp(project.project.title));await annotations(page);
   return {pid:project.project.project_id,eid:await page.getByLabel('Translation edition',{exact:true}).inputValue()};
 }
-async function submit(page:Page,body:string,send='Add note'){await start(page).getByRole('textbox',{name:'New note',exact:true}).fill(body);await start(page).getByRole('button',{name:send,exact:true}).click();const card=pane(page).locator('.conv-thread[data-status]');await expect(card).toHaveCount(1);return card;}
-async function unassigned(root:Locator){const {ai,human}=roles(root);await expect(ai).toHaveAttribute('aria-pressed','false');await expect(human).toHaveAttribute('aria-pressed','false');}
+async function submit(page:Page,body:string){await start(page).getByRole('textbox',{name:'New note',exact:true}).fill(body);await start(page).getByRole('button',{name:'Add note',exact:true}).click();const card=pane(page).locator('.conv-thread[data-status]');await expect(card).toHaveCount(1);return card;}
 
-test('a new thread asks no one until you ask the translator, and the project notes keep their Translator default',async({page})=>{
-  const {pid,eid}=await open(page);const ask=start(page).getByRole('button',{name:'Ask the translator',exact:true});
+test('a new note asks no one until you choose the translator, in a passage and in the project notes alike',async({page})=>{
+  const {pid,eid}=await open(page);const choice=to(start(page));
   await start(page).getByRole('textbox',{name:'New note',exact:true}).focus();
-  await expect(ask).toHaveAttribute('aria-pressed','false');await expect(start(page).getByRole('button',{name:'Add note',exact:true})).toBeVisible();
-  await ask.click();await expect(ask).toHaveAttribute('aria-pressed','true');await expect(start(page).getByRole('button',{name:'Send',exact:true})).toBeVisible();
+  await expect(choice).toHaveValue('reviewer');await expect(choice.locator('option:checked')).toHaveText('No one');
+  await choice.selectOption('translator');await expect(start(page).getByRole('button',{name:'Add note',exact:true})).toBeVisible();
   await expect(start(page).getByText('The translator replies here, and any change it makes is saved as a draft.',{exact:true})).toBeVisible();
-  // The choice is kept on this device with the unsent thread.
-  await page.reload();await annotations(page);await expect(ask).toHaveAttribute('aria-pressed','true');await ask.click();await expect(ask).toHaveAttribute('aria-pressed','false');
+  // The choice is kept on this device with the unsent note.
+  await page.reload();await annotations(page);await expect(choice).toHaveValue('translator');await choice.selectOption('reviewer');
   const card=await submit(page,'A note for review.');await expect(card).toHaveAttribute('data-assigned','reviewer');
   const data=await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json();expect(data.entries[0].task).toBeNull();
-  // The project notes' composer defaults to Translator and either assignment can toggle off.
-  await menuCommand(page, 'Notes');const {ai,human}=roles(notesComposer(page));
-  await expect(ai).toHaveAttribute('aria-pressed','true');await expect(human).toHaveAttribute('aria-pressed','false');
-  await expect(ai).toHaveAttribute('data-tooltip','Unassign Translator · AI');await ai.hover();await expect(page.getByRole('tooltip')).toHaveText('Unassign Translator · AI');
-  await ai.click();await unassigned(notesComposer(page));await expect(notesComposer(page)).toContainText('Unassigned');
-  await human.click();await expect(human).toHaveAttribute('aria-pressed','true');await expect(ai).toHaveAttribute('aria-pressed','false');
-  await expect(human).toHaveAttribute('data-tooltip','Unassign Reviewer');await human.click();await unassigned(notesComposer(page));
-  await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-assignment')).toHaveText('Reviewer');
+  // After sending, the next note asks no one again.
+  await choice.selectOption('translator');await start(page).getByRole('textbox',{name:'New note',exact:true}).fill('For the translator.');await start(page).getByRole('button',{name:'Add note',exact:true}).click();
+  await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(2);await expect(choice).toHaveValue('reviewer');
+  // The project notes' composer is the same one, with the same default.
+  await menuCommand(page, 'Notes');const notes=to(notesComposer(page));
+  await notesComposer(page).getByRole('textbox',{name:'New note',exact:true}).focus();await expect(notes).toHaveValue('reviewer');await expect(notesComposer(page).getByRole('textbox',{name:'New note',exact:true})).toHaveAttribute('placeholder','New note on the whole project…');
+  await notes.selectOption('translator');await expect(notesComposer(page).getByText('The translator replies here.',{exact:true})).toBeVisible();
+  // Withdraw the translator work this test queued, so no later test's fixture run picks it up.
+  const queued=(await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json()).entries.find((n:any)=>n.body==='For the translator.');
+  expect((await page.request.patch(`/api/projects/${pid}/threads/${queued.annotation_id}`,{headers,data:{operation_id:crypto.randomUUID(),edition_id:eid,expected_revision:queued.entity_version,assigned_to:'reviewer'}})).ok()).toBeTruthy();
 });
 
 test('saved assignments change without editing the post, and Unassign cancels pending translator work',async({page})=>{
@@ -51,8 +52,8 @@ test('saved assignments change without editing the post, and Unassign cancels pe
 });
 
 test('asking the translator queues once and keyboard withdrawal survives comments',async({page})=>{
-  const {pid,eid}=await open(page);await start(page).getByRole('textbox',{name:'New note',exact:true}).focus();await start(page).getByRole('button',{name:'Ask the translator',exact:true}).click();
-  const card=await submit(page,'Ask the translator about this passage.','Send');await expect(card).toHaveAttribute('data-assigned','translator');
+  const {pid,eid}=await open(page);await start(page).getByRole('textbox',{name:'New note',exact:true}).focus();await to(start(page)).selectOption('translator');
+  const card=await submit(page,'Ask the translator about this passage.');await expect(card).toHaveAttribute('data-assigned','translator');
   const ask=card.getByRole('button',{name:'Ask the translator',exact:true});await ask.focus();await ask.press('Space');await expect(card).toHaveAttribute('data-assigned','reviewer');
   await card.getByRole('textbox',{name:'Reply to this note',exact:true}).fill('This comment does not assign anyone.');
   await card.getByRole('button',{name:'Reply',exact:true}).click();await expect(card.locator('.conv-message')).toHaveCount(2);await expect(card).toHaveAttribute('data-assigned','reviewer');

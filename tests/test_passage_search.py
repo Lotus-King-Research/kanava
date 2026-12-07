@@ -102,10 +102,15 @@ def test_latest_ai_review_is_separate_from_human_ready_and_never_transfers_revis
     ai_review(s, pair)
     assert ids(s, eid, 'ai_findings') == [1] and ids(s, eid, 'ready') == []
     ready(published)
-    assert ids(s, eid, 'ai_findings') == [1] and ids(s, eid, 'ready') == [1, 2]
+    # Ready keeps the wording: the review's point is recorded as kept by that Ready, so nothing on the passage is left to
+    # review. The review itself stays as it was, and a newer review is a new point.
+    kept = [point['decision'] for point in s.editor.state(eid, 1)['points']]
+    assert [(d['outcome'], bool(d['ready_event_id'])) for d in kept] == [('keep', True)]
+    assert ids(s, eid, 'ai_findings') == [] and ids(s, eid, 'ready') == [1, 2]
     ai_review(s, pair, 'pass')
     assert ids(s, eid, 'ai_findings') == []
     ai_review(s, pair)
+    assert ids(s, eid, 'ai_findings') == [1]
     draft = s.editor.save(eid, 1, DraftSave(operation_id='save', client_id='fixture', expected_sequence=0,
         expected_parent_revision=1, text=pair['target_text'], alignment=pair['alignment']))
     s.editor.commit(eid, 1, DraftCommit(operation_id='commit', expected_sequence=draft['sequence'], expected_parent_revision=1, reason='New review revision'))
@@ -265,4 +270,7 @@ def test_initial_translation_uncertainty_is_visible_even_after_ai_review_passes(
     assert ids(s, eid, 'ai_findings') == [1]
     assert state['head']['translation_issues'][0]['note'] == 'Retained source uncertainty.'
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'acknowledge')
-    assert ids(s, eid, 'ready') == [1] and ids(s, eid, 'ai_findings') == [1]
+    # Ready records the doubt as kept; withdrawing Ready opens it again.
+    assert ids(s, eid, 'ready') == [1] and ids(s, eid, 'ai_findings') == []
+    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=False), 'withdraw')
+    assert ids(s, eid, 'ready') == [] and ids(s, eid, 'ai_findings') == [1]

@@ -8,6 +8,11 @@
   .completion-search-hit mark { background: var(--selection); color: var(--ink); }
   ::highlight(kanava-group) { background: var(--selection); text-decoration: underline; }
   .policy-formatting { flex-wrap: wrap; margin-block: var(--space-2); }
+  /* One formatting toolbar in view: the one under the prose you are writing (weak spots E4). ⌘B, ⌘I and ⌘K format too.
+   * The others keep their place, so leaving a field never moves what you are about to press. Only opacity changes:
+   * a hidden toolbar could not take focus while focus passes from the prose into it, as Link does. */
+  .policy-formatting:not(:focus-within) { opacity: 0; pointer-events: none; }
+  :focus + .policy-formatting { opacity: 1; pointer-events: auto; }
   .policy-formatting input { max-width: 100%; }
   .suggestion:focus-visible { outline-offset: var(--space-2); }
 

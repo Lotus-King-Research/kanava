@@ -12,7 +12,8 @@ const thread=(page:Page,text:string)=>pane(page).locator('.conv-thread').filter(
 async function post(page:Page,body:string){await start(page).fill(body);await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(thread(page,body)).toBeVisible();}
 async function reply(card:ReturnType<typeof thread>,body:string){await card.getByRole('textbox',{name:'Reply to this note',exact:true}).fill(body);await card.getByRole('button',{name:'Reply',exact:true}).click();await expect(card).toContainText(body);}
 const projectNotes=(page:Page)=>page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane');
-async function postNote(scope:ReturnType<typeof projectNotes>,body:string){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write a note',exact:true}).fill(body);await scope.getByRole('button',{name:'Post note',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
+// The Notes place writes with the same composer: a new note asks no one until you choose the translator.
+async function postNote(scope:ReturnType<typeof projectNotes>,body:string){const composer=scope.locator(':scope > .thread-composer');await composer.getByRole('textbox',{name:'New note',exact:true}).fill(body);await expect(composer.getByRole('combobox',{name:'Send to',exact:true})).toHaveValue('reviewer');await composer.getByRole('button',{name:'Add note',exact:true}).click();await expect(scope.locator('.conv-thread').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
   await open(page);await pair(page);await post(page,'Clarify the first passage.');
@@ -21,8 +22,11 @@ test('pair annotations and project Notes are two views of the same threads',asyn
   const comment=card.locator('.conv-message').nth(1);await comment.hover();await comment.getByRole('button',{name:'Reply to You',exact:true}).click();await expect(card.locator('.conv-replying')).toContainText('Replying to You');
   await reply(card,'A nested reply.');await expect(card.locator('.conv-message')).toHaveCount(3);await expect(card.locator('.conv-message').nth(2)).toContainText('to You');
   // The project's notes are a dialog; choosing a thread's passage opens that passage's conversation.
-  await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);await expect(notes.locator('.thread-context')).toHaveText('Project notes');await expect(notes.locator('.thread-card')).toContainText('Clarify the first passage.');
-  await postNote(notes,'Project-wide convention.');await notes.locator('.thread-card').filter({hasText:'Clarify the first passage.'}).getByRole('button',{name:'Passage 1',exact:true}).click();
+  await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);await expect(notes.locator('.thread-context')).toHaveText('Project notes');await expect(notes.locator('.conv-thread')).toContainText('Clarify the first passage.');
+  // The same thread, the same names: the note you wrote is signed You in both places.
+  const same=notes.locator('.conv-thread').filter({hasText:'Clarify the first passage.'});await expect(same.locator('.conv-message').first().locator('.conv-who')).toHaveText('You');await expect(same.getByRole('button',{name:'Ask the translator',exact:true})).toHaveAttribute('aria-pressed','false');
+  await postNote(notes,'Project-wide convention.');await expect(notes.locator('.conv-thread').filter({hasText:'Project-wide convention.'})).toHaveAttribute('data-assigned','reviewer');
+  await same.getByRole('button',{name:'Passage 1',exact:true}).click();
   await expect(page.getByRole('region', {name: 'Notes', exact: true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(title(page)).toHaveText('Passage 1');await expect(thread(page,'Clarify the first passage.')).toBeVisible();
   await pair(page,2);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(0);await pair(page,1);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(1);
   await expect(row(page,1).getByRole('button',{name:'Review',exact:true})).toHaveAttribute('data-open','true');
@@ -43,7 +47,7 @@ test('open completed and closed remain distinct with a retained closure reason',
   await modal.getByRole('textbox',{name:'Reason for closing',exact:true}).fill('Duplicate of the preceding discussion.');await modal.getByRole('button',{name:'Close note',exact:true}).click();
   await expect(modal).toHaveCount(0);await expect(card).toHaveAttribute('data-status','closed');await expect(card.locator('.conv-state')).toHaveText('Closed');
   await card.locator('.conv-thread-line').click();await expect(card).toContainText('Closed: Duplicate of the preceding discussion.');
-  await menuCommand(page, 'Notes');await expect(projectNotes(page).locator('.thread-card')).toHaveAttribute('data-state','closed');
+  await menuCommand(page, 'Notes');await expect(projectNotes(page).locator('.conv-thread')).toHaveAttribute('data-status','closed');
 });
 
 test('translator assignments are automatically queued and results join the same discussion',async({page})=>{
@@ -87,5 +91,5 @@ test('filtered notes search includes comments without turning them into duplicat
   // Searching and filtering live in the project's notes.
   await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);
   await notes.getByRole('button',{name:'Filter notes',exact:true}).click();await notes.getByRole('searchbox',{name:'Search notes',exact:true}).fill('distinctive');
-  await expect(notes.locator('.thread-card')).toHaveCount(1);await expect(notes.locator('.thread-card')).toContainText('Original request.');
+  await expect(notes.locator('.conv-thread')).toHaveCount(1);await expect(notes.locator('.conv-thread')).toContainText('Original request.');
 });

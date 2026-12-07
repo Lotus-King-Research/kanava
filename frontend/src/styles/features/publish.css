@@ -48,6 +48,12 @@
   .publication-download:hover { background: var(--control); }
   .publication-findings { padding-left: var(--space-6); overflow-wrap: anywhere; }
   .publication-findings li { margin-bottom: var(--space-2); }
+  /* The whole text's problems (E2): dimmed while they are counted again, each kind with links to its passages. */
+  .publication-problems[aria-busy=true] { opacity: .65; }
+  .publication-problems > p { margin: var(--space-1) 0 0; }
+  .publication-finding-passages { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); margin-top: var(--space-1); }
+  .publication-passage { min-height: 0; padding: 0 var(--space-1); color: var(--accent-text); font: inherit; font-variant-numeric: tabular-nums; }
+  .publication-passage:hover { text-decoration: underline; }
 
   /* Settings › Appearance points to Publish for the publication's typography. */
   .appearance-publication { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-4); }

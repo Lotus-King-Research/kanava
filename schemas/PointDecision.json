@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "description": "An answer to one of a passage's points (passage_points.py): keep the accepted wording as it is, with an optional\nreason, or withdraw that answer. Asking the translator is a note about the point (ThreadPost.point_id).",
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "keep",
+        "reopen"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "outcome"
+  ],
+  "title": "PointDecision",
+  "type": "object"
+}

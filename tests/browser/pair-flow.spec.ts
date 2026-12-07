@@ -12,7 +12,7 @@ async function open(page: Page) {
 const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
 const settle = (page: Page) => page.evaluate(async () => {await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));});
 
-test('pair row is text-first with five accessible icon toggles, a style menu and no phonetics or redundant navigation', async ({page}) => {
+test('pair row is text-first with four accessible icon toggles, a Ready state, a style menu and no phonetics or redundant navigation', async ({page}) => {
   await open(page); const pair = row(page);
   await expect(pair.locator('.pair-tools button')).toHaveCount(6);
   await expect(pair.locator('.pair-tools svg')).toHaveCount(6);
@@ -20,7 +20,9 @@ test('pair row is text-first with five accessible icon toggles, a style menu and
   await expect(pair.getByRole('button', {name: 'Passage style', exact: true})).toHaveAttribute('aria-haspopup', 'menu');
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
-  for (const label of ['Word boundaries', 'Alignment', 'Review', 'History', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
+  for (const label of ['Word boundaries', 'Alignment', 'Review', 'History']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
+  // The Ready ring is a state, not a toggle.
+  await expect(pair.getByRole('button', {name: 'Not Ready', exact: true})).not.toHaveAttribute('aria-pressed');
   // Status text appears only for an exception, beside the tools on one centre line.
   await expect(pair.locator('.save-status')).toHaveText(''); await pair.locator('.target-text').fill('An exception to show.');
   await expect(pair.locator('.save-status')).toHaveAttribute('data-activity', 'saved'); await expect(pair.locator('.save-status')).toHaveText('Draft · alignment needs review');
@@ -63,14 +65,23 @@ test('alignment toggles symmetrically, follows the selected pair and leaves the 
   await expect(toggle).toHaveAttribute('aria-pressed', 'false'); await expect(target).toHaveText(before!);
 });
 
-test('Ready is a keyboard-operable icon state and reopens review without losing the icon', async ({page}) => {
+test('the Ready ring shows the passage state and opens its review; R marks and reopens it without losing the icon', async ({page}) => {
   await open(page); const pair = row(page), ready = pair.locator('.ready-action');
+  await expect(ready).toHaveAccessibleName('Not Ready'); await expect(ready).not.toHaveAttribute('aria-pressed');
+  // The ring opens the Review tab, where Mark Ready is; it never marks Ready itself.
   await ready.focus(); await ready.press('Space');
-  await expect(ready).toHaveAttribute('aria-pressed', 'true'); await expect(ready).toHaveAccessibleName('Reopen review');
+  await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
+  await expect(ready).toHaveAccessibleName('Not Ready');
+  // R marks it Ready from the passage; the ring follows, and the next passage takes focus.
+  await pair.locator('.target-text').click(); await page.keyboard.press('Escape'); await expect(pair).toBeFocused();
+  await page.keyboard.press('r');
+  await expect(ready).toHaveAccessibleName('Ready'); await expect(ready).toHaveAttribute('data-ready', 'true');
   await expect(ready.locator('svg')).toHaveCount(1);
   await expect(row(page, 2)).toBeFocused();
-  await ready.press('Space'); await expect(ready).toHaveAttribute('aria-pressed', 'false');
-  await expect(ready).toHaveAccessibleName('Mark Ready'); await expect(ready.locator('svg')).toHaveCount(1);
+  // R on a Ready passage reopens its review.
+  await page.keyboard.press('k'); await expect(pair).toBeFocused(); await page.keyboard.press('r');
+  await expect(ready).toHaveAttribute('data-ready', 'false');
+  await expect(ready).toHaveAccessibleName('Not Ready'); await expect(ready.locator('svg')).toHaveCount(1);
   await pair.locator('.target-text').fill('Continue editing the continuous text.');
   await expect(pair.locator('.save-status')).toHaveAttribute('data-activity','saved'); await expect(ready.locator('svg')).toHaveCount(1);
 });
@@ -163,8 +174,9 @@ test('alignment loading can be cancelled without a delayed drawer reopening', as
 test('Ready rejects duplicate activation while its exact checkpoint is in flight', async ({page}) => {
   await open(page); const ready = row(page).locator('.ready-action'); let writes = 0;
   await page.route('**/segments/1/ready', async route => {writes++; await route.continue();});
-  await ready.evaluate(node => {node.click(); node.click();});
-  await expect(ready).toHaveAttribute('aria-pressed', 'true'); expect(writes).toBe(1);
+  // R pressed twice at once, from the passage.
+  await row(page).evaluate(node => {for (let n = 0; n < 2; n++) node.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', bubbles: true, cancelable: true}));});
+  await expect(ready).toHaveAttribute('data-ready', 'true'); expect(writes).toBe(1);
   await expect(ready).not.toHaveAttribute('aria-busy', 'true');
   await expect(ready.locator('svg')).toHaveCount(1);
 });

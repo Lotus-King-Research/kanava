@@ -1,10 +1,12 @@
 """Durable inline drafts, exact suggestion application, history, review and readiness."""
 from __future__ import annotations
 
+import json
 from contextlib import nullcontext
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
+from . import passage_points
 from .contracts import (
     ChangeRecord,
     Diagnostic,
@@ -14,6 +16,7 @@ from .contracts import (
     FormattingInput,
     Mark,
     PairRevision,
+    PointDecision,
     Proposal,
     ProposalDecision,
     ReadyInput,
@@ -38,6 +41,7 @@ from .integrity import (
     validate_alignment,
     validate_tokens,
 )
+from .passages import AI_REVIEW, policy_change
 from .policies import Policies
 from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
 from .translation import Translations
@@ -62,6 +66,7 @@ class Editor:
         self.memory_status = None
         self.realignment = None
         self.word_draft_target = None
+        self.settle_notes = None  # (db, project_id, point_id, state, note_ids=None) -> the notes about a point it settled.
 
     @staticmethod
     def _marks(text: str, marks: list[Mark]):
@@ -126,6 +131,9 @@ class Editor:
         self._write_draft(db, draft)
         changed = not head or text != head["target_text"] or alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
         if changed:
+            if db.execute("SELECT 1 FROM ready WHERE edition_id=? AND segment_id=? AND ready=1", (edition_id, segment_id)).fetchone():
+                # What Ready kept belongs to that Ready: an edit that clears it opens those points again.
+                self.withdraw_ready_points(db, edition, segment_id, head)
             db.execute("UPDATE ready SET ready=0 WHERE edition_id=? AND segment_id=?", (edition_id, segment_id))
         self.w.audit(db, edition_id, "draft.saved", {"segment_id": segment_id, "sequence": draft.sequence, "client_id": request.client_id, "action": request.action})
         if self.on_saved:
@@ -418,6 +426,24 @@ class Editor:
                         db.execute("UPDATE proposal_state SET state='conflicted',updated_at=? WHERE proposal_id=? AND state='pending'", (now(), pid))
             raise
 
+    def decline_in(self, db, edition_id, proposal_ids):
+        """Keep the current wording instead of these suggestions."""
+        for proposal_id in proposal_ids:
+            db.execute("UPDATE proposal_state SET state='declined',updated_at=? WHERE proposal_id=?", (now(), proposal_id))
+            self.w.audit(db, edition_id, "proposal.declined", {"proposal_id": proposal_id})
+
+    def restore_in(self, db, edition_id, proposal_ids):
+        """Offer again suggestions a kept point declined, when that point is reopened."""
+        for proposal_id in proposal_ids:
+            if db.execute("UPDATE proposal_state SET state='pending',updated_at=? WHERE proposal_id=? AND state='declined'",
+                          (now(), proposal_id)).rowcount:
+                self.w.audit(db, edition_id, "proposal.reopened", {"proposal_id": proposal_id})
+
+    def _suggestions(self, db, edition_id, segment_id):
+        rows = db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid",
+                          (edition_id, segment_id)).fetchall()
+        return [{**self.r.load(db, proposal_id, kind="proposal"), "state": state} for proposal_id, state in rows]
+
     def decide_in(self, db, request: ProposalDecision) -> dict:
         """Apply native proposals inside a caller's guarded transaction."""
         previous = self.r.operation(db, request.operation_id, request)
@@ -430,9 +456,7 @@ class Editor:
         if any(s is None or s[0] not in {"pending", "conflicted"} for s in states):
             fail("PROPOSAL_STALE", "One of these suggestions already has a decision.", 409)
         if request.decision == "decline":
-            for proposal in proposals:
-                db.execute("UPDATE proposal_state SET state='declined',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
-                self.w.audit(db, proposal.translation_edition_id, "proposal.declined", {"proposal_id": proposal.proposal_id})
+            self.decline_in(db, proposals[0].translation_edition_id, request.proposal_ids)
             result = {"decision": "declined", "proposal_ids": request.proposal_ids}
         else:
             first = proposals[0]
@@ -599,6 +623,8 @@ class Editor:
                 ref = digest(json_bytes(retained)) if retained else None
             review['policy_snapshot_ref'] = ref
             review['policy_outdated'] = self.p.fingerprint(retained, source) != self.p.fingerprint(current, source) if retained else None
+            # What changed: the passage's own glossary terms, or instructions the edition says once (weak spots T6).
+            review['policy_change'] = policy_change(retained, current, source) if review['policy_outdated'] else None
             review['policy_collections'] = [{'name': c['name'], 'revision': c['revision']} for c in retained['collections']] if retained else []
         # Only the latest review of each kind is current; an earlier one is history, readable but no longer owed.
         latest = {review['reviewer_kind']: review['review_event_id'] for review in reviews}
@@ -670,12 +696,21 @@ class Editor:
                                       "Review the outstanding findings and acknowledge them when marking Ready.", 409, diagnostics)
                 fail("REVIEW_ACKNOWLEDGEMENT_REQUIRED", "Review the outstanding findings and acknowledge them when marking Ready.", 409)
             policy_ref = self.p.pin(db, edition)
-            event_id = self.record_ready(db, edition, segment_id, head["revision"],
-                                         self.r.reference(db, head["pair_revision_id"]), policy_ref,
+            pair_ref = self.r.reference(db, head["pair_revision_id"])
+            event_id = self.record_ready(db, edition, segment_id, head["revision"], pair_ref, policy_ref,
                                          ready=request.ready, acknowledge_findings=request.acknowledge_findings)
+            # Ready keeps the wording: what is still open is recorded as kept by it, and withdrawing Ready withdraws that.
+            current = self.points_in(db, edition, segment_id, head, source=source, reviews=reviews, status=status)
+            kept = []
+            basis = self._basis(db, head)
+            if request.ready:
+                kept = passage_points.keep_open(self.r, self.w, db, edition_id, segment_id, pair_ref, current, event_id, basis)
+            else:
+                passage_points.withdraw_ready(self.r, self.w, db, edition_id, segment_id, pair_ref, current, basis)
             if request.ready:
                 self._review(db, head["pair_revision_id"], ReviewResponse(outcome="pass", findings=[]), "human", None)
-            result = {"ready": request.ready, "revision": head["revision"], "event_id": event_id, "policy_snapshot_ref": policy_ref}
+            result = {"ready": request.ready, "revision": head["revision"], "event_id": event_id, "policy_snapshot_ref": policy_ref,
+                      "kept": len(kept)}
             if request.accept_draft:
                 result.update(pair=head, draft=self.w.draft(db, edition_id, segment_id))
             self.r.finish_operation(db, operation_id, payload, result)
@@ -696,6 +731,84 @@ class Editor:
                    "revision=excluded.revision,policy_ref=excluded.policy_ref,ready=excluded.ready,event_id=excluded.event_id",
                    (edition_id, segment_id, revision, policy_ref, int(ready), event_id))
         return event_id
+
+    def points_in(self, db, edition, segment_id, head, *, source=None, reviews=None, status=None, policy=None, proposals=None):
+        """The passage's points about its accepted wording, each with the decision recorded on it (passage_points.py)."""
+        if not head:
+            return []
+        if proposals is None:
+            proposals = self._suggestions(db, edition.translation_edition_id, segment_id)
+        if source is None:
+            source = self.w.segment(db, edition.text_version_id, segment_id).source_text
+        reviews = reviews if reviews is not None else self._reviews(db, head["pair_revision_id"])
+        status = status if status is not None else self.p.status(db, edition, source, head["policy_snapshot_ref"])
+        policy = policy if policy is not None else self.p.effective(db, edition)
+        validation = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation")
+        tokens = [t.model_dump() for t in target_tokens(head["target_text"], edition.target_language, self.w.character(db))]
+        found = passage_points.voices(head, reviews, [d.model_dump() for d in validation.diagnostics],
+                                      self.p.checks(policy, source, head["target_text"], forms=True), status["conflicts"], proposals,
+                                      target_tokens=tokens)
+        return passage_points.points(self.r, db, edition.translation_edition_id, segment_id,
+                                     self.r.reference(db, head["pair_revision_id"]), found)
+
+    def _basis(self, db, head):
+        """The latest AI review of the accepted revision, which the points' open count was made with."""
+        row = db.execute(AI_REVIEW.format(revision="?"), (head["pair_revision_id"],)).fetchone() if head else None
+        return json.loads(row[0])["review_event_id"] if row else None
+
+    def decide_point(self, edition_id: str, segment_id: int, point_id: str, request: PointDecision):
+        """Keep the wording as it is for one point, or withdraw that answer; attributed to whoever made it."""
+        payload = {"kind": "point_decision", "edition_id": edition_id, "segment_id": segment_id, "point_id": point_id,
+                   "request": request.model_dump(), "actor": AUDIT_ACTOR.get()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, request.operation_id, payload)
+            if previous is not None:
+                return previous
+            edition = self.w.edition(db, edition_id)
+            head = self.w.head(db, edition_id, segment_id)
+            suggestions = self._suggestions(db, edition_id, segment_id)
+            current = self.points_in(db, edition, segment_id, head, proposals=suggestions)
+            point = passage_points.current_point(current, point_id)
+            declined = []
+            if request.outcome == "keep":
+                # Keeping the wording is the answer to the point's suggestions too.
+                open_ = {p["proposal_id"] for p in suggestions if p["state"] in {"pending", "conflicted"}}
+                declined = [proposal_id for proposal_id in passage_points.suggestions(point) if proposal_id in open_]
+                self.decline_in(db, edition_id, declined)
+            elif point["decision"]:
+                self.restore_in(db, edition_id, point["decision"].get("declined", []))
+            # The conversation about the point ends with it, and opens again with it.
+            resolved = []
+            if self.settle_notes and request.outcome == "keep":
+                resolved = self.settle_notes(db, edition.project_id, point_id, "completed")
+            elif self.settle_notes and point["decision"] and point["decision"].get("resolved"):
+                self.settle_notes(db, edition.project_id, point_id, "open", point["decision"]["resolved"])
+            result = passage_points.decide(self.r, self.w, db, edition_id, segment_id, self.r.reference(db, head["pair_revision_id"]),
+                                           current, point_id, request.outcome, request.reason, declined=declined, resolved=resolved,
+                                           basis=self._basis(db, head))
+            self.r.finish_operation(db, request.operation_id, payload, result)
+            return result
+
+    def answer_point(self, db, edition, segment_id, point_id, *, note_id, ask, strict=True):
+        """A note about a point, in the caller's transaction: asking the translator is recorded as the point's answer. A
+        note sent to the translator later asks about its point only while that point is current (strict=False)."""
+        head = self.w.head(db, edition.translation_edition_id, segment_id)
+        current = self.points_in(db, edition, segment_id, head)
+        if not any(point["point_id"] == point_id for point in current):
+            if not strict:
+                return
+            fail("POINT_SUPERSEDED", "This point changed or a newer review replaced it. Read the passage again.", 409)
+        if ask:
+            passage_points.decide(self.r, self.w, db, edition.translation_edition_id, segment_id,
+                                  self.r.reference(db, head["pair_revision_id"]), current, point_id, "ask", note_id=note_id,
+                                  basis=self._basis(db, head))
+
+    def withdraw_ready_points(self, db, edition, segment_id, head):
+        """Open again the points Ready kept, when something other than a person withdrawing Ready clears it."""
+        if head:
+            passage_points.withdraw_ready(self.r, self.w, db, edition.translation_edition_id, segment_id,
+                                          self.r.reference(db, head["pair_revision_id"]),
+                                          self.points_in(db, edition, segment_id, head), self._basis(db, head))
 
     def ready_status_in(self, db, edition, segment, head):
         """Return native approval currentness without treating a historical row as approval."""
@@ -728,13 +841,16 @@ class Editor:
             proposals = []
             for p in db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid", (edition_id, segment_id)):
                 proposal = self.r.load(db, p[0], kind="proposal")
-                proposal["policy_outdated"] = self.p.fingerprint(self.r.document(db, proposal["policy_snapshot_ref"]), segment.source_text) != self.p.fingerprint(current_policy, segment.source_text)
+                retained = self.r.document(db, proposal["policy_snapshot_ref"])
+                proposal["policy_outdated"] = self.p.fingerprint(retained, segment.source_text) != self.p.fingerprint(current_policy, segment.source_text)
+                proposal["policy_change"] = policy_change(retained, current_policy, segment.source_text) if proposal["policy_outdated"] else None
                 proposals.append({**proposal, "state": p[1]})
             if any(p["state"] == "accepted" for p in proposals):
                 takers = self._suggestion_takers(db, edition_id, segment_id, draft)
                 for p in proposals:
                     if p["state"] == "accepted":
                         p["decided_by"] = takers.get(p["proposal_id"])
+            reviews = self._reviews(db, head["pair_revision_id"]) if head else []
             formatting, formatting_revision = self.r.setting(db, edition.text_version_id, f"formatting:{segment_id}", {"formatting": segment.initial_formatting})
             target_text = draft["text"] if draft else head["target_text"] if head else ""
             preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
@@ -753,7 +869,10 @@ class Editor:
                     "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy) if self.fix_status else None,
                     # Translation memory carried across a source checkpoint, and the earlier English offered instead.
                     "memory": self.memory_status(db, edition, segment, head, draft) if self.memory_status else None,
-                    "proposals": proposals, "reviews": self._reviews(db, head["pair_revision_id"]) if head else [],
+                    "proposals": proposals, "reviews": reviews,
+                    # What the review, the translator and the checks raise about the accepted wording, each answerable.
+                    "points": self.points_in(db, edition, segment_id, head, source=segment.source_text, reviews=reviews,
+                                             status=policy, policy=current_policy, proposals=proposals),
                     "validation_findings": [d.model_dump() for d in self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics] if head else [],
                     "marks": draft["marks"] if draft else self._retained_marks(db, head),
                     "terminology_findings": self.p.checks(current_policy, segment.source_text, target_text),
@@ -805,7 +924,7 @@ class Editor:
                 revision = {**self.r.load(db, row[0], kind="pair_revision"), "reviews": self._reviews(db, row[0])}
                 revision["by"] = self._revision_by(db, revision)
                 if imported := imported_revision(self.r, db, revision):
-                    revision["imported"] = imported  # Who supplied the wording, for the conversation.
+                    revision["imported"] = imported  # Who supplied the wording, for the History timeline.
                 history.append(revision)
             return history
 

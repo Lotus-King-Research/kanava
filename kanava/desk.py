@@ -178,7 +178,8 @@ ATTENTION = (('alignment', 'passage needs alignment', 'passages need alignment')
              ('draft', 'unaccepted draft', 'unaccepted drafts'),
              ('untranslated', 'untranslated passage', 'untranslated passages'),
              ('ai_findings', 'passage with findings', 'passages with findings'),
-             ('policy_updates', 'passage with glossary or guideline updates', 'passages with glossary or guideline updates'))
+             # Translated or approved before its glossary, guidelines or dictionaries changed (weak spots T6).
+             ('policy_updates', 'passage whose instructions changed', 'passages whose instructions changed'))
 
 
 def attention_counts(totals, editions=1):

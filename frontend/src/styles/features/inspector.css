@@ -45,14 +45,13 @@
   .inspector-resize::after { content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(50% - 1px); inline-size: var(--indicator); background: transparent; transition: background-color var(--motion-fast) var(--motion-curve); }
   .inspector-resize:is(:hover, :focus-visible, [data-dragging])::after { background: var(--accent-text); }
 
-  /* Words: the selection's answers first, then the passage's terms, then the AI commands, the alignment editor and KVP phonetics. */
-  /* The answers are a group that more sections follow, so its last section keeps its rule. */
-  .words-answers:not(:last-child) > .pane-section:last-child { border-bottom: 1px solid var(--hairline); }
+  /* Words (weak spots E3): the selection, the passage's glossary terms, earlier translations and the word links lead;
+   * the dictionaries, research and phonetics follow. One heading voice: every section is a pane-section label. */
+  .words-hint { margin: 0; }
   .words-selection .pane-section-header .words-add-term { min-height: var(--control-sm); font-size: var(--text-sm); }
   .words-selection .selection-preview { margin: 0 0 var(--space-2); }
-  .words-answer { margin-top: var(--space-3); }
-  .words-answer-label { margin: 0 0 var(--space-1); color: var(--muted); font-size: var(--text-xs); font-weight: var(--label-weight); }
-  .words-counterpart-text { margin: 0; overflow-wrap: anywhere; }
+  .words-counterpart { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; }
+  .words-counterpart-text { min-width: 0; overflow-wrap: anywhere; }
   .words-counterpart-text:not(.tibetan) { font-family: var(--font-prose); font-size: var(--note-size); }
   .words-term { padding-block: var(--space-2); border-bottom: 1px solid var(--hairline); }
   .words-term:last-child { border-bottom: 0; }

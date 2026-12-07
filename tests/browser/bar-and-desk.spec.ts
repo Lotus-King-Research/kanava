@@ -40,8 +40,16 @@ test('one 52 px bar names the text, its edition and progress, and always marks t
   await modes(page).getByRole('button', {name: 'Publish', exact: true}).click(); await expect(publish).toBeVisible();
   await expect(modes(page).getByRole('button', {name: 'Publish', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(modes(page).getByRole('button', {name: 'Read', exact: true})).not.toHaveAttribute('aria-current', 'page');
+  // Publish chooses its editions in its own setup, so the bar leaves its edition picker out (weak spots E6).
+  await expect(bar(page).getByRole('combobox', {name: 'Translation edition', exact: true})).toHaveCount(0);
   await page.keyboard.press('Escape'); await expect(publish).toBeVisible();
   await modes(page).getByRole('button', {name: 'Read', exact: true}).click(); await expect(publish).toBeHidden();
+  await expect(modes(page).getByRole('button', {name: 'Read', exact: true})).toHaveAttribute('aria-current', 'page');
+  await expect(bar(page).getByRole('combobox', {name: 'Translation edition', exact: true})).toBeVisible();
+  // Under a place no mode is lit; closing the place gives the mode back (weak spots E4).
+  await menuCommand(page, 'Guidelines'); await expect(page.locator('.fullscreen-view[data-view=guidelines]')).toBeVisible();
+  await expect(modes(page).locator('[aria-current]')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click(); await expect(page.locator('.fullscreen-view[data-view=guidelines]')).toHaveCount(0);
   await expect(modes(page).getByRole('button', {name: 'Read', exact: true})).toHaveAttribute('aria-current', 'page');
   // Each thing once: Appearance only in Settings, one Project settings, and no Manage library.
   await expect(page.getByRole('button', {name: 'Appearance', exact: true})).toHaveCount(0);

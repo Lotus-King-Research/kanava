@@ -71,6 +71,9 @@
     --text-bo: round(1.3em, 1px);
     --text-bo-sm: round(var(--text-sm) * 1.3, 1px);
     --leading-bo: 1.5;
+    /* One Tibetan line among interface lines: its box holds the stacks, head marks above and subjoined letters below, so
+       they never run into the line beneath (weak spots X1). */
+    --leading-bo-line: 2;
     --leading-ui: 1.5;
     --leading-prose: 1.7;
     --tracking-label: .06em;

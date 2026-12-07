@@ -45,6 +45,22 @@ test('policy editing recovers across panel switches and reload, with terms, refe
   await page.getByRole('button', {name: 'Used by', exact: true}).click();await expect(page.getByRole('dialog', {name: 'Collection usage', exact: true})).toContainText('Readable translation');
 });
 
+test('Guidelines opens on the collection this project has in use, and a shared one only when chosen (weak spots E4)', async ({page}) => {
+  // A shared collection applies to every project: opened by default, writing here would change them all.
+  const shared = await libraryCollection(page, 'shared-in-use');await open(page);
+  const collection = page.getByLabel('Collection', {exact: true}), create = page.getByRole('button', {name: 'New collection', exact: true});
+  await expect(collection.locator('option:checked')).toHaveText('New collection · not saved yet');await expect(create).toBeHidden();
+  await expect(collection.locator(`option[value="${shared}"]`)).toHaveCount(1);
+  await page.getByLabel('Collection name', {exact: true}).fill('Own instructions');
+  await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use plain English.');await save(page, 1);
+  const own = await collection.inputValue();
+  await page.reload();await openGuidelines(page);
+  await expect(collection).toHaveValue(own);await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
+  await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use plain English.');
+  await create.click();await expect(collection.locator('option:checked')).toHaveText('New collection · not saved yet');
+  await expect(page.locator('.policy-save-status')).toHaveText('Not saved yet');await expect(create).toBeHidden();
+});
+
 test('Export collection from Guidelines keeps the unfinished rows saved in the collection table', async ({page}) => {
   const {project} = await open(page);const policyId = 'table-' + crypto.randomUUID();
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Table words', scope: 'project', scope_id: project.project.project_id, expected_revision: 0, entries: [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}], guidelines: {}, active: true}})).ok()).toBeTruthy();

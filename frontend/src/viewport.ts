@@ -30,7 +30,9 @@ type Note = {segment_id: number | null; anchor_status: string; data?: {additiona
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type PositionState = {position: ReadingPosition | null; version: number};
 type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]};
-export type ReadingIndex = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null};
+export type ReadingIndex = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null;
+  /** The passages whose latest review was made under earlier instructions, and what changed since (weak spots T6). */
+  reviewed_before?: number; policy_changes?: string[]};
 export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan'};
 
 function positionKey(libraryId: string, mode: string, path: string) {return `kanava-${mode}:${libraryId}:${path}`;}
@@ -117,6 +119,8 @@ export class TextViewport {
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
   /** Passages per state among those the search matches (the reading index's counts). */
   get counts() { return this.index.counts ?? {}; }
+  /** Passages reviewed under earlier instructions among those the search matches, and what changed since. */
+  get reviewedBefore() { return {count: this.index.reviewed_before ?? 0, changes: this.index.policy_changes ?? []}; }
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
   setSegmentationStatus(text: string) {

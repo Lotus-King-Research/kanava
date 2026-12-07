@@ -116,6 +116,8 @@ export class PolicyPane {
   private policies: Policy[] = [];
   private context!: Context;
   private choice = '';
+  /** New collection was chosen: the editor starts one, not the collection in use. */
+  private fresh = false;
   private dirty = false;
   private current: Policy | null = null;
   private draft: PolicyDraftSession | null = null;
@@ -164,16 +166,32 @@ export class PolicyPane {
   /** Whether this editor holds unapplied changes to the collection. Only Apply changes applies them. */
   pendingFor(policyId: string) {return !!this.draft && this.current?.policy_id === policyId;}
   private relevant() {return this.policies.filter(p => p.scope === 'global' || p.scope_id === this.projectId || p.scope_id === this.edition.translation_edition_id);}
+  /** The collection Guidelines opens on: the one this project has in use, then this edition's own. A shared collection
+   * applies to every project, so it is chosen from the list and never opened by default: writing here never changes
+   * every project's instructions, or starts their reviews again, unasked. */
+  private inUse() {
+    const applied = this.context.effective.collections;
+    return (applied.find(p => p.scope === 'project' && p.scope_id === this.projectId)
+      ?? applied.find(p => p.scope === 'edition' && p.scope_id === this.edition.translation_edition_id))?.policy_id ?? null;
+  }
   private render() {
     this.root.replaceChildren();
     if (this.host) this.choice = this.host.collection;
     else {
-      const options = [{label: 'New collection', value: ''}, ...this.relevant().map(p => ({label: `${p.name} · ${scopes[p.scope] ?? p.scope} · revision ${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}))];
-      if (this.choice && !options.some(p => p.value === this.choice)) options.push({label: 'Unsaved collection', value: this.choice});
+      // The collection in use opens first, as the Glossary's does (weak spots E4); New collection is an action, and a
+      // collection not saved yet is listed as that.
+      if (!this.choice && !this.fresh) this.choice = this.inUse() ?? '';
+      const options = this.relevant().map(p => ({label: `${p.name} · ${scopes[p.scope] ?? p.scope} · revision ${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}));
+      if (!options.some(p => p.value === this.choice)) options.unshift({label: 'New collection · not saved yet', value: this.choice});
       const menu = select(options, this.choice);menu.onchange = () => {const selected = menu.value;void (async () => {await this.draft?.flush();this.choice = selected;recoveryStorage.removeItem(this.contextKey + ':draft');await this.edit();})().catch(report);};
       // Guidelines in the Glossary's frame (coherence review A4): the collection first, then its guidelines, then Advanced
       // with the Glossary's groups in the Glossary's order.
-      const create = button('New collection', () => {if (!menu.value) return;menu.value = '';menu.dispatchEvent(new Event('change'));}, 'quiet');
+      const create = button('New collection', () => void (async () => {
+        if (!this.relevant().some(p => p.policy_id === this.choice)) return;
+        await this.draft?.flush();this.choice = '';this.fresh = true;recoveryStorage.removeItem(this.contextKey + ':draft');this.render();
+      })().catch(report), 'quiet');
+      // A collection not saved yet is new already.
+      create.hidden = !this.relevant().some(p => p.policy_id === this.choice);
       const collection = paneSection('Collection', [create], 'policy-collection');collection.append(field('Collection', menu));
       this.root.append(collection);
     }
@@ -211,12 +229,12 @@ export class PolicyPane {
     this.draft = editing;this.content.inert = false;
     if (this.draft) value = this.draft.policy;
     if (value.revision) {const mutable = (action: PolicyAction) => !action.patches.some(p => p.path[0] === 'scope' || p.path[0] === 'scope_id');history.undo = history.undo.filter(mutable);history.redo = history.redo.filter(mutable);}
-    this.choice = value.policy_id;this.current = value;this.dirty = !!this.draft || !!copy || !old;
+    this.choice = value.policy_id;this.fresh = false;this.current = value;this.dirty = !!this.draft || !!copy || !old;
     indexPolicyEntries(value);
     const prepared = !editing && value.entries.length > 2000 ? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, value, undefined, true) : null;
     const undo = button('Undo change', () => travel('undo'), 'quiet'), redo = button('Redo change', () => travel('redo'), 'quiet');
     const historyStatus = el('span', 'muted policy-undo-status');
-    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'New collection · edit to start a draft.');if (this.draft && this.paired) {try {recoveryStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
+    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'Not saved yet');if (this.draft && this.paired) {try {recoveryStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
     this.updateHistoryStatus = status;
     const remember = () => {
       this.dirty = true;

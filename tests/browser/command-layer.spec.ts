@@ -296,14 +296,12 @@ test('a passage is reviewed from start to finish without the pointer: read, chec
   await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#inspector-tabpanel')).toContainText('gnosis');
   await expect(row(page, 9)).toBeFocused();
-  // R marks it Ready: its finding needs acknowledging, and Enter confirms.
+  // R marks it Ready: it keeps the wording on its point and says so, with Undo; nothing asks first.
   await page.keyboard.press('r');
-  const acknowledge = page.getByRole('dialog', {name: 'Review remaining findings', exact: true});
-  await expect(acknowledge.getByRole('button', {name: 'Mark Ready and acknowledge findings', exact: true})).toBeFocused();
-  await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page, eid, 9)).ready).toBe(true);
-  await expect(acknowledge).toBeHidden(); await expect(row(page, 10)).toBeFocused();
-  // R on the next passage needs no acknowledgement.
+  await expect(page.getByText('Passage 9 marked Ready. One point recorded as kept.', {exact: true})).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0); await expect(row(page, 10)).toBeFocused();
+  // R on the next passage does the same.
   await page.keyboard.press('r'); await expect.poll(async () => (await state(page, eid, 10)).ready).toBe(true);
   await expect(row(page, 11)).toBeFocused(); await expect(row(page, 11)).toHaveClass(/active/);
   await page.keyboard.press('k'); await expect(row(page, 10)).toBeFocused();
@@ -465,7 +463,7 @@ test('formatting is offered over a selection, and the toolbar no longer carries 
   await rhythm(page);
   const toolbar = page.getByRole('group', {name: 'Editor controls', exact: true});
   for (const name of ['Bold', 'Italic', 'Link']) await expect(toolbar.getByRole('button', {name, exact: true})).toHaveCount(0);
-  const bubble = page.getByRole('toolbar', {name: 'Formatting', exact: true});
+  const bubble = page.getByRole('toolbar', {name: 'Selection', exact: true});
   await expect(bubble).toBeHidden();
   // Double-click the first word ("Celestial").
   await text(page, 13).dblclick({position: {x: 24, y: 12}});

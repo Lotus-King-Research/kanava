@@ -8,6 +8,8 @@ from contextlib import nullcontext
 
 from .errors import fail
 from .integrity import digest, json_bytes
+from .passage_points import answered as answered_points
+from .passage_points import to_review
 
 FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
 # Each edition's current policy reference by policy inputs, with each retained snapshot's verdict per passage.
@@ -79,15 +81,20 @@ def finding_count(issues, review, checks=0):
     return issues + checks + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
 
 
-def ai_findings(db, head):
+def ai_findings(db, head, answered=None):
     """The finding count for one head revision, as the passage filter, the gutter and Contents count it: everything
-    Ready asks to acknowledge as a finding."""
+    Ready asks to acknowledge as a finding, and once someone answered the passage's points, those still open."""
     if not head:
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
+    review = json.loads(review[0]) if review else None
     validation = db.execute('SELECT ' + VALIDATION_FINDINGS.format(validation='?'), (head.get('validation_record_id'),)).fetchone()[0] or 0
     terms = db.execute('SELECT ' + TERM_FINDINGS.format(revision='?'), (head['pair_revision_id'],)).fetchone()[0] or 0
-    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None, validation + terms)
+    counted = finding_count(len(head.get('translation_issues') or []), review, validation + terms)
+    if not answered or head['segment_id'] not in answered:
+        return counted
+    head_ref = db.execute('SELECT artifact_ref FROM records WHERE id=?', (head['pair_revision_id'],)).fetchone()[0]
+    return to_review(answered, head['segment_id'], head_ref, review, counted)
 
 
 def human_ready(row, edition_id):
@@ -101,14 +108,25 @@ def human_ready(row, edition_id):
         and event.get('pair_revision_ref') == row['head_ref'] and event.get('policy_snapshot_ref') == row['ready_policy'])
 
 
-def policy_delta(before, after):
-    """Compile the same applicable-policy difference as Policies.fingerprint."""
-    def common(value):
-        return {'baseline': value['baseline'], 'language': value['target_language'],
-                'reference_dictionaries': value.get('reference_dictionaries'),
-                'guidelines': [{'precedence': g['precedence'], 'sections': g['sections']} for g in value['guidelines']]}
-    if json_bytes(common(before)) != json_bytes(common(after)):
-        return True, ()
+# What a policy says to every passage, as Policies.fingerprint compares it; the glossary is compared term by term.
+COMMON_PARTS = {
+    'baseline': lambda value: value['baseline'],
+    'language': lambda value: value['target_language'],
+    'dictionaries': lambda value: value.get('reference_dictionaries'),
+    'guidelines': lambda value: [{'precedence': g['precedence'], 'sections': g['sections']} for g in value['guidelines']],
+}
+# How an edition's notice names what changed (weak spots T6), in the order it names them.
+CHANGE_ORDER = ('glossary', 'guidelines', 'dictionaries', 'baseline', 'language')
+
+
+def policy_parts(before, after):
+    """Which instructions for every passage differ between two policies: the baseline rules, the target language, the
+    reference dictionaries or the guidelines."""
+    return [part for part, value in COMMON_PARTS.items() if json_bytes(value(before)) != json_bytes(value(after))]
+
+
+def changed_terms(before, after):
+    """The glossary terms (headwords and aliases) of the entries that differ between two policies."""
     entries = {}
     def counts(value):
         result = Counter()
@@ -120,7 +138,21 @@ def policy_delta(before, after):
         return result
     old, new = counts(before), counts(after)
     changed = [entries[key] for key in old.keys() | new.keys() if old[key] != new[key]]
-    return False, tuple({term for entry in changed for term in [entry['headword'], *entry['aliases']] if term})
+    return tuple({term for entry in changed for term in [entry['headword'], *entry['aliases']] if term})
+
+
+def policy_delta(before, after):
+    """Compile the same applicable-policy difference as Policies.fingerprint."""
+    if policy_parts(before, after):
+        return True, ()
+    return False, changed_terms(before, after)
+
+
+def policy_change(before, after, source):
+    """What changed for one passage between the policy a decision was made under and the current one (weak spots T6):
+    the instructions for every passage, and the changed glossary terms that occur in its Tibetan. Only the terms are
+    the passage's own; the rest is the same for every passage of the edition, which says it once."""
+    return {'parts': policy_parts(before, after), 'terms': sorted(term for term in changed_terms(before, after) if term in source)}
 
 
 class Passages:
@@ -136,6 +168,7 @@ class Passages:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             outdated = self._outdated(db, edition)
+            answered = answered_points(db, edition_id)
 
             note_matches = set()
             if scope == 'annotations' or query and scope == 'all':
@@ -180,7 +213,7 @@ class Passages:
                 WHERE s.text_version_id=? ORDER BY s.segment_id
             """, (edition_id, edition_id, edition.text_version_id)).fetchall()
             counts = dict.fromkeys(FILTERS, 0)
-            items = []
+            items, reviewed_before = [], 0
             for row in rows:
                 source, target = row['source_text'], row['target_text']
                 if query:
@@ -196,9 +229,14 @@ class Passages:
                 policy_changed = outdated(baseline, row['segment_id'], source, ready=bool(authority and not row['dirty']))
                 ready = authority and not row['dirty'] and not policy_changed
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
+                # A latest review made under earlier instructions, which the edition says once (weak spots T6). A review
+                # recorded before reviews kept their own policy was made under its revision's, as a translation run's is.
+                reviewed_before += bool(review) and outdated(review.get('policy_snapshot_ref') or row['head_policy'],
+                                                             row['segment_id'], source, told=True)
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
                     alignment=bool(target.strip()) and not bool(row['aligned']),
-                    ai_findings=bool(finding_count(row['translation_findings'], review, row['check_findings'] or 0)),
+                    ai_findings=bool(to_review(answered, row['segment_id'], row['head_ref'], review,
+                                               finding_count(row['translation_findings'], review, row['check_findings'] or 0))),
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
@@ -215,7 +253,10 @@ class Passages:
                     'heading': (target or source)[:180] if row['formatting'].startswith('h') else '',
                     **({'source_content': content} if content else {}),
                     'statuses': [key for key, value in flags.items() if value]})
+            # The passages whose latest review was made under earlier instructions, and what changed since, said once
+            # for the edition (weak spots T6).
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
+                    'reviewed_before': reviewed_before, 'policy_changes': outdated.changes() if reviewed_before else [],
                     'query': query, 'scope': scope, 'status': status}
 
     def waiting(self, edition_id, db):
@@ -243,10 +284,11 @@ class Passages:
             LEFT JOIN events re ON re.event_id=rd.event_id
             LEFT JOIN artifacts ra ON ra.hash=re.artifact_ref
             WHERE h.edition_id=? ORDER BY h.segment_id""", (edition_id,))
-        count, first = 0, None
+        count, first, answered = 0, None, answered_points(db, edition_id)
         for row in rows:
             review = json.loads(row['ai_review']) if row['ai_review'] else None
-            if not finding_count(row['translation_findings'], review, row['check_findings'] or 0):
+            if not to_review(answered, row['segment_id'], row['head_ref'], review,
+                             finding_count(row['translation_findings'], review, row['check_findings'] or 0)):
                 continue
             if human_ready(row, edition_id) and not row['dirty']:
                 continue
@@ -269,10 +311,11 @@ class Passages:
                 CURRENT_POLICY.popitem(last=False)
 
         # This scan's own changes, unbounded for its lifetime: however many snapshots interleave, each is read and
-        # compared once per scan, even when the shared cache has evicted it.
-        scanned = {}
+        # compared once per scan, even when the shared cache has evicted it. The reviews it finds made under earlier
+        # instructions, with their passages' Tibetan, tell the edition's notice what changed.
+        scanned, flagged = {}, {}
 
-        def outdated(ref, segment_id, source, ready=False):
+        def outdated(ref, segment_id, source, ready=False, told=False):
             # A passage's source and a retained snapshot never change, so their verdict is kept for these inputs.
             # Ready marks keep theirs apart, so a scan of every passage's drafts and heads cannot crowd them out of
             # the status poll; each snapshot's change against the current policy is kept too, so even a verdict that
@@ -295,7 +338,31 @@ class Passages:
                 verdict = changed_for(delta, source)
                 if len(verdicts) < VERDICT_LIMIT:
                     verdicts[(ref, segment_id)] = verdict
+            if verdict and told:
+                flagged.setdefault(ref, []).append(source)
             return verdict
+
+        def changes():
+            """What changed since the reviews this scan was told about, in CHANGE_ORDER: the instructions for every
+            passage, and the glossary where changed terms occur in those passages."""
+            nonlocal policy
+            found = set()
+            for ref, sources in flagged.items():
+                change = current.setdefault('changes', OrderedDict()).get(ref)
+                if change is None:
+                    policy = policy or self.s.policies.effective(db, edition)
+                    retained = self.r.document(db, ref)
+                    change = policy_parts(retained, policy), changed_terms(retained, policy)
+                    with CURRENT_POLICY_LOCK:
+                        current['changes'][ref] = change
+                        while len(current['changes']) > DELTA_LIMIT:
+                            current['changes'].popitem(last=False)
+                parts, terms = change
+                found.update(parts)
+                if terms and any(term in source for source in sources for term in terms):
+                    found.add('glossary')
+            return [part for part in CHANGE_ORDER if part in found]
+        outdated.changes = changes
         return outdated
 
     def ready_count(self, edition_id, *, db):

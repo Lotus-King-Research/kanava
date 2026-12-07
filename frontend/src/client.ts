@@ -98,7 +98,7 @@ export function notify(message: string, error = false) {
 }
 /** A notice for a change that starts or stops work, with Undo beside it (coherence review W3). */
 export function notifyUndo(message: string, undo: () => unknown) {
-  const box = document.createElement('div'); box.className = 'notice notice-undo'; box.append(message);
+  const box = document.createElement('div'); box.className = 'notice notice-undo'; box.append(el('span', 'notice-text', message));
   const action = button('Undo', async () => {box.remove(); await undo();}, 'quiet'); box.append(action);
   document.querySelector('#notifications')!.append(box); setTimeout(() => box.remove(), 8000);
 }

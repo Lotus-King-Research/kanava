@@ -315,3 +315,32 @@ def test_notes_list_filters_by_kind_from_one_store(notes):
     assert s.note_threads.list(pid, eid, note_type='pedurma')['total'] == 0
     with pytest.raises(KanavaError):
         s.note_threads.list(pid, eid, note_type='other')
+
+
+def test_a_new_passage_note_carries_the_words_it_was_written_about(notes):
+    from kanava.note_contracts import PassageNoteAnchor
+    s, pid, eid, _ = notes
+    state = s.editor.state(eid, 1)
+    source = state['segment']['source_text']
+    word = source[:4]
+    note = post(s, pid, eid, 'About these syllables.', segment_id=1,
+                anchor=PassageNoteAnchor(side='source', start=0, end=4, text=word))
+    assert (note['anchor_side'], note['start'], note['end'], note['anchor_text']) == ('source', 0, 4, word)
+    assert note['anchor_text_sha256'] and note['segment_id'] == 1
+    # The same rules as a reattachment: the words must be exactly where the selection said.
+    with pytest.raises(KanavaError) as wrong:
+        post(s, pid, eid, 'Elsewhere.', segment_id=1, anchor=PassageNoteAnchor(side='source', start=1, end=5, text=word + 'x'))
+    assert wrong.value.code == 'ANNOTATION_ANCHOR_UNRESOLVED'
+    # Only a new note on a passage has words of its own; a reply keeps its thread's anchor.
+    with pytest.raises(KanavaError):
+        post(s, pid, eid, 'A reply.', parent_id=note['annotation_id'], anchor=PassageNoteAnchor(side='source', start=0, end=4, text=word))
+    with pytest.raises(KanavaError):
+        post(s, pid, eid, 'Project-wide.', anchor=PassageNoteAnchor(side='source', start=0, end=4, text=word))
+    head = state['head']
+    if head:
+        target = head['target_text']
+        anchored = post(s, pid, eid, 'This English.', segment_id=1, assigned_to='translator',
+                        anchor=PassageNoteAnchor(side='target', start=0, end=3, text=target[:3], revision=head['revision']))
+        assert (anchored['anchor_side'], anchored['anchor_text'], anchored['assigned_to']) == ('target', target[:3], 'translator')
+    # A request without an anchor is unchanged, so earlier operation receipts still match.
+    assert 'anchor' not in ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, body='x').model_dump()

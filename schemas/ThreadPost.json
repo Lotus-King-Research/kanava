@@ -1,5 +1,68 @@
 {
   "$defs": {
+    "PassageNoteAnchor": {
+      "additionalProperties": false,
+      "description": "The words a new passage note is about, as selected: in the Tibetan or in the translation. A translation anchor\nnames the accepted revision, or the working draft, its offsets count in; the annotation rules check them exactly.",
+      "properties": {
+        "side": {
+          "enum": [
+            "source",
+            "target"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        },
+        "draft_sequence": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Draft Sequence"
+        }
+      },
+      "required": [
+        "side",
+        "start",
+        "end",
+        "text"
+      ],
+      "title": "PassageNoteAnchor",
+      "type": "object"
+    },
     "SourceNoteAnchor": {
       "additionalProperties": false,
       "properties": {
@@ -100,6 +163,30 @@
         }
       ],
       "default": null
+    },
+    "anchor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PassageNoteAnchor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "point_id": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Point Id"
     }
   },
   "required": [

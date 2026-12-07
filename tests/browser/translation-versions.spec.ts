@@ -14,7 +14,7 @@ test('Versions opens the History tab with original AI text, exact string hash an
   await expect(item.locator('.version-author')).toHaveText('Translator · AI');await expect(item.locator('.version-text')).toHaveText('Tibetan text.');
   const hash=await page.evaluate(async()=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('Tibetan text.')))].map(v=>v.toString(16).padStart(2,'0')).join(''));
   await expect(item.locator('code')).toHaveText(hash);expect(await item.locator('time').getAttribute('datetime')).toMatch(/T.*Z$/);
-  await expect(page.locator('#passage-inspector')).toContainText('Saved versions');await expect(page.getByRole('tab',{name:/^History/})).toHaveAttribute('aria-selected','true');await expect(inspected(page)).toHaveText('Passage 1');
+  await expect(page.locator('#passage-inspector')).toContainText('Timeline');await expect(page.getByRole('tab',{name:/^History/})).toHaveAttribute('aria-selected','true');await expect(inspected(page)).toHaveText('Passage 1');
   const box=await pane(page).boundingBox(),workspace=await page.locator('.workspace').boundingBox();expect(box!.x).toBeGreaterThanOrEqual(workspace!.x+workspace!.width-1);
   await expect(page.locator('.app-bar')).toBeVisible();
   await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();await expect(pane(page)).toHaveCount(0);
@@ -23,7 +23,7 @@ test('Versions opens the History tab with original AI text, exact string hash an
 test('every autosave, including empty and Unicode text, appears without acceptance',async({page})=>{
   await setup(page);await open(page);await saved(page,'First reviewer wording.');
   await expect(pane(page).locator('.version-entry').first().locator('.version-text')).toHaveText('First reviewer wording.',{timeout:15000});
-  await expect(pane(page).locator('.version-entry').first().locator('.version-author')).toHaveText('Reviewer · human');
+  await expect(pane(page).locator('.version-entry').first().locator('.version-author')).toHaveText('You');
   await saved(page,'é 😀\nSecond line.');await saved(page,'');
   await expect(pane(page).locator('.version-entry')).toHaveCount(4);await expect(pane(page).locator('.version-entry').first().locator('.version-empty')).toHaveText('Empty translation');
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();const history=await(await page.request.get(`/api/editions/${eid}/segments/1/versions`)).json();expect(history.items[1].text).toBe('é 😀\nSecond line.');expect(history.items.every((v:any)=>v.kind==='draft'||v.version===1)).toBe(true);

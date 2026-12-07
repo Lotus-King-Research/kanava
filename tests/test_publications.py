@@ -92,6 +92,43 @@ def test_final_layout_components_and_human_ready_requirement(published, layout):
     assert all(u.ready_event_ref for u in doc.units) if layout != 'source' else not any(u.ready_event_ref for u in doc.units)
 
 
+
+def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(published, monkeypatch):
+    """Weak spots E2: Publish counts what keeps the whole text from a final publication, not one preview page, and
+    says it in one word everywhere."""
+    services, project, request = published
+    pid, repo, final = project['project']['project_id'], services.workspace.repo, request.model_copy(update={'mode': 'final'})
+
+    def stored():
+        with repo.connection() as db:
+            return [db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('records', 'artifacts', 'operations')]
+
+    before = stored()
+    with monkeypatch.context() as patched:
+        # Counting reads one snapshot: the automated work and other windows can write meanwhile.
+        patched.setattr(repo, 'transaction', lambda *args, **kwargs: pytest.fail('Counting problems took the write lock.'))
+        found = services.publications.problems(pid, final)
+    assert stored() == before and found['total_units'] == 2
+    assert [(d['code'], d['path'], d['message']) for d in found['diagnostics']] == [
+        ('NOT_READY', 'segments.1', 'Not Ready under the current instructions.'),
+        ('NOT_READY', 'segments.2', 'Not Ready under the current instructions.')]
+    # The problems a final publication is refused for, over the whole text, where a preview page holds one passage.
+    with pytest.raises(KanavaError) as refused:
+        capture(published, 'not-ready', mode='final')
+    assert refused.value.message == 'Final publication blocked. Resolve the listed problems for this layout.'
+    assert [d.model_dump() for d in refused.value.diagnostics] == found['diagnostics']
+    assert len(services.publications.preview(pid, final, 0, 1)['diagnostics']) == 1
+    page = services.publications.preview(pid, request, 1, 1)['html']
+    assert 'Draft publication · 1 problem for a final publication in passage 2.' in page
+    assert 'Draft publication · 2 problems for a final publication in passages 1–2.' in services.publications.preview(pid, request)['html']
+    app = create_app(repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(app, headers={'X-Kanava-Client': 'local'}) as client:
+        over_http = client.post(f'/api/projects/{pid}/publication-problems', json=final.model_dump())
+    assert over_http.status_code == 200 and over_http.json() == found, over_http.text
+    ready(published)
+    assert services.publications.problems(pid, final)['diagnostics'] == []
+    assert 'Draft publication · no problems for a final publication.' in services.publications.preview(pid, request, 0, 2)['html'].replace(' in passages 1–2', '')
+
 def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text(published):
     import io
 

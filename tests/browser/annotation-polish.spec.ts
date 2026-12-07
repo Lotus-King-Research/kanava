@@ -53,7 +53,10 @@ test('a lost original-post edit response is replayed once after reload',async({p
   let first=true;const identities:string[]=[];
   await page.route(`**/api/projects/${pid}/threads/${note.annotation_id}`,async route=>{if(route.request().method()!=='PATCH')return route.continue();identities.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;await route.abort();}else await route.fulfill({response});});
   await text.fill('Changed once.');await card.getByRole('button',{name:'Update note',exact:true}).click();await expect(card.locator('.thread-compose-status').first()).toContainText('unconfirmed');
-  await page.reload();await showPair(page);await edit();await expect(text).toHaveValue('Changed once.');
+  // A reload reopens the inspector where it was (weak spots X4), so its Review tool is not pressed again: that closes it.
+  await expect(page).toHaveURL(/[?&]passage=1(&|$)/);await page.reload();
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');await expect(pane(page)).toBeVisible();
+  await edit();await expect(text).toHaveValue('Changed once.');
   await card.getByRole('button',{name:'Update note',exact:true}).click();await expect(text).toHaveCount(0);expect(identities).toHaveLength(2);expect(identities[1]).toBe(identities[0]);
   const history=await(await page.request.get(`/api/projects/${pid}/editorial/${note.annotation_id}/history`)).json();expect(history.entries).toHaveLength(2);
 });
@@ -72,8 +75,8 @@ test('AI completion never overwrites typing whose draft save is still in flight'
 
 test('opening an anchored note from another edition follows the same pair thread',async({page})=>{
   const {pid,eid,p}=await open(page);const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;await create(page,pid,other,'Belongs to the other edition.');
-  await menuCommand(page, 'Notes');await expect(page.locator('.thread-card')).toHaveCount(1);
-  await page.locator('.thread-card').getByRole('button',{name:'Passage 1',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
+  await menuCommand(page, 'Notes');const notes=page.getByRole('region', {name: 'Notes', exact: true}).locator('.conv-thread');await expect(notes).toHaveCount(1);
+  await notes.getByRole('button',{name:'Passage 1',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
   await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');await expect(threads(page)).toContainText('Belongs to the other edition.');
   await pane(page).getByRole('textbox',{name:'New note',exact:true}).fill('Continue in the destination pair.');await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(threads(page)).toHaveCount(2);
 });
