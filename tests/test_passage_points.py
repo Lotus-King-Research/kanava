@@ -6,7 +6,7 @@ from kanava.api import Services
 from kanava.contracts import PointDecision, ReadyInput
 from kanava.errors import KanavaError
 from kanava.note_contracts import ThreadPost, ThreadUpdate
-from kanava.passage_points import merge
+from kanava.passage_points import KEY, _point_id, merge
 from kanava.storage import AUDIT_ACTOR, identity
 from scripts.serve_test import review_fixture, seed
 
@@ -48,12 +48,70 @@ def test_a_doubt_and_a_finding_on_the_same_words_are_one_point_answered_once(pas
     assert all(point['decision'] is None for point in found)
 
 
-def test_merge_joins_overlapping_words_and_keeps_checks_and_whole_passage_points_apart():
+def test_merge_joins_overlapping_words_and_keeps_points_about_no_words_apart():
     def voice(kind, tokens=(), spans=()):
         return {'kind': kind, 'source_token_ids': list(tokens), 'target_spans': [{'start': a, 'end': b} for a, b in spans]}
     groups = merge([voice('finding', [1], [(0, 5)]), voice('check'), voice('doubt', [2]), voice('finding', [], [(3, 9)]),
                     voice('finding'), voice('doubt', [2, 4]), voice('doubt', [4])])
     assert [[v['kind'] for v in group] for group in groups] == [['finding', 'finding'], ['check'], ['doubt', 'doubt', 'doubt'], ['finding']]
+
+
+def test_a_check_about_aligned_words_joins_the_finding_about_them():
+    """A check that names words is a point about them like any other (T5, #393); one about none stays apart."""
+    def voice(kind, tokens=(), spans=()):
+        return {'kind': kind, 'source_token_ids': list(tokens), 'target_spans': [{'start': a, 'end': b} for a, b in spans]}
+    found = [voice('finding', [1], [(0, 7)]), voice('check', [], [(4, 7)]), voice('check'), voice('check', [3], [])]
+    assert [[v['kind'] for v in group] for group in merge(found)] == [['finding', 'check'], ['check'], ['check']]
+    # As points were made before, every check stays apart.
+    assert len(merge(found, checks_join=False)) == 4
+
+
+def glossary_checks(monkeypatch, s, *codes):
+    """Kanava's glossary checks of the passage, as named here."""
+    checks = [{'code': 'TERMINOLOGY_REVIEW', 'entry_id': f'term-{code}', 'headword': code, 'form': code,
+               'message': f"Preferred rendering '{code}' was not found; review context and inflection."} for code in codes]
+    monkeypatch.setattr(s.editor.p, 'checks', lambda *args, **kwargs: [dict(check) for check in checks])
+
+
+def test_a_new_check_never_renames_the_points_after_it_or_drops_their_answers(passage, monkeypatch):
+    s, _, eid = passage
+    def checks():
+        return [point for point in points(s, eid) if point['voices'][0]['kind'] == 'check']
+    glossary_checks(monkeypatch, s, 'text', 'script')
+    before = {point['voices'][0]['headword']: point['point_id'] for point in checks()}
+    decide(s, eid, before['script'], 'keep', 'Script is right here.')
+    # A glossary change adds a check ahead of the others.
+    glossary_checks(monkeypatch, s, 'letters', 'text', 'script')
+    after = {point['voices'][0]['headword']: point for point in checks()}
+    assert after['script']['point_id'] == before['script'] and after['script']['decision']['reason'] == 'Script is right here.'
+    assert after['text']['point_id'] == before['text'] and after['letters']['decision'] is None
+    # The same check twice is one point.
+    glossary_checks(monkeypatch, s, 'text', 'text', 'script')
+    assert [point['voices'][0]['headword'] for point in checks()] == ['text', 'script']
+
+
+def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_its_point(passage, monkeypatch):
+    s, _, eid = passage
+    glossary_checks(monkeypatch, s, 'text', 'script')
+    finding = points(s, eid)[0]
+    decide(s, eid, finding['point_id'], 'keep', 'As it is.')
+    check = next(point for point in points(s, eid) if point['voices'][0].get('headword') == 'script')
+    # An answer on the check recorded under its id from before #393, which named the check's place among the checks.
+    repo = s.workspace.repo
+    with repo.transaction() as db:
+        data, version = repo.setting(db, eid, KEY.format(1), {})
+        legacy = _point_id(data['pair_revision_ref'], check['voices'], legacy=True)
+        assert legacy != check['point_id']
+        earlier = {**data['decisions'][finding['point_id']], 'reason': 'Script is the term here.'}
+        repo.save_setting(db, eid, KEY.format(1), {**data, 'decisions': {**data['decisions'], legacy: earlier}}, version)
+    assert next(point for point in points(s, eid) if point['point_id'] == check['point_id'])['decision'] == earlier
+    # Answering another point keeps it, now under the point's id.
+    decide(s, eid, finding['point_id'], 'reopen')
+    with repo.connection() as db:
+        data, _ = repo.setting(db, eid, KEY.format(1), {})
+    assert data['decisions'] == {check['point_id']: earlier}
+    decide(s, eid, check['point_id'], 'reopen')
+    assert all(point['decision'] is None for point in points(s, eid))
 
 
 def test_keeping_a_point_is_recorded_with_its_reason_and_can_be_reopened(passage):

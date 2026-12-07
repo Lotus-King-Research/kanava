@@ -36,6 +36,8 @@ export class ThreadComposer {
   readonly root = el('section', 'thread-composer'); readonly text = el('textarea', 'thread-input');
   private status = el('span', 'thread-compose-status'); private hint = el('p', 'thread-assignment-hint');
   private anchorLine = el('p', 'thread-anchor');
+  /** + Reference and + Apparatus, which go on to a note's details. */
+  private kinds: HTMLButtonElement[] = [];
   private assigned: Role = 'reviewer'; private initial: Role = 'reviewer'; private attempt?: Attempt; private anchor: NoteAnchor | null = null;
   private busy = false; private composing = false; private available = true;
   private to = select([{value: 'reviewer', label: 'No one'}, {value: 'translator', label: 'The translator'}], 'reviewer');
@@ -70,7 +72,7 @@ export class ThreadComposer {
     // A research reference or a Pedurma apparatus goes on to its details, with what was typed so far.
     if (root && !host.sourceAnchor && !host.point && host.details) {
       for (const [type, label, name] of [['research', '+ Reference', 'Add a research reference'], ['pedurma', '+ Apparatus', 'Add a Pedurma apparatus']] as const) {
-        const kind = button(label, () => this.details(type), 'conv-link thread-kind'); kind.setAttribute('aria-label', name); rail.append(kind);
+        const kind = button(label, () => this.details(type), 'conv-link thread-kind'); kind.setAttribute('aria-label', name); rail.append(kind); this.kinds.push(kind);
       }
     }
     this.conflict.hidden = true;
@@ -110,7 +112,8 @@ export class ThreadComposer {
     this.anchor = anchor; this.retain(); this.sync();
   }
   private async details(type: NoteInput['type']) {
-    if (!this.host.details || this.busy) return;
+    // An unconfirmed post keeps its field and recovery copy until sending again reconciles it (#393).
+    if (!this.host.details || this.busy || this.attempt) return;
     const body = this.text.value; this.text.value = ''; this.anchor = null; this.assigned = this.initial; recoveryStorage.removeItem(this.key); this.status.textContent = ''; this.sync();
     await this.host.details(type, body);
   }
@@ -124,17 +127,20 @@ export class ThreadComposer {
   private sync() {
     this.send.disabled = !this.available || this.busy || this.composing || (!this.text.value.trim() && !this.attempt);
     this.send.setAttribute('aria-busy', String(this.busy));
+    for (const kind of this.kinds) kind.disabled = !this.available || this.busy || !!this.attempt;
     if (this.to.value !== this.assigned && (this.assigned === 'reviewer' || this.assigned === 'translator')) this.to.value = this.assigned;
     const toTranslator = !this.parent && !this.edit && this.assigned === 'translator';
     this.hint.hidden = !toTranslator;
     this.hint.textContent = this.host.segmentId === null ? 'The translator replies here.' : 'The translator replies here, and any change it makes is saved as a draft.';
     // The words a selection quoted, with a way back to the whole passage.
     this.anchorLine.hidden = !this.anchor;
-    if (this.anchor && this.anchorLine.dataset.words !== this.anchor.text) {
+    // The same words on the other side are another anchor, quoted and tagged for their language (#393).
+    const anchored = this.anchor ? `${this.anchor.side}:${this.anchor.text}` : '';
+    if (this.anchor && this.anchorLine.dataset.words !== anchored) {
       const words = el('span', this.anchor.side === 'source' ? 'thread-anchor-words conv-bo' : 'thread-anchor-words', this.anchor.side === 'source' ? quote(this.anchor.text) : `“${quote(this.anchor.text)}”`);
       if (this.anchor.side === 'source') words.lang = 'bo';
       const drop = button('×', () => {this.setAnchor(null); this.focus();}, 'conv-link thread-anchor-drop'); drop.setAttribute('aria-label', 'Write about the whole passage instead');
-      this.anchorLine.replaceChildren('On ', words, ' ', drop); this.anchorLine.dataset.words = this.anchor.text;
+      this.anchorLine.replaceChildren('On ', words, ' ', drop); this.anchorLine.dataset.words = anchored;
     } else if (!this.anchor) delete this.anchorLine.dataset.words;
     // The field opens while you write in it, and stays open while it holds words, a choice or an unconfirmed post.
     this.root.toggleAttribute('data-open', this.root.contains(document.activeElement) || !!this.text.value || !!this.attempt || !!this.edit || !!this.anchor

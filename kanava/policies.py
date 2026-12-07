@@ -333,8 +333,8 @@ class Policies:
         def occurs(form):
             return bool(form and regex.search(r"(?<![\p{L}\p{M}\p{N}])" + regex.escape(form.casefold()) + r"(?![\p{L}\p{M}\p{N}])", folded))
         for entry in self.applicable(snapshot, source):
-            forms = [entry["preferred"], *entry["allowed"]]
-            if entry["mandatory"] and not any(occurs(form) for form in forms):
+            renderings = [entry["preferred"], *entry["allowed"]]
+            if entry["mandatory"] and not any(occurs(rendering) for rendering in renderings):
                 findings.append({"code": "TERMINOLOGY_REVIEW", "entry_id": entry["entry_id"], "headword": entry["headword"],
                                  **({"form": entry["preferred"]} if forms else {}),
                                  "message": f"Preferred rendering '{entry['preferred']}' was not found; review context and inflection."})

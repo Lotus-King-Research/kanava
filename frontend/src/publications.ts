@@ -275,7 +275,9 @@ export class Publications {
     const list = el('ul', 'publication-findings');
     for (const kind of kinds.values()) {
       const row = el('li'), shown = kind.passages.slice(0, named);
-      const many = kind.passages.length ? count(kind.passages.length, 'passage') : kind.others > 1 ? `${kind.others}` : '';
+      // Every problem of the kind counts: its passages, and the notes it names, which name no passage (#393).
+      const passages = kind.passages.length ? count(kind.passages.length, 'passage') : '';
+      const many = passages && kind.others ? `${passages} and ${count(kind.others, 'note')}` : passages || (kind.others > 1 ? `${kind.others}` : '');
       row.append(el('span', 'publication-finding-what', `${kind.message.replace(/\.$/, '')}${many ? ` · ${many}` : ''}`));
       if (shown.length) {
         const links = el('span', 'publication-finding-passages');
