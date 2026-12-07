@@ -355,6 +355,13 @@ def test_project_search_limits_to_one_text_and_edition(project):
             expected_parent_revision=1, text='kept phrase'))
     entries = s.project_search.search(pid, 'kept phrase', scope='target', translation_edition_id=eid)['entries']
     assert [e['translation_edition_id'] for e in entries] == [eid]
-    version = p['source_edition']['active_text_version_id']
+    source = p['source_edition']
+    version = source['active_text_version_id']
+    derived = s.projects.derive_source(source['source_edition_id'], 'བོད་ སྐད།', 'Alternate reading',
+        'Correct transcription', 1, 'source-search-scope')
+    other_version = derived['source_edition']['active_text_version_id']
+    assert other_version != version
+    unfiltered = s.project_search.search(pid, 'བོད་', scope='source')['entries']
+    assert {e['text_version_id'] for e in unfiltered} == {version, other_version}
     entries = s.project_search.search(pid, 'བོད་', scope='source', text_version_id=version)['entries']
-    assert entries and {e['text_version_id'] for e in entries} == {version}
+    assert {e['text_version_id'] for e in entries} == {version}
