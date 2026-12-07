@@ -22,6 +22,7 @@ from lxml import etree
 from .publication_content import (
     component_language,
     components,
+    draft_status,
     note_label,
     note_numbers,
     note_text,
@@ -339,7 +340,7 @@ class Writer:
                 "note",
             )
         if publication.mode == "draft":
-            self.paragraph(f"Draft publication · {len(publication.diagnostics)} unresolved checks.", "note")
+            self.paragraph(f"Draft publication · {draft_status(publication)}", "note")
         attached = notes_by_segment(publication)
         for unit in publication.units:
             if unit.source_content:

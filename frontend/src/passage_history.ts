@@ -1,4 +1,5 @@
 import {el} from './client';
+import {changedInstructions, termsChanged} from './labels';
 import {cap, counted, list, names, prose, spell, wordingChange, type Who} from './thread_view';
 import type {CarriedRecord, Proposal, SegmentState} from './types';
 
@@ -8,7 +9,10 @@ import type {CarriedRecord, Proposal, SegmentState} from './types';
 
 export interface Finding {code: string; note: string; source_token_ids: number[]; target_spans: {start: number; end: number}[]; suggestion: string | null}
 export interface Review {review_event_id?: string; reviewer_kind: string; outcome: string; findings: Finding[]; created_at?: string;
-  reused_from_review_id?: string | null; superseded?: boolean; policy_outdated?: boolean | null; policy_collections?: {name: string; revision: number}[]}
+  reused_from_review_id?: string | null; superseded?: boolean; policy_outdated?: boolean | null; policy_collections?: {name: string; revision: number}[];
+  /** What changed since, when it was made under earlier instructions: the passage's own glossary terms, and the
+   * instructions for every passage (weak spots T6). */ policy_change?: PolicyChange | null}
+export interface PolicyChange {parts: string[]; terms: string[]}
 export interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[];
   /** Who made it: for a taken suggestion whoever took it, otherwise whoever committed it. */ by?: 'agent' | 'human' | null;
   imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}}
@@ -88,7 +92,9 @@ export function passageEvents(revisions: Revision[], state: SegmentState): Histo
           if (finding.suggestion) node.append(el('span', 'conv-quote', ` Suggested “${finding.suggestion}”${proposal?.state === 'accepted' ? (takerOf(proposal) ? `, which ${takerOf(proposal)} took` : ', which was taken (who took it was not recorded)') : proposal?.state === 'declined' ? ', which you kept out' : ''}.`));
           return node;
         });
-        if (review.policy_outdated) nodes.push(el('p', 'conv-aside', 'Reviewed under earlier glossary or guideline instructions.'));
+        // The record says what changed since: the passage's own terms, or the instructions for every passage.
+        const since = termsChanged('Reviewed', review.policy_change) || (review.policy_change?.parts.length ? `Reviewed before ${changedInstructions(review.policy_change.parts)} changed.` : '');
+        if (since) nodes.push(el('p', 'conv-aside', since));
         if (collections) nodes.push(el('p', 'conv-aside', `Reviewed with ${collections}.`));
         return nodes;
       }});

@@ -14,8 +14,8 @@ class Reading:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def index(self, edition_id, query='', scope='all', status='all'):
-        return Passages(self.s).index(edition_id, query, scope, status)
+    def index(self, edition_id, query='', scope='all', status='all', *, items=True):
+        return Passages(self.s).index(edition_id, query, scope, status, include_items=items)
 
     def opening(self, edition_id, query, scope, status, view, recovered_segment):
         with self.r.connection() as db:

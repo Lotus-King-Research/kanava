@@ -77,6 +77,8 @@
   .conv-change del { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
   .conv-change ins { text-decoration: underline; text-decoration-color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: var(--space-1); }
   .conv-aside { margin: 0; color: var(--muted); font: italic var(--text-md) / var(--leading-prose) var(--font-prose); }
+  /* A check's own name, which its records use, under the plain words (T9). */
+  .conv-aside.conv-check-detail { margin-top: var(--space-1); font: var(--text-xs) / var(--leading-ui) var(--font-ui); }
   .conv-reply { min-height: 0; margin-inline-start: auto; padding: 0; border: 0; background: transparent; color: var(--accent-text); font-size: var(--text-sm); opacity: 0; }
   .conv-reply:hover { background: transparent; }
   .conv-message:hover .conv-reply, .conv-reply:focus-visible { opacity: 1; }

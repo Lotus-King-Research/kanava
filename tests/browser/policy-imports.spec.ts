@@ -53,10 +53,19 @@ test('new instructions queue review and label earlier reviews and suggestions wi
   await openGuidelines(page);await page.getByLabel('Applies to', {exact: true}).selectOption('edition');
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use short, direct sentences.');await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const jobs = await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json();expect(jobs.filter((job: any) => job.kind === 'review')).toHaveLength(4);
-  // Back in the text, the passage's Review tab labels the earlier review and suggestion.
+  // Back in the text: a guidelines change is the same for every passage, so the edition says it once, in Contents, with
+  // the way to review again; the passage's Review tab adds nothing, and its History keeps the record (weak spots T6).
   await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
+  const earlier = page.locator('.outline-rail .rail-earlier-text');
+  await expect(earlier).toHaveText(/^\d+ passages? reviewed under earlier instructions$/);
+  await expect(earlier).toHaveAttribute('data-tooltip', 'Reviewed before the guidelines changed.');
+  await expect(page.locator('.outline-rail').getByRole('button', {name: 'Review again', exact: true})).toBeAttached();
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();await page.getByRole('tab', {name: /^Review/}).click();
-  await expect(page.getByText('Reviewed under earlier glossary or guideline instructions.', {exact: true})).toBeVisible();await expect(page.getByText('Suggested under an earlier glossary or guidelines. Check it against the current ones.', {exact: true})).toBeVisible();
+  const conversation = page.locator('#passage-inspector .conversation');
+  await expect(conversation).toContainText('Review the proposed wording in this retained fixture.');
+  await expect(conversation).not.toContainText('before the'); await expect(conversation).not.toContainText('earlier glossary');
+  await page.getByRole('tab', {name: /^History/}).click();
+  await expect(page.locator('#translation-versions').getByText('Reviewed before the guidelines changed.', {exact: true})).toBeVisible();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan text.');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();expect(state.ready).toBe(false);expect(state.draft).toBeNull();
 });

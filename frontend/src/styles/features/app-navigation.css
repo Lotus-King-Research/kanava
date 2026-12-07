@@ -157,6 +157,10 @@
   .rail-legend > p { margin: 0; }
   .rail-position { color: var(--ink); font-size: var(--text-sm); }
   .rail-findings { min-height: var(--control-sm); margin-inline-start: calc(var(--space-1) * -1); padding-inline: var(--space-1); font-size: inherit; }
+  /* Passages reviewed under earlier instructions: said once for the edition, with the way to review them again (T6). */
+  .rail-earlier { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+  .rail-earlier-text { margin: 0; }
+  .rail-earlier-action { min-height: var(--control-sm); margin-inline-start: calc(var(--space-1) * -1); padding-inline: var(--space-1); color: var(--accent-text); font-size: inherit; }
   .rail-mark { margin-inline-end: var(--space-1); color: var(--accent-text); }
   .rail-ready > .rail-mark { color: var(--ink); }
   .rail-steps { position: relative; inset-inline-start: calc(var(--icon-inset) * -1); display: flex; gap: var(--space-1); }

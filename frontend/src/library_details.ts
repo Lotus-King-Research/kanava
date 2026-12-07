@@ -1,6 +1,6 @@
 import {api, button, el} from './client';
 import {timestamp} from './dates';
-import {count} from './labels';
+import {assignmentLabel, count} from './labels';
 import type {EditionProgress, TextStatus} from './processing_status';
 import {pipelineStages} from './project_pipeline';
 import type {ProjectDetail} from './types';
@@ -24,7 +24,7 @@ export const n = (value: number) => format.format(value);
 export const pair = (value: number, total: number | null) => total === null ? '—' : `${n(value)} / ${n(total)}`;
 /** An edition's review counts, each with its unit, as Ready counts them. */
 export const editionCounts = (counts: Counts) => [count(counts.draft, 'draft'), count(counts.alignment, 'passage needs alignment', 'passages need alignment'),
-  count(counts.ai_findings, 'passage with findings', 'passages with findings'), count(counts.policy_updates, 'passage with glossary or guideline updates', 'passages with glossary or guideline updates')].join(' · ');
+  count(counts.ai_findings, 'passage with findings', 'passages with findings'), count(counts.policy_updates, 'passage whose instructions changed', 'passages whose instructions changed')].join(' · ');
 
 /** Whether the reader's selection reaches into a node. */
 export function selected(node: Node) {
@@ -58,7 +58,7 @@ export class LibraryDetails {
       el('p', 'muted', editionCounts(e.counts)));
     }
     const o = summary.overview;
-    container.append(el('p', '', `${n(o.open_threads)} open notes · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${who === 'unassigned' ? who : 'for ' + who}`).join(' · ')));
+    container.append(el('p', '', `${n(o.open_threads)} open notes · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${assignmentLabel(who)}`).join(' · ')));
   }
 
   /** The row's numbers changed: shown details follow, unless someone is reading or using them. */

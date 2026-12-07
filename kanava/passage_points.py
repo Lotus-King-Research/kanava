@@ -8,6 +8,7 @@ review makes new points and an old decision never carries over to them. Marking 
 records it so; withdrawing Ready withdraws those records and nothing else (Q14)."""
 
 import json
+import re
 
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
@@ -38,9 +39,27 @@ def _suggestion(finding, revision, proposals, matched):
     return None
 
 
-def voices(head, reviews, diagnostics, terminology, conflicts, proposals=()):
+def _alignment_words(head, path, tokens):
+    """The words an alignment check is about (weak spots T9): its group's Tibetan tokens and English spans, one span per
+    run of words with only spaces between them. Nothing for any other check."""
+    match = re.fullmatch(r"alignment\[(\d+)\]", path or "")
+    groups = head.get("alignment") or []
+    if not match or not tokens or int(match.group(1)) >= len(groups):
+        return [], []
+    group, at = groups[int(match.group(1))], {token["token_id"]: token for token in tokens}
+    text, spans = head["target_text"], []
+    for token in sorted((at[i] for i in group["target_token_ids"] if i in at), key=lambda token: token["start"]):
+        if spans and not text[spans[-1]["end"]:token["start"]].strip():
+            spans[-1]["end"] = token["end"]
+        else:
+            spans.append({"start": token["start"], "end": token["end"]})
+    return sorted(group["source_token_ids"]), spans
+
+
+def voices(head, reviews, diagnostics, terminology, conflicts, proposals=(), target_tokens=None):
     """Everything said about the accepted wording that is still owed an answer, in the order the Review tab tells it:
-    the current reviews' findings, the translator's own doubts, then Kanava's checks."""
+    the current reviews' findings, the translator's own doubts, then Kanava's checks. A check about aligned words names
+    them, so it joins any finding about the same words (T5); a glossary check names its term and rendering (T9)."""
     found, matched = [], set()
     for review in reviews:
         if review.get("superseded") or (review["outcome"] == "pass" and not review["findings"]):
@@ -61,12 +80,14 @@ def voices(head, reviews, diagnostics, terminology, conflicts, proposals=()):
         found.append({"kind": "doubt", "who": "translator", "index": index, "code": issue["code"], "note": issue["note"],
                       "source_token_ids": sorted(issue["source_token_ids"]), "target_spans": [],
                       "created_at": head.get("created_at")})
-    checks = [(d["code"], d["message"], None) for d in diagnostics]
-    checks += [(t["code"], t["message"], t.get("entry_id")) for t in terminology]
-    checks += [("POLICY_CONFLICT", c["message"], c.get("entry_id")) for c in conflicts]
-    for index, (code, message, entry_id) in enumerate(checks):
+    checks = [(d["code"], d["message"], None, {}, _alignment_words(head, d.get("path"), target_tokens)) for d in diagnostics]
+    checks += [(t["code"], t["message"], t.get("entry_id"), {"headword": t.get("headword"), "form": t.get("form")}, ([], []))
+               for t in terminology]
+    checks += [("POLICY_CONFLICT", c["message"], c.get("entry_id"), {"headword": c.get("headword")}, ([], [])) for c in conflicts]
+    for index, (code, message, entry_id, term, (source_ids, spans)) in enumerate(checks):
         found.append({"kind": "check", "who": "checks", "index": index, "code": code, "note": message, "entry_id": entry_id,
-                      "source_token_ids": [], "target_spans": [], "created_at": head.get("created_at")})
+                      **{key: value for key, value in term.items() if value},
+                      "source_token_ids": source_ids, "target_spans": spans, "created_at": head.get("created_at")})
     return found
 
 

@@ -1,5 +1,7 @@
 import {api, ApiError, button, clientId, el, operation, report} from './client';
+import {termsChanged} from './labels';
 import {motion} from './motion';
+import {plainCheck} from './plain_checks';
 import {ExternalReviewPane} from './external_reviews';
 import {ThreadComposer, type NoteAnchor, type SourceNoteAnchor} from './thread_composer';
 import {ACKNOWLEDGED, ThreadView, cap, counted, hash, list, noteThread, noteWho, prose, spell, wordingChange,
@@ -392,17 +394,24 @@ export class PassageConversation implements ThreadOwner {
     const key = `point:${point.point_id}:${index}`, current = context.current, head = this.state!.head!;
     if (voice.kind === 'doubt') return {key: `${key}:${hash(voice.note)}`, who: 'translator', what: 'was unsure', meta: voice.code ? [humanize(voice.code)] : [],
       time: voice.created_at ?? undefined, body: () => [prose(voice.note)]};
-    if (voice.kind === 'check') return {key: `${key}:${hash(voice.note)}`, who: 'checks', what: voice.entry_id ? 'glossary' : humanize(voice.code ?? 'check'), body: () => [prose(voice.note)]};
+    if (voice.kind === 'check') {
+      // A check says what is wrong and what to do; its own name goes in the detail line (T9).
+      const check = plainCheck(voice, {en: spanText(head.target_text, voice.target_spans) || undefined, bo: this.tibetan(voice.source_token_ids) || undefined});
+      return {key: `${key}:${hash(JSON.stringify([voice.note, check.problem]))}`, who: 'checks', what: check.what,
+        body: () => [prose(check.problem), ...check.fix ? [prose(check.fix)] : [], el('p', 'conv-aside conv-check-detail', check.detail)]};
+    }
     const review = context.reviews.get(voice.review_event_id ?? ''), round = voice.who === 'reviewer' && review ? this.roundOf(review) : 0;
     // What the review was made under, said once, on its first message.
     const first = !!voice.review_event_id && !context.told.has(voice.review_event_id);
     if (first) context.told.add(voice.review_event_id!);
     const collections = (review?.policy_collections ?? []).map(c => `${c.name} · r${c.revision}`).join(', ');
-    const under = () => first && review ? [...review.policy_outdated ? [el('p', 'conv-aside', 'Reviewed under earlier glossary or guideline instructions.')] : [],
+    // Only a change to the passage's own glossary terms is said here; a change for every passage is the edition's (T6).
+    const changed = termsChanged('Reviewed', review?.policy_change);
+    const under = () => first && review ? [...changed ? [el('p', 'conv-aside', changed)] : [],
       ...collections ? [el('p', 'conv-aside', `Reviewed with ${collections}.`)] : []] : [];
     const earlier = !!proposal && (proposal.base_revision ?? head.revision) < head.revision;
     const fallback = voice.who === 'you' ? 'You asked for changes.' : voice.outcome === 'uncertain' ? 'The reviewer could not settle this passage.' : 'The reviewer asks for changes.';
-    return {key: `${key}:${hash(JSON.stringify([voice.note, voice.suggestion, proposal?.state, first, collections, review?.policy_outdated, context.fixing]))}:${hash(current)}`,
+    return {key: `${key}:${hash(JSON.stringify([voice.note, voice.suggestion, proposal?.state, first, collections, changed, context.fixing]))}:${hash(current)}`,
       who: voice.who === 'you' ? 'you' : 'reviewer', what: voice.outcome === 'uncertain' ? 'is uncertain' : 'asks for a change',
       meta: [...round ? [`round ${spell(round)}`] : [], ...voice.code ? [humanize(voice.code)] : []], time: voice.created_at ?? undefined,
       body: () => [prose(voice.note || fallback), ...under(),
@@ -411,7 +420,10 @@ export class PassageConversation implements ThreadOwner {
   /** What the translator is asked about a point when nothing is written: the point itself, in its own words. */
   private question(point: Point) {
     const said = (voice: PointVoice) => voice.kind === 'doubt' ? 'Your earlier doubt' : voice.kind === 'check' ? 'A check' : voice.who === 'you' ? 'My review' : 'The reviewer';
-    return ['Please look at this point again.', ...point.voices.map(voice => `${said(voice)}: ${voice.note}${voice.suggestion ? ` Suggested wording: “${voice.suggestion}”.` : ''}`)].join('\n');
+    // A check is asked in the words the Review tab shows it in (T9).
+    const words = (voice: PointVoice) => voice.kind === 'check' ? plainCheck(voice, {en: spanText(this.state?.head?.target_text ?? '', voice.target_spans) || undefined,
+      bo: this.tibetan(voice.source_token_ids) || undefined}).problem : voice.note;
+    return ['Please look at this point again.', ...point.voices.map(voice => `${said(voice)}: ${words(voice)}${voice.suggestion ? ` Suggested wording: “${voice.suggestion}”.` : ''}`)].join('\n');
   }
   /** Keep the wording on one point, with what was written as the reason, or reopen it (POST …/points/{id}). */
   private async decidePoint(point: Point, outcome: 'keep' | 'reopen', reason = '') {
@@ -525,7 +537,8 @@ export class PassageConversation implements ThreadOwner {
     if (settled) wording.textContent = proposal.new_text || 'The words were removed.';
     else wording.append(after !== null ? wordingChange(current, after) : wordingChange(proposal.old_text, proposal.new_text));
     box.append(wording);
-    if (!settled && proposal.policy_outdated) box.append(el('p', 'conv-aside', 'Suggested under an earlier glossary or guidelines. Check it against the current ones.'));
+    const changed = termsChanged('Suggested', proposal.policy_change);
+    if (!settled && changed) box.append(el('p', 'conv-aside', `${changed} Check it against the current entry.`));
     const actions = el('div', 'conv-actions'), decide = (label: string, decision: 'accept' | 'decline', className: string) => button(label, async () => {
       actions.querySelectorAll('button').forEach(b => b.disabled = true);
       await this.decide(proposal, decision);

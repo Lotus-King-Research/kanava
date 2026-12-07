@@ -139,6 +139,10 @@ def register_completion_routes(app, services):
         return services.publications.preview(project_id, body, start, limit,
                                              workbench_fonts=workbench_fonts and not SHARED_PROJECT.get())
 
+    @app.post('/api/projects/{project_id}/publication-problems')
+    def publication_problems(project_id: str, body: PublicationRequest):
+        return services.publications.problems(project_id, body)
+
     @app.post('/api/projects/{project_id}/publication-tasks')
     def enqueue_publication(project_id: str, body: PublicationTaskCreate):
         return services.publication_tasks.enqueue(project_id, body)

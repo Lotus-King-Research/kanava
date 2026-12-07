@@ -1,5 +1,6 @@
 import {api, button, dialog, el} from './client';
 import {timestamp} from './dates';
+import {assignmentLabel} from './labels';
 import {renderNoteBody} from './note_body';
 import {ThreadComposer, type NoteAnchor, type SourceNoteAnchor} from './thread_composer';
 import {noteTypes, type Note, type NoteTools} from './editorial';
@@ -35,7 +36,7 @@ export function noteWho(note: Note): Who {
   return 'you';
 }
 /** Whom a note is with, as the history of its assignments names it. */
-const withWhom = (note: Note) => note.assigned_to === 'translator' ? 'with the translator' : note.assigned_to === 'unassigned' ? 'unassigned' : 'with you';
+const withWhom = (note: Note) => assignmentLabel(note.assigned_to);
 const stateNames: Record<string, string> = {open: 'Open', completed: 'Resolved', closed: 'Closed'};
 
 /** The change between two wordings, word by word: removed words struck through, new ones underlined. */

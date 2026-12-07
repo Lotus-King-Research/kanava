@@ -140,7 +140,10 @@ export function footWords(state: SegmentState | null, summary: PassageSummary | 
     const points = openPoints(state), n = points.length, asked = points.filter(point => point.decision?.outcome === 'ask').length;
     // Until the conversation has counted its threads, the open points, suggestions and notes stand in.
     const yours = summary ? summary.yours : n - asked + openSuggestions(state), others = summary ? summary.yours + summary.translator + summary.open : openSuggestions(state) + context.notes;
-    head = summary?.writing ? 'The translator is writing a reply' : yours ? 'Waiting for you' : reviewed ? 'Ready for your review' : 'Not reviewed yet';
+    const translator = summary ? summary.translator : asked;
+    // Ready is only ever the person's decision (E1, Q15): a reviewed passage is "Reviewed", never "Ready for review".
+    head = summary?.writing ? 'The translator is writing a reply' : yours ? 'Waiting for you' : translator ? 'Waiting for the translator'
+      : reviewed ? others ? 'Reviewed' : 'Reviewed · nothing open' : 'Not reviewed yet';
     const these = cap(counted(n, 'point', 'points'));
     const standing = !asked ? `${these} ${n === 1 ? 'is' : 'are'} yours` : asked === n ? `${these} ${n === 1 ? 'waits' : 'wait'} for the translator`
       : `${these} are open, ${spell(asked)} with the translator`;

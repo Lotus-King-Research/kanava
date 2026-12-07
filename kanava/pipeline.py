@@ -744,6 +744,30 @@ class Pipeline:
         # A review already queued for it is not a new start.
         return self.queue_review(db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes})
 
+    def review_again(self, edition_id, operation_id):
+        """Review an edition's passages under its current instructions (weak spots T6): the same check a glossary or
+        guidelines save starts, for instructions that changed without one, such as a new default. Like that check it
+        follows Auto-review, reuses a review already made under these instructions, and takes over any check still
+        pending, so asking twice queues nothing twice."""
+        payload = {'edition_id': edition_id}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            edition = self.w.edition(db, edition_id)
+            if edition.archived:
+                fail('EDITION_ARCHIVED', 'Restore this edition to review its passages again.')
+            if not self._review_enabled(db, edition.project_id):
+                fail('AUTO_REVIEW_OFF', 'Auto-review is off for this project, so its passages are not reviewed again. '
+                     'Switch it on in Settings to review them under the current instructions.')
+            current = self.s.policies.effective(db, edition)
+            job = self.backfills.policy_changed(db, edition.project_id, {edition_id: {
+                'policy_snapshot_ref': self.r.artifact(db, current), 'global': True, 'terms': []}})
+            result = {'job_id': job}
+            self.r.finish_operation(db, operation_id, payload, result)
+            self.r.after_commit(db, lambda: (self.backfills.start(job), self.wake.set()))
+            return result
+
     def policy_changed(self, db, before):
         """In a policy save's transaction: find what changed for each edition. Reviewing the passages it
         affects follows in bounded chunks once the save commits (Backfills.policy_changed)."""

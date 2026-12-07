@@ -41,7 +41,7 @@ from .integrity import (
     validate_alignment,
     validate_tokens,
 )
-from .passages import AI_REVIEW
+from .passages import AI_REVIEW, policy_change
 from .policies import Policies
 from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
 from .translation import Translations
@@ -623,6 +623,8 @@ class Editor:
                 ref = digest(json_bytes(retained)) if retained else None
             review['policy_snapshot_ref'] = ref
             review['policy_outdated'] = self.p.fingerprint(retained, source) != self.p.fingerprint(current, source) if retained else None
+            # What changed: the passage's own glossary terms, or instructions the edition says once (weak spots T6).
+            review['policy_change'] = policy_change(retained, current, source) if review['policy_outdated'] else None
             review['policy_collections'] = [{'name': c['name'], 'revision': c['revision']} for c in retained['collections']] if retained else []
         # Only the latest review of each kind is current; an earlier one is history, readable but no longer owed.
         latest = {review['reviewer_kind']: review['review_event_id'] for review in reviews}
@@ -742,8 +744,10 @@ class Editor:
         status = status if status is not None else self.p.status(db, edition, source, head["policy_snapshot_ref"])
         policy = policy if policy is not None else self.p.effective(db, edition)
         validation = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation")
+        tokens = [t.model_dump() for t in target_tokens(head["target_text"], edition.target_language, self.w.character(db))]
         found = passage_points.voices(head, reviews, [d.model_dump() for d in validation.diagnostics],
-                                      self.p.checks(policy, source, head["target_text"]), status["conflicts"], proposals)
+                                      self.p.checks(policy, source, head["target_text"], forms=True), status["conflicts"], proposals,
+                                      target_tokens=tokens)
         return passage_points.points(self.r, db, edition.translation_edition_id, segment_id,
                                      self.r.reference(db, head["pair_revision_id"]), found)
 
@@ -837,7 +841,9 @@ class Editor:
             proposals = []
             for p in db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid", (edition_id, segment_id)):
                 proposal = self.r.load(db, p[0], kind="proposal")
-                proposal["policy_outdated"] = self.p.fingerprint(self.r.document(db, proposal["policy_snapshot_ref"]), segment.source_text) != self.p.fingerprint(current_policy, segment.source_text)
+                retained = self.r.document(db, proposal["policy_snapshot_ref"])
+                proposal["policy_outdated"] = self.p.fingerprint(retained, segment.source_text) != self.p.fingerprint(current_policy, segment.source_text)
+                proposal["policy_change"] = policy_change(retained, current_policy, segment.source_text) if proposal["policy_outdated"] else None
                 proposals.append({**proposal, "state": p[1]})
             if any(p["state"] == "accepted" for p in proposals):
                 takers = self._suggestion_takers(db, edition_id, segment_id, draft)

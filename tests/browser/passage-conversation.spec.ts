@@ -87,7 +87,7 @@ test('review rounds are told in History among the saved versions, and Review kee
   const revision = page.locator('#translation-versions .version-entry').filter({hasText: 'Accepted revision 2'});
   await expect(revision.getByRole('button', {name: 'Restore as a new draft', exact: true})).toBeVisible();
   await page.getByRole('tab', {name: /^Review/}).click();
-  await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready for your review');
+  await expect(foot(page).locator('.inspector-standing')).toHaveText('Reviewed · nothing open');
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('Nothing is open.');
 });
 

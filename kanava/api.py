@@ -483,12 +483,13 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get('/api/editions/{edition_id}/reading-index')
     def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all',
-                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None):
+                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None, items: bool = True):
         # The index already contains JSON values, even for its largest documents.
         if view:
             index, position, first_window = services.reading.opening(edition_id, query, scope, status, view, recovered_segment)
             return JSONResponse({**index, 'workspace_position': position, 'first_window': jsonable_encoder(first_window)})
-        return JSONResponse(services.reading.index(edition_id, query, scope, status))
+        # Without items, only the counts: what the Contents rail reads again after a change (weak spots T6).
+        return JSONResponse(services.reading.index(edition_id, query, scope, status, items=items))
 
     @app.get('/api/editions/{edition_id}/unresolved')
     def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '',
@@ -1094,6 +1095,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def carry_forward_report(edition_id: str, after: int = 0, limit: int = 100,
                              outcome: Literal["carried", "translate", "kept"] | None = None):
         return services.carry_forward.report(edition_id, after=after, limit=limit, outcome=outcome)
+
+    @app.post("/api/editions/{edition_id}/review-again")
+    def review_again(edition_id: str, x_operation_id: str = Header()):
+        return services.pipeline.review_again(edition_id, x_operation_id)
 
     @app.post("/api/editions/{edition_id}/carry-forward")
     def carry_forward(edition_id: str, body: MemoryCarryForward):

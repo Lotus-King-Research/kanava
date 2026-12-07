@@ -27,7 +27,7 @@ import {FindBar, scopes, type Find} from './find_bar';
 import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
 import {connectionMessage, describe, processingPanel, resumeProcessing, segmentationStatus, type ConnectionCheck, type TextStatus} from './processing_status';
-import {OutlineRail} from './outline_rail';
+import {OutlineRail, type Earlier} from './outline_rail';
 import {openSuggestions} from './reviews';
 import {PassageConversation, type PassageSummary} from './passage_conversation';
 import {PassageReady, footWords, openPoints} from './passage_ready';
@@ -228,8 +228,15 @@ class Workbench {
     place: () => {const range = this.viewport?.visibleRange() ?? null, active = this.active, seen = active !== null && !!range && active >= range.first && active <= range.last;
       return {current: seen ? active : range?.first ?? active ?? null, first: range?.first ?? null, last: range?.last ?? null};},
     toggle: () => this.toggleRail(),
+    // A change of instructions is said once for the edition, with the way to review its passages again (weak spots T6).
+    canReviewAgain: () => this.project?.pipeline.auto_review !== false,
+    reviewAgain: async () => {
+      const edition = this.edition; if (!edition) return;
+      await api(`/editions/${edition.translation_edition_id}/review-again`, 'POST');
+      notify('Reviewing again under the current instructions. Processing shows the progress.');
+    },
   });
-  private railText: {edition: string; items: Item[]; total: number} | null = null; private railTimer = 0;
+  private railText: {edition: string; items: Item[]; total: number; earlier: Earlier} | null = null; private railTimer = 0;
   private boundary: {id: number; eid: string; disclosure: PairDisclosure; editor?: ReturnType<typeof wordBoundaries>; wanted: boolean} | null = null;
   private panelIntent = 0;
   private renderedPanel = ''; private renderedState = '';
@@ -570,6 +577,14 @@ class Workbench {
     });
   }
   private async goToText(id: string) {await this.jump(() => this.openProject(id));}
+  /** A passage a problem in Publish names: Translate, on the edition the publication uses, at that passage (E2). */
+  private openProblem(edition: string | null, id: number) {
+    return this.jump(async () => {
+      const project = this.project?.project.project_id; if (!project) return;
+      await this.openBookmark({project, ...edition ? {edition} : {}, view: 'editor'});
+      await this.goToPassage(id);
+    });
+  }
   private async openBookmark(link: ProjectLink, recoverSurface = false, opening?: ReturnType<typeof Workbench.readProject>) {
     if (this.project?.project.project_id !== link.project) {
       try {await this.openProject(link.project, link, recoverSurface, opening);}
@@ -794,7 +809,7 @@ class Workbench {
     const good: Record<string, [string, string]> = {
       untranslated: ['Every passage has a translation.', `None of the ${total} passages is waiting for one.`], draft: ['No drafts.', 'Every translation is an accepted revision.'],
       alignment: ['No passages need alignment.', `All ${total} are aligned.`], ai_findings: ['No findings.', ''],
-      policy_updates: ['No glossary or guideline updates.', 'Every passage was translated under the current glossary and guidelines.'],
+      policy_updates: ['No changed instructions.', 'Every passage was translated and approved under the current glossary, guidelines and dictionaries.'],
       not_ready: ['Every passage is Ready.', `All ${total} are marked Ready.`], ready: ['No passage is Ready yet.', 'Mark one Ready from its Review tab, or with R at passage level.'],
     };
     let title: string, detail: string;
@@ -898,7 +913,7 @@ class Workbench {
     await this.closeGlossaryTable(false); await this.closeFullscreen(false);
     const project = this.project, edition = this.edition; if (!project || !edition) return;
     if (this.publication && this.publication.projectId !== project.project.project_id) this.closePublish();
-    const view = this.publication ??= new Publications(project, edition, () => this.flush(true), this.appearance);
+    const view = this.publication ??= new Publications(project, edition, () => this.flush(true), this.appearance, (on, id) => this.openProblem(on, id));
     if (!view.root.isConnected) this.body.append(view.root);
     if (!this.publishing) {
       this.appearance.retainCaret(); this.publishInspector = this.inspectorMotion.open;
@@ -1532,17 +1547,24 @@ class Workbench {
     if (this.focusMode) this.holdFocus(); else if (remembered('kanava-focus')) await this.setFocus(true);
   }
   /** The rail's map covers the whole text: the view's own passages when nothing is found, otherwise every passage fetched apart. */
-  private async refreshRail() {
+  private async refreshRail(fresh = false) {
     const edition = this.edition, viewport = this.viewport; if (!edition || !viewport) return;
-    if (!this.searching) this.railText = {edition: edition.translation_edition_id, items: [...viewport.items], total: viewport.total};
-    else {
-      const index = await api<{items: Item[]; total: number}>(`/editions/${edition.translation_edition_id}/reading-index?query=&scope=all&status=all`);
-      if (this.edition !== edition) return; this.railText = {edition: edition.translation_edition_id, items: index.items, total: index.total};
+    if (!this.searching) {
+      // The view's index was read as it opened. After a change, the edition's count of reviews made under earlier
+      // instructions is read again on its own (a guidelines save or Review again changes it; weak spots T6).
+      const earlier = !fresh ? viewport.reviewedBefore : await api<ReadingIndex>(`/editions/${edition.translation_edition_id}/reading-index?query=&scope=all&status=all&items=false`)
+        .then(index => ({count: index.reviewed_before ?? 0, changes: index.policy_changes ?? []}));
+      if (this.edition !== edition || this.viewport !== viewport || this.searching) return;
+      this.railText = {edition: edition.translation_edition_id, items: [...viewport.items], total: viewport.total, earlier};
+    } else {
+      const index = await api<ReadingIndex>(`/editions/${edition.translation_edition_id}/reading-index?query=&scope=all&status=all`);
+      if (this.edition !== edition) return;
+      this.railText = {edition: edition.translation_edition_id, items: index.items, total: index.total, earlier: {count: index.reviewed_before ?? 0, changes: index.policy_changes ?? []}};
     }
-    this.rail.set(this.railText.items, this.railText.total);
+    this.rail.set(this.railText.items, this.railText.total, this.railText.earlier);
   }
   /** After a change of state the map is read again, once things settle. */
-  private scheduleRailRefresh() {clearTimeout(this.railTimer); this.railTimer = window.setTimeout(() => void this.refreshRail().catch(() => {}), 1200);}
+  private scheduleRailRefresh() {clearTimeout(this.railTimer); this.railTimer = window.setTimeout(() => void this.refreshRail(true).catch(() => {}), 1200);}
   /** The rail's toggle: a column collapses to its strip; a strip collapsed by choice returns to its column where one fits,
    * and otherwise opens or closes over the text. */
   private toggleRail() {
@@ -2570,6 +2592,8 @@ class Workbench {
       if (restore && publish && !this.fullscreen) (view.focus?.isConnected && publish.contains(view.focus) ? view.focus : publish).focus({preventScroll: true});
     } else if (!switching) {
       this.top.inert = this.scroll.inert = false; this.top.removeAttribute('aria-hidden'); this.scroll.removeAttribute('aria-hidden');
+      // A place may have changed the text's instructions (Guidelines, Glossary): Contents reads its count again.
+      if (this.viewport) this.scheduleRailRefresh();
       if (restore) {
         const anchor = view.anchor, row = anchor ? this.scroll.querySelector<HTMLElement>(`[data-segment="${anchor.id}"]`) : null;
         if (anchor && row) this.scroll.scrollTop += row.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top - anchor.top; else if (anchor) this.scroll.scrollTop = anchor.scroll;
