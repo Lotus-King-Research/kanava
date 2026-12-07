@@ -127,7 +127,8 @@ def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(
     assert over_http.status_code == 200 and over_http.json() == found, over_http.text
     ready(published)
     assert services.publications.problems(pid, final)['diagnostics'] == []
-    assert 'Draft publication · no problems for a final publication.' in services.publications.preview(pid, request, 0, 2)['html'].replace(' in passages 1–2', '')
+    # A page counts its own passages, also when none has a problem (#393).
+    assert 'Draft publication · no problems for a final publication in passages 1–2.' in services.publications.preview(pid, request, 0, 2)['html']
 
 def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text(published):
     import io

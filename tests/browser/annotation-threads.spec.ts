@@ -73,8 +73,13 @@ test('lost post acknowledgement replays once and does not discard newer typing',
   let first=true,release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);const operations:string[]=[];
   await page.route('**/api/projects/*/threads',async route=>{if(route.request().method()!=='POST')return route.continue();operations.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;arrived();await held;await route.abort();}else await route.fulfill({response});});
   await text.fill('First posted request.');await send.click();await sent;await text.fill('Newer typing remains.');release();
-  await expect(pane(page).locator('.conv-start .thread-compose-status')).toContainText('unconfirmed');await send.click();
+  await expect(pane(page).locator('.conv-start .thread-compose-status')).toContainText('unconfirmed');
+  // Until sending again reconciles it, the post keeps its field and recovery copy: its details cannot take them (#393).
+  const kinds=pane(page).locator('.conv-start').getByRole('button',{name:/^Add a (research reference|Pedurma apparatus)$/});await expect(kinds).toHaveCount(2);
+  for(const kind of await kinds.all())await expect(kind).toBeDisabled();
+  await send.click();
   await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(1);await expect(text).toHaveValue('Newer typing remains.');expect(operations).toHaveLength(2);expect(operations[0]).toBe(operations[1]);
+  for(const kind of await kinds.all())await expect(kind).toBeEnabled();
   const values=await(await page.request.get(`/api/projects/${p.project.project_id}/annotations`)).json();expect(values.filter((n:{body:string})=>n.body==='First posted request.')).toHaveLength(1);
 });
 

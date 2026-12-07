@@ -73,12 +73,9 @@ export function carriedNodes(carried: CarriedRecord) {
 /** Every event of the passage's story that is not a saved version, oldest first. */
 export function passageEvents(revisions: Revision[], state: SegmentState): HistoryEvent[] {
   const events: HistoryEvent[] = [], matched = new Set<string>();
-  // The current review's suggestions are its findings' own, in the Review tab.
-  const current = (state.reviews as unknown as Review[]).filter(review => !review.superseded);
-  for (const review of current) for (const finding of review.findings) {
-    const proposal = finding.suggestion ? state.proposals.find(p => !matched.has(p.proposal_id) && p.reason === finding.note && p.new_text === finding.suggestion) : undefined;
-    if (proposal) matched.add(proposal.proposal_id);
-  }
+  // The current review's suggestions are its findings' own, in the Review tab: those its points name, as the library
+  // matched them to findings, span included (passage_points.py).
+  for (const point of state.points ?? []) for (const voice of point.voices) if (voice.proposal_id) matched.add(voice.proposal_id);
   const offers = roundOffers(revisions, state, matched);
   rounds(revisions).forEach(({review, revision}, index) => {
     const offered = offers.get(review.review_event_id ?? `${revision.revision}`) ?? [];

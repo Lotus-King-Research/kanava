@@ -84,10 +84,15 @@ def voices(head, reviews, diagnostics, terminology, conflicts, proposals=(), tar
     checks += [(t["code"], t["message"], t.get("entry_id"), {"headword": t.get("headword"), "form": t.get("form")}, ([], []))
                for t in terminology]
     checks += [("POLICY_CONFLICT", c["message"], c.get("entry_id"), {"headword": c.get("headword")}, ([], [])) for c in conflicts]
+    said = set()
     for index, (code, message, entry_id, term, (source_ids, spans)) in enumerate(checks):
-        found.append({"kind": "check", "who": "checks", "index": index, "code": code, "note": message, "entry_id": entry_id,
-                      **{key: value for key, value in term.items() if value},
-                      "source_token_ids": source_ids, "target_spans": spans, "created_at": head.get("created_at")})
+        voice = {"kind": "check", "who": "checks", "index": index, "code": code, "note": message, "entry_id": entry_id,
+                 **{key: value for key, value in term.items() if value},
+                 "source_token_ids": source_ids, "target_spans": spans, "created_at": head.get("created_at")}
+        # The same check twice is one voice: its place among the checks does not name it (#393).
+        if (said_once := json_bytes(_identity(voice))) not in said:
+            said.add(said_once)
+            found.append(voice)
     return found
 
 
@@ -97,11 +102,13 @@ def _overlaps(a, b):
     return any(x["start"] < y["end"] and y["start"] < x["end"] for x in a["target_spans"] for y in b["target_spans"])
 
 
-def merge(found):
-    """Voices that name overlapping words are one point. Checks and voices about the whole passage stay apart."""
+def merge(found, *, checks_join=True):
+    """Voices that name overlapping words are one point, a check about aligned words too (T5). Voices about no words in
+    particular, the whole passage, stay apart. Without `checks_join`, as points were made before #393, every check stays
+    apart."""
     groups = []
     for order, voice in enumerate(found):
-        anchored = voice["kind"] != "check" and bool(voice["source_token_ids"] or voice["target_spans"])
+        anchored = (checks_join or voice["kind"] != "check") and bool(voice["source_token_ids"] or voice["target_spans"])
         joined = [group for group in groups if group["anchored"] and anchored
                   and any(_overlaps(voice, other) for _, other in group["voices"])] if anchored else []
         if not joined:
@@ -115,8 +122,27 @@ def merge(found):
     return [[voice for _, voice in sorted(group["voices"], key=lambda item: item[0])] for group in groups]
 
 
-def _identity(voice):
-    return {key: value for key, value in voice.items() if key != "created_at"}
+def _identity(voice, *, legacy=False):
+    """What a voice says, as its point's id binds it: all but when it was said. A check's place among the checks is left
+    out, so a new check never renames the points after it (#393); `legacy` keeps it, as ids made before did."""
+    return {key: value for key, value in voice.items()
+            if key != "created_at" and (legacy or key != "index" or voice["kind"] != "check")}
+
+
+def _point_id(pair_ref, group, *, legacy=False):
+    return digest(json_bytes({"pair_revision_ref": pair_ref, "voices": [_identity(voice, legacy=legacy) for voice in group]}))
+
+
+def _legacy_id(pair_ref, group):
+    """The id a point had before #393 when it was the same point then, so what was decided on it stays its decision."""
+    return _point_id(pair_ref, group, legacy=True) if len(merge(group, checks_join=False)) == 1 else None
+
+
+def _decision(decisions, pair_ref, point_id, group):
+    if point_id in decisions:
+        return decisions[point_id]
+    legacy = _legacy_id(pair_ref, group)
+    return decisions.get(legacy) if legacy else None
 
 
 def _record(repo, db, edition_id, segment_id, pair_ref):
@@ -130,12 +156,12 @@ def points(repo, db, edition_id, segment_id, pair_ref, found):
     decisions, _ = _record(repo, db, edition_id, segment_id, pair_ref)
     result = []
     for group in merge(found):
-        point_id = digest(json_bytes({"pair_revision_ref": pair_ref, "voices": [_identity(voice) for voice in group]}))
+        point_id = _point_id(pair_ref, group)
         spans = sorted({(s["start"], s["end"]) for voice in group for s in voice["target_spans"]})
         result.append({"point_id": point_id, "voices": group,
                        "source_token_ids": sorted({token for voice in group for token in voice["source_token_ids"]}),
                        "target_spans": [{"start": start, "end": end} for start, end in spans],
-                       "decision": decisions.get(point_id)})
+                       "decision": _decision(decisions, pair_ref, point_id, group)})
     return result
 
 
@@ -148,6 +174,9 @@ def _save(repo, workspace, db, edition_id, segment_id, pair_ref, current, change
     """Apply decisions and withdrawals to the current points' record, in the caller's transaction, and audit them. The
     record also says how many points stay open, and of which review (basis), for the counts that read many passages."""
     decisions, version = _record(repo, db, edition_id, segment_id, pair_ref)
+    # A decision recorded under the id its point had before #393 moves to the point's id.
+    decisions = {**decisions, **{point["point_id"]: point["decision"] for point in current
+                                 if point["point_id"] not in decisions and point["decision"] is not None}}
     live = {point["point_id"] for point in current}
     # Only the current points' decisions are kept here; earlier ones stay in the audit history.
     decisions = {point_id: record for point_id, record in decisions.items() if point_id in live}
