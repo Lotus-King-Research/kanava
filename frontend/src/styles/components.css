@@ -24,7 +24,6 @@
   .panel-actions > button.quiet:first-child, .settings-actions > button.quiet:first-child, :is(.pane-section-header, .version-entry-heading) > button.quiet:first-child { margin-inline-start: calc(var(--button-inset) * -1); }
   :is(.pane-section-header, .version-entry-heading, .parameter-row) > button.quiet:last-child { margin-inline-end: calc(var(--button-inset) * -1); }
   :is(.pane-section-header, .thread-compose-rail) > .icon-control:last-child, :is(.pane-header, .pane-section-header) > .pane-actions, .version-entry-actions, .thread-pane-actions { position: relative; inset-inline-end: calc(var(--icon-inset) * -1); }
-  .thread-compose-rail > .thread-role-group { position: relative; inset-inline-start: calc(var(--icon-inset) * -1); }
 
   /* Tibetan inside the interface (S6): the interface's Tibetan face at about 1.3× the Latin around it, on a line
      tall enough for its stacks. Passage text (.tibetan) keeps the text's own Tibetan. */

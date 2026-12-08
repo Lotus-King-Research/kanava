@@ -247,7 +247,6 @@
   .appearance-comparison td, .appearance-comparison th { padding: var(--space-2); border-block-end: 1px solid var(--hairline); text-align: left; }
 
   /* Processing. */
-  .processing-label { color: var(--muted); }
   .run-card { padding: var(--entry-spacing) 0; border-top: 1px solid var(--hairline); }
   /* Processing › Tokens: the project's token accounting, one line that opens (weak spots E5). */
   .processing-usage { margin-bottom: var(--space-4); font-size: var(--text-sm); }
