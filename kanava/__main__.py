@@ -55,7 +55,7 @@ def main():
         parser.add_argument("--port", type=int, default=8743)
         args = parser.parse_args()
         uvicorn.run(create_hosted_app(args.root, args.origin), host=args.host, port=args.port,
-                    proxy_headers=True, forwarded_allow_ips="*")
+                    proxy_headers=True, forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "*"))
         return
 
     parser = argparse.ArgumentParser(description="Kanava local translation workbench")
