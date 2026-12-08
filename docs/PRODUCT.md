@@ -195,7 +195,7 @@ Every edit saves itself and waits for the library's acknowledgement. A failed sa
 | What a review is made under | instructions: the glossary, the guidelines, the reference dictionaries and Kanava's built-in instructions; a change is Instructions changed, taken up by Review again |
 | Processing mode | Passage by passage, Batch, Whole text |
 | Whole-project search | Project search |
-| Human readiness | Ready (also the Library column). Only a person grants Ready. An agent may reopen a passage and its History record credits Agent. A passage the AI reviewed is Reviewed. Agents report Ready for review. |
+| Human readiness | Ready (also the Library column). Only a person grants Ready. An agent may reopen a passage; History tells each time it was marked Ready or reopened, and a reopening by an agent is the agent's (Agent “label”, by its access label where its account can open the project), never You or a person's. A passage the AI reviewed is Reviewed. Agents report Ready for review. |
 | Starting a project | New project; Create project |
 | Collections (Glossary and Guidelines) | New collection, Duplicate collection, Import collection, Export collection (CSV or JSON), Revision history, Recover unsaved changes (with Recovery history), Used by, Shared collections for this project |
 | The Glossary's table | Edit collection |

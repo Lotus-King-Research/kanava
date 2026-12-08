@@ -73,10 +73,12 @@ def review_fixture(services, edition_id, segment_id, outcome='changes_requested'
 
 
 PEOPLE = {'person-first': 'first', 'person-second': 'second'}
+AGENTS = {'grant-first': {'account_id': 'person-first', 'label': 'Research agent'}}
 
 
 def as_person(app):
-    """Hosted routing names the account behind each request (hosted.py); here the cookie kanava-test-person does."""
+    """Hosted routing names the account behind each request (hosted.py); here the cookie kanava-test-person does, and
+    the header X-Kanava-Test-Agent makes the request one of that account's agents, as its bearer grant would."""
     from http.cookies import CookieError, SimpleCookie
 
     async def routed(scope, receive, send):
@@ -91,6 +93,9 @@ def as_person(app):
             person = cookies.get('kanava-test-person')
             if person and person.value in PEOPLE:
                 scope = {**scope, 'kanava.account': person.value}
+                grant = dict(scope.get('headers', [])).get(b'x-kanava-test-agent', b'').decode('latin-1')
+                if AGENTS.get(grant, {}).get('account_id') == person.value:
+                    scope = {**scope, 'kanava.actor': 'agent', 'kanava.credential_id': grant}
         await app(scope, receive, send)
     return routed
 
@@ -402,6 +407,7 @@ if __name__ == '__main__':
         # Two people on one shared project, as hosted Kanava names them (#400): a request with the cookie
         # kanava-test-person acts as that account, and both can open every project here. Without it, nothing changes.
         app.state.services.workspace.repo.project_people = lambda project_id: PEOPLE
+        app.state.services.workspace.repo.agent_grant = AGENTS.get
         # Only publication work is enabled in this temporary fixture library.
         # Keep the server and its renderer inside the TemporaryDirectory lifetime.
         app.state.services.publication_tasks.start()
