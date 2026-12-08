@@ -1,9 +1,12 @@
 import hashlib
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from time import time
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from kanava.accounts import Accounts
 from kanava.api import compressed_static
@@ -143,10 +146,14 @@ def test_bad_password_throttle_reset_and_token_expiration(tmp_path):
     aid = accounts.create('mikko', PASSWORD)
     token = accounts.issue(aid, days=-1)
     assert accounts.identify(token, 'agent') is None
-    for _ in range(10):
+
+    def denied(_):
         with pytest.raises(KanavaError) as error:
             accounts.login('unknown', PASSWORD, 'one-ip')
-        assert error.value.status == 401
+        return error.value.status
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        assert sorted(pool.map(denied, range(12))) == [401] * 10 + [429] * 2
     with pytest.raises(KanavaError) as error:
         accounts.login('mikko', PASSWORD, 'one-ip')
     assert error.value.status == 429
@@ -154,6 +161,69 @@ def test_bad_password_throttle_reset_and_token_expiration(tmp_path):
     accounts.reset('mikko', 'a-different-password')
     assert accounts.identify(token, 'agent') is None
     assert accounts.login('mikko', 'a-different-password', 'another-ip')
+
+
+def test_legacy_sign_in_counters_do_not_carry_over(tmp_path):
+    accounts = Accounts(tmp_path)
+    aid = accounts.create('first', PASSWORD)
+    with accounts.connection() as db:
+        db.executemany('INSERT INTO login_attempts VALUES(?,?)',
+                       [(key, time()) for key in ('ip:192.0.2.1', 'user:first') for _ in range(10)])
+    session = accounts.login('first', PASSWORD, '192.0.2.1')
+    assert accounts.identify(session, 'session')['id'] == aid
+
+
+def test_repeated_successful_sign_ins_clear_address_failures(hosted):
+    _, client, _, _ = hosted
+    for _ in range(11):
+        wrong = client.post('/auth/login', headers={'Origin': ORIGIN},
+                            json={'username': 'first', 'password': 'wrong-test-password'})
+        assert wrong.status_code == 401
+        login(client)
+
+
+def test_hosted_sign_in_throttles_the_address_and_keeps_failures_indistinguishable(hosted):
+    app, client, _, _ = hosted
+    headers = {'Origin': ORIGIN}
+    wrong = {'username': 'first', 'password': 'wrong-test-password'}
+    missing = {**wrong, 'username': 'missing'}
+    for _ in range(10):
+        failure = client.post('/auth/login', headers=headers, json=wrong)
+        assert failure.status_code == 401 and failure.json()['code'] == 'LOGIN_FAILED'
+    for credentials in (wrong, missing):
+        blocked = client.post('/auth/login', headers=headers, json=credentials)
+        assert blocked.status_code == 429 and blocked.json()['code'] == 'LOGIN_RATE_LIMIT'
+
+    other = TestClient(app, base_url=ORIGIN, client=('192.0.2.2', 12345))
+    try:
+        unknown = other.post('/auth/login', headers=headers, json=missing)
+        assert unknown.status_code == failure.status_code and unknown.json() == failure.json()
+        login(other)
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize(('peer', 'trusted', 'forwarded', 'expected'), [
+    ('172.19.0.4', '*', '192.0.2.1, 198.51.100.1', '198.51.100.1'),
+    ('172.19.0.4', '*', '192.0.2.1, 2606:4700::1', '203.0.113.1'),
+    ('198.51.100.1', '172.19.0.4', '192.0.2.1', '198.51.100.1'),
+])
+def test_hosted_sign_in_uses_the_address_recorded_by_the_edge(tmp_path, monkeypatch, peer, trusted,
+                                                            forwarded, expected):
+    app = create_hosted_app(tmp_path / 'server', ORIGIN, enable_workers=False)
+    addresses = []
+
+    def observe_login(_username, _password, address):
+        addresses.append(address)
+        raise KanavaError('LOGIN_FAILED', 'The username or password is incorrect.', 401)
+
+    monkeypatch.setattr(app.state.accounts, 'login', observe_login)
+    proxy = ProxyHeadersMiddleware(app, trusted_hosts=trusted)
+    with TestClient(proxy, base_url=ORIGIN, client=(peer, 12345)) as client:
+        response = client.post('/auth/login', headers={
+            'Origin': ORIGIN, 'X-Forwarded-For': forwarded, 'CF-Connecting-IP': '203.0.113.1',
+        }, json={'username': 'first', 'password': PASSWORD})
+    assert response.status_code == 401 and addresses == [expected]
 
 
 def test_shared_execution_slots_cancel_without_starting_a_process(work):

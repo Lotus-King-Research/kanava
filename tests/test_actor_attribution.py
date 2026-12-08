@@ -89,6 +89,11 @@ def test_background_ai_attribution_and_genuine_human_ready_are_preserved(tmp_pat
                                json={"revision": 1, "ready": True, "acknowledge_findings": True},
                                headers={"X-Kanava-Client": "agent-cli", "X-Operation-Id": "human-ready"})
         assert response.status_code == 403 and response.json()["code"] == "HUMAN_REVIEW_REQUIRED"
+        passage = f"/api/editions/{eid}/segments/1"
+        response = client.post(passage + "/ready", json={"revision": 1, "ready": False},
+                               headers={"X-Kanava-Client": "agent-cli", "X-Operation-Id": "agent-withdraw"})
+        assert response.status_code == 403 and response.json()["code"] == "HUMAN_REVIEW_REQUIRED"
+        assert client.get(passage).json()["ready"]
         assert len(events(repo, eid, "ready.changed")) == 1
 
 

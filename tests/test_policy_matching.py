@@ -1,6 +1,7 @@
 from copy import deepcopy
 from random import Random
 
+from conftest import human_ready
 from test_research_memory import library as library
 
 from kanava.contracts import GlossaryEntry, PolicyInput, ReadyInput, ReviewResponse
@@ -55,7 +56,7 @@ def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(lib
     before = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
     assert not before['ready'] and not before['reviewed']
     s.editor.review(pair['pair_revision_id'], ReviewResponse(outcome='pass', findings=[]), 'human')
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'fixture-ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'fixture-ready')
     reviewed = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
     assert reviewed['ready'] and reviewed['reviewed'] and reviewed['was_ready']
     s.policies.save('changed-style', PolicyInput(name='Changed policy fixture', scope='project',

@@ -1,4 +1,5 @@
 import pytest
+from conftest import human_ready
 from fastapi.testclient import TestClient
 from test_publications import published as published
 from test_publications import ready
@@ -130,7 +131,7 @@ def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(publishe
         expected_parent_revision=1, text=original, alignment=services.editor._head_alignment(head), marks=[Mark(start=0, end=len(original), kind='italic')]))
     assert not services.editor.state(eid, 1)['ready']
     with pytest.raises(KanavaError) as unaccepted:
-        services.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-format-acceptance')
+        human_ready(services.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-format-acceptance')
     assert unaccepted.value.code == 'ALIGNMENT_INCOMPLETE'
     undone = services.editor.save(eid, 1, DraftSave(client_id='writer', operation_id='undo', expected_sequence=changed['sequence'],
         expected_parent_revision=1, text=original, alignment=services.editor._head_alignment(head), action='undo'))

@@ -14,6 +14,7 @@ from kanava.accounts import Accounts
 from kanava.api import create_app
 from kanava.errors import KanavaError
 from kanava.hosted import create_hosted_app
+from scripts.serve_test import seed
 
 hosted = protocol.hosted
 
@@ -117,6 +118,23 @@ def test_authorization_header_never_falls_back_to_valid_human_cookie(hosted):
                            json={'label': 'Denied', 'library': 'library', 'persistent': True}).status_code == 401
     assert app.state.accounts.list_agents(first) == []
     assert client.get('/auth/session').json()['id'] == first
+
+
+def test_hosted_agent_cannot_withdraw_human_ready(hosted):
+    app, client, first, _ = hosted
+    protocol.login(client)
+    project = seed(app.state.libraries[(first, 'library')].state.services)
+    edition = project['editions'][0]['translation_edition_id']
+    passage = f'/api/editions/{edition}/segments/1'
+    human = {'Origin': protocol.ORIGIN, 'X-Kanava-Client': 'browser'}
+    approval = client.post(passage + '/ready', headers={**human, 'X-Operation-Id': 'human-ready'},
+                           json={'revision': 1, 'ready': True, 'acknowledge_findings': True})
+    assert approval.status_code == 200 and approval.json()['ready']
+
+    agent = headers(grant(app, first), **{'X-Kanava-Client': 'browser', 'X-Operation-Id': 'agent-withdraw'})
+    denied = client.post(passage + '/ready', headers=agent, json={'revision': 1, 'ready': False})
+    assert denied.status_code == 403 and denied.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
+    assert client.get(passage).json()['ready']
 
 
 def test_grant_management_is_owner_and_session_authorized(hosted):

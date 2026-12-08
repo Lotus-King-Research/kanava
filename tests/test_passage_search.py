@@ -1,4 +1,5 @@
 import pytest
+from conftest import human_ready
 from test_publications import published as published
 from test_publications import ready
 
@@ -78,7 +79,7 @@ def test_policy_updates_use_applicable_changes_and_explicit_human_acknowledgemen
     summary = desk.desk(s, [pid], overview=True)['projects'][pid]
     current = next(item for item in summary['editions'] if item['translation_edition_id'] == eid)
     assert current['ready'] == 1 and current['counts']['policy_updates'] == 1
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'review-new-policy')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'review-new-policy')
     assert ids(s, eid, 'ready') == [1, 2] and ids(s, eid, 'policy_updates') == []
 
 
@@ -161,7 +162,7 @@ def test_ready_projection_cannot_borrow_another_edition_human_event(published):
     eid = request.translation_edition_id
     ready(published)
     other = next(e['translation_edition_id'] for e in project['editions'] if e['translation_edition_id'] != eid)
-    s.editor.ready(other, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
+    human_ready(s.editor, other, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
     with s.workspace.repo.transaction() as db:
         db.execute('UPDATE ready SET event_id=(SELECT event_id FROM ready WHERE edition_id=? AND segment_id=1) WHERE edition_id=? AND segment_id=1', (other, eid))
     assert ids(s, eid, 'ready') == [2] and ids(s, other, 'ready') == [1]
@@ -188,7 +189,7 @@ def test_unresolved_navigation_uses_source_order_filters_and_current_edition(pub
     eid = request.translation_edition_id
     other = next(e['translation_edition_id'] for e in project['editions'] if e['translation_edition_id'] != eid)
     passages = Passages(s)
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-first')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-first')
     assert passages.unresolved(eid, 0, 1)['segment_id'] == 2
     assert passages.unresolved(eid, 3, -1)['segment_id'] == 2
     assert passages.unresolved(eid, 2, -1)['segment_id'] is None
@@ -269,8 +270,8 @@ def test_initial_translation_uncertainty_is_visible_even_after_ai_review_passes(
     ai_review(s, state['head'], 'pass')
     assert ids(s, eid, 'ai_findings') == [1]
     assert state['head']['translation_issues'][0]['note'] == 'Retained source uncertainty.'
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'acknowledge')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'acknowledge')
     # Ready records the doubt as kept; withdrawing Ready opens it again.
     assert ids(s, eid, 'ready') == [1] and ids(s, eid, 'ai_findings') == []
-    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=False), 'withdraw')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=False), 'withdraw')
     assert ids(s, eid, 'ready') == [] and ids(s, eid, 'ai_findings') == [1]

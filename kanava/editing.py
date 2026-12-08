@@ -657,8 +657,8 @@ class Editor:
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
         # Ready is an explicit human review contract, including direct service callers.
-        if request.ready and AUDIT_ACTOR.get() == "agent":
-            fail("HUMAN_REVIEW_REQUIRED", "An agent cannot grant human Ready approval.", 403)
+        if AUDIT_ACTOR.get() != "local-user":
+            fail("HUMAN_REVIEW_REQUIRED", "A human editor must change Ready.", 403)
         payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)

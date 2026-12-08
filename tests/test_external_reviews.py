@@ -4,6 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import human_ready
 from fastapi.testclient import TestClient
 from test_research_memory import library
 
@@ -465,7 +466,7 @@ def test_api_ui_coverage_and_frozen_draft_qc_inventory(review_work):
 
 def test_review_status_uses_native_current_human_ready_not_historical_row(accepted_work):
     services, project, eid, _ = accepted_work
-    services.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), key())
+    human_ready(services.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), key())
     run = services.external_reviews.start(project["project"]["project_id"], ReviewRunStart(operation_id=key(),
         translation_edition_id=eid, expected_text_version_id=project["source_edition"]["active_text_version_id"],
         label="Synthetic approval currentness", lead_reviewer_id="fixture-lead"))["run_id"]

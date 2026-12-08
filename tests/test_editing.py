@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from conftest import response_for, retain_execution
+from conftest import human_ready, response_for, retain_execution
 
 from kanava.contracts import DraftCommit, DraftSave, FormattingInput, Proposal, ProposalDecision, ReadyInput
 from kanava.editing import Editor
@@ -136,13 +136,17 @@ def test_ready_is_human_exact_revision_and_changes_clear_it(accepted):
     editor, pair = accepted
     eid = pair["translation_edition_id"]
     assert not editor.state(eid, 1)["ready"]
-    editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready1")
+    ready = ReadyInput(revision=1, acknowledge_findings=True)
+    with pytest.raises(KanavaError) as refused:
+        editor.ready(eid, 1, ready, "system-ready")
+    assert refused.value.code == "HUMAN_REVIEW_REQUIRED"
+    human_ready(editor, eid, 1, ready, "ready1")
     assert editor.state(eid, 1)["ready"]
     assert editor.state(eid, 1)["reviews"][-1]["reviewer_kind"] == "human"
     editor.save(eid, 1, save_input("Changed text."))
     assert not editor.state(eid, 1)["ready"]
     with pytest.raises(KanavaError):
-        editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready2")
+        human_ready(editor, eid, 1, ready, "ready2")
 
 
 def test_formatting_cas_audit_leaves_manifest_immutable(work, accepted):

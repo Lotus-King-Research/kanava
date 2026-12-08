@@ -9,11 +9,14 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 from .errors import KanavaError, fail
 from .storage import identity
 
 _PASSWORD_SLOTS = threading.BoundedSemaphore(2)
+_LOGIN_FAILURE_LIMIT = 10
+_LOGIN_WINDOW_SECONDS = 15 * 60
 _ACCOUNT_INVENTORY = 'SELECT id,username,enabled,created_at,library FROM accounts ORDER BY id'
 
 
@@ -42,6 +45,8 @@ class Accounts:
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = self.directory / 'accounts.sqlite3'
+        self._login_locks = WeakValueDictionary()
+        self._login_locks_guard = threading.Lock()
         with self.connection() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS accounts(
@@ -109,20 +114,25 @@ class Accounts:
             db.commit()
 
     def login(self, username: str, password: str, ip: str):
-        stamp = time.time()
-        with self.connection() as db:
-            db.execute('BEGIN IMMEDIATE')
-            db.execute('DELETE FROM login_attempts WHERE attempted_at<?', (stamp - 900,))
-            keys = ['ip:' + ip, 'user:' + username.strip().lower()]
-            attempts = [db.execute('SELECT count(*) FROM login_attempts WHERE ip=?', (key,)).fetchone()[0] for key in keys]
-            if max(attempts) >= 10:
+        # Earlier releases counted successful sign-ins too. Those rows expire under their old keys.
+        key = 'failed:' + ip
+        # Keep concurrent sign-ins from checking the same budget without holding a SQLite write lock during scrypt.
+        with self._login_locks_guard:
+            address_lock = self._login_locks.setdefault(key, threading.Lock())
+        with address_lock, self.connection() as db:
+            cutoff = time.time() - _LOGIN_WINDOW_SECONDS
+            failures = db.execute('SELECT count(*) FROM login_attempts WHERE ip=? AND attempted_at>=?',
+                                  (key, cutoff)).fetchone()[0]
+            if failures >= _LOGIN_FAILURE_LIMIT:
                 fail('LOGIN_RATE_LIMIT', 'Too many sign-in attempts. Try again in fifteen minutes.', 429)
-            db.executemany('INSERT INTO login_attempts VALUES(?,?)', [(key, stamp) for key in keys])
-            row = db.execute('SELECT * FROM accounts WHERE username=?', (username.strip().lower(),)).fetchone()
-            db.commit()
-        if not password_matches(password, row['password_hash'] if row else '') or not row or not row['enabled']:
-            fail('LOGIN_FAILED', 'The username or password is incorrect.', 401)
-        return self.issue(row['id'], 'session', days=7)
+            db.execute('DELETE FROM login_attempts WHERE attempted_at<?', (cutoff,))
+            row = db.execute('SELECT id,password_hash,enabled FROM accounts WHERE username=?',
+                             (username.strip().lower(),)).fetchone()
+            if password_matches(password, row['password_hash'] if row else '') and row and row['enabled']:
+                db.execute('DELETE FROM login_attempts WHERE ip=?', (key,))
+                return self.issue(row['id'], 'session', days=7)
+            db.execute('INSERT INTO login_attempts VALUES(?,?)', (key, time.time()))
+        fail('LOGIN_FAILED', 'The username or password is incorrect.', 401)
 
     def issue(self, account_id: str, kind='agent', *, days=30):
         if kind not in {'agent', 'session'}:

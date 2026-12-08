@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import response_for, retain_execution
+from conftest import human_ready, response_for, retain_execution
 from fastapi.testclient import TestClient
 
 from kanava.api import Services, create_app
@@ -196,7 +196,7 @@ def test_source_checkpoint_copies_edition_policy_but_not_ready_or_heads(edits, w
     translations.commit(request.request_id,retain_execution(w,request,response),response)
     from kanava.editing import Editor
     original_editor = Editor(w,policies,translations)
-    original_editor.ready(editions[0],1,ReadyInput(revision=1,acknowledge_findings=True),'ready')
+    human_ready(original_editor, editions[0], 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     head = original_editor.state(editions[0],1)['head']
     result = finish(editor,save(editor,draft,passages=[SourcePassageEdit(segment_id=2,text='ཆོས་གསར།')],reason='Correct source'))
     with w.repo.connection() as db:

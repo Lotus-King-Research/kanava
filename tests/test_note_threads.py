@@ -1,5 +1,6 @@
 """Thread scope, automatic AI assignment, freshness, and shared annotation history."""
 import pytest
+from conftest import human_ready
 
 from kanava.api import Services
 from kanava.contracts import DraftSave, ExecutionRecord
@@ -198,7 +199,7 @@ def test_blocked_translator_is_retryable_without_claiming_completion(notes):
 def test_auto_edit_clears_ready_but_never_adds_a_human_review(notes):
     from kanava.contracts import ReadyInput
     s, pid, eid, _ = notes
-    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), 'human-ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), 'human-ready')
     post(s, pid, eid, segment_id=1, assigned_to='translator')
     assert Pipeline(s, NoteCli(s)).run_next()
     state = s.editor.state(eid, 1)

@@ -1,4 +1,5 @@
 import pytest
+from conftest import human_ready
 from test_research_memory import library as library
 from test_token_editing import correction
 
@@ -26,7 +27,7 @@ def change_other(s, p, eid, cuts=None):
 def test_adoption_keeps_text_marks_history_and_preference_and_queues_mapping(library):
     s, p, eid, pair = library
     e, r = s.editor, s.workspace.repo
-    e.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
+    human_ready(e, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     # Exact retained rich text is independent of word segmentation.
     draft = e.save(eid, 1, DraftSave(operation_id='marks', client_id='fixture', expected_sequence=0,
         expected_parent_revision=1, text=pair['target_text'], alignment=pair['alignment'],
@@ -80,7 +81,7 @@ def test_adoption_rejects_changed_comparison_atomically(library, change):
 
 def test_queue_failure_rolls_back_adoption_and_ready(library, monkeypatch):
     s, p, eid, pair = library
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     change_other(s, p, eid)
     state = s.editor.state(eid, 1)
     assert state['ready']
@@ -94,7 +95,7 @@ def test_queue_failure_rolls_back_adoption_and_ready(library, monkeypatch):
 def test_adoption_clears_ready_and_portable_restore_retains_dependency_graph(library, tmp_path):
     from test_backups import completed, upload
     s, p, eid, pair = library
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     change_other(s, p, eid)
     s.editor.adopt_source_tokens(eid, 1, adoption(s.editor.state(eid, 1)))
     current = s.editor.state(eid, 1)

@@ -2,6 +2,7 @@
 import json
 
 import pytest
+from conftest import human_ready
 from fastapi.testclient import TestClient
 
 from kanava import desk
@@ -64,7 +65,7 @@ def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(libra
     assert not calls
 
     for sid in request.segment_ids:
-        s.editor.ready(eid, sid, ReadyInput(revision=1, acknowledge_findings=True), f'window-ready-{sid}')
+        human_ready(s.editor, eid, sid, ReadyInput(revision=1, acknowledge_findings=True), f'window-ready-{sid}')
     calls.clear()
     assert all(unit.ready for unit in s.reading.window(eid, request)['units'])
     assert calls == [1]
@@ -96,8 +97,8 @@ def test_ready_counts_follow_the_current_accepted_version(library):
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-1')
-    s.editor.ready(eid, 2, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-2')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-1')
+    human_ready(s.editor, eid, 2, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-2')
     assert edition(desk.status(s, pid), 'readable')['ready'] == 2
     # Changing the text withdraws Ready from that passage.
     s.editor.save(eid, 1, DraftSave(operation_id='desk-edit', client_id='desk-test', expected_sequence=0,
@@ -112,7 +113,7 @@ def test_every_progress_surface_withholds_ready_after_a_guideline_change(library
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'policy-ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'policy-ready')
     assert edition(desk.status(s, pid), 'readable')['ready'] == 1
     s.policies.save('policy_house', PolicyInput(name='House style', scope='project', scope_id=pid, expected_revision=0,
                                                 guidelines=Guidelines(style='Prefer plain words.')), 'policy-house')
@@ -131,7 +132,7 @@ def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path):
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
     for segment_id in (2, 3):
-        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'term-ready-{segment_id}')
+        human_ready(s.editor, eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'term-ready-{segment_id}')
     assert edition(desk.status(s, pid), 'readable')['ready'] == 2
     # A term that occurs only in passage 2 leaves passage 3's Ready standing.
     s.policies.save('policy_terms', PolicyInput(name='Terms', scope='project', scope_id=pid, expected_revision=0, entries=[
@@ -148,7 +149,7 @@ def test_ready_progress_follows_a_shared_collection_selection_both_ways(library)
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
     s.policies.save('policy_shared', PolicyInput(name='Shared style', scope='global', expected_revision=0, selected_only=True,
                                                  guidelines=Guidelines(style='Keep honorifics.')), 'policy-shared')
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'shared-ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'shared-ready')
     assert edition(desk.status(s, pid), 'readable')['ready'] == 1
     selected = s.policies.select_shared(pid, ['policy_shared'], 0, 'select-shared')
     assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid), 'readable')['ready']) == (0, 0)
@@ -201,7 +202,7 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(2000)]
     s.policies.save('policy_big', PolicyInput(name='Big', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'big-1')
     for segment_id in (2, 3, 4):
-        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'big-ready-{segment_id}')
+        human_ready(s.editor, eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'big-ready-{segment_id}')
     s.policies.save('policy_big', PolicyInput(name='Big', scope='project', scope_id=pid, expected_revision=1, entries=terms[:1]), 'big-2')
     calls, verdicts = [], []
     original_delta, original_changed = passages.policy_delta, passages.changed_for
@@ -217,7 +218,7 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     monkeypatch.setattr(passages, 'CURRENT_POLICY_LIMIT', 1)
     other = seed(s, 'Another text', 'another-big')['project']['project_id']
     other_edition = edition(desk.status(s, other), 'readable')['translation_edition_id']
-    s.editor.ready(other_edition, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
+    human_ready(s.editor, other_edition, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
     assert edition(desk.status(s, other), 'readable')['ready'] == 1
     assert edition(desk.status(s, pid), 'readable')['ready'] == 3
     assert len(passages.CURRENT_POLICY) == 1 and len(verdicts) == 6
@@ -236,7 +237,7 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
     terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(200)]
     s.policies.save('policy_scan', PolicyInput(name='Scan', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'scan-1')
     for segment_id in accepted[-3:]:
-        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'scan-ready-{segment_id}')
+        human_ready(s.editor, eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'scan-ready-{segment_id}')
     s.policies.save('policy_scan', PolicyInput(name='Scan', scope='project', scope_id=pid, expected_revision=1, entries=terms[:1]), 'scan-2')
     # The scan meets the passages before the Ready ones and fills every verdict slot with theirs.
     monkeypatch.setattr(passages, 'VERDICT_LIMIT', len(accepted) - 3)
@@ -270,10 +271,10 @@ def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_pat
     first, second = accepted[0::2][:2], accepted[1::2][:2]  # Ready under two snapshots, alternating by passage.
     s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'cold-1')
     for segment_id in first:
-        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-a-{segment_id}')
+        human_ready(s.editor, eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-a-{segment_id}')
     s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=1, entries=terms[:10]), 'cold-2')
     for segment_id in second:
-        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-b-{segment_id}')
+        human_ready(s.editor, eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-b-{segment_id}')
     s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=2, entries=terms[:1]), 'cold-3')
     passages.CURRENT_POLICY.clear()
     monkeypatch.setattr(passages, 'DELTA_LIMIT', 1)
@@ -361,7 +362,7 @@ def test_overview_uses_editor_counts_for_blank_drafts_and_human_ready(library):
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
-    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'overview-ready')
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'overview-ready')
     s.editor.save(eid, 2, DraftSave(operation_id='overview-empty', client_id='test', expected_sequence=0,
                                   expected_parent_revision=1, text=''))
     summary = desk.desk(s, [pid], overview=True)['projects'][pid]
@@ -470,7 +471,7 @@ def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_read
         return sorted((item['translation_edition_id'], item['count'], item['segment_id']) for item in desk.waiting(services)['texts'] if item['project_id'] == pid)
     editions = sorted(e['translation_edition_id'] for e in project['editions'])
     assert mine() == [(eid, 1, 9) for eid in editions]
-    services.editor.ready(editions[0], 9, ReadyInput(revision=1, acknowledge_findings=True), 'waiting-ready')
+    human_ready(services.editor, editions[0], 9, ReadyInput(revision=1, acknowledge_findings=True), 'waiting-ready')
     assert mine() == [(editions[1], 1, 9)]
 
 
@@ -518,8 +519,8 @@ def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_p
     assert overview[pid]['overview']['waiting'] == 2
     assert sorted((e['waiting']['count'], e['waiting']['first']) for e in overview[pid]['editions']) == [(1, 9), (1, 9)]
     assert overview[other]['overview']['waiting'] == 0
-    services.editor.ready(sorted(e['translation_edition_id'] for e in project['editions'])[0], 9,
-                          ReadyInput(revision=1, acknowledge_findings=True), 'library-waiting-ready')
+    human_ready(services.editor, sorted(e['translation_edition_id'] for e in project['editions'])[0], 9,
+                ReadyInput(revision=1, acknowledge_findings=True), 'library-waiting-ready')
     assert desk.desk(services, [pid], overview=True)['projects'][pid]['overview']['waiting'] == 1
 
 

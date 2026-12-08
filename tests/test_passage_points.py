@@ -1,6 +1,7 @@
 """Answerable points (Q13), merged doubts (T5) and honest Ready (Q14): one decision record per point, attributed and
 bound to the revision and evidence it answered. See docs/history/WEAK-SPOTS-20261207.md."""
 import pytest
+from conftest import human_ready
 
 from kanava.api import Services
 from kanava.contracts import PointDecision, ReadyInput
@@ -206,19 +207,19 @@ def test_ready_keeps_what_is_open_and_withdrawing_it_restores_every_earlier_answ
     asked = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
                                                 body='Please read the first word again.', assigned_to='translator', point_id=first['point_id']))
     # Ready keeps the wording: both points are recorded as kept by it, and it says how many.
-    result = s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
+    result = human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
     assert result['kept'] == 2
     first, second = points(s, eid)
     assert first['decision']['outcome'] == second['decision']['outcome'] == 'keep'
     assert first['decision']['ready_event_id'] == result['event_id'] and first['decision']['note_id'] == asked['annotation_id']
     # A point you kept yourself stays yours; withdrawing Ready gives back the question and the open point.
-    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=False), identity())
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=False), identity())
     first, second = points(s, eid)
     assert first['decision']['outcome'] == 'ask' and second['decision'] is None
     decide(s, eid, second['point_id'], 'keep', 'Mine.')
-    result = s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
+    result = human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
     assert result['kept'] == 1
-    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=False), identity())
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=False), identity())
     first, second = points(s, eid)
     assert second['decision']['reason'] == 'Mine.' and first['decision']['outcome'] == 'ask'
 
@@ -227,7 +228,7 @@ def test_ready_without_open_points_keeps_nothing_and_an_agent_still_cannot_mark_
     s, _, eid = passage
     for point in points(s, eid):
         decide(s, eid, point['point_id'], 'keep')
-    assert s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())['kept'] == 0
+    assert human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())['kept'] == 0
     token = AUDIT_ACTOR.set('agent')
     try:
         with pytest.raises(KanavaError) as error:
@@ -254,7 +255,7 @@ def test_keeping_a_point_declines_its_suggestion_and_reopening_offers_it_again(p
     decide(s, eid, first['point_id'], 'reopen')
     assert proposal_state(s, eid, suggestion) == 'pending' and points(s, eid)[0]['decision'] is None
     # Ready keeps the wording without deciding the suggestion, so withdrawing Ready leaves it as it was.
-    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
     assert proposal_state(s, eid, suggestion) == 'pending'
 
 
@@ -293,7 +294,7 @@ def test_keeping_a_point_resolves_the_conversation_about_it_and_reopening_opens_
     decide(s, eid, first['point_id'], 'reopen')
     assert note_state() == 'open'
     # Ready keeps the wording and leaves the conversation as it was.
-    s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
+    human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
     assert note_state() == 'open'
 
 
