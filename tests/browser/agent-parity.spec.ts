@@ -5,8 +5,13 @@ import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
 // Download the imported package is tested in imported-acceptance.spec.ts: an import adds a shared collection that
 // every later project shows, so it stays with the other imports.
 
-/** The app as hosted Kanava serves it: an account page whose `/auth` routes answer from `account`. */
-async function hosted(page: Page, account: {grants: {id: string; label: string; library: string; created_at: number; last_used_at: number | null; revoked_at: number | null}[]; revoked: string[]}) {
+/** A named grant, or a legacy 30-day token with only its ID and expiry, as `GET /auth/agents` lists them. */
+type Grant = {id: string; kind: 'agent'; persistent: boolean; expires_at: number | null; label?: string; library?: string;
+  created_at?: number; last_used_at?: number | null; revoked_at?: number | null};
+
+/** The app as hosted Kanava serves it: an account page whose `/auth` routes answer from `account`. A revoked grant
+ * stays listed with its time; a revoked legacy token leaves the list. */
+async function hosted(page: Page, account: {grants: Grant[]; revoked: string[]}) {
   await page.route(url => url.pathname === '/', async route => {
     const response = await route.fetch();
     await route.fulfill({response, body: (await response.text()).replace('<head>', '<head><meta name="kanava-account" content="agent-access-test">')});
@@ -18,7 +23,7 @@ async function hosted(page: Page, account: {grants: {id: string; label: string; 
     if (request.method() === 'DELETE') {
       const id = decodeURIComponent(new URL(request.url()).pathname.split('/').pop()!);
       account.revoked.push(id);
-      account.grants = account.grants.map(grant => grant.id === id ? {...grant, revoked_at: 1765200000} : grant);
+      account.grants = account.grants.flatMap(grant => grant.id !== id ? [grant] : grant.persistent ? [{...grant, revoked_at: 1765200000}] : []);
       return route.fulfill({json: {revoked: true}});
     }
     return route.fulfill({json: {credentials: account.grants}});
@@ -33,9 +38,11 @@ test('Settings › Agent access says who is signed in and revokes an agent\'s ac
   await expect(local.getByRole('button', {name: 'Appearance', exact: true})).toBeVisible();
   await expect(local.getByRole('button', {name: 'Agent access', exact: true})).toHaveCount(0);
 
+  const named = {kind: 'agent' as const, persistent: true, expires_at: null, library: 'translations'};
   const account = {revoked: [] as string[], grants: [
-    {id: 'credential_laptop', label: 'Translation laptop', library: 'translations', created_at: 1765000000, last_used_at: 1765100000, revoked_at: null},
-    {id: 'credential_old', label: 'Old runner', library: 'translations', created_at: 1764000000, last_used_at: null, revoked_at: 1764500000},
+    {...named, id: 'credential_laptop', label: 'Translation laptop', created_at: 1765000000, last_used_at: 1765100000, revoked_at: null},
+    {...named, id: 'credential_old', label: 'Old runner', created_at: 1764000000, last_used_at: null, revoked_at: 1764500000},
+    {id: 'agent_token_legacy', kind: 'agent' as const, persistent: false, expires_at: 1767000000},
   ]};
   await hosted(page, account);
   await page.goto('/');
@@ -54,6 +61,14 @@ test('Settings › Agent access says who is signed in and revokes an agent\'s ac
   expect(account.revoked).toEqual(['credential_laptop']);
   await expect(laptop).toContainText('revoked');
   await expect(laptop.getByRole('button')).toHaveCount(0);
+
+  // A legacy agent token has only its expiry; once revoked it is gone.
+  const legacy = panel.locator('[data-credential="agent_token_legacy"]');
+  await expect(legacy).toContainText('Agent token · expires');
+  await legacy.getByRole('button', {name: /^Revoke the agent token that expires /}).click();
+  await expect(panel.getByRole('status')).toHaveText('Revoked the agent token. Agents holding it can no longer reach this account.');
+  await expect(legacy).toHaveCount(0);
+  expect(account.revoked).toEqual(['credential_laptop', 'agent_token_legacy']);
   expect(errors).toEqual([]);
 });
 

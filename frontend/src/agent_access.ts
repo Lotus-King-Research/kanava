@@ -1,11 +1,15 @@
 import {ApiError, button, el, sessionEnded} from './client';
-import {timestamp} from './dates';
+import {exactly, timestamp} from './dates';
 
 /** Settings › Agent access, hosted only (#412): who this browser is signed in as, and the agent access the account
  * holds, each with Revoke. An operator issues agent access (docs/AGENT-ACCESS.md); revoking it here ends it for every
- * agent that holds it, as an agent's own `connection-remove --revoke` does for its own. The rules are the server's. */
+ * agent that holds it, as `kanava agent agent-credential-revoke` does. The rules are the server's. */
 interface Session {id: string; username: string; library: string}
-interface Grant {id: string; label: string; library: string; created_at: number; last_used_at: number | null; revoked_at: number | null}
+/** A named grant (persistent), or a legacy 30-day agent token, which has only its ID and expiry. */
+interface Grant {
+  id: string; persistent: boolean; expires_at: number | null;
+  label?: string; library?: string; created_at?: number; last_used_at?: number | null; revoked_at?: number | null;
+}
 
 /** The account's routes sit beside /api and answer the same way, a refused sign-in included. */
 async function account<T>(path: string, method = 'GET'): Promise<T> {
@@ -30,9 +34,13 @@ export async function agentAccessPanel(panel: HTMLElement) {
     for (const grant of items) {
       const row = el('div', 'settings-item settings-actions'), about = el('span');
       row.dataset.credential = grant.id;
-      about.append(el('strong', '', grant.label), ` · library ${grant.library} · added `, at(grant.created_at));
-      if (grant.revoked_at) about.append(' · revoked ', at(grant.revoked_at));
-      else about.append(...grant.last_used_at ? [' · last used ', at(grant.last_used_at)] : [' · not used yet']);
+      about.append(el('strong', '', grant.label ?? 'Agent token'));
+      if (!grant.persistent) about.append(' · expires ', at(grant.expires_at ?? 0));
+      else {
+        about.append(` · library ${grant.library} · added `, at(grant.created_at ?? 0));
+        if (grant.revoked_at) about.append(' · revoked ', at(grant.revoked_at));
+        else about.append(...grant.last_used_at ? [' · last used ', at(grant.last_used_at)] : [' · not used yet']);
+      }
       row.append(about);
       if (!grant.revoked_at) {
         const revoke = button('Revoke', async () => {
@@ -40,10 +48,10 @@ export async function agentAccessPanel(panel: HTMLElement) {
           try {
             await account(`/auth/agents/${encodeURIComponent(grant.id)}`, 'DELETE');
             draw((await account<{credentials: Grant[]}>('/auth/agents')).credentials);
-            status.textContent = `Revoked ${grant.label}. Agents holding it can no longer reach this account.`;
+            status.textContent = `Revoked ${grant.label ?? 'the agent token'}. Agents holding it can no longer reach this account.`;
           } finally {revoke.disabled = false;}
         }, 'quiet');
-        revoke.setAttribute('aria-label', `Revoke ${grant.label}`);
+        revoke.setAttribute('aria-label', grant.label ? `Revoke ${grant.label}` : `Revoke the agent token that expires ${exactly((grant.expires_at ?? 0) * 1000)}`);
         row.append(revoke);
       }
       grants.append(row);

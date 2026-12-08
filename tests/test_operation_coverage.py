@@ -159,6 +159,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/sources/{version_id}'): 'main.ts:projectMatch',
     ('GET', '/api/sources/{version_id}/lineage'): 'management.ts:lineage',
     ('GET', '/api/sources/{version_id}/segments/{segment_id}'): 'main.ts:projectMatch',
+    # Settings › Agent access (hosted) lists the account's agent access, revoked access included.
+    ('GET', '/auth/agents'): 'agent_access.ts:agentAccessPanel',
     # Settings › Agent access (hosted) says who is signed in, in which library.
     ('GET', '/auth/session'): 'agent_access.ts:agentAccessPanel',
     ('PATCH', '/api/editions/{edition_id}'): 'management.ts:editions',
@@ -322,7 +324,6 @@ OWNER_EXCEPTIONS = {
     ('GET', '/api/schemas'): 'Native request schema catalogue.',
     ('GET', '/api/schemas/{name}'): 'Native request schema.',
     ('PUT', '/api/review-runs/{run_id}/sessions/{session_id}/usage'): 'AI session usage reporting.',
-    ('GET', '/auth/agents'): 'Credential inventory requires the human password session.',
     ('POST', '/auth/agents'): 'Only a human can provision a named agent credential.',
     ('POST', '/auth/tokens'): 'Only a human can create a legacy agent credential.',
     ('GET', '/login'): 'Password sign-in page.',
@@ -338,13 +339,14 @@ OWNER_EXCEPTIONS = {
     ('MOUNT', '/icons'): 'Browser icons.',
 }
 
-# Workflow commands and connection operations implemented outside the native write table.
+# Commands implemented outside the native write table.
 AGENT_OPERATIONS = {
-    ('DELETE', '/auth/tokens'): 'connection-remove',
+    ('GET', '/auth/agents'): 'agent-credential-list',
     ('GET', '/auth/session'): 'connection-status',
     ('GET', '/api/artifacts/{ref}'): 'api-get --output',
     ('GET', '/api/backups/{task_id}/download'): 'api-get --output',
     ('GET', '/api/completed-packages/{package_id}/files/{path:path}'): 'api-get --output',
+    ('GET', '/api/projects/{project_id}/access'): 'project-editor-list',
     ('GET', '/api/publications/{publication_id}/outputs/{format_}'): 'api-get --output',
     ('GET', '/api/publications/{publication_id}/preview'): 'api-get --output',
     ('POST', '/api/completed-packages/import'): 'completed-import',
@@ -395,7 +397,7 @@ def test_each_route_has_agent_and_human_coverage(route_apps):
     assert not (named.keys() - registered.keys())
     assert not (named.keys() & OWNER_EXCEPTIONS.keys())
     reads = {(method, path): 'api-get' for method, path in registered
-             if method == 'GET' and path.startswith('/api/')}
+             if method == 'GET' and path.startswith('/api/') and (method, path) not in OWNER_EXCEPTIONS}
     agent_routes = (reads | named).keys() | OWNER_EXCEPTIONS.keys()
     assert not (registered.keys() - agent_routes), sorted(registered.keys() - agent_routes)
 
