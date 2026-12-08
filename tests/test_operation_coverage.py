@@ -9,20 +9,32 @@ from tests.test_shared_project_routes import route_apps as route_apps
 HUMAN_CALLERS = {
     ('DELETE', '/api/projects/{project_id}/access/{member_id}'): 'management.ts:mountAccess',
     ('DELETE', '/api/publications/{publication_id}'): 'publications.ts:deleteSaved',
+    # Settings › Agent access (hosted) lists the account's agent access, each with Revoke.
+    ('DELETE', '/auth/agents/{credential_id}'): 'agent_access.ts:agentAccessPanel',
+    # An agent revokes its own credential; a person revokes it in Settings › Agent access.
+    ('DELETE', '/auth/tokens'): 'agent_access.ts:agentAccessPanel',
     ('GET', '/api/appearance/context'): 'appearance.ts:readInitial',
     ('GET', '/api/appearance/presets/{preset_id}/export'): 'appearance.ts:panel',
     ('GET', '/api/appearance/registry'): 'appearance.ts:readInitial',
     ('GET', '/api/artifacts/{ref}'): 'source_content.ts:sourceObject',
     ('GET', '/api/backups'): 'backups.ts:mount',
     ('GET', '/api/backups/{task_id}/download'): 'backups.ts:renderStatus',
+    # Import answers with the same receipt and opens the work; Processing › Imported English names its package.
+    ('GET', '/api/completed-packages/{package_id}'): 'completed_import.ts:completedImportForm',
+    # Processing › Imported English: Download the imported package.
+    ('GET', '/api/completed-packages/{package_id}/export'): 'imported_acceptance.ts:importedPanel',
     ('GET', '/api/completed-packages/{package_id}/files/{path:path}'): 'note_body.ts:renderNoteBody',
     # /concordance/sources returns the same status in shared.
     ('GET', '/api/concordance'): 'concordance_sources.ts:mountConcordanceSources',
+    # Research › Tibetan concordance › Earlier searches, each with the answer it got.
+    ('GET', '/api/concordance/history'): 'research.ts:concordance',
     ('GET', '/api/concordance/sources'): 'concordance_sources.ts:mountConcordanceSources',
     ('GET', '/api/corpus'): 'research.ts:run',
     ('GET', '/api/dictionaries'): 'dictionaries.ts:mount',
     ('GET', '/api/dictionaries/access'): 'dictionary_access.ts:mountDictionaryAccess',
     ('GET', '/api/dictionaries/lookup'): 'words.ts:lookUp',
+    # Finish and translate reports what was kept; each passage's Review says whether its English was carried, or why not.
+    ('GET', '/api/editions/{edition_id}/carry-forward'): 'passage_conversation.ts:MEMORY_REASONS',
     ('GET', '/api/editions/{edition_id}/editing-position'): 'viewport.ts:mount',
     ('GET', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedStatus',
     ('GET', '/api/editions/{edition_id}/note-counts'): 'main.ts:refreshNoteCounts',
@@ -31,10 +43,14 @@ HUMAN_CALLERS = {
     ('GET', '/api/editions/{edition_id}/policy-recovery-history'): 'policy_extras.ts:load',
     ('GET', '/api/editions/{edition_id}/reading-index'): 'main.ts:loadRows',
     ('GET', '/api/editions/{edition_id}/reading-position'): 'viewport.ts:mount',
+    # The reading index lists the same passages.
+    ('GET', '/api/editions/{edition_id}/segments'): 'main.ts:loadRows',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}'): 'main.ts:renderRow',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals'): 'alignment_proposals.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/external-reviews'): 'external_reviews.ts:load',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history'): 'main.ts:events',
+    # The passage's History lists the same revisions.
+    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history-page'): 'translation_versions.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/source-evidence'): 'golden_edition.ts:showSourceEvidence',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/versions'): 'translation_versions.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison'): 'translation_versions.ts:card',
@@ -47,15 +63,25 @@ HUMAN_CALLERS = {
     ('GET', '/api/golden-editions/{preparation_id}/text'): 'golden_edition.ts:turnPage',
     ('GET', '/api/golden-editions/{preparation_id}/variant'): 'golden_deck.ts:load',
     ('GET', '/api/guideline-presets'): 'policy_extras.ts:load',
+    # Processing shows each run with its steps.
+    ('GET', '/api/jobs/{job_id}'): 'processing_history.ts:processingHistory',
+    # Processing shows each step's failed attempts and why they failed.
+    ('GET', '/api/jobs/{job_id}/failures-page'): 'processing_history.ts:read',
     ('GET', '/api/jobs/{job_id}/steps-page'): 'processing_history.ts:read',
     ('GET', '/api/jobs/{job_id}/summary'): 'processing_history.ts:processingHistory',
     ('GET', '/api/library'): 'library_browser.ts:load',
     ('GET', '/api/library/desk'): 'library_browser.ts:summarise',
+    # Settings › Models › Usage across the library.
+    ('GET', '/api/library/token-usage'): 'model_catalog.ts:modelsPanel',
     ('GET', '/api/library/waiting'): 'library_browser.ts:loadWaiting',
     ('GET', '/api/memory'): 'words.ts:selectionAnswers',
+    # The app sends a write again with its operation ID and gets the retained receipt (as Mark project Ready does).
+    ('GET', '/api/operations/{operation_id}'): 'project_ready.ts:approve',
     ('GET', '/api/phonetic-drafts/{draft_id}'): 'phonetic_editing.ts:load',
     ('GET', '/api/policies'): 'policies.ts:sharedCollections',
     ('GET', '/api/policies/{policy_id}/history'): 'policies.ts:page',
+    # The same impact, a page at a time.
+    ('GET', '/api/policies/{policy_id}/impact'): 'policy_extras.ts:load',
     ('GET', '/api/policies/{policy_id}/impact-page'): 'policy_extras.ts:load',
     ('GET', '/api/policies/{policy_id}/revisions/{revision}'): 'glossary_pane.ts:export',
     ('GET', '/api/policies/{policy_id}/table'): 'glossary_pane.ts:table',
@@ -68,11 +94,17 @@ HUMAN_CALLERS = {
     ('GET', '/api/projects'): 'main.ts:reloadLibrary',
     ('GET', '/api/projects/{project_id}'): 'library_details.ts:load',
     ('GET', '/api/projects/{project_id}/access'): 'management.ts:mountAccess',
+    # Notes and the passage's Review list the same notes.
+    ('GET', '/api/projects/{project_id}/annotations'): 'note_threads.ts:load',
+    # Notes, with the same kind, state and search filters.
+    ('GET', '/api/projects/{project_id}/editorial/notes'): 'note_threads.ts:load',
     ('GET', '/api/projects/{project_id}/editorial/notes/{annotation_id}'): 'main.ts:projectMatch',
     ('GET', '/api/projects/{project_id}/editorial/resources/{kind}'): 'editorial.ts:load',
     ('GET', '/api/projects/{project_id}/editorial/{entity_id}/history'): 'editorial.ts:load',
     ('GET', '/api/projects/{project_id}/glossary'): 'main.ts:addTerm',
     ('GET', '/api/projects/{project_id}/glossary/search'): 'main.ts:terms',
+    # Processing lists the same runs, a page at a time.
+    ('GET', '/api/projects/{project_id}/jobs'): 'processing_history.ts:processingHistory',
     ('GET', '/api/projects/{project_id}/jobs-page'): 'processing_history.ts:processingHistory',
     # The project read includes the same pipeline settings.
     ('GET', '/api/projects/{project_id}/pipeline'): 'main.ts:readProject',
@@ -83,33 +115,52 @@ HUMAN_CALLERS = {
     ('GET', '/api/projects/{project_id}/publications'): 'publications.ts:refresh',
     ('GET', '/api/projects/{project_id}/ready'): 'project_ready.ts:check',
     ('GET', '/api/projects/{project_id}/research'): 'research.ts:refresh',
+    # External review (the review-* protocol) is how an agent reviews a draft; a person uses the app's own review.
+    # Each passage's Review shows the external review records of every run.
+    ('GET', '/api/projects/{project_id}/review-runs'): 'external_reviews.ts:load',
     ('GET', '/api/projects/{project_id}/search'): 'main.ts:passages',
     ('GET', '/api/projects/{project_id}/source-drafts'): 'editorial.ts:variant',
     ('GET', '/api/projects/{project_id}/sources/{version_id}/comparison'): 'management.ts:load',
+    # Processing shows the selected source, its editions and the active run.
+    ('GET', '/api/projects/{project_id}/start-context'): 'processing_history.ts:processingHistory',
     ('GET', '/api/projects/{project_id}/status'): 'processing_history.ts:processingHistory',
     ('GET', '/api/projects/{project_id}/threads'): 'note_threads.ts:load',
     ('GET', '/api/projects/{project_id}/threads/{note_id}/comments'): 'note_threads.ts:loadComments',
     ('GET', '/api/projects/{project_id}/token-usage'): 'processing_history.ts:processingHistory',
+    # Project sign-off reads the same readiness report.
+    ('GET', '/api/projects/{project_id}/translation-workflow'): 'project_ready.ts:check',
     ('GET', '/api/projects/{project_id}/workspace'): 'workspace_preferences.ts:readWorkspace',
+    # A saved publication's preview in Publish shows its captured document.
+    ('GET', '/api/publication-documents/{document_id}'): 'publications.ts:showSaved',
     ('GET', '/api/publication-tasks/{task_id}'): 'publications.ts:publish',
     ('GET', '/api/publications/{publication_id}/outputs/{format_}'): 'publications.ts:showSaved',
     ('GET', '/api/publications/{publication_id}/preview'): 'publications.ts:showSaved',
     ('GET', '/api/research/{result_id}'): 'research.ts:show',
     ('GET', '/api/review-contexts/{context_id}/evidence'): 'external_reviews.ts:load',
     ('GET', '/api/review-records/{record_id}'): 'external_reviews.ts:loadHistory',
+    # Review shows where each passage's external review stands.
+    ('GET', '/api/review-runs/{run_id}/status'): 'external_reviews.ts:load',
+    # Words shows the glossary terms that apply to each passage; Review raises the glossary checks.
+    ('GET', '/api/review-runs/{run_id}/terminology'): 'words.ts:passageTerms',
     ('GET', '/api/settings/ai-review'): 'main.ts:aiReviewPanel',
     ('GET', '/api/settings/models'): 'model_catalog.ts:modelsPanel',
+    # Each setting is read in the section that changes it, as Dictionaries reads its preferences.
+    ('GET', '/api/settings/{scope}/{key}'): 'dictionaries.ts:mount',
     ('GET', '/api/source-drafts/{draft_id}'): 'main.ts:openProject',
     ('GET', '/api/source-drafts/{draft_id}/index'): 'viewport.ts:mount',
     ('GET', '/api/source-drafts/{draft_id}/position'): 'viewport.ts:mount',
     ('GET', '/api/source-drafts/{draft_id}/preview'): 'source_editor.ts:preview',
     ('GET', '/api/source-editions/{source_id}/phonetic-exceptions'): 'phonetic_editing.ts:exceptions',
+    # Each passage's phonetics come with its row.
+    ('GET', '/api/source-editions/{source_id}/phonetics'): 'viewport.ts:readWindow',
     # The phonetic editor read includes the current revision.
     ('GET', '/api/source-editions/{source_id}/phonetics/{segment_id}'): 'phonetic_editing.ts:phoneticEditor',
     ('GET', '/api/source-editions/{source_id}/phonetics/{segment_id}/editor'): 'phonetic_editing.ts:phoneticEditor',
     ('GET', '/api/sources/{version_id}'): 'main.ts:projectMatch',
     ('GET', '/api/sources/{version_id}/lineage'): 'management.ts:lineage',
     ('GET', '/api/sources/{version_id}/segments/{segment_id}'): 'main.ts:projectMatch',
+    # Settings › Agent access (hosted) says who is signed in, in which library.
+    ('GET', '/auth/session'): 'agent_access.ts:agentAccessPanel',
     ('PATCH', '/api/editions/{edition_id}'): 'management.ts:editions',
     ('PATCH', '/api/policies/{policy_id}/table'): 'glossary_session.ts:flush',
     ('PATCH', '/api/projects/{project_id}'): 'management.ts:selectSource',
@@ -137,6 +188,8 @@ HUMAN_CALLERS = {
     ('POST', '/api/dictionaries/tasks/{task_id}/control'): 'dictionaries.ts:renderTasks',
     ('POST', '/api/dictionaries/{label}/import'): 'dictionaries.ts:renderSources',
     ('POST', '/api/dictionaries/{label}/select'): 'dictionaries.ts:renderSources',
+    # Finish and translate carries the unchanged English in the same operation.
+    ('POST', '/api/editions/{edition_id}/carry-forward'): 'source_editor.ts:preview',
     ('POST', '/api/editions/{edition_id}/duplicate'): 'management.ts:duplicate',
     ('POST', '/api/editions/{edition_id}/editing-window'): 'viewport.ts:readWindow',
     ('POST', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedPanel',
@@ -170,8 +223,12 @@ HUMAN_CALLERS = {
     ('POST', '/api/policy-imports/previews/{preview_id}/accept'): 'policy_imports.ts:mapping',
     ('POST', '/api/policy-imports/sources'): 'policy_imports.ts:importPolicies',
     ('POST', '/api/projects'): 'main.ts:newProject',
+    # New project, then Import collection with the same JSON file and Use for this project.
+    ('POST', '/api/projects/policy-setup'): 'policy_imports.ts:importPolicies',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/reattach'): 'editorial.ts:reattach',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/variant-draft'): 'editorial.ts:variant',
+    # A person attaches a source's reading to a passage as a Research reference note with its bibliography reference.
+    ('POST', '/api/projects/{project_id}/concordance/records'): 'thread_composer.ts:submit',
     ('POST', '/api/projects/{project_id}/editions'): 'management.ts:addEdition',
     ('POST', '/api/projects/{project_id}/glossary/collections'): 'glossary_pane.ts:create',
     ('POST', '/api/projects/{project_id}/languages'): 'management.ts:addLanguage',
@@ -184,21 +241,41 @@ HUMAN_CALLERS = {
     # Publish queues the same render operation.
     ('POST', '/api/projects/{project_id}/publications'): 'publications.ts:publish',
     ('POST', '/api/projects/{project_id}/research'): 'main.ts:researchPanel',
+    # Review again reviews every passage of the edition; a person reviews in each passage's Review.
+    ('POST', '/api/projects/{project_id}/review-runs'): 'main.ts:reviewAgain',
+    # Import collection and Use for this project, then Translate untranslated passages in Processing.
+    ('POST', '/api/projects/{project_id}/start'): 'processing_history.ts:processingHistory',
     ('POST', '/api/projects/{project_id}/threads'): 'thread_composer.ts:submit',
     ('POST', '/api/projects/{project_id}/threads/{note_id}/retry'): 'note_threads.ts:retryNote',
     ('POST', '/api/proposals/decide'): 'main.ts:decideSuggestion',
     ('POST', '/api/publication-tasks/{task_id}/control'): 'publications.ts:loadTasks',
     ('POST', '/api/publications/{publication_id}/reader'): 'publications.ts:publishToReader',
     ('POST', '/api/research/{result_id}/pin'): 'research.ts:result',
+    # Translate shows the passage's Tibetan among its neighbours, with its notes and references.
+    ('POST', '/api/review-contexts/{context_id}/pages'): 'main.ts:renderRow',
+    # A person's own reading of the Tibetan is kept as a note on the passage.
+    ('POST', '/api/review-contexts/{context_id}/reading'): 'thread_composer.ts:submit',
+    # Translate shows the passage's Tibetan among its neighbours, with its notes and references.
+    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/contexts'): 'main.ts:renderRow',
+    # A person corrects the English in the passage; accepting it makes the revision.
+    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/corrections'): 'drafts.ts:flush',
+    # Another person checks the passage in Review: Keep the wording or Ask the translator.
+    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/verifications'): 'passage_conversation.ts:decidePoint',
+    # A person's review is theirs (You); it needs no execution session.
+    ('POST', '/api/review-runs/{run_id}/sessions'): 'passage_conversation.ts:decidePoint',
     ('POST', '/api/settings/models/refresh'): 'model_catalog.ts:update',
     ('POST', '/api/source-drafts/{draft_id}/abandon'): 'source_editor.ts:abandon',
     ('POST', '/api/source-drafts/{draft_id}/finish'): 'source_editor.ts:preview',
     ('POST', '/api/source-drafts/{draft_id}/window'): 'viewport.ts:readWindow',
+    # Edit source, then Finish and translate, derives the corrected source edition.
+    ('POST', '/api/source-editions/{source_id}/derive'): 'source_editor.ts:preview',
     ('POST', '/api/source-editions/{source_id}/drafts/open'): 'main.ts:sourceDraft',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/candidates/accept'): 'phonetic_editing.ts:phoneticEditor',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/accept'): 'phonetic_editing.ts:accept',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/recover'): 'phonetic_editing.ts:load',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/generate'): 'phonetic_editing.ts:phoneticEditor',
+    # Word boundaries shows the passage's word grouping and saves a corrected one.
+    ('POST', '/api/sources/{version_id}/segments/{segment_id}/tokenize'): 'main.ts:editWordBoundaries',
     ('PUT', '/api/account/library'): 'backups.ts:renderStatus',
     ('PUT', '/api/appearance/preferences'): 'appearance.ts:writeLayer',
     ('PUT', '/api/appearance/presets/{preset_id}'): 'appearance.ts:presetDialog',
@@ -215,9 +292,13 @@ HUMAN_CALLERS = {
     ('PUT', '/api/projects/{project_id}/annotations/{annotation_id}'): 'editorial.ts:save',
     ('PUT', '/api/projects/{project_id}/bibliography/{reference_id}'): 'editorial.ts:load',
     ('PUT', '/api/projects/{project_id}/glossary'): 'glossary_pane.ts:useForProject',
+    # A person's sign-off decision on a passage is Mark Ready, which keeps its findings.
+    ('PUT', '/api/projects/{project_id}/ready-decisions'): 'passage_ready.ts:once',
     ('PUT', '/api/projects/{project_id}/shared-policies'): 'policies.ts:fill',
     ('PUT', '/api/projects/{project_id}/witnesses/{witness_id}'): 'editorial.ts:put',
     ('PUT', '/api/projects/{project_id}/workspace'): 'workspace_preferences.ts:saveWorkspace',
+    # A person decides each point in Review: Keep the wording or Ask the translator.
+    ('PUT', '/api/review-runs/{run_id}/segments/{segment_id}/review'): 'passage_conversation.ts:decidePoint',
     ('PUT', '/api/settings/ai-review'): 'main.ts:aiReviewPanel',
     ('PUT', '/api/settings/models'): 'model_catalog.ts:update',
     ('PUT', '/api/settings/{scope}/{key}'): 'dictionaries.ts:savePreferences',
@@ -231,47 +312,7 @@ HUMAN_CALLERS = {
 }
 
 HUMAN_GAPS = {
-    ('DELETE', '/auth/agents/{credential_id}'),  #412
-    ('DELETE', '/auth/tokens'),  #412
-    ('GET', '/api/completed-packages/{package_id}'),  #412
-    ('GET', '/api/completed-packages/{package_id}/export'),  #412
-    ('GET', '/api/concordance/history'),  #412
-    ('GET', '/api/editions/{edition_id}/carry-forward'),  #412
-    ('GET', '/api/editions/{edition_id}/segments'),  #412
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history-page'),  #412
-    ('GET', '/api/jobs/{job_id}'),  #412
-    ('GET', '/api/jobs/{job_id}/failures-page'),  #412
-    ('GET', '/api/library/token-usage'),  #412
-    ('GET', '/api/operations/{operation_id}'),  #412
-    ('GET', '/api/policies/{policy_id}/impact'),  #412
-    ('GET', '/api/projects/{project_id}/annotations'),  #412
-    ('GET', '/api/projects/{project_id}/editorial/notes'),  #412
-    ('GET', '/api/projects/{project_id}/jobs'),  #412
-    ('GET', '/api/projects/{project_id}/review-runs'),  #412
-    ('GET', '/api/projects/{project_id}/start-context'),  #412
-    ('GET', '/api/projects/{project_id}/translation-workflow'),  #412
-    ('GET', '/api/publication-documents/{document_id}'),  #412
-    ('GET', '/api/review-runs/{run_id}/status'),  #412
-    ('GET', '/api/review-runs/{run_id}/terminology'),  #412
-    ('GET', '/api/settings/{scope}/{key}'),  #412
-    ('GET', '/api/source-editions/{source_id}/phonetics'),  #412
-    ('GET', '/auth/session'),  #412
-    ('POST', '/api/editions/{edition_id}/carry-forward'),  #412
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve'),  #412
-    ('POST', '/api/projects/policy-setup'),  #412
-    ('POST', '/api/projects/{project_id}/concordance/records'),  #412
-    ('POST', '/api/projects/{project_id}/review-runs'),  #412
-    ('POST', '/api/projects/{project_id}/start'),  #412
-    ('POST', '/api/review-contexts/{context_id}/pages'),  #412
-    ('POST', '/api/review-contexts/{context_id}/reading'),  #412
-    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/contexts'),  #412
-    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/corrections'),  #412
-    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/verifications'),  #412
-    ('POST', '/api/review-runs/{run_id}/sessions'),  #412
-    ('POST', '/api/source-editions/{source_id}/derive'),  #412
-    ('POST', '/api/sources/{version_id}/segments/{segment_id}/tokenize'),  #412
-    ('PUT', '/api/projects/{project_id}/ready-decisions'),  #412
-    ('PUT', '/api/review-runs/{run_id}/segments/{segment_id}/review'),  #412
 }
 
 OWNER_EXCEPTIONS = {

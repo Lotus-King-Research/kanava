@@ -1,6 +1,7 @@
 import {hostedAccount} from './account';
 import {startHosted, signOut} from './hosted';
 import {recoveryStorage} from './account';
+import {agentAccessPanel} from './agent_access';
 import {modelsPanel} from './model_catalog';
 import {processingHistory} from './processing_history';
 import {NoteTools, type Note, type NoteInput} from './editorial';
@@ -91,12 +92,12 @@ const projectPlaces = new Set<View>(['glossary', 'guidelines', 'references', 'no
 /** Places that show one edition's content: they follow the bar's edition. */
 const editionPlaces = new Set<View>(['glossary', 'guidelines', 'notes', 'search']);
 /** Every setting, in one place, grouped by whom it applies to: one project, every project in this library, or you. */
-type SettingsSection = 'general' | 'access' | 'processing' | 'sources' | 'editions' | 'models' | 'ai-review' | 'dictionaries' | 'backups' | 'appearance' | 'workspace' | 'shortcuts';
+type SettingsSection = 'general' | 'access' | 'processing' | 'sources' | 'editions' | 'models' | 'ai-review' | 'dictionaries' | 'backups' | 'appearance' | 'workspace' | 'agents' | 'shortcuts';
 type SettingsGroup = 'project' | 'library' | 'personal';
 const settingsGroups: {group: SettingsGroup; title: string; sections: [SettingsSection, string][]}[] = [
   {group: 'project', title: 'Project', sections: [['general', 'General'], ['access', 'Access'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions']]},
   {group: 'library', title: 'Library', sections: [['models', 'Models'], ['ai-review', 'AI review'], ['dictionaries', 'Dictionaries'], ['backups', 'Backups']]},
-  {group: 'personal', title: 'Personal', sections: [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['shortcuts', 'Keyboard shortcuts']]},
+  {group: 'personal', title: 'Personal', sections: [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['agents', 'Agent access'], ['shortcuts', 'Keyboard shortcuts']]},
 ];
 const settingsSections = settingsGroups.flatMap(group => group.sections);
 const isSettingsSection = (value: string | undefined): value is SettingsSection => !!value && settingsSections.some(([key]) => key === value);
@@ -468,6 +469,7 @@ class Workbench {
       {id: 'backups', title: 'Backups', group: 'Settings', aliases: ['Library backups'], run: () => this.openSettings('backups')},
       {id: 'appearance', title: 'Appearance', group: 'Settings', aliases: ['Typography', 'Colours', 'Fonts'], run: () => this.openSettings('appearance')},
       {id: 'workspace', title: 'Workspace', group: 'Settings', aliases: ['Inspector width', 'Layout'], run: () => this.openSettings('workspace')},
+      {id: 'agents.settings', title: 'Agent access', group: 'Settings', aliases: ['Agent credentials', 'Revoke agent access', 'Signed in as'], when: () => !!hostedAccount, run: () => this.openSettings('agents')},
       {id: 'glossary', title: 'Glossary', group: 'Project', aliases: ['Terms', 'Glossary collections'], when: open, run: () => this.openFullscreen('glossary')},
       {id: 'guidelines', title: 'Guidelines', group: 'Project', aliases: ['Translation guidelines', 'Style and voice'], when: open, run: () => this.openFullscreen('guidelines')},
       {id: 'references', title: 'References', group: 'Project', aliases: ['Bibliography', 'Witnesses', 'Project bibliography', 'Project witnesses', 'Sigla'], when: open, run: () => this.openFullscreen('references')},
@@ -2347,7 +2349,7 @@ class Workbench {
       box.append(el('p', 'settings-group-title', group.title));
       if (group.group === 'project') box.append(picker);
       for (const [key, title] of group.sections) {
-        if (key === 'access' && !hostedAccount) continue;
+        if ((key === 'access' || key === 'agents') && !hostedAccount) continue;
         const link = button(title, () => show(key), 'quiet settings-link'); link.dataset.section = key; box.append(link);
       }
       nav.append(box);
@@ -2388,6 +2390,7 @@ class Workbench {
     if (section === 'ai-review') return this.aiReviewPanel(panel);
     if (section === 'dictionaries') {await new DictionaryPane().mount(panel); return undefined;}
     if (section === 'backups') {await this.flush(); await new BackupPane().mount(panel, () => this.flush(true)); return undefined;}
+    if (section === 'agents') {await agentAccessPanel(panel); return undefined;}
     keyboardHelp(this.commands, panel); return undefined;
   }
   /** The project's notes; choosing a thread opens its passage's Review tab. */

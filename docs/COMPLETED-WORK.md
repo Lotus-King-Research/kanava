@@ -12,7 +12,7 @@ In the app: **New project → Completed work**, choose the package file, inspect
 | Validate bytes, mapping, content and dependencies; no writes | `POST /api/completed-packages/validate` | `kanava agent completed-validate --input package.json` |
 | Atomic import | `POST /api/completed-packages/import` with `{operation_id, package}` | `kanava agent completed-import --input package.json --operation-id ID` |
 | Native identities and provenance mapping | `GET /api/completed-packages/{package_id}` | `api-get` |
-| The exact original package as portable JSON | `GET /api/completed-packages/{package_id}/export` | `kanava agent completed-export PACKAGE_ID --output FILE` |
+| The exact original package as portable JSON | `GET /api/completed-packages/{package_id}/export` | `kanava agent completed-export PACKAGE_ID --output FILE`; in the app, Processing → Imported English → Download the imported package |
 | A retained original file or asset | `GET /api/completed-packages/{package_id}/files/{path}` | `api-get` |
 
 `/openapi.json` and `schemas/CompletedPackage.json` describe the strict input. A package is at most 64 MiB. No filesystem path is accepted for backend input or retrieval, and an unrelated library cannot read another library's package IDs.

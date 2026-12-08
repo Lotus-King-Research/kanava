@@ -28,8 +28,13 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 export function importedPanel(status: ImportedStatus, refresh: () => Promise<void>) {
   const root = el('section', 'imported-english'); root.setAttribute('aria-label', 'Imported English');
   root.dataset.edition = status.edition_id;
-  root.append(el('h3', '', 'Imported English'),
-    el('p', 'muted', `${status.package.title} · source ${status.package.source_revision.slice(0, 12)}`));
+  // The package exactly as it was imported (#412): it inspects and imports again, here or in another library.
+  const original = el('a', '', 'Download the imported package');
+  original.href = `/api/completed-packages/${encodeURIComponent(status.package.package_id)}/export`;
+  original.download = `${status.package.title}.json`;
+  const named = el('p', 'muted', `${status.package.title} · source ${status.package.source_revision.slice(0, 12)} · `);
+  named.append(original);
+  root.append(el('h3', '', 'Imported English'), named);
   const parts = [`${status.accepted} of ${plural(status.total, 'passage')} accepted`];
   if (status.pending) parts.push(`${status.pending} waiting`);
   if (status.failed) parts.push(`${status.failed} need${status.failed === 1 ? 's' : ''} attention`);

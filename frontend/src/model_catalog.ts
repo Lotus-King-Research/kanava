@@ -1,5 +1,6 @@
 import {actionBar, announceSave, apart, api, button, el, field, input, notify, select} from './client';
 import {exactly} from './dates';
+import {usageSummary} from './processing_history';
 
 interface Choice {provider: string; model: string; reasoning: string}
 interface Catalog {
@@ -140,4 +141,11 @@ export async function modelsPanel(panel: HTMLElement) {
               el('h4', '', 'Role assignments'), roles, message, actions);
   panel.append(form);
   draw();
+  // What every model call in the library reported, all projects' and any outside one (#412); each project's own
+  // count is in its Processing. A usage read that fails leaves the models.
+  const usage = el('section', 'library-usage'); usage.setAttribute('aria-label', 'Usage across the library');
+  usage.append(el('h4', '', 'Usage across the library'));
+  panel.append(usage);
+  void api<Parameters<typeof usageSummary>[0]>('/library/token-usage?limit=1').then(result => {if (usage.isConnected) usage.append(usageSummary(result));},
+    () => {if (usage.isConnected) usage.append(el('p', 'muted processing-usage', 'Tokens · could not be read'));});
 }

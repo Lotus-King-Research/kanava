@@ -139,3 +139,26 @@ test('a passage whose alignment cannot validate stays a draft with its reason, a
   await expect(panel()).toContainText('2 of 2 passages accepted');
   await expect(panel().getByRole('button')).toHaveCount(0);
 });
+
+// #412: the agent's completed-export, in the app.
+test('Processing › Imported English downloads the package as it was imported', async ({page}) => {
+  const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
+  input.manifest.title = 'Imported package download fixture';
+  input.manifest.source_revision = 'pinned-download-test';
+  const inspected = await (await page.request.post('/api/completed-packages/inspect', {headers, data: input})).json();
+  const imported = await page.request.post('/api/completed-packages/import', {headers, data: {operation_id: 'imported-package-download', package: input}});
+  expect(imported.ok(), await imported.text()).toBeTruthy();
+
+  await page.goto('/'); await chooseProject(page, 'Imported package download fixture');
+  await menuCommand(page, 'Processing');
+  const panel = page.getByRole('region', {name: 'Processing', exact: true}).getByRole('region', {name: 'Imported English', exact: true});
+  const download = page.waitForEvent('download');
+  await panel.getByRole('link', {name: 'Download the imported package', exact: true}).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('Imported package download fixture.json');
+  const saved = JSON.parse(await readFile((await file.path())!, 'utf8'));
+  // The same package: it inspects to the same identity, so it imports again here or in another library.
+  const again = await page.request.post('/api/completed-packages/inspect', {headers, data: saved});
+  expect(again.ok(), await again.text()).toBeTruthy();
+  expect((await again.json()).package_sha256).toBe(inspected.package_sha256);
+});
