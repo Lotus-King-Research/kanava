@@ -19,10 +19,10 @@ Detailed references that the living documents link to:
 
 For a current overview of Kanava, see the [product guide](PRODUCT.md).
 
-Open work is tracked in the GitHub issues: [#18](https://github.com/Lotus-King-Research/kanava/issues/18) (API-first), [#21](https://github.com/Lotus-King-Research/kanava/issues/21) (terminology QC), [#24](https://github.com/Lotus-King-Research/kanava/issues/24) (the four tantras) and [#118](https://github.com/Lotus-King-Research/kanava/issues/118)–[#121](https://github.com/Lotus-King-Research/kanava/issues/121) (QC findings).
+See the [open issues on GitHub](https://github.com/Lotus-King-Research/kanava/issues?q=is%3Aissue+is%3Aopen).
 
 ## Keeping these current
 
 - A change that alters behaviour updates the living document for its area in the same pull request, and removes what it replaces. Living documents state what is true now; they carry no dated change logs.
-- The [archive of dated change and verification records](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/README.md) is available in Git history.
+- Dated review records are in [docs/history on main](https://github.com/Lotus-King-Research/kanava/tree/main/docs/history).
 - Fixtures and software proofs never count as translation review; evidence names what it covers.
