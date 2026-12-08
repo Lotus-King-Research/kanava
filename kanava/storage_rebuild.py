@@ -34,7 +34,7 @@ from . import artifact_nodes
 from .backups import audit_database, expected_schema, fsync_directory
 from .errors import fail
 from .integrity import digest
-from .storage import _IMMUTABLE, SCHEMA_VERSIONS, Repository, immutable_trigger
+from .storage import IMMUTABLE_TABLES, SCHEMA_VERSIONS, Repository, immutable_trigger
 
 STAGE = "storage-rebuild"
 _MARKER = "source.json"
@@ -64,7 +64,7 @@ def _tables(schema: int) -> tuple[list[str], list[str]]:
     """(append-only, mutable) tables copied besides artifacts and their nodes."""
     names = sorted(name for kind, name in expected_schema(schema) if kind == "table" and not _derived(name)
                    and name not in {"artifacts", "artifact_nodes", "sqlite_sequence", "metadata"})
-    return [n for n in names if n in _IMMUTABLE], [n for n in names if n not in _IMMUTABLE]
+    return [n for n in names if n in IMMUTABLE_TABLES], [n for n in names if n not in IMMUTABLE_TABLES]
 
 
 def _columns(db, schema_name: str, table: str) -> str:

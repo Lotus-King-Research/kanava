@@ -378,7 +378,7 @@ class Pipeline:
                 db.execute("UPDATE jobs SET payload=json_remove(payload,'$.review_retry_at') WHERE id=?", (job_id,))
             if target == 'queued' and row['kind'] in {'pipeline', 'review'}:
                 db.execute("UPDATE jobs SET payload=json_set(payload,'$.automatic',json('false')) WHERE id=?", (job_id,))
-            self._move_job(db, row, target)
+            self.move_job_in(db, row, target)
             self.w.audit(db, job_id, 'pipeline.controlled', {'action': action, 'state': target})
             stopped = row['state'] in {'failed', 'blocked', 'cancelled'} or (row['state'] == 'paused' and row['error'])
             if action == 'retry' or (action == 'resume' and (format_wait or stopped)):
@@ -405,7 +405,7 @@ class Pipeline:
             editions = [eid for eid in request.edition_ids if eid not in kept]
             if not editions:
                 fail("IMPORTED_ENGLISH", "Imported English is never retranslated. Use Align imported English in Processing to accept it unchanged.", 409)
-            result = {"job_id": self.s.projects._enqueue(db, project_id, request.source_edition_id, editions,
+            result = {"job_id": self.s.projects.enqueue_processing_in(db, project_id, request.source_edition_id, editions,
                 automatic=False, max_parallel_segments=request.max_parallel_segments, processing=request.processing)}
             if kept:
                 result["imported_editions_kept"] = kept
@@ -416,7 +416,7 @@ class Pipeline:
             self.r.after_commit(db, self.wake.set)
             return result
 
-    def _move_job(self, db, row, state):
+    def move_job_in(self, db, row, state):
         keep_error = state == 'paused'
         updated_at = now()
         db.execute('UPDATE jobs SET state=?,error=CASE WHEN ? THEN error END,updated_at=? WHERE id=?',
@@ -439,7 +439,7 @@ class Pipeline:
                 kind = 'final_edit' if stage == 'final_edit' else 'signoff'
                 for row in db.execute("""SELECT id,run_id FROM jobs WHERE project_id=? AND kind=?
                     AND state IN ('queued','running','paused','blocked','failed')""", (project.project_id, kind)).fetchall():
-                    self._move_job(db, row, 'cancelled')
+                    self.move_job_in(db, row, 'cancelled')
             return None
         kind = 'pipeline' if stage == 'auto_translate' else 'review'
         initial = db.execute("""SELECT e.kind,a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
@@ -462,7 +462,7 @@ class Pipeline:
                 payload['pipeline_paused'] = True
             db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
             state = 'queued' if enabled else 'paused'
-            self._move_job(db, row, state)
+            self.move_job_in(db, row, state)
             self.w.audit(db, row['id'], 'pipeline.automation_changed', {'stage': stage, 'state': state})
         if stage == 'auto_review':
             return self.backfills.switched(db, project.project_id, stage, enabled)
@@ -494,16 +494,16 @@ class Pipeline:
         if any(archived(edition_id)[1] for edition_id in edition_ids):
             fail('EDITION_ARCHIVED', 'This translation edition was archived, so its processing stopped. Restore it, then resume.', 409)
 
-    def _archived_edition(self, db, edition_id):
+    def edition_archived(self, db, edition_id):
         return bool(db.execute("SELECT json_extract(data,'$.archived') FROM entities WHERE id=?", (edition_id,)).fetchone()[0])
 
     def _only_archived(self, run, edition_ids):
         """Whether every edition is archived while the project and source stay in use; their archive still stops the run."""
         with self.r.connection() as db:
             self.refuse_archived(db, run.source_edition_id)
-            return all(self._archived_edition(db, edition_id) for edition_id in edition_ids)
+            return all(self.edition_archived(db, edition_id) for edition_id in edition_ids)
 
-    def _update(self, run: PipelineRun, *, error_observed_at=None, **changes):
+    def update_run(self, run: PipelineRun, *, error_observed_at=None, **changes):
         with self.r.transaction() as db:
             current, version = self.r.entity(db, run.pipeline_run_id, PipelineRun, 'pipeline_run')
             job = db.execute('SELECT state FROM jobs WHERE id=?', (run.job_id,)).fetchone()
@@ -558,9 +558,9 @@ class Pipeline:
                 row = self.final_edits.next_job(db) or self.signoff.next_job(db)
             if not row:
                 return None
-            return self._start_job(db, row)
+            return self.start_job_in(db, row)
 
-    def _start_job(self, db, row):
+    def start_job_in(self, db, row):
         payload = json.loads(row['payload'])
         if payload.get('review_format_retries') and payload.pop('review_retry_at', None) is not None:
             db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
@@ -624,7 +624,7 @@ class Pipeline:
             else:
                 self.process(run, profile, preflight)
         except Exception as exc:
-            self._job_error(run, row['kind'], exc)
+            self.handle_job_error(run, row['kind'], exc)
         finally:
             if repair_project is not None:
                 with self._repair_lock:
@@ -640,13 +640,13 @@ class Pipeline:
         return True
 
     @contextmanager
-    def _job_errors(self, run, kind):
+    def handle_job_errors(self, run, kind):
         try:
             yield
         except Exception as exc:
-            self._job_error(run, kind, exc)
+            self.handle_job_error(run, kind, exc)
 
-    def _job_error(self, run, kind, exc):
+    def handle_job_error(self, run, kind, exc):
         if isinstance(exc, Interrupted):
             return
         try:
@@ -655,21 +655,21 @@ class Pipeline:
                     return
                 diagnostic = Diagnostic(code=exc.code, path='run', message=str(exc))
                 if kind == 'passage_fix' and exc.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
-                    self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
+                    self.update_run(run, state='completed', current_stage='fix_stopped', error=diagnostic)
                 elif kind == 'final_edit' and exc.code == 'FINAL_EDIT_SUPERSEDED':
-                    self._update(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
+                    self.update_run(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
                 elif kind == 'signoff' and exc.code == 'SIGNOFF_SUPERSEDED':
-                    self._update(run, state='cancelled', current_stage='signoff_superseded', error=diagnostic)
+                    self.update_run(run, state='cancelled', current_stage='signoff_superseded', error=diagnostic)
                 elif exc.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
-                    self._update(run, state='queued', current_stage='review_retry_wait', error=None)
+                    self.update_run(run, state='queued', current_stage='review_retry_wait', error=None)
                 else:
-                    self._update(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
+                    self.update_run(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
             else:
-                self._update(run, state='failed', error=Diagnostic(code='INTERNAL_ERROR', path='run', message=f'{type(exc).__name__}: {exc}'))
+                self.update_run(run, state='failed', error=Diagnostic(code='INTERNAL_ERROR', path='run', message=f'{type(exc).__name__}: {exc}'))
         except Interrupted:
             pass
 
-    def _review_enabled(self, db, project_id):
+    def review_enabled(self, db, project_id):
         return db.execute("""SELECT coalesce(json_extract(data,'$.auto_review'),1)
             FROM entities WHERE id=? AND kind='project'""", (project_id,)).fetchone()[0]
 
@@ -705,7 +705,7 @@ class Pipeline:
 
     def queue_review(self, db, pair, draft_sequence, *, refresh=None):
         """Queue a review of this revision; True when a new job was queued, False when one already covers it."""
-        if not self._review_enabled(db, pair.project_id) or self._archived_edition(db, pair.translation_edition_id):
+        if not self.review_enabled(db, pair.project_id) or self.edition_archived(db, pair.translation_edition_id):
             return False
         job_id = 'review_job_' + digest(pair.pair_revision_id + (':' + digest(json_bytes(refresh)) if refresh else ''))[:32]
         if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
@@ -743,7 +743,7 @@ class Pipeline:
             return self._policy_review(db, pair, policy_ref, waiting)
         draft = self.w.draft(db, pair.translation_edition_id, pair.segment_id)
         notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
-        if self._existing_review(db, pair, policy, notes)[0]:
+        if self.existing_review(db, pair, policy, notes)[0]:
             return False
         sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['base_revision'] == pair.revision else 0
         # A review already queued for it is not a new start.
@@ -762,7 +762,7 @@ class Pipeline:
             edition = self.w.edition(db, edition_id)
             if edition.archived:
                 fail('EDITION_ARCHIVED', 'Restore this edition to review its passages again.')
-            if not self._review_enabled(db, edition.project_id):
+            if not self.review_enabled(db, edition.project_id):
                 fail('AUTO_REVIEW_OFF', 'Auto-review is off for this project, so its passages are not reviewed again. '
                      'Switch it on in Settings to review them under the current instructions.')
             current = self.s.policies.effective(db, edition)
@@ -780,7 +780,7 @@ class Pipeline:
         projects = {}
         for edition_id, previous in before.items():
             edition = self.w.edition(db, edition_id)
-            if not self._review_enabled(db, edition.project_id):
+            if not self.review_enabled(db, edition.project_id):
                 continue
             current = self.s.policies.effective(db, edition)
             global_change, terms = policy_delta(previous, current)
@@ -809,7 +809,7 @@ class Pipeline:
     def _policy_review(self, db, pair, policy_ref, waiting):
         edition_id = pair.translation_edition_id
         notes = self.s.annotations.review_notes(db, pair)
-        existing_review = self._retain_review(db, pair, policy_ref, notes)
+        existing_review = self.retain_review(db, pair, policy_ref, notes)
         key = pair.pair_revision_id + ':' + policy_ref
         job_id = 'policy_review_' + digest(key)[:32]
         # A review queued at acceptance can already cover a carried glossary change for this passage.
@@ -842,7 +842,7 @@ class Pipeline:
             superseded = retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED'
             if not (failed or superseded):
                 return False
-            self._move_job(db, retained, 'queued')
+            self.move_job_in(db, retained, 'queued')
             if failed:
                 db.execute("UPDATE jobs SET payload=json_remove(payload,'$.review_retry_at') WHERE id=?", (job_id,))
                 self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
@@ -860,7 +860,7 @@ class Pipeline:
         self.w.audit(db, pair.pair_revision_id, 'policy_review.queued', {'job_id': job_id, 'policy_snapshot_ref': policy_ref, 'draft_sequence': sequence})
         return True
 
-    def _review_request(self, run, pair, draft_sequence=None, policy_ref=None, editorial_notes=None):
+    def review_request(self, run, pair, draft_sequence=None, policy_ref=None, editorial_notes=None):
         with self.r.connection() as db:
             source = self.w.version(db, pair.text_version_id)
             segment = self.w.segment(db, pair.text_version_id, pair.segment_id)
@@ -878,12 +878,12 @@ class Pipeline:
                    'target_base': {'draft_sequence': draft_sequence}}
         if evidence is not None:
             context['golden_source'] = evidence
-        return self._request(run, 'review', pair.segment_id, REVIEW_PROMPT, context, ReviewResponse)
+        return self.model_request(run, 'review', pair.segment_id, REVIEW_PROMPT, context, ReviewResponse)
 
-    def _needs_translation(self, db, edition_id, segment_id):
+    def needs_translation(self, db, edition_id, segment_id):
         """Native translation fills an empty passage of an edition in use. English carried across a source checkpoint is
         kept while it is there: a carried working draft cleared since leaves the passage empty, and it is translated like any other."""
-        if self.w.head(db, edition_id, segment_id) is not None or self._archived_edition(db, edition_id):
+        if self.w.head(db, edition_id, segment_id) is not None or self.edition_archived(db, edition_id):
             return False
         carry = getattr(self.s, 'carry_forward', None)
         if not (carry and carry.carried(db, edition_id, segment_id)):
@@ -922,7 +922,7 @@ class Pipeline:
                 yield origin
                 current = origin
 
-    def _existing_review(self, db, pair, policy_ref=None, editorial_notes=None):
+    def existing_review(self, db, pair, policy_ref=None, editorial_notes=None):
         if editorial_notes is None:
             editorial_notes = self.s.annotations.review_notes(db, pair)
         policy_ref = policy_ref or pair.policy_snapshot_ref
@@ -967,8 +967,8 @@ class Pipeline:
                     return review, latest
         return None, latest
 
-    def _retain_review(self, db, pair, policy_ref, editorial_notes):
-        existing, latest = self._existing_review(db, pair, policy_ref, editorial_notes)
+    def retain_review(self, db, pair, policy_ref, editorial_notes):
+        existing, latest = self.existing_review(db, pair, policy_ref, editorial_notes)
         if not existing or existing['pair_revision_id'] == pair.pair_revision_id:
             return existing
         if latest and latest.get('reused_from_review_id') == existing['review_event_id']:
@@ -987,27 +987,27 @@ class Pipeline:
             db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_notes_sha256',?) WHERE id=?",
                        (digest(json_bytes(editorial_notes)), run.job_id))
             policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
-            existing = self._retain_review(db, pair, policy_ref, editorial_notes)
+            existing = self.retain_review(db, pair, policy_ref, editorial_notes)
             pending = batch.pending_reviews(db)
         if existing and not pending:
             with self.r.transaction() as db:
                 self.w.audit(db, run.job_id, 'review.retained', {'review_event_id': existing['review_event_id']})
-            self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
+            self.update_run(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
             return
-        run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
+        run = self.update_run(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
         key = self._review_key(run, pair, policy_ref, editorial_notes)
         if not batch.review_queued(pair, policy_ref, editorial_notes, payload['draft_sequence'], key, REVIEW_PROMPT):
-            self._step(run, key, lambda: self._review_request(run, pair, payload['draft_sequence'], policy_ref, editorial_notes),
+            self.run_step(run, key, lambda: self.review_request(run, pair, payload['draft_sequence'], policy_ref, editorial_notes),
                 ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
-                    'ai', self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
+                    'ai', self.execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
                     proposals=self.review_proposals(pair, value, execution)))
-        self._update(run, state='completed', current_stage='awaiting_human_review', completed_segments=1)
+        self.update_run(run, state='completed', current_stage='awaiting_human_review', completed_segments=1)
 
     def _review_key(self, run, pair, policy_ref, editorial_notes):
         policy_ref = policy_ref or pair.policy_snapshot_ref
         base = 'review:' + pair.pair_revision_id
         previous_key = base + (':' + digest(json_bytes(editorial_notes)) if editorial_notes else '')
-        previous_id = self._step_id(run, previous_key)
+        previous_id = self.step_id(run, previous_key)
         with self.r.connection() as db:
             if db.execute('SELECT 1 FROM entities WHERE id=?', (previous_id,)).fetchone():
                 previous, _ = self.r.entity(db, previous_id, RunStep, 'run_step')
@@ -1017,7 +1017,7 @@ class Pipeline:
                     return previous_key
         return base + ':' + digest(json_bytes({'policy': policy_ref, 'notes': editorial_notes}))
 
-    def _request(self, run, operation, segment_id, instructions, context, model, *, role=None, share=True):
+    def model_request(self, run, operation, segment_id, instructions, context, model, *, role=None, share=True):
         with self.r.transaction() as db:
             base = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
             profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, role or operation, base))
@@ -1029,10 +1029,10 @@ class Pipeline:
             return request
 
     @staticmethod
-    def _step_id(run, key):
+    def step_id(run, key):
         return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
 
-    def _review_profile(self, retained):
+    def review_profile(self, retained):
         from .antigravity_review import uses_antigravity
 
         profile = (GeminiReviewProfile.model_validate(retained) if retained.get('transport') in {'gemini', 'antigravity'}
@@ -1057,8 +1057,8 @@ class Pipeline:
                     return
             gemini = not gemini
 
-    def _prepare_step(self, run, key, request_factory):
-        step_id = self._step_id(run, key)
+    def prepare_step(self, run, key, request_factory):
+        step_id = self.step_id(run, key)
         with self.r.connection() as db:
             if db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone():
                 return self.r.entity(db, step_id, RunStep, 'run_step')[0]
@@ -1070,16 +1070,16 @@ class Pipeline:
             self.r.put_entity(db, step_id, 'run_step', step, 0, run.pipeline_run_id)
         return step
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None, initial_repair=None,
+    def run_step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None, initial_repair=None,
               without_model=None):
-        step = self._prepare_step(run, key, request_factory)
+        step = self.prepare_step(run, key, request_factory)
         with self.r.connection() as db:
             if step.state == 'completed':
                 return self.r.document(db, step.result_ref)
             accepted = db.execute('SELECT result_ref FROM operations WHERE idempotency_key=?', (step.request_id,)).fetchone()
             if accepted:
                 result = self.r.document(db, accepted[0])
-                self._step_finish(step, result)
+                self.finish_step(step, result)
                 return result
             request = self.r.load(db, step.request_id)
             if 'context_snapshot_ref' in request:
@@ -1145,18 +1145,18 @@ class Pipeline:
                 return None
             result = without_model(context)
             if result is not None:
-                self._step_finish(step, result)
+                self.finish_step(step, result)
             return result
 
         retained_error = None
         if candidate is not None and not cancel.is_set():
             try:
                 result = apply(candidate, prior_execution)
-                self._step_finish(step, result)
+                self.finish_step(step, result)
                 return result
             except KanavaError as exc:
                 with self.r.transaction() as db:
-                    self._record_attempt_failure(db, run, step, request, exc, prior_execution)
+                    self.record_attempt_failure(db, run, step, request, exc, prior_execution)
                 if exc.code not in RETRYABLE:
                     raise
                 retained_error = exc
@@ -1242,14 +1242,14 @@ class Pipeline:
                     raise KanavaError(execution.error['code'], execution.error['message'],
                         diagnostics=[Diagnostic.model_validate(d) for d in execution.error.get('diagnostics', [])])
                 result = apply(execution.value, execution.execution)
-                self._step_finish(step, result)
+                self.finish_step(step, result)
                 return result
             except KanavaError as exc:
                 with self.r.transaction() as db:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                     step.state, step.error, step.updated_at = 'failed', Diagnostic(code=exc.code, path=key, message=str(exc)), now()
                     self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
-                    self._record_attempt_failure(db, run, step, request, exc, execution.execution if execution else None)
+                    self.record_attempt_failure(db, run, step, request, exc, execution.execution if execution else None)
                     if is_batch:
                         self.w.audit(db, run.job_id, 'pipeline.batch_attempt_failed',
                                      {'request_id': step.request_id, 'step_key': key, 'error': exc.payload()})
@@ -1268,13 +1268,13 @@ class Pipeline:
                     repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
 
-    def _record_attempt_failure(self, db, run, step, request, error, execution):
+    def record_attempt_failure(self, db, run, step, request, error, execution):
         self.w.audit(db, run.job_id, 'pipeline.step_attempt_failed',
             {'request_id': step.request_id, 'input_ref': step.input_ref, 'step_key': step.key, 'operation': step.operation,
              'segment_id': request.get('segment_id', request.get('target_segment_id')),
              'attempt_id': execution.attempt_id if execution else None, 'error': error.payload()})
 
-    def _step_finish(self, step, result, *, db=None):
+    def finish_step(self, step, result, *, db=None):
         with (nullcontext(db) if db is not None else self.r.transaction()) as db:
             current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
             result_ref = self.r.artifact(db, result)
@@ -1311,10 +1311,10 @@ class Pipeline:
             else:
                 proposals = proposals_from_indices(source.source_text, value)
             return {'manifest_ref': self.s.projects.segment(run.text_version_id, proposals,
-                self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id))}
+                self.execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id))}
 
         try:
-            self._step(run, 'segmentation', lambda: self._request(run, 'segmentation', None, instructions, context, model),
+            self.run_step(run, 'segmentation', lambda: self.model_request(run, 'segmentation', None, instructions, context, model),
                        model, profile, preflight, freeze)
         except KanavaError as exc:
             if source.preserve_source_lines or exc.code != 'CONTEXT_TOO_LARGE':
@@ -1384,9 +1384,9 @@ class Pipeline:
             def accept(value, execution, first=first, last=last, final=context['window']['final']):
                 validate_window(value, first, last, final)
                 return {'segments': [segment.model_dump() for segment in value.segments],
-                        'execution_ref': self._execution_ref(execution)}
+                        'execution_ref': self.execution_ref(execution)}
 
-            result = self._step(run, key, lambda context=context: self._request(
+            result = self.run_step(run, key, lambda context=context: self.model_request(
                                 run, 'segmentation', None, SEGMENT_WINDOW_PROMPT, context, model),
                                 model, profile, preflight, accept)
             segments.extend(result['segments'])
@@ -1412,9 +1412,9 @@ class Pipeline:
         if kept:
             remaining = [eid for eid in run.edition_ids if eid not in kept]
             if not remaining:
-                self._update(run, state='completed', current_stage='imported_english_kept', error=None)
+                self.update_run(run, state='completed', current_stage='imported_english_kept', error=None)
                 return
-            run = self._update(run, edition_ids=remaining)
+            run = self.update_run(run, edition_ids=remaining)
         with self.r.connection() as db:
             unfinished = [RunStep.model_validate({k: v for k, v in item.items() if k != "entity_version"})
                           for item in self.r.entities(db, "run_step", run.pipeline_run_id) if item["state"] != "completed"]
@@ -1424,16 +1424,16 @@ class Pipeline:
                 if row:
                     committed.append((step, self.r.document(db, row[0])))
         for step, result in committed:
-            self._step_finish(step, result)
+            self.finish_step(step, result)
         with self.r.connection() as db:
             source = self.w.version(db, run.text_version_id)
             has_manifest = db.execute('SELECT 1 FROM manifests WHERE text_version_id=?', (run.text_version_id,)).fetchone()
         if not has_manifest:
-            run = self._update(run, current_stage='segmentation')
+            run = self.update_run(run, current_stage='segmentation')
             self._segment_source(run, source, profile, preflight)
         with self.r.connection() as db:
             manifest, _ = self.w.manifest(db, run.text_version_id)
-        run = self._update(run, total_segments=len(manifest.segments), completed_segments=0, failed_segments=0)
+        run = self.update_run(run, total_segments=len(manifest.segments), completed_segments=0, failed_segments=0)
         completed, failed = 0, 0
         groups = deque(processing_groups(manifest.segments, run.processing))
         width = run.max_parallel_segments
@@ -1458,7 +1458,7 @@ class Pipeline:
                     raise Interrupted()
                 with self.r.connection() as db:
                     yielding = yielding or bool(db.execute(interactive_sql, (time.time(), now())).fetchone())
-                    review_enabled = self._review_enabled(db, run.project_id)
+                    review_enabled = self.review_enabled(db, run.project_id)
                 if not review_enabled and pending_reviews:
                     completed += sum(map(len, pending_reviews))
                     pending_reviews.clear()
@@ -1471,7 +1471,7 @@ class Pipeline:
                 if not translating and not reviewing:
                     break
                 active = translating or reviewing
-                run = self._update(run, current_stage='translation' if translating else 'ai_review',
+                run = self.update_run(run, current_stage='translation' if translating else 'ai_review',
                                    current_segment=min(group[0].segment_id for group in active.values()))
                 done, _ = wait(translating.keys() | reviewing.keys(), return_when=FIRST_COMPLETED)
                 for future in sorted(done, key=lambda future: future in translating):
@@ -1487,7 +1487,7 @@ class Pipeline:
                             else:
                                 review_failed_at = now()
                                 review_error = self._run_error(exc)
-                                self._update(run, error=review_error)
+                                self.update_run(run, error=review_error)
                             failed += len(group)
                         else:
                             completed += len(group) * int(accepted)
@@ -1514,24 +1514,24 @@ class Pipeline:
                                 stop_translation.set()
                                 translation_failed_at = now()
                                 translation_error = self._run_error(error)
-                                self._update(run, error=translation_error)
+                                self.update_run(run, error=translation_error)
                         if accepted and not review_error:
                             pending_reviews.append(accepted)
-                run = self._update(run, completed_segments=completed, failed_segments=failed)
+                run = self.update_run(run, completed_segments=completed, failed_segments=failed)
 
         if error := translation_error or review_error:
-            self._update(run, state='blocked' if error.code in BLOCKING else 'failed', error=error,
+            self.update_run(run, state='blocked' if error.code in BLOCKING else 'failed', error=error,
                          error_observed_at=translation_failed_at if translation_error else review_failed_at)
         elif yielding and (groups or pending_reviews):
-            self._update(run, state='queued')
+            self.update_run(run, state='queued')
             raise Interrupted()
         else:
             with self.r.connection() as db:
-                reviewed = self._review_enabled(db, run.project_id)
+                reviewed = self.review_enabled(db, run.project_id)
             if failed and group_error and group_error.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
-                self._update(run, state='queued', current_stage='review_retry_wait', error=None)
+                self.update_run(run, state='queued', current_stage='review_retry_wait', error=None)
                 return
-            self._update(run, state='completed' if failed == 0 else 'failed',
+            self.update_run(run, state='completed' if failed == 0 else 'failed',
                          current_stage=('awaiting_human_review' if reviewed else 'translation_complete') if failed == 0 else 'stage_failures',
                          error=None if failed == 0 else group_error or Diagnostic(code='STAGE_FAILURES', path='segments',
                              message=f'{failed} passages failed. Retry resumes from saved progress.'))
@@ -1574,16 +1574,16 @@ class Pipeline:
                     accepted, missing = [], []
                     with self.r.connection() as db:
                         for segment in segments:
-                            has_all_editions = all(not self._needs_translation(db, eid, segment.segment_id) for eid in run.edition_ids)
+                            has_all_editions = all(not self.needs_translation(db, eid, segment.segment_id) for eid in run.edition_ids)
                             (accepted if has_all_editions else missing).append(segment)
                     self._group_failed(run, segments, exc, remaining=missing)
                     failure = exc
             else:
                 with self.r.connection() as db:
-                    missing = [eid for eid in run.edition_ids if self._needs_translation(db, eid, first)]
+                    missing = [eid for eid in run.edition_ids if self.needs_translation(db, eid, first)]
                 if missing:
                     try:
-                        self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
+                        self.run_step(run, f'translation:{first}', lambda: self.s.translations.prepare(
                             missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
                             lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
                                 value, guard=guard, retain_unaligned=True), halted=halted)
@@ -1609,7 +1609,7 @@ class Pipeline:
             batch = BatchProcessing(self, run, profile, preflight) if len(segments) > 1 else None
             failure = None
             with self.r.connection() as db:
-                active = [edition_id for edition_id in run.edition_ids if not self._archived_edition(db, edition_id)]
+                active = [edition_id for edition_id in run.edition_ids if not self.edition_archived(db, edition_id)]
             for edition_id in active:
                 try:
                     if batch:
@@ -1619,7 +1619,7 @@ class Pipeline:
                 except KanavaError as exc:
                     if exc.code == 'EDITION_ARCHIVED':
                         with self.r.connection() as db:
-                            if self._archived_edition(db, edition_id):
+                            if self.edition_archived(db, edition_id):
                                 continue  # Archived while its review ran: it receives none, and its siblings carry on.
                     if exc.code not in RETRYABLE:
                         raise
@@ -1633,7 +1633,7 @@ class Pipeline:
                 raise
             return False
 
-    def _policy_check(self, db, pair, segment, policy, policy_ref):
+    def record_policy_check(self, db, pair, segment, policy, policy_ref):
         key = 'policy_check_' + pair.pair_revision_id
         if not db.execute('SELECT 1 FROM records WHERE id=?', (key,)).fetchone():
             self.r.record(db, key, 'policy_check', {'schema_version': 1, 'pair_revision_id': pair.pair_revision_id,
@@ -1651,21 +1651,21 @@ class Pipeline:
             self.guard(run.job_id, edition_id=edition_id)(db)
             policy = self.s.policies.effective(db, edition)
             policy_ref = self.r.artifact(db, policy)
-            self._policy_check(db, pair, segment, policy, policy_ref)
+            self.record_policy_check(db, pair, segment, policy, policy_ref)
             editorial_notes = self.s.annotations.review_notes(db, pair)
-            if self._retain_review(db, pair, policy_ref, editorial_notes):
+            if self.retain_review(db, pair, policy_ref, editorial_notes):
                 return
 
         def apply_review(value, execution):
-            return self.s.editor.review(pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
+            return self.s.editor.review(pair.pair_revision_id, value, 'ai', self.execution_ref(execution),
                 operation_id=execution.request_id, guard=self.guard(run.job_id, edition_id=edition_id),
                 proposals=self.review_proposals(pair, value, execution))
 
         key = self._review_key(run, pair, policy_ref, editorial_notes)
-        self._step(run, key, lambda: self._review_request(run, pair, policy_ref=policy_ref, editorial_notes=editorial_notes),
+        self.run_step(run, key, lambda: self.review_request(run, pair, policy_ref=policy_ref, editorial_notes=editorial_notes),
             ReviewResponse, profile, preflight, apply_review)
 
-    def _execution_ref(self, execution):
+    def execution_ref(self, execution):
         with self.r.connection() as db:
             return self.r.reference(db, execution.attempt_id)
 

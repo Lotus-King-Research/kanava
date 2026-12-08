@@ -11,7 +11,7 @@ def terminology_inventory(review, run_id, offset=0, limit=50):
     if offset < 0 or not 1 <= limit <= 200:
         fail("SCHEMA_INVALID", "Terminology inventory pages require offset >= 0 and limit 1–200.")
     with review.r.connection() as db:
-        run = review._run(db, run_id)
+        run = review.load_run(db, run_id)
         entries = review.r.document(db, run["inventory_ref"])["entries"]
         items, kinds = [], {"draft": 0, "accepted_revision": 0, "untranslated": 0}
         for entry in entries:

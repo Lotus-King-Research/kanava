@@ -207,7 +207,7 @@ def test_material_defects_require_revision_after_complete_machine_coverage(workf
                for item in report['blockers'])
     # Work in progress and blocked execution remain distinct from a completed review requiring revision.
     with services.workspace.repo.transaction() as db:
-        job_id = services.projects._enqueue(db, project_id, project['source_edition']['source_edition_id'],
+        job_id = services.projects.enqueue_processing_in(db, project_id, project['source_edition']['source_edition_id'],
             [edition['translation_edition_id'] for edition in project['editions']])
     assert status(services, project_id)['state'] == 'processing'
     pipeline.control(job_id, 'pause')

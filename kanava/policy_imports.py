@@ -264,7 +264,7 @@ class PolicyImports:
             if self._context(db) != preview['context_sha256']:
                 fail('REVISION_CONFLICT', 'Collections or their use changed after this preview. Preview the import again.', 409)
             candidate = PolicyInput.model_validate(preview['candidate'])
-            result = self.s.policies._save(db, preview['policy_id'], candidate)
+            result = self.s.policies.save_in(db, preview['policy_id'], candidate)
             self.r.record(db, accepted_id, 'policy_import_acceptance', {'schema_version': 1,
                 'preview_ref': self.r.reference(db, preview_id), 'source_ref': preview['source_ref'], 'result': result,
                 'policy_record_id': db.execute('SELECT record_id FROM entities WHERE id=?', (preview['policy_id'],)).fetchone()[0],

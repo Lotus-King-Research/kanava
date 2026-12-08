@@ -532,7 +532,7 @@ def test_concurrent_replacement_during_revocation_is_preserved(saved, remote, tm
 
     def during_revoke(request):
         if request.method == "DELETE":
-            connections.execute(args, agent_cli._request)
+            connections.execute(args, agent_cli.api_request)
         return None
 
     remote.override = during_revoke
@@ -599,7 +599,7 @@ def test_concurrent_readers_never_mix_replaced_origin_identity_and_secret(saved,
         for index in range(8):
             base, source = (ORIGIN_B, source_b) if index % 2 == 0 else (ORIGIN_A, source_a)
             args = agent_cli._parser().parse_args(["connection-add", "main", "--base-url", base, "--token-file", str(source)])
-            connections.execute(args, agent_cli._request)
+            connections.execute(args, agent_cli.api_request)
         assert all(len(reader.result(timeout=10)) == 40 for reader in readers)
 
 

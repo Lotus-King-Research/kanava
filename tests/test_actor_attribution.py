@@ -286,7 +286,7 @@ def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues
             assert acceptance['kind'] == 'alignment_acceptance' and acceptance['actor'] == actor
             assert acceptance['request_id'] == request_id
             assert repo.document(db, acceptance['result_ref'])['execution_ref']
-            assert services.editor._retained_marks(db, pair) == marks
+            assert services.editor.retained_marks(db, pair) == marks
             assert db.execute('SELECT count(*) FROM revisions WHERE edition_id=?', (eid,)).fetchone()[0] == 2
         final = client.get(f'/api/editions/{eid}/segments/1').json()
         assert not final['ready'] and final['draft']['origin'] == origin

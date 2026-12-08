@@ -70,7 +70,7 @@ class PassageFixes:
     def _base(self, db, edition, segment_id, head, draft, current_policy):
         if not head or edition.archived:
             return None, None
-        current, _ = self.p._existing_review(db, PairRevision.model_validate(head), current_policy)
+        current, _ = self.p.existing_review(db, PairRevision.model_validate(head), current_policy)
         if not current or current['outcome'] not in {'changes_requested', 'uncertain'}:
             return None, None
         project, _ = self.r.entity(db, edition.project_id, Project, 'project')
@@ -82,7 +82,7 @@ class PassageFixes:
         if draft and (draft['base_revision'] != head['revision'] or draft['text'] != head['target_text']
                       or draft['alignment'] != head['alignment'] or not draft['alignment_valid']
                       or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
-                      or draft['marks'] != self.s.editor._retained_marks(db, head)):
+                      or draft['marks'] != self.s.editor.retained_marks(db, head)):
             return None, 'Accept or discard the open draft before asking AI to fix this passage.'
         return current, None
 
@@ -170,14 +170,14 @@ class PassageFixes:
             if draft and (draft['base_revision'] != head['revision'] or draft['text'] != head['target_text']
                     or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
                     or draft['alignment'] != head['alignment'] or not draft['alignment_valid']
-                    or draft['marks'] != self.s.editor._retained_marks(db, head)):
+                    or draft['marks'] != self.s.editor.retained_marks(db, head)):
                 fail('DRAFT_CONFLICT', 'Accept or discard the open draft before resolving its questions.', 409)
             segment = self.w.segment(db, edition.text_version_id, segment_id)
             if self.s.editor.ready_status_in(db, edition, segment, head)[0]:
                 fail('ISSUE_RESOLUTION_SUPERSEDED', 'This passage is already Ready.', 409)
             pair = PairRevision.model_validate(head)
             notes = self.s.annotations.review_notes(db, pair)
-            review, _ = self.p._existing_review(db, pair, self.s.policies.effective(db, edition), notes)
+            review, _ = self.p.existing_review(db, pair, self.s.policies.effective(db, edition), notes)
             if (not review or review['review_event_id'] != request.review_event_id
                     or review['outcome'] != 'pass' or review['findings']):
                 fail('ISSUE_RESOLUTION_REVIEW_REQUIRED', 'A current passing AI review is required.', 409)
@@ -223,12 +223,12 @@ class PassageFixes:
             provenance = self.r.artifact(db, {'kind': 'translation_issue_resolution', 'request': request.model_dump(),
                 'pair_revision_ref': old_ref, 'evidence_annotation_refs': evidence_refs,
                 'resolution_annotation_id': annotation_id})
-            saved = self.s.editor._save(db, edition_id, segment_id, DraftSave(operation_id=request.operation_id,
+            saved = self.s.editor.save_in(db, edition_id, segment_id, DraftSave(operation_id=request.operation_id,
                 client_id='translation-issue-resolution', expected_sequence=request.expected_draft_sequence,
                 expected_parent_revision=pair.revision, text=pair.target_text, alignment=pair.alignment,
-                source_token_snapshot_id=pair.source_token_snapshot_id, marks=self.s.editor._retained_marks(db, head),
+                source_token_snapshot_id=pair.source_token_snapshot_id, marks=self.s.editor.retained_marks(db, head),
                 origin='agent' if actor == 'agent' else 'human', provenance_ref=provenance))
-            revised = self.s.editor._commit(db, edition_id, segment_id, DraftCommit(operation_id=request.operation_id,
+            revised = self.s.editor.commit_in(db, edition_id, segment_id, DraftCommit(operation_id=request.operation_id,
                 expected_sequence=saved.sequence, expected_parent_revision=pair.revision, reason=request.reason),
                 translation_issues=remaining)
             result = {'revision': revised.model_dump(), 'resolution_annotation_id': annotation_id}
@@ -317,7 +317,7 @@ class PassageFixes:
             if result['kind'] != 'accepted':
                 return result
             revised = result['revisions'][0]
-            marks = self.s.editor._retained_marks(db, head)
+            marks = self.s.editor.retained_marks(db, head)
             # Carry only unambiguously unchanged marked spans. Never drop formatting on an automatic edit.
             if marks:
                 blocks = SequenceMatcher(None, head['target_text'], revised['target_text'], autojunk=False).get_matching_blocks()
@@ -340,8 +340,8 @@ class PassageFixes:
                     'client_id': 'translation-agent', 'policy_snapshot_ref': target['edition_policy_ref'],
                     'provenance_ref': self.r.artifact(db, {'kind': 'review_correction', 'actor': editor_actor(),
                         'execution_ref': self.r.reference(db, execution.attempt_id)}), 'updated_at': now()})
-                self.s.editor._write_draft(db, updated)
-            self.p._policy_check(db, PairRevision.model_validate(revised), self.w.segment(db, pair.text_version_id, sid),
+                self.s.editor.write_draft_in(db, updated)
+            self.p.record_policy_check(db, PairRevision.model_validate(revised), self.w.segment(db, pair.text_version_id, sid),
                                  self.r.document(db, target['edition_policy_ref']), target['edition_policy_ref'])
             return result
 
@@ -366,7 +366,7 @@ class PassageFixes:
                              json_extract(j.payload,'$.execution_profile_ref'),?)=?
                 ORDER BY j.created_at,j.rowid LIMIT ?""", (run.project_id, run.edition_ids[0], run.text_version_id,
                     time.time(), current_profile, run.execution_profile_ref, size - 1)).fetchall()
-            return [self.p._start_job(db, row)[1:] for row in rows]
+            return [self.p.start_job_in(db, row)[1:] for row in rows]
 
     @staticmethod
     def _advance(cycle, result=None):
@@ -380,7 +380,7 @@ class PassageFixes:
         cycles, pending = {}, []
         try:
             for member, binding in [(run, payload), *companions]:
-                with self.p._job_errors(member, 'passage_fix'):
+                with self.p.handle_job_errors(member, 'passage_fix'):
                     cycle = self._cycle(member, profile, binding)
                     cycles[member.job_id] = cycle
                     if step := self._advance(cycle):
@@ -391,13 +391,13 @@ class PassageFixes:
                     group = [action for action in pending if action.schema is schema]
                     group, errors = self._batch_steps(group, profile, preflight) if len(group) > 1 else (group, {})
                     for action in group:
-                        with self.p._job_errors(action.run, 'passage_fix'):
+                        with self.p.handle_job_errors(action.run, 'passage_fix'):
                             job_id = action.run.job_id
                             if error := errors.get(job_id):
                                 raise error
-                            step = self.p._prepare_step(action.run, action.key, action.prepare)
+                            step = self.p.prepare_step(action.run, action.key, action.prepare)
                             self._resume_batch_member(action, step, profile, preflight)
-                            result = self.p._step(action.run, action.key, action.prepare, action.schema,
+                            result = self.p.run_step(action.run, action.key, action.prepare, action.schema,
                                                   profile, preflight, action.apply)
                             if step := self._advance(cycles[job_id], result):
                                 remaining.append(step)
@@ -408,7 +408,7 @@ class PassageFixes:
                     for member, _ in companions:
                         row = db.execute('SELECT id,run_id,state FROM jobs WHERE id=?', (member.job_id,)).fetchone()
                         if row['state'] == 'running':
-                            self.p._move_job(db, row, 'queued')
+                            self.p.move_job_in(db, row, 'queued')
 
     def _member_attempt(self, db, step, execution):
         """Keep a member's share of a batch execution in its step's attempt history, once."""
@@ -424,7 +424,7 @@ class PassageFixes:
     def _accept_batch_member(self, db, action, step, value, execution):
         result = action.apply(value, execution, db=db)
         self._member_attempt(db, step, execution)
-        self.p._step_finish(step, result, db=db)
+        self.p.finish_step(step, result, db=db)
 
     def _stop_batch_member(self, db, step, error, execution=None):
         if error.code not in MEMBER_STOP_ERRORS:
@@ -437,7 +437,7 @@ class PassageFixes:
                 # A pause is not a failed attempt: resuming applies the same saved response.
                 if error.code != 'EXECUTION_CANCELLED':
                     run, _ = self.r.entity(db, current.pipeline_run_id, PipelineRun, 'pipeline_run')
-                    self.p._record_attempt_failure(db, run, current, self.r.load(db, current.request_id), error, execution)
+                    self.p.record_attempt_failure(db, run, current, self.r.load(db, current.request_id), error, execution)
             current.state, current.updated_at = 'interrupted', now()
             current.error = Diagnostic(code=error.code, message=error.message, path=step.key)
             self.r.put_entity(db, current.step_id, 'run_step', current, version, current.pipeline_run_id)
@@ -453,7 +453,7 @@ class PassageFixes:
             result = self._settle_batch_members(saved, result)
         elif execution.attempt_id not in parent.attempt_ids:
             parent.attempt_ids.append(execution.attempt_id)
-        self.p._step_finish(parent, result, db=db)
+        self.p.finish_step(parent, result, db=db)
 
     @staticmethod
     def _settle_batch_members(saved, replayed):
@@ -513,7 +513,7 @@ class PassageFixes:
         batch = BatchProcessing(self.p, action.run, profile, preflight)
         try:
             with self.r.transaction() as db:
-                result = batch._apply(step.operation, response, execution, only_member=step.request_id, db=db,
+                result = batch.apply(step.operation, response, execution, only_member=step.request_id, db=db,
                     apply_member=lambda db, value, child: self._accept_batch_member(db, action, step, value, child),
                     stop_member=lambda db, _, error, child: self._stop_batch_member(db, step, error, child))
                 self._finish_batch_step(db, retained['step_id'], result, execution)
@@ -535,8 +535,8 @@ class PassageFixes:
         request_model = TranslationRequest if translation else ModelRequest
         prepared, runnable = {}, []
         for action in actions:
-            with self.p._job_errors(action.run, 'passage_fix'):
-                step = self.p._prepare_step(action.run, action.key, action.prepare)
+            with self.p.handle_job_errors(action.run, 'passage_fix'):
+                step = self.p.prepare_step(action.run, action.key, action.prepare)
                 recovered = self._resume_batch_member(action, step, profile, preflight)
                 with self.r.connection() as db:
                     self.p.guard(action.run.job_id)(db)
@@ -561,10 +561,10 @@ class PassageFixes:
         batch = BatchProcessing(self.p, owner, profile, preflight)
         key = f'{operation}:fix:batch:' + digest(json_bytes(list(prepared)))
 
-        parent_step_id = self.p._step_id(owner, key)
+        parent_step_id = self.p.step_id(owner, key)
 
         def prepare():
-            return batch._prepare(operation, instructions, [request for _, _, request in prepared.values()], schema,
+            return batch.prepare(operation, instructions, [request for _, _, request in prepared.values()], schema,
                                   role='correction' if translation else None)
 
         def apply_member(db, value, execution):
@@ -573,14 +573,14 @@ class PassageFixes:
 
         def apply(value, execution):
             with self.r.transaction() as db:
-                result = batch._apply(operation, value, execution, db=db, apply_member=apply_member,
+                result = batch.apply(operation, value, execution, db=db, apply_member=apply_member,
                     stop_member=lambda db, member_id, error, child: self._stop_batch_member(
                         db, prepared[member_id][1], error, child))
                 self._finish_batch_step(db, parent_step_id, result, execution)
                 return result
 
         try:
-            result = self.p._step(owner, key, prepare, schema, profile, preflight, apply)
+            result = self.p.run_step(owner, key, prepare, schema, profile, preflight, apply)
         except Interrupted:
             return runnable, {}
         except KanavaError as error:
@@ -607,7 +607,7 @@ class PassageFixes:
         stage = 'fix_limit' if automatic else 'fix_changes_requested'
         completed = 0
         for index in range(1, payload['rounds'] + 1):
-            run = self.p._update(run, current_stage='fix_translation', current_segment=pair.segment_id,
+            run = self.p.update_run(run, current_stage='fix_translation', current_segment=pair.segment_id,
                                  total_segments=payload['rounds'], completed_segments=completed)
             def prepare(run=run, pair=pair, review=review, sequence=sequence, index=index):
                 with self.r.connection() as db:
@@ -628,7 +628,7 @@ class PassageFixes:
             pair = PairRevision.model_validate(result['revisions'][0])
             unchanged_text = pair.target_text == previous_text
             sequence += bool(sequence)
-            run = self.p._update(run, current_stage='fix_review')
+            run = self.p.update_run(run, current_stage='fix_review')
             with self.r.connection() as db:
                 notes = self.s.annotations.review_notes(db, pair)
 
@@ -642,7 +642,7 @@ class PassageFixes:
                     return self.s.editor.review(pair.pair_revision_id, value, 'ai', self.r.reference(db, execution.attempt_id),
                         operation_id=execution.request_id, proposals=self.p.review_proposals(pair, value, execution, db=db), db=db)
             review = yield FixStep(run, f'review:fix:{index}', ReviewResponse,
-                partial(self.p._review_request, run, pair, sequence, pair.policy_snapshot_ref, notes), apply_review)
+                partial(self.p.review_request, run, pair, sequence, pair.policy_snapshot_ref, notes), apply_review)
             if review['outcome'] == 'pass':
                 stage = 'fix_passed'
                 break
@@ -656,4 +656,4 @@ class PassageFixes:
                         break
             if not automatic and review['outcome'] == 'uncertain':
                 stage = 'fix_uncertain'
-        self.p._update(run, state='completed', current_stage=stage, completed_segments=completed)
+        self.p.update_run(run, state='completed', current_stage=stage, completed_segments=completed)

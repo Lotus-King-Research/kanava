@@ -149,8 +149,8 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
                 assert new['origin'] == 'memory_reuse' and new['revision'] == 1 and new['translation_edition_id'] == child
                 assert (new['target_text'], new['alignment'], new['translation_issues']) == (old['target_text'], old['alignment'], old['translation_issues'])
                 assert new['source_token_snapshot_id'] != old['source_token_snapshot_id']  # Rebound to the new passage.
-                assert not s.pipeline._needs_translation(db, child, segment_id)
-            assert all(s.workspace.head(db, child, sid) is None and s.pipeline._needs_translation(db, child, sid) for sid in (2, 3, 4))
+                assert not s.pipeline.needs_translation(db, child, segment_id)
+            assert all(s.workspace.head(db, child, sid) is None and s.pipeline.needs_translation(db, child, sid) for sid in (2, 3, 4))
         # The readable child carries readable English only: identical Tibetan never crosses edition purposes.
         assert s.workspace.head(db, child_readable, 1)['target_text'] == 'Readable English 1.'
         # Human Ready never travels; the earlier approval is retained as history in the provenance only.
@@ -259,7 +259,7 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
     assert (entry['outcome'], entry['reason']) == ('kept', 'destination_edited')
     with s.workspace.repo.connection() as db:
         assert s.workspace.draft(db, eid, 3)['text'] == 'Corrected line, my wording.' and s.workspace.head(db, eid, 3) is None
-        assert s.pipeline._needs_translation(db, eid, 3) and s.pipeline._needs_translation(db, eid, 1)
+        assert s.pipeline.needs_translation(db, eid, 3) and s.pipeline.needs_translation(db, eid, 1)
     with pytest.raises(KanavaError) as error:
         s.carry_forward.run(editions['readable'], MemoryCarryForward(operation_id='no-parent'))
     assert error.value.code == 'CARRY_UNAVAILABLE'
@@ -276,11 +276,11 @@ def test_carried_review_is_current_only_under_an_equivalent_binding(book):
         edition = s.workspace.edition(db, child)
         policy = s.policies.effective(db, edition)
         pair = PairRevision.model_validate(s.workspace.head(db, child, 1))
-        review, latest = s.pipeline._existing_review(db, pair, policy, [])
+        review, latest = s.pipeline.existing_review(db, pair, policy, [])
         assert review is not None and latest is None and review['pair_revision_id'] != pair.pair_revision_id
-        retained = s.pipeline._retain_review(db, pair, s.workspace.repo.artifact(db, policy), [])
+        retained = s.pipeline.retain_review(db, pair, s.workspace.repo.artifact(db, policy), [])
         assert retained['pair_revision_id'] == pair.pair_revision_id and retained['reused_from_review_id'] == review['review_event_id']
-        assert s.pipeline._existing_review(db, pair, policy, [])[1]['review_event_id'] == retained['review_event_id']
+        assert s.pipeline.existing_review(db, pair, policy, [])[1]['review_event_id'] == retained['review_event_id']
     from kanava import translation_workflow
     status = next(e for e in translation_workflow.status(s, project['project']['project_id'])['editions'] if e['translation_edition_id'] == child)
     assert status['reviewed'] == 2  # Passages 1 and 5 keep a current review; corrected passages await native work.
@@ -290,7 +290,7 @@ def test_carried_review_is_current_only_under_an_equivalent_binding(book):
     with s.workspace.repo.connection() as db:
         policy = s.policies.effective(db, s.workspace.edition(db, child))
         pair = PairRevision.model_validate(s.workspace.head(db, child, 5))
-        assert s.pipeline._existing_review(db, pair, policy, [])[0] is None
+        assert s.pipeline.existing_review(db, pair, policy, [])[0] is None
 
 
 def imported_drafts(s, project):
@@ -303,7 +303,7 @@ def imported_drafts(s, project):
         policy_ref = s.policies.pin(db, s.workspace.edition(db, eid))
         for segment_id in range(1, 6):
             text = f'Reviewed English {segment_id}.'
-            s.editor._write_draft(db, Draft(project_id=imported['project_id'], translation_edition_id=eid, text_version_id=version,
+            s.editor.write_draft_in(db, Draft(project_id=imported['project_id'], translation_edition_id=eid, text_version_id=version,
                 segment_id=segment_id, client_id='completed-package-import', sequence=1, base_revision=0, text=text,
                 text_sha256=digest(text), source_token_snapshot_id=None, alignment=None, alignment_valid=False,
                 diagnostics=[Diagnostic(code='ALIGNMENT_INCOMPLETE', path='alignment', message='Imported working baseline.')],
@@ -323,8 +323,8 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
         draft = s.workspace.draft(db, child, 5)
         assert (draft['text'], draft['origin'], draft['marks'], draft['alignment']) == ('Reviewed English 5.', 'memory_reuse',
                                                                                          [{'start': 0, 'end': 8, 'kind': 'bold', 'href': None}], None)
-        assert s.workspace.head(db, child, 5) is None and not s.pipeline._needs_translation(db, child, 5)
-        assert s.pipeline._needs_translation(db, child, 3) and s.workspace.draft(db, child, 3) is None
+        assert s.workspace.head(db, child, 5) is None and not s.pipeline.needs_translation(db, child, 5)
+        assert s.pipeline.needs_translation(db, child, 3) and s.workspace.draft(db, child, 3) is None
     memory = s.editor.state(child, 5)['memory']
     assert memory['carried']['draft']['current'] and memory['carried']['draft']['origin']['kind'] == 'draft'
     # The imported draft had no mapping, so none was checked again: its provenance does not claim one.

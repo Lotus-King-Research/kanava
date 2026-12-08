@@ -110,10 +110,10 @@ class NoteTasks:
             if project.archived or edition.archived:
                 fail('PROJECT_ARCHIVED' if project.archived else 'EDITION_ARCHIVED',
                      'Translator is paused for an archived project or edition. Restore it before retrying.')
-        run = pipeline._update(run, current_stage='annotation', current_segment=request.segment_id or 0, total_segments=1)
-        pipeline._step(run, 'annotation:' + request.request_id, lambda: request, AnnotationResponse, profile, preflight,
+        run = pipeline.update_run(run, current_stage='annotation', current_segment=request.segment_id or 0, total_segments=1)
+        pipeline.run_step(run, 'annotation:' + request.request_id, lambda: request, AnnotationResponse, profile, preflight,
             lambda response, execution: self.commit(request.request_id, response, execution, run.job_id, pipeline.guard(run.job_id)))
-        pipeline._update(run, state='completed', current_stage='annotation_complete', completed_segments=1)
+        pipeline.update_run(run, state='completed', current_stage='annotation_complete', completed_segments=1)
 
     def commit(self, request_id, response, execution, job_id, guard=None):
         payload = {'request_id': request_id, 'response': response.model_dump()}
@@ -163,7 +163,7 @@ class NoteTasks:
             if stale:
                 body = 'Response not applied. The translation, policy, or archive status changed. Review before retrying.\n\n' + body
             elif edits and changed != current:
-                marks = [Mark.model_validate(m) for m in (draft['marks'] if draft else self.s.editor._retained_marks(db, head))]
+                marks = [Mark.model_validate(m) for m in (draft['marks'] if draft else self.s.editor.retained_marks(db, head))]
                 adjusted = []
                 for mark in marks:
                     if any(e.start < mark.end and e.end > mark.start or e.start == e.end and mark.start < e.start < mark.end for e in edits):
@@ -172,7 +172,7 @@ class NoteTasks:
                     adjusted.append(mark.model_copy(update={'start': mark.start + shift, 'end': mark.end + shift}))
                 provenance = self.r.artifact(db, {'kind': 'assigned_annotation', 'thread_id': root['annotation_id'],
                     'request_id': request_id, 'execution_ref': execution_ref, 'before': current, 'after': changed})
-                updated = self.s.editor._save(db, edition.translation_edition_id, request.segment_id, DraftSave(
+                updated = self.s.editor.save_in(db, edition.translation_edition_id, request.segment_id, DraftSave(
                     client_id='translator-ai', operation_id=op, expected_sequence=base['draft_sequence'],
                     expected_parent_revision=base['revision'], text=changed, marks=adjusted,
                     origin='ai_annotation', provenance_ref=provenance)).model_dump()

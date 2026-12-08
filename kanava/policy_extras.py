@@ -75,8 +75,8 @@ class PolicyExtras:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
-            draft, _ = self.s.policy_drafts._load(db, draft_id)
-            self.s.policy_drafts._guard(draft, request)
+            draft, _ = self.s.policy_drafts.load_in(db, draft_id)
+            self.s.policy_drafts.guard(draft, request)
             preset, version = self.r.entity(db, request.preset_id, kind='guideline_preset')
             if version != request.preset_revision:
                 fail('REVISION_CONFLICT', 'The preset changed after comparison. Review its current revision.', 409)
@@ -179,7 +179,7 @@ class PolicyExtras:
         if before < 0 or not 1 <= limit <= 100:
             fail('SCHEMA_INVALID', 'Choose a valid checkpoint page.')
         with self.r.connection() as db:
-            _, version = self.s.policy_drafts._load(db, draft_id)
+            _, version = self.s.policy_drafts.load_in(db, draft_id)
             rows = db.execute("SELECT sequence,artifact_ref,created_at FROM events WHERE entity_id=? "
                               "AND kind='policy_draft.saved' AND (?=0 OR sequence<?) ORDER BY sequence DESC LIMIT ?",
                               (draft_id, before, before, limit + 1)).fetchall()
@@ -193,7 +193,7 @@ class PolicyExtras:
 
     def checkpoint(self, draft_id, record_id):
         with self.r.connection() as db:
-            self.s.policy_drafts._load(db, draft_id)
+            self.s.policy_drafts.load_in(db, draft_id)
             value = self.r.load(db, record_id, PolicyDraft, 'policy_draft')
             if value.draft_id != draft_id:
                 fail('TARGET_MISMATCH', 'These saved changes belong to a different draft.')
@@ -205,7 +205,7 @@ class PolicyExtras:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
-            _, version = self.s.policy_drafts._load(db, draft_id)
+            _, version = self.s.policy_drafts.load_in(db, draft_id)
             if version != request.expected_version:
                 fail('REVISION_CONFLICT', 'The recovery history changed after it was opened.', 409)
             draft = self.r.load(db, request.record_id, PolicyDraft, 'policy_draft')
@@ -214,10 +214,10 @@ class PolicyExtras:
             draft.recovered_from_ref = self.r.reference(db, request.record_id)
             draft.draft_id, draft.client_id = identity('policy_draft_'), request.client_id
             draft.project_id, draft.translation_edition_id = request.project_id, request.translation_edition_id
-            draft.base_policy_ref = self.s.policy_drafts._base(db, draft.policy, request.project_id, request.translation_edition_id)
+            draft.base_policy_ref = self.s.policy_drafts.base_policy_ref(db, draft.policy, request.project_id, request.translation_edition_id)
             draft.state, draft.applied_from_sequence, draft.applied_result_ref = 'active', None, None
             draft.merge_preview_ref = None
             draft.created_at = now()
-            result = self.s.policy_drafts._write(db, draft, 0).model_dump()
+            result = self.s.policy_drafts.write_in(db, draft, 0).model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

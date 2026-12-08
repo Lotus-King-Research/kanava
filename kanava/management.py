@@ -148,13 +148,13 @@ class Management:
                     draft = self.w.draft(db, edition_id, segment_id)
                     head = self.w.head(db, edition_id, segment_id)
                     text = draft['text'] if draft else head['target_text']
-                    marks = draft['marks'] if draft else self.s.editor._retained_marks(db, head)
+                    marks = draft['marks'] if draft else self.s.editor.retained_marks(db, head)
                     record_id = (db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
                                            (edition_id, segment_id)).fetchone()[0] if draft else head['pair_revision_id'])
                     provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'edition_duplication',
                         'parent_edition_id': edition_id, 'source_record_ref': self.r.reference(db, record_id),
                         'source_record_id': record_id, 'operation_id': request.operation_id})
-                    self.s.editor._save(db, new_id, segment_id, DraftSave(
+                    self.s.editor.save_in(db, new_id, segment_id, DraftSave(
                         operation_id=identity('duplicate_draft_'), client_id=request.client_id,
                         expected_sequence=0, expected_parent_revision=0, text=text, alignment=None,
                         source_token_snapshot_id=(draft or head).get('source_token_snapshot_id'),
@@ -184,7 +184,7 @@ class Management:
                 fail('REVISION_CONFLICT', 'This language already exists. Add an edition within it instead.', 409)
             self.w.target_profile(db, language)
             editions = self.s.projects.default_editions(db, project, source, language)
-            result = {'editions': [e.model_dump() for e in editions], 'job_id': self.s.projects._enqueue(
+            result = {'editions': [e.model_dump() for e in editions], 'job_id': self.s.projects.enqueue_processing_in(
                 db, project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

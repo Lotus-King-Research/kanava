@@ -1,0 +1,9 @@
+extend = "../pyproject.toml"
+src = [".."]
+
+[lint]
+extend-select = ["SLF001"]
+
+[lint.per-file-ignores]
+# The renderer retains its source bytes. The private import tests check its Word XML accesses.
+"publication_docx.py" = ["SLF001"]

@@ -354,7 +354,7 @@ def test_more_than_one_thousand_memory_versions_are_reachable(project):
     try:
         with s.workspace.repo.transaction() as db:
             for sequence in range(1005):
-                s.editor._save(db, eid, 1, DraftSave(client_id='test', operation_id='history-' + str(sequence),
+                s.editor.save_in(db, eid, 1, DraftSave(client_id='test', operation_id='history-' + str(sequence),
                     expected_sequence=sequence, expected_parent_revision=1, text='retained history marker ' + str(sequence)))
     finally:
         s.editor.on_saved = callback

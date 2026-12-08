@@ -155,7 +155,7 @@ class Publications:
         if not ready:
             diagnostics.append(Diagnostic(code='NOT_READY', path=f'segments.{segment.segment_id}',
                                           message='Not Ready under the current instructions.'))
-        self.s.editor._marks(text or '', [Mark.model_validate(mark) for mark in marks])
+        self.s.editor.validate_marks(text or '', [Mark.model_validate(mark) for mark in marks])
         return dict(target_text=text, target_marks=marks, pair_revision_ref=pair_ref, draft_ref=draft_ref,
                     policy_snapshot_ref=policy_ref, ready_event_ref=ready_ref, ready=ready, diagnostics=diagnostics)
 

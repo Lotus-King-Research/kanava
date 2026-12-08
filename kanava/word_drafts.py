@@ -101,7 +101,7 @@ class WordDrafts:
         binding = {'readable_edition_id': edition_id, 'segment_id': segment_id, 'text_version_id': edition.text_version_id,
                    'readable_revision': head['revision'] if head else 0, 'readable_sequence': draft['sequence'] if draft else 0,
                    'note_id': note_id, 'note_version': note_version, 'word_base': word_base, 'preview': preview}
-        marks = word_draft['marks'] if word_draft else self.editor._retained_marks(db, word_head)
+        marks = word_draft['marks'] if word_draft else self.editor.retained_marks(db, word_head)
         return {**preview, 'preview_ref': digest(json_bytes(binding))}, word_base, binding, _shift_marks(marks, start, end, len(replacement))
 
     def preview(self, edition_id, segment_id, note_id):
@@ -119,7 +119,7 @@ class WordDrafts:
             if preview['preview_ref'] != request.preview_ref:
                 fail('REVISION_CONFLICT', 'Readable or Word changed. Open the Word preview again.', 409)
             provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'word_draft_transfer', **binding})
-            saved = self.editor._save(db, preview['edition_id'], segment_id, DraftSave(
+            saved = self.editor.save_in(db, preview['edition_id'], segment_id, DraftSave(
                 client_id=request.client_id, operation_id=request.operation_id,
                 expected_sequence=base['sequence'], expected_parent_revision=base['revision'],
                 text=preview['after'], marks=marks, provenance_ref=provenance))

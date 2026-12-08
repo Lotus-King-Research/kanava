@@ -199,7 +199,7 @@ def test_acceptance_rollback_preserves_undecided_proposal(library, monkeypatch):
     item = request(s, eid)
     complete(s, item)
     before = s.editor.state(eid, 1)
-    monkeypatch.setattr(s.editor, '_write_draft', lambda *args: (_ for _ in ()).throw(RuntimeError('fixture write failure')))
+    monkeypatch.setattr(s.editor, 'write_draft_in', lambda *args: (_ for _ in ()).throw(RuntimeError('fixture write failure')))
     with pytest.raises(RuntimeError):
         decide(s, item['request_id'])
     assert s.editor.state(eid, 1) == before

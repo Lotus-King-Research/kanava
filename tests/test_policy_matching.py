@@ -39,10 +39,10 @@ def test_compiled_snapshot_is_independent_of_later_mutations_and_cache_keys(libr
     s, _, _, _ = library
     snapshot = sample_snapshot()
     retained = deepcopy(snapshot)
-    compiled = s.memory._compile_policy(snapshot)
+    compiled = s.memory.compile_policy(snapshot)
     snapshot['entries'][0]['headword'] = 'Replacement'
     snapshot['guidelines'][0]['sections']['style'] = 'Changed style'
-    later = s.memory._compile_policy(snapshot)
+    later = s.memory.compile_policy(snapshot)
     assert later is not compiled
     assert compiled.fingerprint('ababa') == s.policies.fingerprint(retained, 'ababa')
     assert later.fingerprint('ababa') == s.policies.fingerprint(snapshot, 'ababa')

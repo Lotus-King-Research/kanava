@@ -477,7 +477,7 @@ def _redact(value, token):
     return value
 
 
-def _request(client, method, path, *, operation_id=None, timeout=None, raw=False, headers=None, **kwargs):
+def api_request(client, method, path, *, operation_id=None, timeout=None, raw=False, headers=None, **kwargs):
     headers = (headers or {}) | _AGENT_HEADER
     if operation_id:
         headers["X-Operation-Id"] = operation_id
@@ -531,10 +531,10 @@ def _native_write(client, args, operation):
         if operation.filename_header:
             headers["X-Kanava-Filename"] = _id(args.file.name)
         with args.file.open("rb") as source:
-            return _request(client, operation.method, path, content=source, headers=headers, **kwargs)
+            return api_request(client, operation.method, path, content=source, headers=headers, **kwargs)
     if operation.model:
         kwargs["json"] = json.loads(args.input.read_text(encoding="utf-8"))
-    return _request(client, operation.method, path, **kwargs)
+    return api_request(client, operation.method, path, **kwargs)
 
 
 def _load_policy(args):
@@ -555,7 +555,7 @@ def _parallel(args, job=None):
 def _prepare(client, args):
     policy = _load_policy(args)
     prior = _receipt(client, args.operation_id, "import")
-    previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}/summary")["job"] if prior["found"] else None
+    previous_job = api_request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}/summary")["job"] if prior["found"] else None
     source = {"url": args.url} if args.url is not None else {"text": args.text.read_bytes().decode("utf-8")}
     rounds = args.auto_fix
     retained = prior["result"]["project"] if prior["found"] else {}
@@ -575,13 +575,13 @@ def _prepare(client, args):
                **({"auto_fix": auto_fix} if auto_fix else {}),
                **({"include_word_translation": include_word} if include_word is not None else {}),
                **({"word_matching": False} if word_matching is False else {}), **_processing(args, prior)}
-    result = _request(client, "POST", "/api/projects/policy-setup", operation_id=args.operation_id,
+    result = api_request(client, "POST", "/api/projects/policy-setup", operation_id=args.operation_id,
                       json={"project": project, "policy": policy, "start": args.command == "translate"})
     return {**result, "operation_id": args.operation_id}
 
 
 def _receipt(client, operation_id, step):
-    return _request(client, "GET", f"/api/operations/{_key(operation_id, step)}")
+    return api_request(client, "GET", f"/api/operations/{_key(operation_id, step)}")
 
 
 def _processing(args, prior):
@@ -598,7 +598,7 @@ def _processing(args, prior):
 def _guideline_collections(client, edition_ids):
     collections = {}
     for eid in edition_ids:
-        context = _request(client, "GET", f"/api/editions/{_id(eid)}/policy-context?summary=true")["effective"]
+        context = api_request(client, "GET", f"/api/editions/{_id(eid)}/policy-context?summary=true")["effective"]
         names = {item["policy_id"]: item["name"] for item in context["collections"]}
         for guide in context["guidelines"]:
             cid = guide["collection_id"]
@@ -611,11 +611,11 @@ def _guideline_collections(client, edition_ids):
 def _start(client, args):
     policy = _load_policy(args)
     route = f"/api/projects/{_id(args.project_id)}"
-    context = _request(client, "GET", route + "/start-context")
+    context = api_request(client, "GET", route + "/start-context")
     prior = _receipt(client, args.operation_id, "process")
     job = None
     if prior["found"]:
-        job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}")["job"]
+        job = api_request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}")["job"]
         if job["project_id"] != args.project_id:
             raise AgentError("IDEMPOTENCY_CONFLICT", "This operation-id belongs to a different project.")
     elif job_id := context["active_job_id"]:
@@ -623,7 +623,7 @@ def _start(client, args):
                          "then retry start to install the policy before processing.", job_id=job_id)
     request = {"source_edition_id": context["source_edition_id"], "edition_ids": context["edition_ids"],
                "max_parallel_segments": _parallel(args, job), **_processing(args, prior)}
-    result = _request(client, "POST", route + "/start", operation_id=args.operation_id,
+    result = api_request(client, "POST", route + "/start", operation_id=args.operation_id,
                       json={"process": request, "policy": policy, "job_guard": context["job_guard"]})
     guides = _guideline_collections(client, result["edition_ids"])
     return {**result, "operation_id": args.operation_id,
@@ -632,7 +632,7 @@ def _start(client, args):
 
 
 def _passage(client, args):
-    return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}")
+    return api_request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}")
 
 
 def _save_draft(client, args):
@@ -642,19 +642,19 @@ def _save_draft(client, args):
         raise AgentError("SCHEMA_INVALID", "The input file must contain a native DraftSave JSON object.",
                          diagnostics=[{"path": ".".join(map(str, error["loc"])), "message": error["msg"]}
                                       for error in exc.errors()]) from exc
-    return _request(client, "PUT", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/draft",
+    return api_request(client, "PUT", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/draft",
                     operation_id=draft.operation_id, json=draft.model_dump(mode="json"))
 
 
 def _commit(client, args):
-    return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/commit",
+    return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/commit",
                     operation_id=args.operation_id, json={"operation_id": args.operation_id,
                         "expected_sequence": args.expected_sequence,
                         "expected_parent_revision": args.expected_parent_revision, "reason": args.reason})
 
 
 def _status(client, project_id, *, timeout=None):
-    return _request(client, "GET", f"/api/projects/{_id(project_id)}/translation-workflow", timeout=timeout)
+    return api_request(client, "GET", f"/api/projects/{_id(project_id)}/translation-workflow", timeout=timeout)
 
 
 def _wait(client, args):
@@ -692,9 +692,9 @@ def _wait(client, args):
 def _export(client, args):
     request = PublicationRequest.model_validate_json(args.input.read_bytes())
     project_path = f"/api/projects/{_id(args.project_id)}"
-    document = _request(client, "POST", project_path + "/publication-documents",
+    document = api_request(client, "POST", project_path + "/publication-documents",
                         operation_id=_key(args.operation_id, "document"), json=request.model_dump(mode="json"))
-    task = _request(client, "POST", project_path + "/publication-tasks",
+    task = api_request(client, "POST", project_path + "/publication-tasks",
                     json={"operation_id": _key(args.operation_id, "render"),
                           "render": {"document_id": document["document_id"], "formats": [args.format]}})
     deadline = time.monotonic() + args.timeout
@@ -707,7 +707,7 @@ def _export(client, args):
         if remaining <= 0:
             continue
         try:
-            task = _request(client, "GET", f"/api/publication-tasks/{_id(task['task_id'])}",
+            task = api_request(client, "GET", f"/api/publication-tasks/{_id(task['task_id'])}",
                             timeout=min(30, remaining))
         except httpx.TimeoutException:
             if time.monotonic() < deadline:
@@ -716,7 +716,7 @@ def _export(client, args):
         raise AgentError("PUBLICATION_TASK_INCOMPLETE", "Publication rendering did not complete.",
                          task_id=task["task_id"], state=task["state"], error=task.get("error"))
     publication_id = task["publication_id"]
-    response = _request(client, "GET", f"/api/publications/{_id(publication_id)}/outputs/{args.format}", raw=True)
+    response = api_request(client, "GET", f"/api/publications/{_id(publication_id)}/outputs/{args.format}", raw=True)
     expected = response.headers.get("ETag")
     content = response.content
     checksum = hashlib.sha256(content).hexdigest()
@@ -748,22 +748,22 @@ def _write_output(path, content, *, expected=None):
 
 def _execute(client, args):
     if args.command == agent_review.EVIDENCE_COMMAND:
-        return agent_review.collect(client, args, _request, AgentError, _key, _write_output)
+        return agent_review.collect(client, args, api_request, AgentError, _key, _write_output)
     if args.command in agent_review.COMMANDS:
-        return agent_review.execute(client, args, _request, AgentError)
+        return agent_review.execute(client, args, api_request, AgentError)
     if args.command in _WRITES:
         return _native_write(client, args, _WRITES[args.command])
     if args.command == "project-editor-list":
-        return _request(client, "GET", f"/api/projects/{_id(args.project_id)}/access")
+        return api_request(client, "GET", f"/api/projects/{_id(args.project_id)}/access")
     if args.command == "agent-credential-list":
-        return _request(client, "GET", "/auth/agents")
+        return api_request(client, "GET", "/auth/agents")
     if args.command == "processing-resume":
-        return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/processing/resume")
+        return api_request(client, "POST", f"/api/projects/{_id(args.project_id)}/processing/resume")
     if args.command == "review-again":
-        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/review-again", operation_id=args.operation_id)
+        return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/review-again", operation_id=args.operation_id)
     if args.command == "api-get":
         if args.output is None:
-            return _request(client, "GET", args.path)
+            return api_request(client, "GET", args.path)
         match = re.fullmatch(r"/api/artifacts/([0-9a-f]{64})", unquote(args.path.partition("?")[0]))
         with client.stream("GET", args.path, headers=_AGENT_HEADER) as response:
             _response(client, args.path, response, raw=True)
@@ -771,22 +771,22 @@ def _execute(client, args):
         return {"output": str(args.output), "sha256": checksum}
     if args.command == "concordance":
         path = "/api/concordance/query" + ("?format=compact" if args.compact else "")
-        result = _request(client, "POST", path, json=json.loads(args.input.read_text(encoding="utf-8")))
+        result = api_request(client, "POST", path, json=json.loads(args.input.read_text(encoding="utf-8")))
         return compact_concordance(result) if args.compact and "documents" not in result else result
     if args.command == "concordance-register-records":
-        return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/concordance/records",
+        return api_request(client, "POST", f"/api/projects/{_id(args.project_id)}/concordance/records",
                         json=json.loads(args.input.read_text(encoding="utf-8")))
     if args.command == "review-key-set":
         if args.key_file.stat().st_mode & 0o077:
             raise AgentError("FILE_ERROR", "The key file must be owner-only.")
-        return _request(client, "PUT", "/api/settings/ai-review",
+        return api_request(client, "PUT", "/api/settings/ai-review",
                         json={"api_key": args.key_file.read_text(encoding="ascii").strip()})
     if args.command == "schema":
-        return _request(client, "GET", "/api/schemas" + ("/" + _id(args.name) if args.name else ""))
+        return api_request(client, "GET", "/api/schemas" + ("/" + _id(args.name) if args.name else ""))
     if args.command.startswith('completed-'):
         action = args.command.removeprefix('completed-')
         if action == 'export':
-            result = _request(client, 'GET', f'/api/completed-packages/{_id(args.package_id)}/export')
+            result = api_request(client, 'GET', f'/api/completed-packages/{_id(args.package_id)}/export')
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=args.output.parent) as output:
                 json.dump(result, output, ensure_ascii=False, sort_keys=True)
                 output.flush()
@@ -795,15 +795,15 @@ def _execute(client, args):
         body = json.loads(args.input.read_text(encoding='utf-8'))
         if action == 'import':
             body = {'operation_id': args.operation_id, 'package': body}
-        return _request(client, 'POST', '/api/completed-packages/' + action, json=body, timeout=120)
+        return api_request(client, 'POST', '/api/completed-packages/' + action, json=body, timeout=120)
     if args.command == "imported-status":
-        return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/imported-acceptance")
+        return api_request(client, "GET", f"/api/editions/{_id(args.edition_id)}/imported-acceptance")
     if args.command == "imported-accept":
         body = {"operation_id": args.operation_id}
         for name in ("batch_size", "parallel"):
             if getattr(args, name) is not None:
                 body[name] = getattr(args, name)
-        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/imported-acceptance", json=body)
+        return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/imported-acceptance", json=body)
     if args.command in {"prepare", "translate"}:
         return _prepare(client, args)
     if args.command == "start":
@@ -811,27 +811,27 @@ def _execute(client, args):
     if args.command == "status":
         return _status(client, args.project_id)
     if args.command == "signoff-decisions":
-        return _request(client, "PUT", f"/api/projects/{_id(args.project_id)}/ready-decisions",
+        return api_request(client, "PUT", f"/api/projects/{_id(args.project_id)}/ready-decisions",
                         json=json.loads(args.input.read_bytes()))
     if args.command == "pipeline":
         path = f"/api/projects/{_id(args.project_id)}/pipeline"
         if args.set is None:
-            return _request(client, "GET", path)
+            return api_request(client, "GET", path)
         stage, value = args.set
         if stage not in {"auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"} or value not in {"on", "off"} or not args.operation_id:
             raise AgentError("ARGUMENT_ERROR", "Use --set STAGE on|off and --operation-id for a pipeline update.")
-        return _request(client, "PATCH", path,
+        return api_request(client, "PATCH", path,
                         json={"operation_id": args.operation_id, "stage": stage, "enabled": value == "on"})["pipeline"]
     if args.command == "usage":
         scope = f"projects/{_id(args.project_id)}" if args.project_id else "library"
-        return _request(client, "GET", f"/api/{scope}/token-usage?offset={args.offset}&limit={args.limit}")
+        return api_request(client, "GET", f"/api/{scope}/token-usage?offset={args.offset}&limit={args.limit}")
     if args.command == "control":
         body = {"action": args.action}
         if args.expected_state is not None:
             body["expected_state"] = args.expected_state
-        return _request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json=body)
+        return api_request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json=body)
     if args.command == "phonetics-generate":
-        return _request(client, "POST", f"/api/source-editions/{_id(args.source_id)}/phonetics/{args.segment_id}/generate")
+        return api_request(client, "POST", f"/api/source-editions/{_id(args.source_id)}/phonetics/{args.segment_id}/generate")
     if args.command == "export":
         return _export(client, args)
     if args.command == "publish-reader":
@@ -840,7 +840,7 @@ def _execute(client, args):
                                         text=True, timeout=10, check=True).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             raise AgentError("READER_GITHUB_ACCESS", "GitHub CLI authentication for the Reader repository is required.") from None
-        return _request(client, "POST", f"/api/publications/{_id(args.publication_id)}/reader",
+        return api_request(client, "POST", f"/api/publications/{_id(args.publication_id)}/reader",
                         operation_id=args.operation_id, timeout=120,
                         json={"github_token": credential, "restricted": args.restricted})
     if args.command == "passage":
@@ -848,28 +848,28 @@ def _execute(client, args):
     if args.command == "carry-forward":
         query = urlencode({key: value for key, value in (("after", args.after), ("limit", args.limit), ("outcome", args.outcome))
                            if value is not None})
-        return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/carry-forward?{query}")
+        return api_request(client, "GET", f"/api/editions/{_id(args.edition_id)}/carry-forward?{query}")
     if args.command == "carry-forward-run":
-        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/carry-forward", operation_id=args.operation_id,
+        return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/carry-forward", operation_id=args.operation_id,
                         json={"operation_id": args.operation_id})
     if args.command == "use-memory-suggestion":
-        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/memory-suggestions",
+        return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/memory-suggestions",
                         operation_id=args.operation_id, json={"operation_id": args.operation_id, "record_id": args.record_id,
                             "client_id": "agent-cli", "expected_sequence": args.expected_sequence,
                             "expected_parent_revision": args.expected_parent_revision})
     if args.command == "fix-passage":
-        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/fix",
+        return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/fix",
                         json={"operation_id": args.operation_id, "review_event_id": args.review_event_id,
                               "expected_revision": args.expected_revision,
                               "expected_draft_sequence": args.expected_draft_sequence})
     if args.command == "alignments":
-        return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals")
+        return api_request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals")
     if args.command == "accept-proposals":
-        return _request(client, "POST", "/api/proposals/decide", operation_id=args.operation_id,
+        return api_request(client, "POST", "/api/proposals/decide", operation_id=args.operation_id,
                         json={"operation_id": args.operation_id, "proposal_ids": args.proposal_ids,
                               "decision": "accept", "client_id": "agent-cli"})
     if args.command == "accept-alignment":
-        return _request(client, "POST", f"/api/alignment-proposals/{_id(args.request_id)}/decide",
+        return api_request(client, "POST", f"/api/alignment-proposals/{_id(args.request_id)}/decide",
                         operation_id=args.operation_id, json={"operation_id": args.operation_id,
                               "decision": "accept", "client_id": "agent-cli"})
     if args.command == "save-draft":
@@ -877,7 +877,7 @@ def _execute(client, args):
     if args.command == "commit":
         return _commit(client, args)
     if args.command == "reopen-passage":
-        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/ready",
+        return api_request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/ready",
                         operation_id=args.operation_id, json={"revision": args.revision, "ready": False})
     return _wait(client, args)
 
@@ -888,13 +888,13 @@ def main(argv=None):
         if args.command == "api-get":
             agent_connections.api_path(args.path)  # Validate before opening any credential.
         if args.command in agent_connections.COMMANDS:
-            result = agent_connections.execute(args, _request)
+            result = agent_connections.execute(args, api_request)
         else:
             connection = agent_connections.resolve(args)
             with httpx.Client(base_url=connection.base_url, timeout=30,
                               headers=connection.headers(), follow_redirects=False) as client:
                 if connection.profile:
-                    agent_connections.verify(client, connection, _request)
+                    agent_connections.verify(client, connection, api_request)
                 result = _execute(client, args)
         separators = (",", ":") if args.command == "concordance" and args.compact else None
         print(json.dumps(result, ensure_ascii=False, separators=separators))

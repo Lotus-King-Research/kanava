@@ -26,10 +26,10 @@ def main():
     s.editor.on_saved = None
     with s.workspace.repo.transaction() as db:
         for segment in range(1, 20001):
-            s.editor._save(db, eid, segment, DraftSave(client_id='scale', operation_id=f'scale-{segment}',
+            s.editor.save_in(db, eid, segment, DraftSave(client_id='scale', operation_id=f'scale-{segment}',
                 expected_sequence=0, expected_parent_revision=0, text=f'Retained scale translation {segment:05d}.'))
         for sequence in range(1, 2001):
-            s.editor._save(db, eid, 1, DraftSave(client_id='scale', operation_id=f'history-{sequence}',
+            s.editor.save_in(db, eid, 1, DraftSave(client_id='scale', operation_id=f'history-{sequence}',
                 expected_sequence=sequence, expected_parent_revision=0, text=f'Retained scale history {sequence:05d}.'))
     cold = time.perf_counter()
     s.memory.search('Retained scale', edition_id=eid)

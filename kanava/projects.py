@@ -31,7 +31,7 @@ class Projects:
         self.r = workspace.repo
         self.on_tokenized = None
 
-    def _source(self, db, imported: Imported, parent: str | None, reason: str, *,
+    def create_source_in(self, db, imported: Imported, parent: str | None, reason: str, *,
                 preserve_source_lines: bool = False, golden_edition_ref: str | None = None):
         original_ref = self.r.artifact(db, imported.text.encode(), "text/plain; charset=utf-8")
         source = SourceArtifact(source_artifact_id=identity("src_"), original_bytes_ref=original_ref,
@@ -62,7 +62,7 @@ class Projects:
         self.r.put_entity(db, result.language_version_id, "language_version", result, 0, project_id)
         return result
 
-    def _edition(self, db, project_id: str, request: EditionCreate) -> TranslationEdition:
+    def add_edition_in(self, db, project_id: str, request: EditionCreate) -> TranslationEdition:
         if request.purpose == "close":
             project, _ = self.r.entity(db, project_id, Project, "project")
             if project.include_word_translation is False:
@@ -86,7 +86,7 @@ class Projects:
         defaults = [("Readable translation", "readable")]
         if project.include_word_translation is not False:
             defaults.insert(0, ("Word translation", "close"))
-        return [self._edition(db, project.project_id, EditionCreate(
+        return [self.add_edition_in(db, project.project_id, EditionCreate(
             name=name, purpose=purpose, language=language, source_edition_id=source.source_edition_id,
             text_version_id=source.active_text_version_id)) for name, purpose in defaults]
 
@@ -106,7 +106,7 @@ class Projects:
                 "prepare_signoff": bool(project.get("signoff_cycle")),
                 "word_matching": project.get("word_matching", True) is not False}
 
-    def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
+    def enqueue_processing_in(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
                  auto_process: bool = True, automatic: bool = True, max_parallel_segments: int = 1, processing=None):
         job_id, timestamp = identity("job_"), now()
         source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
@@ -152,7 +152,7 @@ class Projects:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return finish_setup(db, previous) if finish_setup else previous
-            version, import_record = self._source(db, imported, None, "Initial source import",
+            version, import_record = self.create_source_in(db, imported, None, "Initial source import",
                                                   preserve_source_lines=request.preserve_source_lines)
             project_id, source_id = identity("project_"), identity("source_edition_")
             validate(self.r, db, request.reference_dictionaries, project=True)
@@ -176,7 +176,7 @@ class Projects:
             editions = self.default_editions(db, project, source, request.target_language)
             result = {"project": project.model_dump(), "source_edition": source.model_dump(),
                       "editions": [e.model_dump() for e in editions],
-                      "job_id": None if golden_preparation_id else self._enqueue(
+                      "job_id": None if golden_preparation_id else self.enqueue_processing_in(
                           db, project_id, source_id, [e.translation_edition_id for e in editions],
                           auto_process=request.auto_process, max_parallel_segments=request.max_parallel_segments)}
             self.r.finish_operation(db, operation_id, payload, result, project_id=project_id)
@@ -189,9 +189,9 @@ class Projects:
             if previous is not None:
                 return previous
             self.r.entity(db, project_id, Project, "project")
-            edition = self._edition(db, project_id, request)
+            edition = self.add_edition_in(db, project_id, request)
             result = {"edition": edition.model_dump(),
-                      "job_id": self._enqueue(db, project_id, edition.source_edition_id, [edition.translation_edition_id])}
+                      "job_id": self.enqueue_processing_in(db, project_id, edition.source_edition_id, [edition.translation_edition_id])}
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
@@ -212,7 +212,7 @@ class Projects:
             parent, entity_version = self.r.entity(db, source_id, SourceEdition, "source_edition")
             if entity_version != expected_version:
                 fail("REVISION_CONFLICT", "The source edition changed since it was opened.", 409)
-            version, record = self._source(db, imported, parent.active_text_version_id, reason,
+            version, record = self.create_source_in(db, imported, parent.active_text_version_id, reason,
                                            golden_edition_ref=golden_edition_ref)
             child = SourceEdition(source_edition_id=identity("source_edition_"), project_id=parent.project_id,
                                   name=name, parent_source_edition_id=source_id, base_text_version_id=parent.active_text_version_id,
@@ -238,7 +238,7 @@ class Projects:
                 if (previous_edition["source_edition_id"] == source_id
                         and previous_edition["text_version_id"] == parent.active_text_version_id
                         and not previous_edition["archived"]):
-                    edition = self._edition(db, parent.project_id, EditionCreate(name=previous_edition["name"],
+                    edition = self.add_edition_in(db, parent.project_id, EditionCreate(name=previous_edition["name"],
                                     language=previous_edition["target_language"], purpose=previous_edition["purpose"],
                                     source_edition_id=child.source_edition_id, text_version_id=version.text_version_id,
                                     parent_edition_id=previous_edition["translation_edition_id"]))
@@ -246,7 +246,7 @@ class Projects:
                     self.copy_edition_policies(db, previous_edition["translation_edition_id"], edition.translation_edition_id, parent.project_id)
                     editions.append(edition)
             result = {"source_edition": child.model_dump(), "editions": [e.model_dump() for e in editions],
-                      "job_id": self._enqueue(db, parent.project_id, child.source_edition_id,
+                      "job_id": self.enqueue_processing_in(db, parent.project_id, child.source_edition_id,
                                               [e.translation_edition_id for e in editions],
                                               auto_process=golden_edition_ref is None)}
             self.r.finish_operation(db, operation_id, payload, result)

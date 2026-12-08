@@ -210,12 +210,12 @@ class ImportedAcceptance:
             manifest, _ = self.w.manifest(db, edition.text_version_id)
         segment_ids = [segment.segment_id for segment in manifest.segments]
         mappings = {m['segment_id']: m for m in package['result']['mappings']}
-        run = pipeline._update(run, current_stage='tokenization', total_segments=len(segment_ids), current_segment=0)
+        run = pipeline.update_run(run, current_stage='tokenization', total_segments=len(segment_ids), current_segment=0)
         for segment_id in segment_ids:  # Fixed source words: local and idempotent.
             if cancel.is_set():
                 raise Interrupted()
             self.s.projects.ensure_words(edition.text_version_id, segment_id, guard=guard)
-        run = pipeline._update(run, current_stage='phonetics')
+        run = pipeline.update_run(run, current_stage='phonetics')
         for segment_id in segment_ids:  # Deterministic phonetics; a conflicting exception never blocks acceptance.
             if cancel.is_set():
                 raise Interrupted()
@@ -230,17 +230,17 @@ class ImportedAcceptance:
         context = {'run': run, 'edition': edition, 'package': package, 'mappings': mappings, 'settings': settings,
                    'profile': profile, 'preflight': preflight, 'pipeline': pipeline}
         if not self._word_matching(context):
-            context['run'] = run = pipeline._update(run, current_stage='acceptance')
+            context['run'] = run = pipeline.update_run(run, current_stage='acceptance')
             for index, segment_id in enumerate(segment_ids, 1):
                 if cancel.is_set():
                     raise Interrupted()
                 if not self._accept_unlinked(context, segment_id):
                     break  # Matching is back on. The alignment path picks up pending passages.
                 if index % PROGRESS_EVERY == 0:
-                    context['run'] = run = pipeline._update(run, **self._progress(context))
+                    context['run'] = run = pipeline.update_run(run, **self._progress(context))
             else:
                 return self._finish(context, segment_ids)
-        context['run'] = run = pipeline._update(run, current_stage='alignment')
+        context['run'] = run = pipeline.update_run(run, current_stage='alignment')
         with self.r.connection() as db:
             steps = [step for step in self.r.entities(db, 'run_step', run.pipeline_run_id) if step['key'].startswith('alignment:')]
             settled = {step['key']: self.r.document(db, step['result_ref']) for step in steps
@@ -273,13 +273,13 @@ class ImportedAcceptance:
                         future.result()
                     except Exception as exc:  # Let siblings finish their retained calls, then stop.
                         failure = failure or exc
-                run = pipeline._update(run, **self._progress(context))
+                run = pipeline.update_run(run, **self._progress(context))
                 if failure is None and groups and self._interactive_waiting():
                     groups.clear()  # Research and thread replies take their turn; this run resumes from saved progress.
                     failure = Interrupted()
             if failure is not None:
                 if isinstance(failure, Interrupted) and not cancel.is_set():
-                    pipeline._update(run, state='queued')
+                    pipeline.update_run(run, state='queued')
                 raise failure
         self._finish(context, segment_ids)
 
@@ -287,7 +287,7 @@ class ImportedAcceptance:
         progress, edition, mappings = self._progress(context), context['edition'], context['mappings']
         with self.r.connection() as db:
             remaining = any(self._passage(db, edition, mappings[sid])[0] != 'accepted' for sid in segment_ids)
-        context['pipeline']._update(context['run'], state='completed', error=None, **progress,
+        context['pipeline'].update_run(context['run'], state='completed', error=None, **progress,
                                     current_stage='imported_drafts_remain' if remaining else 'imported_accepted')
 
     def _word_matching(self, context):
@@ -342,7 +342,7 @@ class ImportedAcceptance:
                     continue
                 request_id = self._request_id(context, segment_id)
                 if not db.execute('SELECT 1 FROM entities WHERE id=?', (request_id,)).fetchone():
-                    self.s.realignment._queue(db, edition, segment_id, automatic=False, owner={
+                    self.s.realignment.queue_in(db, edition, segment_id, automatic=False, owner={
                         'job_id': run.job_id, 'request_id': request_id, 'execution_profile_ref': profile_ref,
                         'source_window': {'first': max(1, segment_id - WINDOW), 'last': min(count, segment_id + WINDOW)}})
                 members.append(request_id)
@@ -422,10 +422,10 @@ class ImportedAcceptance:
             if requests is None:
                 fail('ARTIFACT_DEPENDENCY_MISSING', 'The interrupted batch request is no longer retained.')
             from .realignment import INSTRUCTIONS, WINDOW_NOTE
-            return batch._prepare('alignment', INSTRUCTIONS + WINDOW_NOTE, requests, AlignmentBatchResponse, role='alignment')
+            return batch.prepare('alignment', INSTRUCTIONS + WINDOW_NOTE, requests, AlignmentBatchResponse, role='alignment')
 
         def apply(value, execution):
-            return batch._apply('alignment', value, execution,
+            return batch.apply('alignment', value, execution,
                                 apply_member=lambda db, response, child: self._accept(db, context, response, child),
                                 stop_member=lambda db, member_id, exc, _child: stop(db, member_id, exc))
 
@@ -435,7 +435,7 @@ class ImportedAcceptance:
                                            if not self._accept_unlinked(context, passage_of(item, batch_context))}}
 
         try:
-            result = pipeline._step(run, key, request, AlignmentBatchResponse, context['profile'], context['preflight'],
+            result = pipeline.run_step(run, key, request, AlignmentBatchResponse, context['profile'], context['preflight'],
                                     apply, without_model=without_model)
             batch_error = result.get('batch_error')
             remaining = list(result.get('failed_members', {}))
@@ -447,7 +447,7 @@ class ImportedAcceptance:
                 remaining = [request.request_id for request in requests]
             else:
                 with self.r.connection() as db:
-                    step, _ = self.r.entity(db, pipeline._step_id(run, key), kind='run_step')
+                    step, _ = self.r.entity(db, pipeline.step_id(run, key), kind='run_step')
                     parent = self.r.load(db, step['request_id'], kind='model_request')
                     remaining = [item['request_id'] for item in self.r.document(db, parent['context_ref'])['items']]
         for request_id in remaining:
@@ -481,7 +481,7 @@ class ImportedAcceptance:
                   'instruction': 'The batch did not supply a valid unique alignment for this passage. Return only this '
                                  'passage alignment using its exact retained context and response schema.'} if batch_error else None
         try:
-            pipeline._step(run, f"alignment:{item['segment_id']}", lambda: self.s.realignment.model_request(request_id),
+            pipeline.run_step(run, f"alignment:{item['segment_id']}", lambda: self.s.realignment.model_request(request_id),
                            AlignmentResponse, context['profile'], context['preflight'], apply,
                            initial_repair=repair, without_model=without_model)
         except KanavaError as exc:
@@ -532,12 +532,12 @@ class ImportedAcceptance:
                 provenance = self.r.artifact(db, {**self._provenance(context, mapping), 'kind': 'imported_english_acceptance',
                                                   'word_matching': 'off'})
                 snapshot = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
-                saved = self.s.editor._save(db, edition.translation_edition_id, segment_id, DraftSave(
+                saved = self.s.editor.save_in(db, edition.translation_edition_id, segment_id, DraftSave(
                     client_id=CLIENT, operation_id='imported_save_' + key, expected_sequence=draft['sequence'],
                     expected_parent_revision=0, text=draft['text'],
                     source_token_snapshot_id=snapshot.token_snapshot_id if snapshot else None, alignment=None,
                     marks=[Mark.model_validate(mark) for mark in draft['marks']], origin='agent', provenance_ref=provenance))
-                pair = self.s.editor._commit(db, edition.translation_edition_id, segment_id, DraftCommit(
+                pair = self.s.editor.commit_in(db, edition.translation_edition_id, segment_id, DraftCommit(
                     operation_id='imported_commit_' + key, expected_sequence=saved.sequence, expected_parent_revision=0,
                     reason=REASON_UNLINKED), queue_review=False)
                 if digest(pair.target_text) != mapping['payload_sha256'] or pair.target_text != draft['text']:
@@ -568,7 +568,7 @@ class ImportedAcceptance:
                               'batch_execution_ref': attempt.get('batch_execution_ref'), 'transport': attempt['transport'],
                               'requested_model': attempt['requested_model'], 'requested_reasoning': attempt['requested_reasoning'],
                               'effective_model': attempt['effective_model'], 'effective_reasoning': attempt['effective_reasoning']}})
-            saved = self.s.editor._save(db, edition.translation_edition_id, segment_id, DraftSave(
+            saved = self.s.editor.save_in(db, edition.translation_edition_id, segment_id, DraftSave(
                 client_id=CLIENT, operation_id='imported_save_' + digest(request_id)[:32],
                 expected_sequence=item['base']['sequence'], expected_parent_revision=item['base']['revision'],
                 text=draft['text'], source_token_snapshot_id=item['base']['source_snapshot_id'], alignment=response.alignment,
@@ -576,7 +576,7 @@ class ImportedAcceptance:
             if not saved.alignment_valid:
                 raise KanavaError('VALIDATION_FAILED', 'The proposed alignment did not pass the current checks.',
                                   diagnostics=saved.diagnostics)
-            pair = self.s.editor._commit(db, edition.translation_edition_id, segment_id, DraftCommit(
+            pair = self.s.editor.commit_in(db, edition.translation_edition_id, segment_id, DraftCommit(
                 operation_id='imported_commit_' + digest(request_id)[:32], expected_sequence=saved.sequence,
                 expected_parent_revision=item['base']['revision'], reason=REASON), queue_review=False)
             if digest(pair.target_text) != mapping['payload_sha256'] or pair.target_text != draft['text']:

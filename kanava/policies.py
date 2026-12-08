@@ -57,11 +57,12 @@ class Policies:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous
-            result = self._save(db, policy_id, request, source_ref=source_ref)
+            result = self.save_in(db, policy_id, request, source_ref=source_ref)
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
-    def _save(self, db, policy_id, request, *, notify=True, source_ref=None):
+    def save_in(self, db, policy_id, request, *, notify=True, source_ref=None):
+        """Validate and save a policy revision within the caller's transaction."""
         project_id = None
         if request.scope == "global":
             if request.scope_id is not None:
@@ -100,7 +101,7 @@ class Policies:
             self.on_changed(db, before)
         return {"policy": record, "entity_version": revision}
 
-    def _revision(self, db, policy_id, revision):
+    def revision_in(self, db, policy_id, revision):
         self.r.entity(db, policy_id, kind="policy")
         row = db.execute("""SELECT json_extract(a.content,'$.record_id') FROM events e
             JOIN artifacts a ON a.hash=e.artifact_ref
@@ -115,7 +116,7 @@ class Policies:
 
     def revision(self, policy_id, revision):
         with self.r.connection() as db:
-            policy, record_id = self._revision(db, policy_id, revision)
+            policy, record_id = self.revision_in(db, policy_id, revision)
             return {"policy": policy, "record_id": record_id}
 
     def history(self, policy_id, before=0, limit=50):
@@ -146,10 +147,10 @@ class Policies:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous
-            policy, record_id = self._revision(db, policy_id, revision)
+            policy, record_id = self.revision_in(db, policy_id, revision)
             request = PolicyInput.model_validate({key: policy[key] for key in PolicyInput.model_fields if key in policy}
                                                 | {"expected_revision": expected_revision})
-            result = self._save(db, policy_id, request, source_ref=policy.get('source_ref'))
+            result = self.save_in(db, policy_id, request, source_ref=policy.get('source_ref'))
             self.r.event(db, policy_id, "policy.restored", {"restored_record_id": record_id,
                 "restored_revision": revision, "new_revision": result['policy']['revision'], "actor": editor_actor()})
             self.r.finish_operation(db, operation_id, payload, result)

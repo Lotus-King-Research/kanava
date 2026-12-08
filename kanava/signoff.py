@@ -118,13 +118,13 @@ class SignoffPreparation:
 
     def process(self, run, profile, preflight, payload):
         key = "final_edit:prepare_signoff"
-        run = self.p._update(run, current_stage="signoff_preparation", total_segments=len(payload["input_refs"]))
+        run = self.p.update_run(run, current_stage="signoff_preparation", total_segments=len(payload["input_refs"]))
 
         def request():
             with self.r.connection() as db:
                 db.execute("BEGIN")
                 context = self._context(db, run, payload)
-            return self.p._request(run, "final_edit", None, EDITOR_INSTRUCTIONS, context, SignoffDecisions)
+            return self.p.model_request(run, "final_edit", None, EDITOR_INSTRUCTIONS, context, SignoffDecisions)
 
         def apply(value, execution):
             with automated_editor(), self.r.transaction() as db:
@@ -136,8 +136,8 @@ class SignoffPreparation:
                 self.r.finish_operation(db, execution.request_id, value.model_dump(), result)
                 return result
 
-        result = self.p._step(run, key, request, SignoffDecisions, profile, preflight, apply)
-        self.p._update(run, state="completed", current_stage="signoff_prepared", completed_segments=len(result["decisions"]))
+        result = self.p.run_step(run, key, request, SignoffDecisions, profile, preflight, apply)
+        self.p.update_run(run, state="completed", current_stage="signoff_prepared", completed_segments=len(result["decisions"]))
 
     def _save(self, db, project_id, findings, decisions, *, actor, execution_ref=None):
         refs = {decision.input_ref for decision in decisions}

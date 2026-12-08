@@ -113,7 +113,7 @@ class Realignment:
                 continue  # An imported-English run maps these drafts itself, in batches.
             edition = self.w.edition(db, row[0])
             if self.w.word_matching(db, edition.project_id):
-                self._queue(db, edition, segment_id, automatic=True)
+                self.queue_in(db, edition, segment_id, automatic=True)
 
     def on_saved(self, db, edition, draft, previous, head):
         self._supersede(db, edition.translation_edition_id, draft.segment_id)
@@ -123,9 +123,9 @@ class Realignment:
         if (draft.text.strip() and draft.source_token_snapshot_id and not draft.alignment_valid
                 and (missing_links or draft.text != prior_text or draft.source_token_snapshot_id != prior_source)
                 and self.w.word_matching(db, edition.project_id)):
-            self._queue(db, edition, draft.segment_id, automatic=True)
+            self.queue_in(db, edition, draft.segment_id, automatic=True)
 
-    def _queue(self, db, edition, segment_id, automatic, *, owner=None):
+    def queue_in(self, db, edition, segment_id, automatic, *, owner=None):
         """Queue one passage's mapping request. A bulk run passes ``owner`` ({job_id, request_id,
         execution_profile_ref, source_window}): its own job answers the request, so no passage job is added."""
         base, draft, head, text = self._base(db, edition, segment_id)
@@ -170,7 +170,7 @@ class Realignment:
             if (base['sequence'], base['revision'], base['source_snapshot_id']) != (request.expected_sequence,
                     request.expected_parent_revision, request.expected_source_snapshot_id):
                 fail('DRAFT_CONFLICT', 'The text or word grouping changed before alignment was requested.', 409)
-            result = self._queue(db, edition, segment_id, automatic=False)
+            result = self.queue_in(db, edition, segment_id, automatic=False)
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
         return result
@@ -259,12 +259,12 @@ class Realignment:
                 item['state'] = 'superseded'
                 self.r.put_entity(db, request_id, 'alignment_request', item, version, item['project_id'])
         if skip:
-            pipeline._update(run, state='completed', current_stage=skip)
+            pipeline.update_run(run, state='completed', current_stage=skip)
             return
-        run = pipeline._update(run, current_stage='alignment', current_segment=item['segment_id'], total_segments=1)
-        pipeline._step(run, 'alignment:'+request_id, lambda: self.model_request(request_id), AlignmentResponse, profile, preflight,
+        run = pipeline.update_run(run, current_stage='alignment', current_segment=item['segment_id'], total_segments=1)
+        pipeline.run_step(run, 'alignment:'+request_id, lambda: self.model_request(request_id), AlignmentResponse, profile, preflight,
             lambda response, execution: self.commit(request_id, response, execution, pipeline.guard(run.job_id)))
-        pipeline._update(run, state='completed', current_stage='alignment_proposed', completed_segments=1)
+        pipeline.update_run(run, state='completed', current_stage='alignment_proposed', completed_segments=1)
 
     def list(self, edition_id, segment_id):
         with self.r.transaction() as db:
@@ -353,10 +353,10 @@ class Realignment:
                     origin = current['origin']
                     provenance = self.r.artifact(db, {**self.r.document(db, current['provenance_ref']),
                         'alignment_acceptance_ref': provenance})
-                draft = self.s.editor._save(db, edition.translation_edition_id, item['segment_id'], DraftSave(
+                draft = self.s.editor.save_in(db, edition.translation_edition_id, item['segment_id'], DraftSave(
                     client_id=request.client_id, operation_id=request.operation_id, expected_sequence=item['base']['sequence'],
                     expected_parent_revision=item['base']['revision'], text=text, source_token_snapshot_id=item['base']['source_snapshot_id'],
-                    alignment=response.alignment, marks=current['marks'] if current else self.s.editor._retained_marks(db, head),
+                    alignment=response.alignment, marks=current['marks'] if current else self.s.editor.retained_marks(db, head),
                     origin=origin, provenance_ref=provenance))
                 if not draft.alignment_valid:
                     fail('ALIGNMENT_INCOMPLETE', 'The proposed alignment did not pass the current checks.')

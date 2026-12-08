@@ -108,7 +108,7 @@ class CarryForward:
     def _dirty(self, db, head, draft):
         return bool(draft and draft['text'].strip() and (not head or draft['text'] != head['target_text'] or not draft['alignment_valid']
             or draft['source_token_snapshot_id'] != head['source_token_snapshot_id'] or draft['alignment'] != head['alignment']
-            or draft['marks'] != self.s.editor._retained_marks(db, head)))
+            or draft['marks'] != self.s.editor.retained_marks(db, head)))
 
     def _evidence(self, db, version):
         return self.r.document(db, version.golden_edition_ref) if version.golden_edition_ref else None
@@ -145,7 +145,7 @@ class CarryForward:
         if not ref:
             return False
         try:
-            return self.s.memory._matcher(db, ref, matchers).equivalent(destination, source)
+            return self.s.memory.policy_matcher(db, ref, matchers).equivalent(destination, source)
         except KanavaError:
             return False
 
@@ -162,8 +162,8 @@ class CarryForward:
                 unchanged[entry['child_segment_ids'][0]] = entry['parent_segment_ids'][0]
         same_language = child.target_language == parent.target_language
         same_purpose = (child.name, child.purpose) == (parent.name, parent.purpose)
-        destination = self.s.memory._compile_policy(self.s.policies.effective(db, child))
-        parent_policy = self.s.memory._compile_policy(self.s.policies.effective(db, parent))
+        destination = self.s.memory.compile_policy(self.s.policies.effective(db, child))
+        parent_policy = self.s.memory.compile_policy(self.s.policies.effective(db, parent))
         old_evidence, new_evidence = self._evidence(db, old), self._evidence(db, new)
         matchers, plans = {}, []
         for segment in children:
@@ -262,8 +262,8 @@ class CarryForward:
         owned = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
         if any(not set(issue.source_token_ids) <= owned for issue in origin.translation_issues):
             fail('ALIGNMENT_REFERENCE_INVALID', 'A carried translation issue references an unavailable source token.')
-        marks = [Mark.model_validate(mark) for mark in self.s.editor._retained_marks(db, head)]
-        self.s.editor._marks(origin.target_text, marks)
+        marks = [Mark.model_validate(mark) for mark in self.s.editor.retained_marks(db, head)]
+        self.s.editor.validate_marks(origin.target_text, marks)
         return origin, tokens, notices, marks
 
     def _carry_revision(self, db, ctx, segment, checked):
@@ -320,7 +320,7 @@ class CarryForward:
     def _check_draft(self, db, ctx, draft):
         """A working draft keeps its words and marks; its mapping travels only when it revalidates."""
         marks = [Mark.model_validate(mark) for mark in draft['marks']]
-        self.s.editor._marks(draft['text'], marks)
+        self.s.editor.validate_marks(draft['text'], marks)
         source, alignment, diagnostics = None, None, [Diagnostic.model_validate(d) for d in draft['diagnostics']]
         if draft['source_token_snapshot_id']:
             try:
@@ -366,7 +366,7 @@ class CarryForward:
             alignment_valid=valid, diagnostics=diagnostics, marks=marks, origin='memory_reuse',
             provenance_ref=self.r.artifact(db, provenance), updated_at=now(), policy_snapshot_ref=draft['policy_snapshot_ref'])
         # Native persistence without draft callbacks: a carried draft queues no alignment or review work.
-        record_id = self.s.editor._write_draft(db, record)
+        record_id = self.s.editor.write_draft_in(db, record)
         self.w.audit(db, child.translation_edition_id, 'draft.saved', {'segment_id': segment.segment_id, 'sequence': 1,
                      'client_id': record.client_id, 'action': 'carry_forward'})
         return record_id
@@ -500,7 +500,7 @@ class CarryForward:
         parent = self.w.edition(db, report['parent_edition_id'])
         draft_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
                                (edition.translation_edition_id, segment.segment_id)).fetchone()
-        destination, matchers = self.s.memory._compile_policy(self.s.policies.effective(db, edition)), {}
+        destination, matchers = self.s.memory.compile_policy(self.s.policies.effective(db, edition)), {}
         carried = {'revision': None, 'draft': None}
         if entry.get('pair_revision_id'):
             carried['revision'] = self._carried_record(db, entry['pair_revision_id'],

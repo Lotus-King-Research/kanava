@@ -183,7 +183,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 dirty = bool(draft and (draft['text'] != head['target_text'] or not draft['alignment_valid']
                     or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
                     or draft['alignment'] != head['alignment']
-                    or draft['marks'] != services.editor._retained_marks(db, head)))
+                    or draft['marks'] != services.editor.retained_marks(db, head)))
                 if dirty:
                     counts['uncommitted_drafts'] += 1
                     pending_segment('DRAFT_UNCOMMITTED', 'Accept or discard the differing translation draft.', sid)
@@ -197,7 +197,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     pending_segment('POLICY_CONFLICT', 'Resolve conflicting applicable glossary instructions.', sid)
 
                 editorial_notes = services.annotations.review_notes(db, head, cache=editorial_notes_cache)
-                retained, latest = services.pipeline._existing_review(db, PairRevision.model_validate(head),
+                retained, latest = services.pipeline.existing_review(db, PairRevision.model_validate(head),
                                                                      policy, editorial_notes)
                 reviewed = retained is not None
                 latest = retained or latest

@@ -148,7 +148,7 @@ assert _METADATA in _SCHEMA
 _NODES = """
 CREATE TABLE IF NOT EXISTS artifact_nodes(hash TEXT PRIMARY KEY, size INTEGER NOT NULL, body BLOB NOT NULL);
 """
-_IMMUTABLE = ("artifacts", "records", "events", "manifests", "segments", "token_index", "revisions", "operations")
+IMMUTABLE_TABLES = ("artifacts", "records", "events", "manifests", "segments", "token_index", "revisions", "operations")
 
 
 def immutable_trigger(table: str, action: str, schema: str = "") -> str:
@@ -192,7 +192,7 @@ class Repository:
                 db.rollback()
                 raise
             db.executescript(_SCHEMA + (_NODES if self.schema >= 2 else ""))
-            for table in _IMMUTABLE + (("artifact_nodes",) if self.schema >= 2 else ()):
+            for table in IMMUTABLE_TABLES + (("artifact_nodes",) if self.schema >= 2 else ()):
                 for action in ("UPDATE", "DELETE"):
                     db.execute(immutable_trigger(table, action))
 

@@ -138,7 +138,7 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
             # Not a character of the English changed, nor its marks.
             assert head['target_text'] == imported_draft['text']
             assert digest(head['target_text']) == result['mappings'][sid - 1]['payload_sha256']
-            assert s.editor._retained_marks(db, head) == imported_draft['marks']
+            assert s.editor.retained_marks(db, head) == imported_draft['marks']
             # Kanava accepts the imported English in its own name.
             assert head['origin'] == 'agent' and head['request_id'] is None and head['attempt_id'] is None
             change = r.document(db, head['change_record_ref'])
@@ -251,7 +251,7 @@ def test_translation_never_retranslates_or_overwrites_imported_english(client):
     assert response.status_code == 409 and response.json()['code'] == 'IMPORTED_ENGLISH'
     # A run queued or retried some other way (Processing history, Auto-translate) still keeps it.
     with s.workspace.repo.transaction() as db:
-        job_id = s.projects._enqueue(db, pid, source_id, [eid], automatic=False)
+        job_id = s.projects.enqueue_processing_in(db, pid, source_id, [eid], automatic=False)
 
     class NoModel:
         def preflight(self, profile):

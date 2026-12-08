@@ -17,7 +17,7 @@ class PolicyDrafts:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def _load(self, db, draft_id):
+    def load_in(self, db, draft_id):
         draft, version = self.r.entity(db, draft_id, PolicyDraft, 'policy_draft')
         if project := SHARED_PROJECT.get():
             if draft.project_id != project:
@@ -32,16 +32,16 @@ class PolicyDrafts:
 
     def get(self, draft_id):
         with self.r.connection() as db:
-            draft, _ = self._load(db, draft_id)
+            draft, _ = self.load_in(db, draft_id)
             return draft
 
-    def _guard(self, draft, request, *, owner=True):
+    def guard(self, draft, request, *, owner=True):
         if draft.sequence != request.expected_sequence or draft.state != 'active':
             fail('REVISION_CONFLICT', 'Draft changed elsewhere.', 409)
         if owner and draft.client_id != request.client_id:
             fail('REVISION_CONFLICT', 'Continue these changes in this window before editing them.', 409)
 
-    def _base(self, db, policy, project_id, edition_id):
+    def base_policy_ref(self, db, policy, project_id, edition_id):
         if shared := SHARED_PROJECT.get():
             if project_id != shared:
                 fail('TARGET_MISMATCH', 'These changes belong to a different project.')
@@ -56,12 +56,12 @@ class PolicyDrafts:
             fail('SCHEMA_INVALID', 'Draft glossary entry IDs must be unique.')
         if not policy.revision:
             return None
-        base, record_id = self.s.policies._revision(db, policy.policy_id, policy.revision)
+        base, record_id = self.s.policies.revision_in(db, policy.policy_id, policy.revision)
         if (base['scope'], base['scope_id']) != (policy.scope, policy.scope_id):
             fail('POLICY_CONFLICT', 'A saved collection has a fixed scope; duplicate it to use another scope.')
         return self.r.reference(db, record_id)
 
-    def _write(self, db, draft, version):
+    def write_in(self, db, draft, version):
         draft.sequence, draft.updated_at = version + 1, now()
         self.r.put_entity(db, draft.draft_id, 'policy_draft', draft, version, draft.project_id)
         return draft
@@ -74,8 +74,8 @@ class PolicyDrafts:
                 return prior
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (draft_id,)).fetchone()
             if exists:
-                draft, version = self._load(db, draft_id)
-                self._guard(draft, request)
+                draft, version = self.load_in(db, draft_id)
+                self.guard(draft, request)
                 if (draft.project_id, draft.translation_edition_id, draft.policy.policy_id, draft.policy.revision) != (request.project_id, request.translation_edition_id, request.policy.policy_id, request.policy.revision):
                     fail('TARGET_MISMATCH', 'Use an explicit copy or conflict comparison to change a draft base.')
                 draft.policy = request.policy
@@ -86,8 +86,8 @@ class PolicyDrafts:
                 draft = PolicyDraft(draft_id=draft_id, client_id=request.client_id, project_id=request.project_id,
                     translation_edition_id=request.translation_edition_id, sequence=1, state='active', policy=request.policy,
                     base_policy_ref=None, created_at=now(), updated_at=now())
-            draft.base_policy_ref = self._base(db, draft.policy, draft.project_id, draft.translation_edition_id)
-            result = self._write(db, draft, version).model_dump()
+            draft.base_policy_ref = self.base_policy_ref(db, draft.policy, draft.project_id, draft.translation_edition_id)
+            result = self.write_in(db, draft, version).model_dump()
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
@@ -112,20 +112,20 @@ class PolicyDrafts:
             prior = self.r.operation(db, operation_id, payload)
             if prior is not None:
                 return prior
-            draft, version = self._load(db, draft_id)
+            draft, version = self.load_in(db, draft_id)
             if action == 'apply' and draft.state == 'applied' and draft.applied_from_sequence == request.expected_sequence:
                 result = self.r.document(db, draft.applied_result_ref)
             else:
-                self._guard(draft, request, owner=action != 'copy')
+                self.guard(draft, request, owner=action != 'copy')
                 if action == 'copy':
                     draft.recovered_from_ref = self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0])
                     draft.project_id, draft.translation_edition_id = request.project_id, request.translation_edition_id
-                    self._base(db, draft.policy, draft.project_id, draft.translation_edition_id)
+                    self.base_policy_ref(db, draft.policy, draft.project_id, draft.translation_edition_id)
                     draft.draft_id, draft.client_id, draft.created_at = identity('policy_draft_'), request.client_id, now()
-                    result = self._write(db, draft, 0).model_dump()
+                    result = self.write_in(db, draft, 0).model_dump()
                 elif action == 'discard':
                     draft.state = 'discarded'
-                    result = self._write(db, draft, version).model_dump()
+                    result = self.write_in(db, draft, version).model_dump()
                 else:
                     content = draft.policy.model_dump()
                     content['expected_revision'] = content.pop('revision')
@@ -134,7 +134,7 @@ class PolicyDrafts:
                     result = apply_policy_draft(self.s, db, policy_id, content)
                     draft.state, draft.applied_from_sequence = 'applied', draft.sequence
                     draft.applied_result_ref = self.r.artifact(db, result)
-                    self._write(db, draft, version)
+                    self.write_in(db, draft, version)
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
@@ -144,8 +144,8 @@ class PolicyDrafts:
             prior = self.r.operation(db, operation_id, payload)
             if prior is not None:
                 return prior
-            draft, _ = self._load(db, draft_id)
-            self._guard(draft, request)
+            draft, _ = self.load_in(db, draft_id)
+            self.guard(draft, request)
             local = draft.policy.model_dump()
             blank = {**local, 'name': '', 'entries': [], 'guidelines': {k: '' for k in local['guidelines'] if k != 'prose_marks'}, 'active': True}
             base = self.r.document(db, draft.base_policy_ref) if draft.base_policy_ref else blank
@@ -205,8 +205,8 @@ class PolicyDrafts:
             prior = self.r.operation(db, operation_id, payload)
             if prior is not None:
                 return prior
-            draft, version = self._load(db, draft_id)
-            self._guard(draft, request)
+            draft, version = self.load_in(db, draft_id)
+            self.guard(draft, request)
             preview = self.r.load(db, request.preview_id, kind='policy_merge_preview')
             if (preview['draft_id'], preview['draft_sequence']) != (draft_id, draft.sequence):
                 fail('REVISION_CONFLICT', 'Compare this exact draft again before merging.', 409)
@@ -234,8 +234,8 @@ class PolicyDrafts:
                     candidate[path[0]] = chosen
             candidate['entries'] = [entries[eid] for eid in preview['entry_order'] if entries.get(eid) is not None]
             draft.policy = PolicyDraftContent.model_validate(candidate)
-            draft.base_policy_ref = self._base(db, draft.policy, draft.project_id, draft.translation_edition_id)
+            draft.base_policy_ref = self.base_policy_ref(db, draft.policy, draft.project_id, draft.translation_edition_id)
             draft.merge_preview_ref = self.r.reference(db, request.preview_id)
-            result = self._write(db, draft, version).model_dump()
+            result = self.write_in(db, draft, version).model_dump()
             self.r.finish_operation(db, operation_id, payload, result)
             return result

@@ -69,7 +69,7 @@ class Editor:
         self.settle_notes = None  # (db, project_id, point_id, state, note_ids=None) -> the notes about a point it settled.
 
     @staticmethod
-    def _marks(text: str, marks: list[Mark]):
+    def validate_marks(text: str, marks: list[Mark]):
         for mark in marks:
             if not 0 <= mark.start < mark.end <= len(text):
                 fail("SCHEMA_INVALID", "A formatting mark extends outside its exact text.")
@@ -79,7 +79,8 @@ class Editor:
             elif mark.href is not None:
                 fail("SCHEMA_INVALID", "Only link marks may have a URL.")
 
-    def _save(self, db, edition_id: str, segment_id: int, request: DraftSave) -> Draft:
+    def save_in(self, db, edition_id: str, segment_id: int, request: DraftSave) -> Draft:
+        """Validate and save a draft within the caller's transaction."""
         edition = self.w.edition(db, edition_id)
         segment = self.w.segment(db, edition.text_version_id, segment_id)
         current, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
@@ -87,7 +88,7 @@ class Editor:
         if (sequence, revision) != (request.expected_sequence, request.expected_parent_revision):
             fail("DRAFT_CONFLICT", "This passage changed in another window or after the operation began.", 409)
         text = strict_text(request.text)
-        self._marks(text, request.marks)
+        self.validate_marks(text, request.marks)
         snapshot_id = request.source_token_snapshot_id
         if snapshot_id is None:
             snapshot_id = (current["source_token_snapshot_id"] if current else head["source_token_snapshot_id"] if head else None)
@@ -131,8 +132,8 @@ class Editor:
                       text=text, text_sha256=digest(text), source_token_snapshot_id=snapshot_id, alignment=alignment,
                       alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=origin,
                       provenance_ref=provenance_ref, updated_at=now())
-        self._write_draft(db, draft)
-        changed = not head or text != head["target_text"] or alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
+        self.write_draft_in(db, draft)
+        changed = not head or text != head["target_text"] or alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self.retained_marks(db, head)
         if changed:
             if db.execute("SELECT 1 FROM ready WHERE edition_id=? AND segment_id=? AND ready=1", (edition_id, segment_id)).fetchone():
                 # What Ready kept belongs to that Ready: an edit that clears it opens those points again.
@@ -148,7 +149,8 @@ class Editor:
         from .contracts import AlignmentGroup
         return [AlignmentGroup.model_validate(g) for g in head["alignment"]]
 
-    def _write_draft(self, db, draft: Draft):
+    def write_draft_in(self, db, draft: Draft):
+        """Persist a prepared draft in the caller's transaction."""
         if draft.policy_snapshot_ref is None:
             draft.policy_snapshot_ref = self.p.pin(db, self.w.edition(db, draft.translation_edition_id))
         record_id = identity("draft_")
@@ -166,7 +168,7 @@ class Editor:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            result = self._save(db, edition_id, segment_id, request).model_dump()
+            result = self.save_in(db, edition_id, segment_id, request).model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -220,8 +222,8 @@ class Editor:
             new_preference_version = self.r.save_setting(db, edition.text_version_id, f'source_tokens:{segment_id}',
                 {'snapshot_id': snapshot.token_snapshot_id}, preference_version)
             text = draft['text'] if draft else head['target_text'] if head else ''
-            marks = draft['marks'] if draft else self._retained_marks(db, head)
-            result = self._save(db, edition_id, segment_id, DraftSave(client_id=request.client_id,
+            marks = draft['marks'] if draft else self.retained_marks(db, head)
+            result = self.save_in(db, edition_id, segment_id, DraftSave(client_id=request.client_id,
                 operation_id=request.operation_id, expected_sequence=sequence, expected_parent_revision=revision,
                 text=text, source_token_snapshot_id=snapshot.token_snapshot_id, alignment=None,
                 marks=marks, origin='human', provenance_ref=provenance))
@@ -258,10 +260,10 @@ class Editor:
                 'previous_snapshot_ref': self.r.reference(db, snapshot_id) if snapshot_id else None,
                 'adopted_snapshot_ref': self.r.reference(db, preferred.token_snapshot_id),
                 'preference_version': preference_version, 'expected_sequence': sequence, 'expected_parent_revision': revision})
-            result = self._save(db, edition_id, segment_id, DraftSave(client_id=request.client_id,
+            result = self.save_in(db, edition_id, segment_id, DraftSave(client_id=request.client_id,
                 operation_id=request.operation_id, expected_sequence=sequence, expected_parent_revision=revision,
                 text=draft['text'] if draft else head['target_text'] if head else '',
-                marks=draft['marks'] if draft else self._retained_marks(db, head),
+                marks=draft['marks'] if draft else self.retained_marks(db, head),
                 source_token_snapshot_id=preferred.token_snapshot_id, alignment=None, origin='human', provenance_ref=provenance))
             self.w.audit(db, edition_id, 'source.tokens.adopted', {'segment_id': segment_id,
                 'snapshot_id': preferred.token_snapshot_id, 'previous_snapshot_id': snapshot_id})
@@ -269,9 +271,10 @@ class Editor:
             self.r.finish_operation(db, request.operation_id, payload, value)
             return value
 
-    def _commit(self, db, edition_id: str, segment_id: int, request: DraftCommit, *,
+    def commit_in(self, db, edition_id: str, segment_id: int, request: DraftCommit, *,
                 translation_issues: list[TranslationIssue] | None = None, queue_review: bool = True,
                 linked_draft: Draft | None = None) -> PairRevision:
+        """Validate and commit the draft within the caller's transaction."""
         edition = self.w.edition(db, edition_id)
         segment = self.w.segment(db, edition.text_version_id, segment_id)
         draft_data, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
@@ -372,7 +375,7 @@ class Editor:
                       {"schema_version": 1, "pair_revision_id": pair.pair_revision_id, "marks": [m.model_dump() for m in draft.marks]})
         draft.sequence += 1
         draft.base_revision, draft.updated_at = pair.revision, now()
-        self._write_draft(db, draft)
+        self.write_draft_in(db, draft)
         if self.on_committed and queue_review:
             self.on_committed(db, pair, draft.sequence)
         return pair
@@ -384,7 +387,7 @@ class Editor:
                 previous = self.r.operation(db, request.operation_id, payload)
                 if previous is not None:
                     return previous
-                pair = self._commit(db, edition_id, segment_id, request)
+                pair = self.commit_in(db, edition_id, segment_id, request)
                 result = {"revision": pair.model_dump(), "draft": self.w.draft(db, edition_id, segment_id)}
                 self.r.finish_operation(db, request.operation_id, payload, result)
                 return result
@@ -394,9 +397,9 @@ class Editor:
 
     def add_proposal(self, proposal: Proposal) -> dict:
         with self.r.transaction() as db:
-            return self._add_proposal(db, proposal)
+            return self.add_proposal_in(db, proposal)
 
-    def _add_proposal(self, db, proposal: Proposal) -> dict:
+    def add_proposal_in(self, db, proposal: Proposal) -> dict:
         edition = self.w.edition(db, proposal.translation_edition_id)
         if (edition.project_id, edition.text_version_id) != (proposal.project_id, proposal.text_version_id):
             fail("TARGET_MISMATCH", "Suggestion belongs to a different edition or source.")
@@ -494,7 +497,7 @@ class Editor:
             # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
             full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
             alignment = first.proposed_alignment if full else None
-            marks = [Mark.model_validate(m) for m in (current["marks"] if current else self._retained_marks(db, head))]
+            marks = [Mark.model_validate(m) for m in (current["marks"] if current else self.retained_marks(db, head))]
             adjusted = []
             if marks and full and final_edit:
                 language = self.w.edition(db, edition_id).target_language
@@ -515,7 +518,7 @@ class Editor:
                         continue
                     shift = sum(len(p.new_text) - (p.end - p.start) for p in proposals if p.end <= mark.start)
                     adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
-            draft = self._save(db, edition_id, segment_id,
+            draft = self.save_in(db, edition_id, segment_id,
                                DraftSave(client_id=request.client_id, operation_id=request.operation_id,
                                          expected_sequence=sequence, expected_parent_revision=revision, text=new_text,
                                          source_token_snapshot_id=first.source_token_snapshot_id, alignment=alignment,
@@ -559,7 +562,7 @@ class Editor:
                     return prior
             result = self._review(db, pair_id, response, reviewer_kind, execution_ref).model_dump()
             for proposal in proposals or []:
-                self._add_proposal(db, proposal)
+                self.add_proposal_in(db, proposal)
             if operation_id:
                 self.r.finish_operation(db, operation_id, payload, result)
             return result
@@ -640,7 +643,7 @@ class Editor:
     def _unaccepted_draft(self, db, head, draft):
         return bool(draft and (not head or draft["text"] != head["target_text"] or draft["alignment"] != head["alignment"]
                     or draft["source_token_snapshot_id"] != head["source_token_snapshot_id"] or not draft["alignment_valid"]
-                    or draft["marks"] != self._retained_marks(db, head)))
+                    or draft["marks"] != self.retained_marks(db, head)))
 
     def _accept_ready_draft(self, db, edition, segment_id, head, draft, request, operation_id):
         if edition.purpose != 'readable' or edition.archived:
@@ -655,7 +658,7 @@ class Editor:
             uncertainties = self.realignment.accept_for_ready(db, linked, acceptance.alignment_request_id, operation_id)
         if self.w.word_matching(db, edition.project_id) and not (linked.alignment_valid and linked.alignment and linked.source_token_snapshot_id):
             fail('ALIGNMENT_INCOMPLETE', 'Wait for word links for this draft before marking Ready.')
-        pair = self._commit(db, edition.translation_edition_id, segment_id, DraftCommit(
+        pair = self.commit_in(db, edition.translation_edition_id, segment_id, DraftCommit(
             operation_id=operation_id, expected_sequence=acceptance.sequence,
             expected_parent_revision=request.revision, reason='Accepted when marked Ready'), linked_draft=linked)
         return pair.model_dump(), uncertainties
@@ -887,12 +890,12 @@ class Editor:
                     "points": self.points_in(db, edition, segment_id, head, source=segment.source_text, reviews=reviews,
                                              status=policy, policy=current_policy, proposals=proposals),
                     "validation_findings": [d.model_dump() for d in self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics] if head else [],
-                    "marks": draft["marks"] if draft else self._retained_marks(db, head),
+                    "marks": draft["marks"] if draft else self.retained_marks(db, head),
                     "terminology_findings": self.p.checks(current_policy, segment.source_text, target_text),
                     # Glossary terms that occur in this passage, for the inspector's Words tab.
                     "terms": [{key: entry.get(key) for key in TERM_FIELDS} for entry in self.p.applicable(current_policy, segment.source_text)]}
 
-    def _retained_marks(self, db, head):
+    def retained_marks(self, db, head):
         if not head:
             return []
         record_id = head["pair_revision_id"] + "_marks"
@@ -971,7 +974,7 @@ class Editor:
             if row is None:
                 fail("NOT_FOUND", "The requested historical revision does not exist.", 404)
             head = self.r.load(db, row[0], kind="pair_revision")
-            marks = self._retained_marks(db, head)
+            marks = self.retained_marks(db, head)
         with self.r.transaction() as db:
             provenance = self.r.artifact(db, {"schema_version": 1, "kind": "history_restore", "pair_revision_id": head["pair_revision_id"], "actor": editor_actor()})
         restored = request.model_copy(update={"text": head["target_text"], "alignment": self._head_alignment(head),

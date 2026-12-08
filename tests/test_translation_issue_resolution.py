@@ -35,7 +35,7 @@ def investigated(notes_workflow):
     assert services.pipeline.run_next()
     state = services.editor.state(eid, 1)
     with services.workspace.repo.connection() as db:
-        review, _ = services.pipeline._existing_review(db, PairRevision.model_validate(state['head']))
+        review, _ = services.pipeline.existing_review(db, PairRevision.model_validate(state['head']))
     assert review['outcome'] == 'pass' and not review['findings']
     request = {'operation_id': 'resolve-first', 'expected_revision': state['head']['revision'],
                'expected_draft_sequence': state['draft']['sequence'] if state['draft'] else 0,
@@ -101,7 +101,7 @@ def test_resolution_preserves_translation_history_and_requires_fresh_review(inve
         assert 'First reading?' in annotation['reference']['passage']
         assert annotation['issue_resolution']['issue_indexes'] == [0]
         assert annotation['issue_resolution']['evidence_annotation_refs']
-        assert services.pipeline._existing_review(db, PairRevision.model_validate(head))[0] is None
+        assert services.pipeline.existing_review(db, PairRevision.model_validate(head))[0] is None
         assert db.execute('SELECT count(*) FROM ready').fetchone()[0] == 0
     assert services.pipeline.run_next()
     latest = fixture.calls[-1][1]['context']
@@ -151,7 +151,7 @@ def test_resolution_rejects_stale_inputs_and_unverified_evidence(investigated, c
         assert services.pipeline.run_next()
         current = services.editor.state(eid, 1)
         with services.workspace.repo.connection() as db:
-            review, _ = services.pipeline._existing_review(db, PairRevision.model_validate(current['head']))
+            review, _ = services.pipeline.existing_review(db, PairRevision.model_validate(current['head']))
         request['review_event_id'] = review['review_event_id']
         request['evidence_annotation_ids'] = [plain['annotation_id']]
     response = resolve(client, eid, request)
@@ -168,7 +168,7 @@ def test_reopened_investigation_requires_current_review_and_completed_evidence(i
     process(client, project, 'review-reopened')
     assert services.pipeline.run_next()
     with services.workspace.repo.connection() as db:
-        review, _ = services.pipeline._existing_review(db, PairRevision.model_validate(before['head']))
+        review, _ = services.pipeline.existing_review(db, PairRevision.model_validate(before['head']))
     request['review_event_id'] = review['review_event_id']
     response = resolve(client, eid, request)
     assert response.status_code == 422 and response.json()['code'] == 'ISSUE_RESOLUTION_EVIDENCE_REQUIRED'

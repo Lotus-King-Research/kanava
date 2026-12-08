@@ -93,7 +93,7 @@ class Editorial:
                 entries.append({**value, 'entity_version': version})
             return {'entries': entries, 'next_before': rows[count-1]['rowid'] if len(rows) > count else None}
 
-    def _describe(self, db, annotation, version):
+    def describe_note(self, db, annotation, version):
         status = 'project' if not annotation['anchor_ref'] else 'attached'
         if annotation['anchor_side'] == 'target':
             draft = self.w.draft(db, annotation['translation_edition_id'], annotation['segment_id'])
@@ -108,7 +108,7 @@ class Editorial:
             note, version = self.r.entity(db, annotation_id, kind='annotation')
             if note['project_id'] != project_id:
                 fail('TARGET_MISMATCH', 'This note belongs to another project.')
-            return self._describe(db, note, version)
+            return self.describe_note(db, note, version)
 
     def notes(self, project_id, *, kind=None, state=None, query='', before=0, limit=40, segment_id=None):
         if kind not in {None, 'research', 'editorial', 'pedurma'} or state not in {None, 'open', 'resolved', 'completed', 'closed'}:
@@ -139,7 +139,7 @@ class Editorial:
             rows = db.execute('SELECT rowid,id FROM entities WHERE ' + where +
                               ' AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?',
                               [*args, before, before, count + 1]).fetchall()
-            entries = [self._describe(db, *self.r.entity(db, row['id'], kind='annotation')) for row in rows[:count]]
+            entries = [self.describe_note(db, *self.r.entity(db, row['id'], kind='annotation')) for row in rows[:count]]
             return {'entries': entries, 'total': total,
                     'next_before': rows[count - 1]['rowid'] if len(rows) > count else None}
 
@@ -212,8 +212,8 @@ class Editorial:
             if existing:
                 if request.expected_source_draft_id != existing['id']:
                     fail('DRAFT_CONFLICT', 'A source draft exists. Review it before adding this variant.', 409)
-                draft, draft_version = self.s.source_editing._get(db, existing['id'])
-                self.s.source_editing._editable(db, draft, draft_version, request.expected_source_draft_revision)
+                draft, draft_version = self.s.source_editing.get_in(db, existing['id'])
+                self.s.source_editing.require_editable(db, draft, draft_version, request.expected_source_draft_revision)
             else:
                 if request.expected_source_draft_id or request.expected_source_draft_revision:
                     fail('DRAFT_CONFLICT', 'The selected source draft is no longer active.', 409)

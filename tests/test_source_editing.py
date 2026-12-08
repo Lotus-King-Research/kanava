@@ -312,7 +312,7 @@ def test_source_checkpoint_rolls_back_all_writes_when_queue_fails(edits, monkeyp
         before={table:db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ['records','artifacts','entities','jobs','manifests','segments']}
     def fail_queue(*args):
         raise RuntimeError('fixture queue failure')
-    monkeypatch.setattr(editor.projects,'_enqueue',fail_queue)
+    monkeypatch.setattr(editor.projects,'enqueue_processing_in',fail_queue)
     with pytest.raises(RuntimeError):
         finish(editor,changed)
     assert editor.get(draft['source_draft_id']) == changed

@@ -146,7 +146,7 @@ def test_full_automatic_machine_run_never_marks_ready_and_has_attributed_suggest
 
 def test_retained_literal_segmentation_request_resumes_without_migration(queued, monkeypatch):
     s, pipeline, fixture, project = queued
-    original = pipeline._request
+    original = pipeline.model_request
 
     def legacy_request(run, operation, segment_id, instructions, context, model):
         if operation == 'segmentation':
@@ -154,13 +154,13 @@ def test_retained_literal_segmentation_request_resumes_without_migration(queued,
             model, instructions = SegmentationResponse, 'Retained literal-text segmentation instructions.'
         return original(run, operation, segment_id, instructions, context, model)
 
-    monkeypatch.setattr(pipeline, '_request', legacy_request)
+    monkeypatch.setattr(pipeline, 'model_request', legacy_request)
     fixture.fail_operation = 'segmentation'
     pipeline.run_next()
     first = next(prompt for operation, prompt in fixture.calls if operation == 'segmentation')
     assert 'source_atoms' not in first['context']
     assert pipeline.detail(project['job_id'])['run']['state'] == 'blocked'
-    monkeypatch.setattr(pipeline, '_request', original)
+    monkeypatch.setattr(pipeline, 'model_request', original)
     fixture.fail_operation = None
     pipeline.control(project['job_id'], 'retry')
     pipeline.run_next()
@@ -432,7 +432,7 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
     after_credential_refresh = datetime.fromtimestamp(at + 2, UTC).isoformat().replace('+00:00', 'Z')
     with monkeypatch.context() as clock:
         clock.setattr('kanava.pipeline.now', lambda: after_credential_refresh)
-        pipeline._update(PipelineRun.model_validate(blocked['run']), state='blocked',
+        pipeline.update_run(PipelineRun.model_validate(blocked['run']), state='blocked',
                          error=Diagnostic.model_validate(blocked['run']['error']))
     assert pipeline.detail(jid)['job']['updated_at'] == blocked['job']['updated_at']
     monkeypatch.setattr(fixture, 'preflight', original)
@@ -506,7 +506,7 @@ def test_resumed_run_generates_phonetics_on_its_pinned_source_after_finish(queue
 
 def test_crash_after_atomic_translation_commit_reconciles_without_regeneration(queued, monkeypatch):
     s, pipeline, fixture, project = queued
-    original = pipeline._step_finish
+    original = pipeline.finish_step
     crashed = False
     def crash_after_commit(step, result):
         nonlocal crashed
@@ -514,10 +514,10 @@ def test_crash_after_atomic_translation_commit_reconciles_without_regeneration(q
             crashed = True
             raise RuntimeError('Simulated service death between accepted commit and step checkpoint')
         return original(step, result)
-    monkeypatch.setattr(pipeline, '_step_finish', crash_after_commit)
+    monkeypatch.setattr(pipeline, 'finish_step', crash_after_commit)
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state'] == 'failed'
-    monkeypatch.setattr(pipeline, '_step_finish', original)
+    monkeypatch.setattr(pipeline, 'finish_step', original)
     pipeline.control(project['job_id'], 'retry')
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state'] == 'completed'
@@ -1129,7 +1129,7 @@ def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monke
 
     fixture = RefreshingCli(services)
     worker = Pipeline(services, fixture)
-    update = worker._update
+    update = worker.update_run
 
     def observe(run, **changes):
         result = update(run, **changes)
@@ -1137,7 +1137,7 @@ def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monke
             auth_failed.set()
         return result
 
-    monkeypatch.setattr(worker, '_update', observe)
+    monkeypatch.setattr(worker, 'update_run', observe)
     jid = project['job_id']
     with ThreadPoolExecutor(max_workers=1) as driver:
         future = driver.submit(worker.run_next)

@@ -73,7 +73,7 @@ def test_invalid_boundaries_and_failed_draft_write_are_atomic(tokens,monkeypatch
         before={t:db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in ['records','artifacts','token_index','settings','drafts']}
     def failed(*args):
         raise RuntimeError('fixture draft failure')
-    monkeypatch.setattr(e,'_save',failed)
+    monkeypatch.setattr(e,'save_in',failed)
     with pytest.raises(RuntimeError):
         e.correct_source_tokens(ids[0],1,correction(state))
     with w.repo.connection() as db:

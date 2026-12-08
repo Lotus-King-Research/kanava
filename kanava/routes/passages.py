@@ -68,7 +68,7 @@ def register_passage_routes(app, services):
                 draft = w.draft(db, edition_id, row[0])
                 segment = json.loads(row[1])
                 formatting, formatting_revision = r.setting(db, edition.text_version_id, f"formatting:{row[0]}", {"formatting": segment["initial_formatting"]})
-                result.append({"segment": segment, "head": head, "draft": draft, "marks": draft["marks"] if draft else services.editor._retained_marks(db, head), "formatting": formatting["formatting"], "formatting_revision": formatting_revision})
+                result.append({"segment": segment, "head": head, "draft": draft, "marks": draft["marks"] if draft else services.editor.retained_marks(db, head), "formatting": formatting["formatting"], "formatting_revision": formatting_revision})
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
 
     @app.get('/api/editions/{edition_id}/reading-index')

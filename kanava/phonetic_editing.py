@@ -142,7 +142,7 @@ class PhoneticEditing:
                 'change_reason': draft['reason'], 'created_at': now(), 'units': [PhoneticUnit(
                     source_token_ids=[t.token_id for t in tokens.tokens], source_start=0, source_end=len(segment.source_text),
                     output_start=0, output_end=len(draft['text']), output_text=draft['text'], origin=origin, unresolved=False)]})
-            self.s.phonetics._store(db, revision)
+            self.s.phonetics.store_in(db, revision)
             record_id = db.execute('SELECT record_id FROM entities WHERE id=?', (draft['draft_id'],)).fetchone()[0]
             self.r.event(db, revision.phonetic_revision_id, 'phonetic.draft_accepted', {'draft_ref': self.r.reference(db, record_id), 'actor': actor})
             draft.update(state='applied', applied_ref=self.r.reference(db, revision.phonetic_revision_id), updated_at=now())
@@ -170,7 +170,7 @@ class PhoneticEditing:
             actor = editor_actor()
             accepted = candidate.model_copy(update={'phonetic_revision_id': identity('phonetic_'), 'parent_revision': current.revision,
                 'origin': 'agent' if actor == 'agent' else 'human', 'actor': actor, 'change_reason': request.reason, 'created_at': now()})
-            self.s.phonetics._store(db, accepted)
+            self.s.phonetics.store_in(db, accepted)
             candidate_record = db.execute('SELECT record_id FROM entities WHERE id=?', (request.candidate_id,)).fetchone()[0]
             self.r.event(db, accepted.phonetic_revision_id, 'phonetic.candidate_accepted', {
                 'candidate_ref': self.r.reference(db, candidate_record), 'candidate_version': version,

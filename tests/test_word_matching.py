@@ -409,7 +409,7 @@ def test_off_imported_english_is_accepted_unchanged_without_any_model_call(clien
             head = s.workspace.head(db, eid, sid)
             assert head['target_text'] == draft['text'] and digest(head['target_text']) == draft['text_sha256']
             assert (head['alignment'], head['origin'], head['request_id']) == ([], 'agent', None)
-            assert s.editor._retained_marks(db, head) == draft['marks']
+            assert s.editor.retained_marks(db, head) == draft['marks']
             lineage = r.document(db, r.document(db, head['change_record_ref'])['lineage_ref'])
             assert (lineage['kind'], lineage['word_matching'], lineage['source_revision']) == (
                 'imported_english_acceptance', 'off', 'pinned-test-commit')
