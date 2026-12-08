@@ -4,8 +4,9 @@ import {actorInSentence, counted, list, names, personName, prose, spell, wording
 import type {CarriedRecord, Proposal, SegmentState} from './types';
 
 /** A passage's story, for the History tab: its review rounds, wording carried from an earlier source, suggestions
- * settled outside a round, and Ready. Saved versions come from their own list (translation_versions.ts); these events
- * are placed among them by time. The Review tab shows only what is still open (passage_conversation.ts). */
+ * settled outside a round, and each time it was marked Ready or reopened. Saved versions come from their own list
+ * (translation_versions.ts); these events are placed among them by time. The Review tab shows only what is still open
+ * (passage_conversation.ts). */
 
 export interface Finding {code: string; note: string; source_token_ids: number[]; target_spans: {start: number; end: number}[]; suggestion: string | null}
 export interface Review {review_event_id?: string; reviewer_kind: string; outcome: string; findings: Finding[]; created_at?: string;
@@ -13,10 +14,14 @@ export interface Review {review_event_id?: string; reviewer_kind: string; outcom
   /** What changed since, when it was made under earlier instructions: the passage's own glossary terms, and the
    * instructions for every passage (weak spots T6). */ policy_change?: PolicyChange | null}
 export interface PolicyChange {parts: string[]; terms: string[]}
+/** A Ready decision on a revision: only a person marks it Ready, and a person or an agent may reopen it (#399). */
+export interface ReadyChange {event_id: string; created_at: string; ready: boolean; by: 'agent' | 'human'; credential_id?: string | null;
+  /** Another person who made it, in a shared project (#400). */ by_username?: string | null;
+  /** The label of the agent's hosted grant, where the grant's account can open the project. */ agent_label?: string}
 export interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[];
   /** Who made it: for a taken suggestion whoever took it, otherwise whoever committed it. */ by?: 'agent' | 'human' | null;
-  imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}}
-export interface HistoryEvent {key: string; time: string; who: Who; /** Another person's username, or Former editor. */ name?: string; what: string; meta?: string[]; body: () => Node[]}
+  imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}; ready_events?: ReadyChange[]}
+export interface HistoryEvent {key: string; time: string; who: Who; /** Another person's username or Former editor, or which agent. */ name?: string; what: string; meta?: string[]; body: () => Node[]}
 
 /** Offsets from the server count Unicode scalar values, not UTF-16 units. */
 export const scalars = (text: string) => Array.from(text);
@@ -134,8 +139,14 @@ export function passageEvents(revisions: Revision[], state: SegmentState): Histo
         return [...reasonOf(proposal) ? [prose(reasonOf(proposal))] : [], change, el('p', 'conv-aside', outcome)];
       }});
   }
-  if (state.ready && state.ready_at) events.push({key: `ready:${state.ready_at}`, time: state.ready_at, who: state.ready_by_username !== undefined ? 'person' : 'you',
-    name: state.ready_by_username !== undefined ? personName(state.ready_by_username) : undefined, what: 'marked it Ready', body: () => []});
+  // Each time it was marked Ready or reopened, on the revision it was decided on. An agent's reopening is the agent's,
+  // never You or a person's, named by its grant's label where the library gives one (#399).
+  for (const revision of revisions) for (const change of revision.ready_events ?? []) {
+    const agent = change.by === 'agent', other = !agent && change.by_username !== undefined;
+    events.push({key: `ready:${change.event_id}`, time: change.created_at, who: agent ? 'agent' : other ? 'person' : 'you',
+      name: agent ? (change.agent_label ? `Agent “${change.agent_label}”` : undefined) : other ? personName(change.by_username) : undefined,
+      what: change.ready ? 'marked it Ready' : 'reopened it', meta: [`revision ${revision.revision}`], body: () => []});
+  }
   return events.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
 }
 
