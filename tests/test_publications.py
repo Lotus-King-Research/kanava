@@ -225,7 +225,7 @@ def test_unresolved_phonetics_block_final_but_remain_in_draft(published):
         p.phonetic_revision_id = identity('phonetic_')
         p.unresolved_token_ids = [1]
         p.units[0].unresolved = True
-        services.phonetics._store(db, p)
+        services.phonetics.store_in(db, p)
     with pytest.raises(KanavaError) as exc:
         capture(published, mode='final', layout='target_phonetics')
     assert 'PHONETICS_UNRESOLVED' in {d.code for d in exc.value.diagnostics}

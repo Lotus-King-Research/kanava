@@ -61,7 +61,7 @@ class NoteThreads:
             SELECT count(*)-1 FROM thread""", (root_id,)).fetchone()[0]
 
     def describe(self, db, note, version):
-        value = self.s.editorial._describe(db, note, version)
+        value = self.s.editorial.describe_note(db, note, version)
         activity = db.execute("""WITH RECURSIVE thread(id) AS (
             SELECT ? UNION ALL SELECT e.id FROM entities e JOIN thread t
             ON json_extract(e.data,'$.parent_annotation_id')=t.id WHERE e.kind='annotation')

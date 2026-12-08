@@ -194,7 +194,7 @@ class FinalEdits:
         for row in db.execute("""SELECT id,record_id,version FROM entities WHERE project_id=? AND kind='segment_review'
             AND json_extract(data,'$.translation_edition_id')=? ORDER BY id""", (project.project_id, eid)):
             record = self.r.load(db, row['record_id'], kind='segment_review')
-            detail = self.s.external_reviews._detail(db, record, row['version'])
+            detail = self.s.external_reviews.detail_in(db, record, row['version'])
             if detail['currentness']['output_stale']:
                 continue
             external_refs.append(self.r.reference(db, row['record_id']))
@@ -213,11 +213,11 @@ class FinalEdits:
             if not english.strip():
                 return None
             snapshot_id = (draft['source_token_snapshot_id'] if draft else None) or pair.source_token_snapshot_id
-            marks = draft['marks'] if draft else self.s.editor._retained_marks(db, head)
+            marks = draft['marks'] if draft else self.s.editor.retained_marks(db, head)
             policy_warnings = self.s.policies.checks(policy, segment.source_text, english)
             ready, _ = self.s.editor.ready_status_in(db, edition, segment, head)
             notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
-            review, latest = self.p._existing_review(db, pair, policy, notes)
+            review, latest = self.p.existing_review(db, pair, policy, notes)
             review_current = bool(review and english == pair.target_text and snapshot_id == pair.source_token_snapshot_id)
             review = review or latest
             for note in notes:
@@ -302,20 +302,20 @@ class FinalEdits:
                 # A resumed step may already have committed notes and proposals before saving its status.
                 accepted = db.execute("""SELECT 1 FROM entities step JOIN operations receipt
                     ON receipt.idempotency_key=json_extract(step.data,'$.request_id') WHERE step.id=?""",
-                    (self.p._step_id(run, key),)).fetchone()
+                    (self.p.step_id(run, key),)).fetchone()
                 if not accepted:
                     self._current(db, run, payload)
             total = len(context['passages'])
-            run = self.p._update(run, current_stage='final_edit', total_segments=total)
-            result = self.p._step(run, key,
-                lambda: self.p._request(run, 'final_edit', None, INSTRUCTIONS, context, FinalEditResponse),
+            run = self.p.update_run(run, current_stage='final_edit', total_segments=total)
+            result = self.p.run_step(run, key,
+                lambda: self.p.model_request(run, 'final_edit', None, INSTRUCTIONS, context, FinalEditResponse),
                 FinalEditResponse, profile, preflight,
                 lambda value, execution: self._accept(run, payload, value, execution))
         except _UpstreamPending:
             # A correction resumed after this job was claimed. Recheck the same input after it settles.
-            self.p._update(run, state='queued')
+            self.p.update_run(run, state='queued')
             return
-        self.p._update(run, state='completed', current_stage=result['stage'], completed_segments=total)
+        self.p.update_run(run, state='completed', current_stage=result['stage'], completed_segments=total)
 
     def _accept(self, run, payload, response, execution):
         with automated_editor(), self.r.transaction() as db:
@@ -375,7 +375,7 @@ class FinalEdits:
                 end=len(item['english']), old_text=item['english'], new_text=edit.text, reason='Final edit · ' + edit.reason,
                 policy_snapshot_ref=context['policy_ref'], source_token_snapshot_id=item['source_token_snapshot_id'],
                 created_at=now())
-            self.s.editor._add_proposal(db, proposal)
+            self.s.editor.add_proposal_in(db, proposal)
             proposals.append(proposal.proposal_id)
         stage = 'final_edit_held' if notes else 'final_edit_ready' if proposals else 'final_edit_unchanged'
         result = {'stage': stage, 'proposal_ids': proposals, 'note_ids': notes,

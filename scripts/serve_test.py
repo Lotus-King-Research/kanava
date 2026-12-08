@@ -182,14 +182,14 @@ if __name__ == '__main__':
             with s.workspace.repo.transaction() as db:
                 rows = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind='alignment' "
                                   "AND json_extract(payload,'$.imported_acceptance') IS NOT NULL ORDER BY created_at").fetchall()
-                claimed = [pipeline._start_job(db, row) for row in rows]
+                claimed = [pipeline.start_job_in(db, row) for row in rows]
             for row, run, payload in claimed:
                 with s.workspace.repo.connection() as db:
                     profile = ExecutionProfile.from_retained(s.workspace.repo.document(db, run.execution_profile_ref))
                 try:
                     s.realignment.process(pipeline, run, profile, pipeline.cli.preflight, payload)
                 except Exception as exc:
-                    pipeline._job_error(run, row['kind'], exc)
+                    pipeline.handle_job_error(run, row['kind'], exc)
             return {'processed': len(claimed)}
 
         @app.post('/__test/golden-edition/run')
@@ -358,7 +358,7 @@ if __name__ == '__main__':
                     base_draft_sequence=0, base_text_sha256=digest(head['target_text']), start=0, end=len(head['target_text']),
                     old_text=head['target_text'], new_text='Tibetan, plainly said.', reason='Final edit · Let the line land on its noun.',
                     policy_snapshot_ref=head['policy_snapshot_ref'], source_token_snapshot_id=head['source_token_snapshot_id'], created_at=now())
-                services.editor._add_proposal(db, proposal)
+                services.editor.add_proposal_in(db, proposal)
             return {'proposal_id': proposal.proposal_id}
 
         @app.post('/__test/research/complete/{request_id}')

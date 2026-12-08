@@ -34,7 +34,7 @@ def cells(entry):
     return [entry.get(key, '') for key in FIELDS]
 
 
-def _state(services, db, policy_id):
+def table_state(services, db, policy_id):
     r = services.workspace.repo
     policy, _ = r.entity(db, policy_id, kind='policy')
     saved, version = r.setting(db, policy_id, 'glossary_table', {})
@@ -56,7 +56,7 @@ def _view(policy, rows, version):
 def read(services, policy_id):
     with services.workspace.repo.connection() as db:
         db.execute('BEGIN')
-        return _view(*_state(services, db, policy_id))
+        return _view(*table_state(services, db, policy_id))
 
 
 def save(services, policy_id, request: TableSave):
@@ -68,7 +68,7 @@ def save(services, policy_id, request: TableSave):
         previous = r.operation(db, request.operation_id, payload)
         if previous is not None:
             return previous
-        policy, rows, version = _state(services, db, policy_id)
+        policy, rows, version = table_state(services, db, policy_id)
         retained, _ = r.setting(db, policy_id, 'glossary_table', {})
         removed = {e['entry_id']: e for e in retained.get('removed_rows', [])}
         entries = {row['entry_id']: row for row in rows}
@@ -119,7 +119,7 @@ def save(services, policy_id, request: TableSave):
         if json_bytes([e.model_dump() for e in projected]) != json_bytes([e.model_dump() for e in old]):
             body = PolicyInput.model_validate({**{k: policy[k] for k in PolicyInput.model_fields if k in policy},
                                                'entries': projected, 'expected_revision': policy['revision']})
-            policy = services.policies._save(db, policy_id, body)['policy']
+            policy = services.policies.save_in(db, policy_id, body)['policy']
         table = {'schema_version': 1, 'policy_revision': policy['revision'], 'order': order,
                  'incomplete_rows': incomplete, 'removed_rows': list(removed.values())}
         version = r.save_setting(db, policy_id, 'glossary_table', table, version)
@@ -138,7 +138,7 @@ def apply_policy_draft(services, db, policy_id, content):
     rows = content['entries']
     complete = [row for row in rows if row['headword'].strip() and row['preferred'].strip()]
     incomplete = [row for row in rows if not row['headword'].strip() or not row['preferred'].strip()]
-    result = services.policies._save(db, policy_id, PolicyInput.model_validate({**content, 'entries': complete}))
+    result = services.policies.save_in(db, policy_id, PolicyInput.model_validate({**content, 'entries': complete}))
     table, version = r.setting(db, policy_id, 'glossary_table', {})
     partial = {row['entry_id']: row for row in table.get('incomplete_rows', [])}
     for row in rows:

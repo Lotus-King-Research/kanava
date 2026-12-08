@@ -60,7 +60,7 @@ def jobs(services, project_id, kind):
 def head_checks(monkeypatch, cost=0.0):
     """Count the head checks each transaction makes (one connection per transaction), costing `cost` each."""
     checks, started = Counter(), threading.Event()
-    existing_review = Pipeline._existing_review
+    existing_review = Pipeline.existing_review
 
     def check(self, db, *args, **kwargs):
         started.set()
@@ -68,7 +68,7 @@ def head_checks(monkeypatch, cost=0.0):
         time.sleep(cost)
         return existing_review(self, db, *args, **kwargs)
 
-    monkeypatch.setattr(Pipeline, '_existing_review', check)
+    monkeypatch.setattr(Pipeline, 'existing_review', check)
     return checks, started
 
 

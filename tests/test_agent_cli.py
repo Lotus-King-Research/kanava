@@ -174,10 +174,10 @@ def test_selected_standard_excludes_global_policies_and_retry_preserves_later_ch
         assert repo.setting(db, result["project_id"], "shared_policies")[0] == []
     # A later human choice must survive replay of the original import command.
     with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as http:
-        agent_cli._request(http, "PUT", f"/api/projects/{result['project_id']}/glossary",
+        agent_cli.api_request(http, "PUT", f"/api/projects/{result['project_id']}/glossary",
                            operation_id="human-glossary-choice",
                            json={"collection_id": "unrelated_global", "expected_version": 1})
-        agent_cli._request(http, "PUT", f"/api/projects/{result['project_id']}/shared-policies",
+        agent_cli.api_request(http, "PUT", f"/api/projects/{result['project_id']}/shared-policies",
                            operation_id="human-guideline-choice",
                            json={"collection_ids": ["unrelated_global"], "expected_version": 1})
     assert agent_cli.main(translate(path)) == 0
@@ -453,7 +453,7 @@ def test_start_refuses_when_another_client_resumes_and_finishes_during_setup(nat
     services.policies.save("old-guidelines", PolicyInput(name="Previous standard", scope="project",
         scope_id=project_id, guidelines={"translation": "Use the prior policy."}), "old-policy")
     services.pipeline.cli = FixtureCli(services)
-    request = agent_cli._request
+    request = agent_cli.api_request
     raced = False
 
     def race(client, method, route, **kwargs):
@@ -470,7 +470,7 @@ def test_start_refuses_when_another_client_resumes_and_finishes_during_setup(nat
                 assert browser.get(f"/api/jobs/{job_id}").json()["job"]["state"] == "completed"
         return result
 
-    monkeypatch.setattr(agent_cli, "_request", race)
+    monkeypatch.setattr(agent_cli, "api_request", race)
     assert agent_cli.main(start(project_id, path)) == 1
     assert raced and json.loads(capsys.readouterr().out)["error"]["http_status"] == 409
     with services.workspace.repo.connection() as db:
@@ -487,7 +487,7 @@ def test_stale_resume_cannot_revive_run_replaced_by_start(native_cli, capsys, mo
     headers = {"X-Kanava-Client": "web"}
     worker = FixtureCli(services)
     services.pipeline.cli = worker
-    request = agent_cli._request
+    request = agent_cli.api_request
     with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as browser:
         def pause_translation(operation):
             if operation == "translation":
@@ -507,7 +507,7 @@ def test_stale_resume_cannot_revive_run_replaced_by_start(native_cli, capsys, mo
                 rejected.append(resume.json()["code"])
             return result
 
-        monkeypatch.setattr(agent_cli, "_request", race)
+        monkeypatch.setattr(agent_cli, "api_request", race)
         assert agent_cli.main(start(project_id, path)) == 0
         result = json.loads(capsys.readouterr().out)
         assert rejected == ["REVISION_CONFLICT"]
@@ -578,7 +578,7 @@ def test_start_existing_project_replays_one_job_and_preserves_completed_translat
     from kanava.translation_workflow import status
     assert status(services, project_id)["ready_for_review"]
     with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as http:
-        agent_cli._request(http, "PUT", f"/api/projects/{project_id}/glossary",
+        agent_cli.api_request(http, "PUT", f"/api/projects/{project_id}/glossary",
                            operation_id="later-human-choice", json={"collection_id": None, "expected_version": 1})
     assert agent_cli.main(start(project_id, path)) == 0
     last = json.loads(capsys.readouterr().out)
@@ -613,7 +613,7 @@ def test_start_legacy_interrupted_setup_respects_subsequent_policy_selection(nat
     services, path = native_cli
     existing = existing_project(services)
     project_id = existing["project"]["project_id"]
-    request = agent_cli._request
+    request = agent_cli.api_request
     policy_id = "policy_agent_" + sha256(project_id.encode()).hexdigest()[:32]
     key = agent_cli._key
     with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as http:
@@ -1032,7 +1032,7 @@ def test_save_draft_native_receipt_retries_and_stale_guards(reviewed_cli, tmp_pa
     assert agent_cli.main(command) == 0
     assert json.loads(capsys.readouterr().out) == saved
     with agent_cli.httpx.Client(base_url='http://127.0.0.1:8743') as http:
-        receipt = agent_cli._request(http, 'GET', '/api/operations/native-draft')
+        receipt = agent_cli.api_request(http, 'GET', '/api/operations/native-draft')
     assert receipt['found'] and receipt['result'] == saved
     path.write_text(json.dumps({**body, 'text': 'Different text.'}))
     assert agent_cli.main(command) == 1

@@ -75,7 +75,7 @@ class ExternalReviews:
     def _record_id(run_id, segment_id):
         return "segment_review_" + digest(f"{run_id}:{segment_id}")[:32]
 
-    def _run(self, db, run_id):
+    def load_run(self, db, run_id):
         return self.r.entity(db, run_id, kind="review_run")[0]
 
     def _scope(self, db, run, segment_id):
@@ -242,7 +242,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             roles = {run["lead_reviewer_id"]: "lead", **dict.fromkeys(run["checker_ids"], "checker"), **dict.fromkeys(run["adjudicator_ids"], "adjudicator")}
             if request.reviewer_id not in roles:
                 fail("REVIEW_IDENTITY_FORBIDDEN", "The reviewer is not a declared participant in this run.", 403)
@@ -301,7 +301,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             session = self._session(db, run, session_id, historical=True)
             self._require_session_account(session)
             if session["external_session_id"] != request.external_session_id:
@@ -353,7 +353,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             session = self._session(db, run, request.session_id)
             self._require_session_account(session)
             edition, _ = self._scope(db, run, segment_id)
@@ -529,7 +529,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             context, session, edition, binding = self._checked_context(db, run, segment_id, request.context_id, request.cited_reference_ids)
             self._require_session_account(session)
             if context["purpose"] != "review" or session["role"] not in {"lead", "adjudicator"}:
@@ -537,7 +537,7 @@ class ExternalReviews:
             old, version = self._existing(db, run_id, segment_id)
             if version != request.expected_version:
                 fail("REVISION_CONFLICT", "The authoritative review for this passage changed.", 409)
-            unresolved = self._detail(db, old, version)["unresolved_verification_ids"] if old else []
+            unresolved = self.detail_in(db, old, version)["unresolved_verification_ids"] if old else []
             if unresolved and (session["role"] != "adjudicator" or not request.adjudication_reason or set(request.resolves_verification_ids) != set(unresolved)):
                 fail("REVIEW_ADJUDICATION_REQUIRED", "A designated adjudicator must explain resolution of each current disagreement.", 409)
             if session["role"] == "adjudicator" and not request.adjudication_reason:
@@ -568,7 +568,7 @@ class ExternalReviews:
                 previous_record_ref=self._entity_ref(db, old["record_id"]) if old else None,
                 created_at=old["created_at"] if old else now(), updated_at=now())
             self.r.put_entity(db, record.record_id, "segment_review", record, version, run["project_id"])
-            result = self._detail(db, record.model_dump(), version + 1)
+            result = self.detail_in(db, record.model_dump(), version + 1)
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -578,7 +578,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             session = self._session(db, run, request.session_id)
             self._require_session_account(session)
             if run["edit_authority"] != "draft_corrections" or session["reviewer_id"] != run["lead_reviewer_id"]:
@@ -588,7 +588,7 @@ class ExternalReviews:
                 fail("REVISION_CONFLICT", "The correction must identify the current authoritative review.", 409)
             if record["outcome"] != "correct" or not record["exact_edit"] or record["correction"]:
                 fail("REVIEW_CORRECTION", "This record has no unapplied exact correction.", 409)
-            if self._detail(db, record, version)["unresolved_verification_ids"]:
+            if self.detail_in(db, record, version)["unresolved_verification_ids"]:
                 fail("REVIEW_ADJUDICATION_REQUIRED", "Resolve current disagreements before editing.", 409)
             context, _, edition, binding = self._checked_context(db, run, segment_id, record["context_id"], record["cited_reference_ids"])
             if request.expected_binding != context["binding_ref"]:
@@ -603,7 +603,7 @@ class ExternalReviews:
                 base_revision=binding["revision"], base_draft_sequence=binding["draft_sequence"],
                 base_text_sha256=binding["text_sha256"], **edit, reason=record["decision"],
                 policy_snapshot_ref=binding["policy_ref"], source_token_snapshot_id=(draft or head or {}).get("source_token_snapshot_id"), created_at=now())
-            self.s.editor._add_proposal(db, proposal)
+            self.s.editor.add_proposal_in(db, proposal)
             applied = self.s.editor.decide_in(db, ProposalDecision(operation_id="review_apply_" + digest(request.operation_id)[:32],
                 client_id=request.session_id, proposal_ids=[proposal_id], decision="accept"))
             _, output_binding = self._binding(db, edition, segment_id)
@@ -618,7 +618,7 @@ class ExternalReviews:
             record.setdefault("correction_history", []).append(record["correction"])
             record["updated_at"] = now()
             self.r.put_entity(db, record["record_id"], "segment_review", SegmentReviewRecord.model_validate(record), version, run["project_id"])
-            result = {"record": self._detail(db, record, version + 1), "draft": applied["draft"]}
+            result = {"record": self.detail_in(db, record, version + 1), "draft": applied["draft"]}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -628,7 +628,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             context, session, _, _ = self._checked_context(db, run, segment_id, request.context_id, request.cited_reference_ids)
             self._require_session_account(session)
             record, version = self._existing(db, run_id, segment_id)
@@ -655,13 +655,13 @@ class ExternalReviews:
             record["verification_ids"].append(verification_id)
             record["updated_at"] = now()
             self.r.put_entity(db, record["record_id"], "segment_review", SegmentReviewRecord.model_validate(record), version, run["project_id"])
-            result = {"verification": check, "record": self._detail(db, record, version + 1)}
+            result = {"verification": check, "record": self.detail_in(db, record, version + 1)}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
     def _stale(self, db, record):
         reasons = []
-        run = self._run(db, record["run_id"])
+        run = self.load_run(db, record["run_id"])
         context, _ = self.r.entity(db, record["context_id"], kind="external_review_context")
         try:
             edition, _ = self._scope(db, run, record["segment_id"])
@@ -698,7 +698,7 @@ class ExternalReviews:
                 raise
             return {"input_stale": True, "output_stale": True, "reasons": [exc.code], "current_binding": None}
 
-    def _detail(self, db, record, version):
+    def detail_in(self, db, record, version):
         self._retain_subject(db, record)
         state = self._stale(db, record)
         checks = []
@@ -737,7 +737,7 @@ class ExternalReviews:
     def detail(self, record_id):
         with self.r.connection() as db:
             record, version = self.r.entity(db, record_id, kind="segment_review")
-            return self._detail(db, record, version)
+            return self.detail_in(db, record, version)
 
     def evidence(self, context_id, offset=0, limit=20):
         with self.r.connection() as db:
@@ -754,7 +754,7 @@ class ExternalReviews:
             rows = db.execute("""SELECT id FROM entities WHERE kind='segment_review' AND project_id=?
                 AND json_extract(data,'$.translation_edition_id')=? AND json_extract(data,'$.segment_id')=?
                 ORDER BY updated_at DESC,id""", (edition.project_id, edition_id, segment_id)).fetchall()
-            items = [self._detail(db, *self.r.entity(db, row[0], kind="segment_review")) for row in rows[offset:offset + limit]]
+            items = [self.detail_in(db, *self.r.entity(db, row[0], kind="segment_review")) for row in rows[offset:offset + limit]]
             return {"items": items, "total": len(rows), "offset": offset, "next_offset": offset + len(items) if offset + len(items) < len(rows) else None}
 
     def runs(self, project_id, offset=0, limit=20):
@@ -762,7 +762,7 @@ class ExternalReviews:
             fail("SCHEMA_INVALID", "Review pages require offset >= 0 and limit 1–50.")
         with self.r.connection() as db:
             rows = db.execute("SELECT id FROM entities WHERE kind='review_run' AND project_id=? ORDER BY updated_at DESC,id", (project_id,)).fetchall()
-            values = [self._run(db, row[0]) for row in rows[offset:offset + limit]]
+            values = [self.load_run(db, row[0]) for row in rows[offset:offset + limit]]
             return {"items": values, "total": len(rows), "offset": offset, "next_offset": offset + len(values) if offset + len(values) < len(rows) else None}
 
     def status(self, run_id, offset=0, limit=50):
@@ -775,7 +775,7 @@ class ExternalReviews:
                 job = json.loads(row["payload"])
                 return {"run_id": run_id, "job_id": row["id"], "state": row["state"], "bound": job["bound"],
                         "expected": job["run"]["expected"], "error": json.loads(row["error"]) if row["error"] else None}
-            run = self._run(db, run_id)
+            run = self.load_run(db, run_id)
             entries = self.r.document(db, run["inventory_ref"])["entries"]
             edition = self.w.edition(db, run["translation_edition_id"])
             counts = dict.fromkeys(["expected", "reviewed", "unreviewed", "changed", "independently_verified", "uncertain",
@@ -786,7 +786,7 @@ class ExternalReviews:
             for index, entry in enumerate(entries):
                 sid = entry["segment_id"]
                 record, version = self._existing(db, run_id, sid)
-                info = self._detail(db, record, version) if record else None
+                info = self.detail_in(db, record, version) if record else None
                 counts["reviewed" if info else "unreviewed"] += 1
                 if info:
                     counts["changed"] += bool(info.get("correction_history", []))

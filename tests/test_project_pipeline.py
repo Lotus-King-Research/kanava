@@ -452,7 +452,7 @@ def test_final_edit_retry_after_suggestion_commit_reuses_the_result(app, monkeyp
     pid = project['project']['project_id']
     eid = project['editions'][0]['translation_edition_id']
     assert pipeline.run_next()
-    step_finish = pipeline._step_finish
+    step_finish = pipeline.finish_step
 
     def interrupt(step, result):
         if step.operation == 'final_edit':
@@ -460,7 +460,7 @@ def test_final_edit_retry_after_suggestion_commit_reuses_the_result(app, monkeyp
         return step_finish(step, result)
 
     with monkeypatch.context() as crash:
-        crash.setattr(pipeline, '_step_finish', interrupt)
+        crash.setattr(pipeline, 'finish_step', interrupt)
         assert pipeline.run_next()
     pipeline.recover_jobs()
     run_all(pipeline)

@@ -284,12 +284,12 @@ def test_resumed_uncertainty_does_not_stop_at_an_older_unchanged_revision(librar
     notes_only_correction(fixture)
     worker = Pipeline(s, fixture)
     assert worker.run_next()
-    original = worker._step
+    original = worker.run_step
     def earlier_behavior(run, key, *args, **kwargs):
         result = original(run, key, *args, **kwargs)
         # The previous release kept going after this retained uncertain review.
         return {**result, 'outcome': 'changes_requested'} if key == 'review:fix:1' else result
-    monkeypatch.setattr(worker, '_step', earlier_behavior)
+    monkeypatch.setattr(worker, 'run_step', earlier_behavior)
     fixture.fail_request = lambda operation, prompt: operation == 'review' and sum(
         op == 'review' for op, _ in fixture.calls) == 3
     assert worker.run_next()
@@ -532,7 +532,7 @@ def provider_requests(fixture):
 
 
 def crash_after_saved_batch(worker, monkeypatch, crash_operation):
-    original_apply = BatchProcessing._apply
+    original_apply = BatchProcessing.apply
 
     def lose_worker(batch, operation, value, execution, **kwargs):
         if operation == crash_operation:
@@ -540,7 +540,7 @@ def crash_after_saved_batch(worker, monkeypatch, crash_operation):
         return original_apply(batch, operation, value, execution, **kwargs)
 
     with monkeypatch.context() as stopped:
-        stopped.setattr(BatchProcessing, '_apply', lose_worker)
+        stopped.setattr(BatchProcessing, 'apply', lose_worker)
         with pytest.raises(SystemExit, match='provider saved its response'):
             worker.run_next(repairs=True)
 

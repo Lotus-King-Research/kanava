@@ -63,7 +63,7 @@ class SourceEditing:
         self.projects, self.w, self.r = projects, projects.w, projects.r
         self.carry_forward = None  # Translation memory, wired by Services once policies and memory exist.
 
-    def _get(self, db, draft_id):
+    def get_in(self, db, draft_id):
         return self.r.entity(db, draft_id, SourceDraft, 'source_draft')
 
     def _base(self, db, draft):
@@ -80,7 +80,7 @@ class SourceEditing:
 
     def get(self, draft_id):
         with self.r.connection() as db:
-            draft, revision = self._get(db, draft_id)
+            draft, revision = self.get_in(db, draft_id)
             return {**draft.model_dump(), 'entity_version': revision}
 
     def list(self, project_id):
@@ -117,8 +117,8 @@ class SourceEditing:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
-            draft, revision = self._get(db, draft_id)
-            self._editable(db, draft, revision, request.expected_revision)
+            draft, revision = self.get_in(db, draft_id)
+            self.require_editable(db, draft, revision, request.expected_revision)
             _, segments = self._base(db, draft)
             by_id = {s.segment_id: s for s in segments}
             passages = {} if request.replace_passages else {p.segment_id: p for p in draft.passages}
@@ -163,7 +163,7 @@ class SourceEditing:
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
-    def _editable(self, db, draft, revision, expected):
+    def require_editable(self, db, draft, revision, expected):
         if draft.state != 'editing' or revision != expected:
             fail('DRAFT_CONFLICT', 'This Tibetan draft changed in another window.', 409)
         source_id = draft.working_source_edition_id or draft.parent_source_edition_id
@@ -215,7 +215,7 @@ class SourceEditing:
 
     def preview(self, draft_id, after=0, limit=60):
         with self.r.connection() as db:
-            draft, revision = self._get(db, draft_id)
+            draft, revision = self.get_in(db, draft_id)
             text, pieces, segments, _, _ = self._compose(db, draft)
             selected = segments[max(0, after):max(0, after)+max(1, min(120, limit))]
             return {'entity_version': revision, 'segmentation_pending': draft.base_manifest_ref is None and not any(p.split_offsets for p in draft.passages), 'source_sha256': digest(text), 'source_scalars': len(text), 'total': len(segments),
@@ -255,14 +255,14 @@ class SourceEditing:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
-            draft, revision = self._get(db, draft_id)
-            self._editable(db, draft, revision, request.expected_revision)
+            draft, revision = self.get_in(db, draft_id)
+            self.require_editable(db, draft, revision, request.expected_revision)
             if not draft.working_source_edition_id or not (draft.passages or draft.join_after) or not draft.reason.strip():
                 fail('SCHEMA_INVALID', 'Correct the Tibetan and say why before finishing.')
             text, pieces, _, _, base = self._compose(db, draft)
             # A correction keeps the source's fixed-line segmentation choice for the passages still to be segmented.
             fixed_lines = self.w.version(db, draft.base_text_version_id).preserve_source_lines
-            version, imported = self.projects._source(db, pasted(text, 'source_edit'), draft.base_text_version_id, draft.reason,
+            version, imported = self.projects.create_source_in(db, pasted(text, 'source_edit'), draft.base_text_version_id, draft.reason,
                                                       preserve_source_lines=fixed_lines)
             source, source_revision = self.r.entity(db, draft.working_source_edition_id, SourceEdition, 'source_edition')
             if source.is_original:
@@ -282,7 +282,7 @@ class SourceEditing:
             editions, carried = [], []
             for parent in self.r.entities(db, 'translation_edition', draft.project_id):
                 if parent['source_edition_id'] == draft.parent_source_edition_id and parent['text_version_id'] == draft.base_text_version_id and not parent['archived']:
-                    edition = self.projects._edition(db, draft.project_id, EditionCreate(name=parent['name'], language=parent['target_language'], purpose=parent['purpose'],
+                    edition = self.projects.add_edition_in(db, draft.project_id, EditionCreate(name=parent['name'], language=parent['target_language'], purpose=parent['purpose'],
                         source_edition_id=source.source_edition_id, text_version_id=version.text_version_id, parent_edition_id=parent['translation_edition_id']))
                     self.projects.copy_edition_policies(db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id)
                     editions.append(edition)
@@ -299,7 +299,7 @@ class SourceEditing:
                 'text_version_id': version.text_version_id, 'lineage_ref': lineage_ref, 'import_id': imported.import_id, 'reason': draft.reason})
             result = {'source_edition': source.model_dump(), 'editions': [e.model_dump() for e in editions], 'lineage_ref': lineage_ref,
                       'carry_forward': carried,
-                      'job_id': self.projects._enqueue(db, draft.project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
+                      'job_id': self.projects.enqueue_processing_in(db, draft.project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -309,8 +309,8 @@ class SourceEditing:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
-            draft, revision = self._get(db, draft_id)
-            self._editable(db, draft, revision, request.expected_revision)
+            draft, revision = self.get_in(db, draft_id)
+            self.require_editable(db, draft, revision, request.expected_revision)
             if draft.working_source_edition_id and draft.working_source_edition_id != draft.parent_source_edition_id:
                 source, sv = self.r.entity(db, draft.working_source_edition_id, SourceEdition, 'source_edition')
                 source.archived = True
@@ -323,7 +323,7 @@ class SourceEditing:
 
     def index(self, draft_id):
         with self.r.connection() as db:
-            draft, _ = self._get(db, draft_id)
+            draft, _ = self.get_in(db, draft_id)
             _, segments = self._base(db, draft)
             patches = {p.segment_id: p for p in draft.passages}
             return {'text_version_id': draft.base_text_version_id, 'total': len(segments), 'items': [
@@ -347,7 +347,7 @@ class SourceEditing:
 
     def window(self, draft_id, request: ReadingWindow):
         with self.r.connection() as db:
-            draft, _ = self._get(db, draft_id)
+            draft, _ = self.get_in(db, draft_id)
             by_id = self._visible_segments(db, draft, request.segment_ids)
             patches = {p.segment_id: p for p in draft.passages}
             units, rows = [], []
@@ -363,7 +363,7 @@ class SourceEditing:
 
     def position(self, draft_id, request: ReadingPositionSave | None = None):
         with self.r.transaction() as db:
-            draft, _ = self._get(db, draft_id)
+            draft, _ = self.get_in(db, draft_id)
             if request:
                 if request.position.text_version_id != draft.base_text_version_id:
                     fail('TARGET_MISMATCH', 'The position belongs to another source draft.')

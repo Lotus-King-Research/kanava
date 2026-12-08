@@ -182,11 +182,11 @@ class Phonetics:
                 profile_ref=self.w.phonetic_ref, exceptions_ref=exceptions_ref, input_fingerprint=fingerprint, output_text=output,
                 units=units, unresolved_token_ids=unresolved, origin='engine', actor='lkt-engine', change_reason='Generate from pinned word grouping, engine and exceptions', created_at=now())
             # A person's or an agent's explicit correction stays current; the new reading waits as a candidate.
-            self._store(db, revision, promote=not current or current.origin == 'engine')
+            self.store_in(db, revision, promote=not current or current.origin == 'engine')
             self.r.put_entity(db, candidate_id, "phonetic_candidate", {"schema_version": 1, "record_id": revision.phonetic_revision_id}, 0, source.project_id)
             return revision
 
-    def _store(self, db, revision: PhoneticRevision, promote: bool = True):
+    def store_in(self, db, revision: PhoneticRevision, promote: bool = True):
         source = self.w.segment(db, revision.text_version_id, revision.segment_id)
         snapshot = self.w.load_snapshot(db, revision.source_token_snapshot_id, revision.text_version_id, revision.segment_id, 'source')
         ids = [token_id for unit in revision.units for token_id in unit.source_token_ids]
@@ -239,7 +239,7 @@ class Phonetics:
                 'parent_revision': current.revision, 'output_text': text, 'unresolved_token_ids': [], 'origin': origin, 'actor': actor,
                 'change_reason': request.reason, 'created_at': now(), 'units': [PhoneticUnit(source_token_ids=[t.token_id for t in snapshot.tokens],
                     source_start=0, source_end=len(segment.source_text), output_start=0, output_end=len(text), output_text=text, origin=origin, unresolved=False)]})
-            self._store(db, revision)
+            self.store_in(db, revision)
             result = revision.model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

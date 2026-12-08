@@ -167,7 +167,7 @@ class CompletedPackages:
                     },
                 )
                 projected = "\n\n".join(p["source"] for p in checked["pairs"])
-                version, original = self.s.projects._source(
+                version, original = self.s.projects.create_source_in(
                     db,
                     Imported(
                         text=projected,
@@ -223,7 +223,7 @@ class CompletedPackages:
                             409,
                         )
                 else:
-                    self.s.policies._save(db, policy_id, checked["policy"], notify=False)
+                    self.s.policies.save_in(db, policy_id, checked["policy"], notify=False)
                     self.r.record(
                         db,
                         policy_id + "_provenance",
@@ -240,7 +240,7 @@ class CompletedPackages:
                 self.r.save_setting(db, project_id, "glossary_selection", {"collection_id": policy_id}, 0)
                 if m.local_context:
                     local_id = key + "_instructions"
-                    self.s.policies._save(db, local_id, PolicyInput(
+                    self.s.policies.save_in(db, local_id, PolicyInput(
                         name=m.title + " — project instructions", scope="project", scope_id=project_id,
                         guidelines=Guidelines(context="\n\n".join(strict_text(checked["files"][p]) for p in m.local_context)),
                     ), notify=False)
@@ -248,7 +248,7 @@ class CompletedPackages:
                         "policy_id": local_id, "source_revision": m.source_revision,
                         "input_refs": {p: refs[p] for p in m.local_context},
                     })
-                edition = self.s.projects._edition(
+                edition = self.s.projects.add_edition_in(
                     db,
                     project_id,
                     EditionCreate(
@@ -326,7 +326,7 @@ class CompletedPackages:
                         policy_snapshot_ref=policy_ref,
                         updated_at=now(),
                     )
-                    self.s.editor._write_draft(db, draft)  # native persistence; deliberately no job callbacks
+                    self.s.editor.write_draft_in(db, draft)  # native persistence; deliberately no job callbacks
                     mappings.append(
                         {
                             "pair_id": pair["id"],

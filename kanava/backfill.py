@@ -222,7 +222,7 @@ class Backfills:
             payload = json.loads(row['payload'])
             stage = payload['stage']
             project, _ = self.r.entity(db, row['project_id'], Project, 'project')
-            if not (self.p._review_enabled(db, project.project_id) if stage == POLICY
+            if not (self.p.review_enabled(db, project.project_id) if stage == POLICY
                     else self.s.projects.pipeline_settings(db, project)[stage]):
                 self._stop(db, project.project_id, stage, 'switched_off')
                 return False

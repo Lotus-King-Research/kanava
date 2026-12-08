@@ -51,16 +51,16 @@ def process(client, project, operation):
 @pytest.mark.parametrize('legacy', [False, True])
 def test_note_change_requires_fresh_native_review_and_retains_exact_evidence(notes_workflow, monkeypatch, legacy):
     services, fixture, client, project = notes_workflow
-    original_request = services.pipeline._request
+    original_request = services.pipeline.model_request
     if legacy:
         def old_request(run, operation, segment_id, instructions, context, model):
             if operation == 'review':
                 context = {key: value for key, value in context.items() if key != 'editorial_notes'}
             return original_request(run, operation, segment_id, instructions, context, model)
-        monkeypatch.setattr(services.pipeline, '_request', old_request)
+        monkeypatch.setattr(services.pipeline, 'model_request', old_request)
     assert services.pipeline.run_next()
     assert report(client, project)['ready_for_review']  # Legacy no-note requests remain valid.
-    monkeypatch.setattr(services.pipeline, '_request', original_request)
+    monkeypatch.setattr(services.pipeline, 'model_request', original_request)
     eid = project['editions'][0]['translation_edition_id']
     head_id = services.editor.state(eid, 1)['head']['pair_revision_id']
     original_calls = len(fixture.calls)

@@ -133,7 +133,7 @@ class TranslationVersions:
                 'activity': 'Edited in response to a note' if row['activity'] == 'AI annotation' else row['activity'],
                 'text_changed': bool(row['text_changed']), 'current': row['record_id'] == current_id,
                 'accepted_revision': value.get('revision'), 'draft_sequence': value.get('sequence'),
-                'marks': self.s.editor._retained_marks(db, value) if pair else value.get('marks', [])}
+                'marks': self.s.editor.retained_marks(db, value) if pair else value.get('marks', [])}
 
     def page(self, edition_id, segment_id, before=0, limit=20):
         if before < 0 or not 1 <= limit <= 50:

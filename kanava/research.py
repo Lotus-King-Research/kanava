@@ -199,7 +199,7 @@ class Research:
                     old_text=edit.old_text, new_text=edit.new_text, reason=edit.reason, policy_snapshot_ref=policy_ref,
                     source_token_snapshot_id=context['source_snapshot']['token_snapshot_id'] if context['source_snapshot'] else None,
                     proposed_alignment=None, created_at=execution.completed_at)
-                self.s.editor._add_proposal(db, proposal)
+                self.s.editor.add_proposal_in(db, proposal)
                 proposals.append(proposal)
             result = self._save_result(db, request, context, policy_ref, self.r.reference(db, execution.attempt_id), response, proposals)
             projection, version = self.r.entity(db, request_id, kind='research_request')
@@ -213,10 +213,10 @@ class Research:
         request_id = payload['research_request_id']
         with self.r.connection() as db:
             request = self.r.load(db, request_id, ModelRequest, 'model_request')
-        run = pipeline._update(run, current_stage='research', current_segment=request.segment_id, total_segments=1)
-        pipeline._step(run, 'research:'+request_id, lambda: request, ResearchResponse, profile, preflight,
+        run = pipeline.update_run(run, current_stage='research', current_segment=request.segment_id, total_segments=1)
+        pipeline.run_step(run, 'research:'+request_id, lambda: request, ResearchResponse, profile, preflight,
             lambda value, execution: self.commit(request_id, value, execution, pipeline.guard(run.job_id)))
-        pipeline._update(run, state='completed', current_stage='research_complete', completed_segments=1)
+        pipeline.update_run(run, state='completed', current_stage='research_complete', completed_segments=1)
 
     def list(self, project_id, edition_id=None, segment_id=None):
         with self.r.connection() as db:

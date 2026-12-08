@@ -193,7 +193,7 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
 
     fixture.transform_result = break_alignment
     if scenario == 'restart':
-        apply = BatchProcessing._apply
+        apply = BatchProcessing.apply
 
         def stop_after_apply(batch, operation, value, execution):
             try:
@@ -203,7 +203,7 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
                 raise
 
         with monkeypatch.context() as patch:
-            patch.setattr(BatchProcessing, '_apply', stop_after_apply)
+            patch.setattr(BatchProcessing, 'apply', stop_after_apply)
             assert services.pipeline.run_next()
         assert http.get(f'/api/jobs/{job_id}').json()['run']['state'] == 'queued'
         for edition in project['editions']:

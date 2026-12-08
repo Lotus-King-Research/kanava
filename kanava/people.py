@@ -157,7 +157,7 @@ def name_state(services, edition_id, state):
         if state.get('ready_at'):
             row = found.db.execute('SELECT event_id FROM ready WHERE edition_id=? AND segment_id=?',
                                    (edition_id, segment_id)).fetchone()
-            found.mark(state, 'ready_by', found._event('e.event_id=?', (row[0],)) if row else None)
+            found.mark(state, 'ready_by', found._event('e.event_id=?', (row[0],)) if row else None)  # noqa: SLF001
         settled = [p for p in state.get('proposals', []) if p.get('state') == 'declined'
                    or p.get('state') == 'accepted' and p.get('decided_by') == 'human']
         decided = [p for p in state.get('points') or [] if (p.get('decision') or {}).get('actor') == PERSON]

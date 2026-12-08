@@ -6,7 +6,7 @@ from contextlib import nullcontext
 
 from .contracts import DictionaryResource, Identity, Model, Offset
 from .errors import KanavaError, fail
-from .glossary_tables import FIELDS, _state, cells
+from .glossary_tables import FIELDS, cells, table_state
 from .integrity import strict_text
 from .storage import SHARED_PROJECT
 from .vendor.padma.utils.check_if_wylie import check_if_wylie
@@ -121,7 +121,7 @@ def search(services, project_id, edition_id, query='', collection='all', offset=
             if (not policy['active'] or collection not in ('all', policy['policy_id'])
                     or not _visible(policy, project_id, edition_id, applied)):
                 continue
-            _, entries, _ = _state(services, db, policy['policy_id'])
+            _, entries, _ = table_state(services, db, policy['policy_id'])
             for index, entry in enumerate(entries):
                 if folded and not any(folded in entry.get(key, '').casefold() for key in FIELDS):
                     continue
@@ -220,12 +220,12 @@ def create_collection(services, project_id, request, operation_id):
         before = services.policies.review_context(db, 'project', project_id)
         entries, rows = [], []
         if request.source_id:
-            source, rows, _ = _state(services, db, request.source_id)
+            source, rows, _ = table_state(services, db, request.source_id)
             if SHARED_PROJECT.get() and not _in_project(db, source, project_id):
                 fail('GLOSSARY_SCOPE', 'Choose a glossary belonging to this project.')
             entries = deepcopy(source['entries'])
         collection_id = identity('glossary_')
-        services.policies._save(db, collection_id, PolicyInput(name=name, scope='project', scope_id=project_id, entries=entries), notify=False)
+        services.policies.save_in(db, collection_id, PolicyInput(name=name, scope='project', scope_id=project_id, entries=entries), notify=False)
         if rows:
             incomplete = [row for row in rows if not row['headword'].strip() or not row['preferred'].strip()]
             r.save_setting(db, collection_id, 'glossary_table', {

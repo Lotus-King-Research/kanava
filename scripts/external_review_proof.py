@@ -52,11 +52,11 @@ class AgentProbe:
     """Run the actual thin adapter against the actual in-process local API."""
 
     def __init__(self, client, request_directory):
-        from kanava.agent_cli import AgentError, _request
+        from kanava.agent_cli import AgentError, api_request
         from kanava.agent_review import execute
         self.client, self.directory = client, request_directory
         self.directory.mkdir()
-        self.request, self.error, self.execute = _request, AgentError, execute
+        self.request, self.error, self.execute = api_request, AgentError, execute
         self.sequence = 0
         self.calls = Counter()
         self.receipts = {}
@@ -104,8 +104,8 @@ class AgentProbe:
 
 
 def api(client, method, path, **kwargs):
-    from kanava.agent_cli import _request
-    return _request(client, method, path, **kwargs)
+    from kanava.agent_cli import api_request
+    return api_request(client, method, path, **kwargs)
 
 
 def native_baseline(client, edition_id):

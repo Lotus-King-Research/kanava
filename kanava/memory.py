@@ -93,7 +93,7 @@ class Memory:
             scores.append(SequenceMatcher(None, query, text[start:start + len(query)], autojunk=False).ratio() * .9)
         return max(scores)
 
-    def _compile_policy(self, snapshot, reference=None):
+    def compile_policy(self, snapshot, reference=None):
         key = reference or digest(json_bytes(snapshot))
         with self._compiled_lock:
             if key in self._compiled_policies:
@@ -106,15 +106,15 @@ class Memory:
                 self._compiled_policies.popitem(last=False)
         return matcher
 
-    def _matcher(self, db, reference, matchers):
+    def policy_matcher(self, db, reference, matchers):
         if reference not in matchers:
-            matchers[reference] = self._compile_policy(self.r.document(db, reference), reference)
+            matchers[reference] = self.compile_policy(self.r.document(db, reference), reference)
         return matchers[reference]
 
     def _edition_matcher(self, db, edition_id, matchers):
         if edition_id not in matchers:
             edition = self.w.edition(db, edition_id)
-            matchers[edition_id] = self._compile_policy(self.p.effective(db, edition))
+            matchers[edition_id] = self.compile_policy(self.p.effective(db, edition))
         return matchers[edition_id]
 
     def describe(self, db, record_id, policy=None, comparisons=None):
@@ -136,7 +136,7 @@ class Memory:
             if comparisons is None:
                 ready = not self.p.status(db, edition, row['source_text'], ready_row['policy_ref'])['outdated']
             else:
-                retained = self._matcher(db, ready_row['policy_ref'], comparisons['retained'])
+                retained = self.policy_matcher(db, ready_row['policy_ref'], comparisons['retained'])
                 current_policy = self._edition_matcher(db, row['edition_id'], comparisons['editions'])
                 ready = retained.equivalent(current_policy, row['source_text'])
         was_ready = False
@@ -155,7 +155,7 @@ class Memory:
             if comparisons is None:
                 compatible = self.p.fingerprint(self.r.document(db, policy_ref), row['source_text']) == self.p.fingerprint(policy, row['source_text'])
             else:
-                retained = self._matcher(db, policy_ref, comparisons['retained'])
+                retained = self.policy_matcher(db, policy_ref, comparisons['retained'])
                 compatible = retained.equivalent(comparisons['query'], row['source_text'])
         reviewed = bool(row['kind'] == 'pair_revision' and db.execute("SELECT 1 FROM events WHERE entity_id=? AND kind='review.created' LIMIT 1", (record_id,)).fetchone())
         return {'record_id': record_id, 'record_ref': self.r.reference(db, record_id), 'kind': row['kind'],
@@ -243,7 +243,7 @@ class Memory:
                     'ranking_scope': 'all_literal_matches', 'next_offset': offset + limit if count > offset + limit else None}
         rows = db.execute(sql, args)
         count, compatible_cache, readiness_cache = 0, {}, {}
-        comparisons = {'retained': {}, 'editions': {}, 'query': self._compile_policy(policy) if policy is not None else None}
+        comparisons = {'retained': {}, 'editions': {}, 'query': self.compile_policy(policy) if policy is not None else None}
         def candidates():
             nonlocal count
             for row in rows:
@@ -257,7 +257,7 @@ class Memory:
                 if ready:
                     key = (row['edition_id'], row['source_text'], row['ready_policy_ref'])
                     if key not in readiness_cache:
-                        retained = self._matcher(db, row['ready_policy_ref'], comparisons['retained'])
+                        retained = self.policy_matcher(db, row['ready_policy_ref'], comparisons['retained'])
                         current_policy = self._edition_matcher(db, row['edition_id'], comparisons['editions'])
                         readiness_cache[key] = retained.equivalent(current_policy, row['source_text'])
                     ready = readiness_cache[key]
@@ -265,7 +265,7 @@ class Memory:
                 if policy is not None and row['policy_ref']:
                     key = (row['policy_ref'], row['source_text'])
                     if key not in compatible_cache:
-                        retained = self._matcher(db, row['policy_ref'], comparisons['retained'])
+                        retained = self.policy_matcher(db, row['policy_ref'], comparisons['retained'])
                         compatible_cache[key] = retained.equivalent(comparisons['query'], row['source_text'])
                     compatible = compatible_cache[key]
                 reviewed = row['kind'] == 'pair_revision' and bool(row['reviewed'])
@@ -343,7 +343,7 @@ class Memory:
                 fail('TARGET_MISMATCH', 'Memory reuse requires the same target language.')
             provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'memory_reuse', 'memory_record_id': request.record_id,
                 'memory_record_ref': entry['record_ref'], 'entry': entry})
-            draft = self.editor._save(db, edition_id, segment_id, DraftSave(operation_id=identity('reuse_'),
+            draft = self.editor.save_in(db, edition_id, segment_id, DraftSave(operation_id=identity('reuse_'),
                 client_id=request.client_id, expected_sequence=request.expected_sequence, expected_parent_revision=request.expected_parent_revision,
                 text=entry['target_text'], alignment=None, source_token_snapshot_id=None, marks=[], origin='memory_reuse', provenance_ref=provenance))
             result = draft.model_dump()

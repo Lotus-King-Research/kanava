@@ -1,0 +1,5 @@
+extend = "../pyproject.toml"
+src = [".."]
+
+[lint]
+extend-select = ["SLF001"]
