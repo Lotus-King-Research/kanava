@@ -54,13 +54,15 @@ _WRITES = {
     "workspace-save": _Write("PUT", "/api/projects/{project_id}/workspace", "WorkspaceSave",
                              "Save project workspace preferences."),
     "project-editor-add": _Write("PUT", "/api/projects/{project_id}/access", "ProjectEditorInput",
-                                 "Request editor access for a user on a hosted project."),
+                                 "Give an editor access to an owned hosted project."),
     "project-editor-remove": _Write("DELETE", "/api/projects/{project_id}/access/{member_id}", None,
-                                    "Request removal of editor access on a hosted project."),
+                                    "Remove an editor from an owned hosted project."),
     "library-select": _Write("PUT", "/api/account/library", "library selection",
                              "Select a restored account library with a legacy credential."),
     "agent-credential-revoke": _Write("DELETE", "/auth/agents/{credential_id}", None,
-                                      "Request revocation of a named hosted credential."),
+                                      "Revoke a hosted agent credential in the connected account by public ID."),
+    "agent-token-revoke": _Write("DELETE", "/auth/tokens", None,
+                                 "Revoke the bearer credential used by this connection."),
     "source-edition-derive": _Write("POST", "/api/source-editions/{source_id}/derive", "SourceDerive",
                                     "Derive a source edition."),
     "source-edition-rename": _Write("PATCH", "/api/source-editions/{source_id}", "SourceEditionRename",
@@ -297,6 +299,11 @@ def _parser():
     api_get.add_argument("path")
     api_get.add_argument("--output", type=Path, help="Save the response body to a file. Artifact downloads are verified by SHA-256.")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
+    editors = commands.add_parser("project-editor-list", help="List editors of an owned hosted project.")
+    editors.add_argument("project_id")
+    credentials = commands.add_parser("agent-credential-list", help="List public agent credential metadata for the connected account.")
+    for command in (editors, credentials):
+        command.add_argument("--base-url", default=argparse.SUPPRESS)
     decisions = commands.add_parser("signoff-decisions", help="Record editorial decisions for the project's current sign-off findings.")
     decisions.add_argument("project_id")
     decisions.add_argument("--input", type=Path, required=True)
@@ -746,6 +753,10 @@ def _execute(client, args):
         return agent_review.execute(client, args, _request, AgentError)
     if args.command in _WRITES:
         return _native_write(client, args, _WRITES[args.command])
+    if args.command == "project-editor-list":
+        return _request(client, "GET", f"/api/projects/{_id(args.project_id)}/access")
+    if args.command == "agent-credential-list":
+        return _request(client, "GET", "/auth/agents")
     if args.command == "processing-resume":
         return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/processing/resume")
     if args.command == "review-again":
