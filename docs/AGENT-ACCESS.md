@@ -28,7 +28,7 @@ kanava agent passage EDITION_ID SEGMENT_ID
 kanava agent --profile padma review-runs PROJECT_ID
 ```
 
-Use the existing native workflow commands and their exact revision and operation-ID guards for changes. `api-get` only reads relative `/api/` paths through the same authenticated transport. Account authorization never supplies permission to grant human Ready or counts as an independent semantic review.
+Use the existing native workflow commands and their exact revision and operation-ID guards for changes. `api-get` only reads relative `/api/` paths through the same authenticated transport. Only a person grants Ready. An agent may reopen a passage and its History record identifies the agent and any named hosted grant. Independent semantic review requires its own evidence.
 
 ## Establish a connection once
 
