@@ -64,11 +64,12 @@ export function personName(username: string | null | undefined): string {
 }
 
 const authors: Record<string, string> = {translator: 'Translator · AI', ai: 'Translator · AI', agent: 'Agent',
-  imported: 'Imported English', accepted_suggestion: 'Accepted suggestion'};
+  'kanava-automation': 'Kanava', imported: 'Imported English', accepted_suggestion: 'Accepted suggestion'};
 /** Who made a revision, as History names its versions and PRODUCT.md's naming table lists them: Translator · AI, You
- * (another person's username in a shared project), Agent, Imported English, Accepted suggestion, or Not recorded where
- * the library holds no record of it. Takes the versions API's codes (the person is "reviewer", an unrecorded author
- * "unknown") and the stored origins; never shows a code. */
+ * (another person's username in a shared project), Agent, Kanava for its own Auto-fix, Align and accept and Final edit
+ * (#413), Imported English, Accepted suggestion, or Not recorded where the library holds no record of it. Takes the
+ * versions API's codes (the person is "reviewer", an unrecorded author "unknown") and the stored origins; never shows a
+ * code. */
 export function revisionAuthor(code: string, username?: string | null): string {
   if (code === 'reviewer' || code === 'human') return username === undefined ? 'You' : personName(username);
   return authors[code] ?? 'Not recorded';
