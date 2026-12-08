@@ -338,13 +338,17 @@ def test_publication_keeps_editorial_replies_with_their_question(published):
 
 
 def test_preview_explains_the_print_friendly_pdf_palette(published):
+    from bs4 import BeautifulSoup
+
     from kanava.publication_render import render_html
 
     services, project, request = published
     pid = project['project']['project_id']
     preview = services.publications.preview(pid, request)['html']
+    page = BeautifulSoup(preview, 'html.parser')
     notice = 'Print-friendly PDF uses white pages with dark text.'
-    assert notice in preview and '--background:#262421' in preview
+    assert notice in page.select_one('.preview-note').get_text() and '--background:#262421' in preview
+    assert not page.select('.title,.meta')
 
     doc = capture(published)
     repo = services.workspace.repo
