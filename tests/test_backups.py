@@ -516,6 +516,28 @@ def test_http_backup_download_upload_restore_and_preferences(tmp_path):
         }
 
 
+def test_backup_retry_route_requeues_a_failed_task_once(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "library", enable_workers=False)
+    backups = app.state.services.backups
+    task = backups.enqueue("backup-to-retry")
+    task_id = task["task_id"]
+
+    def unavailable(_task):
+        raise OSError("Temporary backup destination unavailable.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backups, "create", unavailable)
+        assert backups.run_next()
+    with TestClient(app, base_url="http://localhost", headers={"X-Kanava-Client": "test"}) as client:
+        assert client.get("/api/backups").json()["tasks"][0]["state"] == "failed"
+        path = f"/api/backups/{task_id}/retry"
+        retried = client.post(path).raise_for_status().json()
+        assert (retried["task_id"], retried["state"], retried["error"]) == (task_id, "queued", None)
+        refused = client.post(path)
+        assert (refused.status_code, refused.json()["code"]) == (409, "REVISION_CONFLICT")
+        completed(backups, retried)
+
+
 def test_declared_missing_font_dependency_is_rejected_even_with_consistent_zip(library, tmp_path):
     b, _, _ = library
     task = completed(b, b.enqueue("font-graph"))
