@@ -1,12 +1,17 @@
 import json
 import os
+import subprocess
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from kanava import cli as cli_module
 from kanava.cli import TEXT_ONLY_INSTRUCTIONS, Cli
 from kanava.contracts import ExecutionProfile, TokenizationResponse
 from kanava.errors import KanavaError
@@ -16,33 +21,10 @@ from kanava.errors import KanavaError
 def cli_process(tmp_path):
     script = tmp_path / 'fake-codex'
     script.write_text('''#!/usr/bin/env python3
-import json,os,sys,time
+import json,sys,time
 from pathlib import Path
 args=sys.argv
 prompt=json.load(sys.stdin)
-if prompt.get('capacity'):
-    trace=Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'])/'trace-test'
-    trace.mkdir(parents=True)
-    def event(kind, **values):
-        with (trace/'trace.jsonl').open('a') as f:
-            f.write(json.dumps({'schema_version':1,'wall_time_unix_ms':int(time.time()*1000),
-                               'payload':{'type':kind,**values}})+'\\n')
-    event('inference_started')
-    time.sleep(.1)
-    event('inference_failed', error='Selected model is at capacity. Please try a different model.')
-    if prompt['capacity']=='forever':time.sleep(30)
-    time.sleep(prompt.get('capacity_backoff', .5))
-    event('inference_started')
-    time.sleep(prompt['generation'])
-if prompt.get('recover'):
-    trace = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
-    trace.mkdir(parents=True)
-    events = [{'type':'inference_started'},
-              {'type':'inference_failed','error':'idle timeout waiting for websocket'},
-              {'type':'inference_started'}]
-    (trace / 'trace.jsonl').write_text(''.join(json.dumps(
-        {'schema_version':1,'wall_time_unix_ms':i,'payload':e}) + '\\n' for i,e in enumerate(events)))
-    time.sleep(prompt['recover'])
 if prompt.get('sleep'): time.sleep(10)
 response={'tokens':['བོད་','ཡིག','།']}
 if prompt.get('invalid'): response={'tokens':['x'],'unexpected':True}
@@ -59,6 +41,72 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'cached_in
     return {'schema_version': 1, 'executable': str(script), 'cli_version': 'fixture', 'authentication': 'ChatGPT',
             'requested_model': 'gpt-6.2-sol', 'requested_reasoning': 'max', 'context_window': 272000,
             'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6.2-sol'}}
+
+
+@pytest.fixture
+def timed_cli(work, cli_process, monkeypatch):
+    cli = Cli(work[0])
+    scheduled = deque()
+    elapsed = 0.0
+    epoch = 1_800_000_000
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed = round(elapsed + seconds, 3)
+        while scheduled and scheduled[0][0] <= elapsed:
+            at, deliver = scheduled.popleft()
+            deliver(at)
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed, time=lambda: epoch + elapsed, sleep=advance)
+    monkeypatch.setattr(cli_module, 'time', clock)
+
+    def run(events, *, finish=None, timeout=1, operation='translation', prepare=None):
+        process = SimpleNamespace(returncode=None)
+        process.poll = lambda: process.returncode
+
+        def launch(args, *, stdin, stdout, stderr, env, start_new_session):
+            root = Path(args[-1]).parent
+            trace = Path(env['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
+            trace.mkdir(parents=True)
+            if prepare:
+                prepare(trace, stderr)
+
+            def emit(at, payload):
+                with (trace / 'trace.jsonl').open('a') as stream:
+                    stream.write(json.dumps({'schema_version': 1, 'wall_time_unix_ms': round((epoch + at) * 1000),
+                                             'payload': payload}) + '\n')
+
+            def complete(at):
+                command = json.loads((root / 'command.json').read_text())['command']
+                subprocess.run(command, stdin=stdin, stdout=stdout, stderr=stderr, env=env, check=True)
+                (root / 'process.json').write_text(json.dumps({'state': 'finished', 'exit_code': 0,
+                                                               'completed_at': epoch + at, 'completed_monotonic': at}))
+                process.returncode = 0
+
+            scheduled.extend((at, partial(emit, payload=payload)) for at, payload in events)
+            if finish is not None:
+                scheduled.append((finish, complete))
+            advance(0)
+            return process
+
+        def stop(child):
+            if child.returncode is None:
+                child.returncode = -15
+
+        monkeypatch.setattr(cli_module, 'subprocess', SimpleNamespace(
+            Popen=launch, SubprocessError=subprocess.SubprocessError))
+        monkeypatch.setattr(cli, 'stop', stop)
+        profile = ExecutionProfile().model_copy(update={'timeout_seconds': timeout})
+        result = cli.execute('req', operation, {}, TokenizationResponse, profile, preflight=cli_process)
+        with cli.r.connection() as db:
+            ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
+            return result, cli.r.document(db, ref)['cli_diagnostics']
+
+    return SimpleNamespace(cli=cli, clock=clock, advance=advance, run=run)
+
+
+INFERENCE_STARTED = {'type': 'inference_started'}
+CAPACITY_FAILURE = {'type': 'inference_failed', 'error': 'Selected model is at capacity.'}
 
 
 @pytest.mark.parametrize("cleanup_fails", [False, True])
@@ -183,6 +231,17 @@ time.sleep(30)
     app = create_app(tmp_path / 'library', enable_workers=False)
     pipeline = app.state.services.pipeline
     monkeypatch.setattr(pipeline.cli, 'preflight', lambda profile: cli_process)
+    observe = pipeline.cli._observe_inference_failures
+    observed_again = threading.Event()
+
+    def track_observations(request_id, operation, attempt_id, trace_dir, observed):
+        repeat = bool(observed)
+        events = observe(request_id, operation, attempt_id, trace_dir, observed)
+        if repeat and events:
+            observed_again.set()
+        return events
+
+    monkeypatch.setattr(pipeline.cli, '_observe_inference_failures', track_observations)
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'}) as client, ThreadPoolExecutor(max_workers=1) as pool:
         response = client.post('/api/projects', headers={'X-Operation-Id': 'capacity-fixture'},
             json={'text': 'བོད་ ཡིག།'})
@@ -209,64 +268,42 @@ time.sleep(30)
             other = client.post('/api/projects', headers={'X-Operation-Id': 'other-capacity-fixture'},
                 json={'text': 'བོད་ ཡིག།'}).json()
             assert client.get(f"/api/jobs/{other['job_id']}/failures-page").json()['items'] == []
-            threading.Event().wait(1.1)  # The same retained trace event must not be reported twice.
+            assert observed_again.wait(8)
             assert client.get(path, params={'after': page['next_after']}).json()['items'] == []
         finally:
             client.post(f'/api/jobs/{jid}/control', json={'action': 'cancel'})
             future.result(timeout=10)
 
 
-def test_cli_timeout_distinguishes_slot_wait_from_provider_execution(work, cli_process):
-    Path(cli_process["executable"]).write_text("""#!/usr/bin/env python3
-import json, os, sys, time
-from pathlib import Path
-trace = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
-trace.mkdir(parents=True)
-event = {'schema_version': 1, 'thread_id': 'fixture-thread', 'wall_time_unix_ms': 123,
-         'payload': {'type': 'inference_started', 'request_payload': 'private trace payload'}}
-failed = {**event, 'wall_time_unix_ms': 234, 'payload': {'type': 'inference_failed',
-          'error': 'stream disconnected before completion: idle timeout waiting for websocket',
-          'upstream_request_id': 'req-provider', 'partial_response_payload': 'private trace payload'}}
-(trace / 'trace.jsonl').write_text(json.dumps(event) + '\\n' + json.dumps(failed) + '\\n{"unfinished":')
-line = 'timestamp DEBUG codex_core::stream_events_utils: Output item item_type="reasoning" item_id="rs_one"'
-print(line, line, sep='\\n', file=sys.stderr)
-time.sleep(30)
-""")
-    cli = Cli(work[0])
-    waiting = threading.Event()
+def test_cli_timeout_distinguishes_slot_wait_from_provider_execution(timed_cli):
+    def prepare(trace, stderr):
+        event = {'schema_version': 1, 'thread_id': 'fixture-thread', 'wall_time_unix_ms': 123,
+                 'payload': {'type': 'inference_started', 'request_payload': 'private trace payload'}}
+        failed = {**event, 'wall_time_unix_ms': 234, 'payload': {'type': 'inference_failed',
+                  'error': 'stream disconnected before completion: idle timeout waiting for websocket',
+                  'upstream_request_id': 'req-provider', 'partial_response_payload': 'private trace payload'}}
+        (trace / 'trace.jsonl').write_text(json.dumps(event) + '\n' + json.dumps(failed) + '\n{"unfinished":')
+        line = b'timestamp DEBUG codex_core::stream_events_utils: Output item item_type="reasoning" item_id="rs_one"\n'
+        stderr.write(line * 2)
+        stderr.flush()
 
-    class ObservableSlot:
-        slot = threading.BoundedSemaphore(1)
+    class Slot:
+        acquired = False
 
         def acquire(self, timeout):
-            waiting.set()
-            return self.slot.acquire(timeout=timeout)
+            timed_cli.advance(.15)
+            self.acquired = True
+            return True
 
         def release(self):
-            self.slot.release()
+            self.acquired = False
 
-    cli.slots = ObservableSlot()
-    cli.slots.slot.acquire()
-
-    def release():
-        if waiting.wait(5):
-            threading.Event().wait(.15)
-        cli.slots.release()
-
-    releaser = threading.Thread(target=release)
-    releaser.start()
-    try:
-        profile = ExecutionProfile().model_copy(update={"timeout_seconds": 1})
-        result = cli.execute('req', 'translation', {}, TokenizationResponse, profile, preflight=cli_process)
-    finally:
-        releaser.join()
-
+    cli = timed_cli.cli
+    cli.slots = Slot()
+    result, diagnostics = timed_cli.run([], prepare=prepare)
     assert result.error['code'] == 'EXECUTION_TIMEOUT'
-    with cli.r.connection() as db:
-        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
-        event = cli.r.document(db, ref)
-    diagnostics = event['cli_diagnostics']
-    assert diagnostics['capacity_wait_ms'] >= 120
+    assert not cli.slots.acquired
+    assert diagnostics['capacity_wait_ms'] == 150
     assert diagnostics['process_ms'] >= 1000
     assert diagnostics['trace_available'] and diagnostics['thread_id'] == 'fixture-thread'
     assert diagnostics['inference_events'] == [
@@ -275,21 +312,20 @@ time.sleep(30)
          'partial_response': True, 'failure': 'websocket_idle_timeout'},
     ]
     assert diagnostics['completed_output_items'] == {'reasoning': 1}
-    assert 'private trace payload' not in json.dumps(event)
+    assert 'private trace payload' not in json.dumps(diagnostics)
     assert not (cli.r.directory / 'runtime' / result.execution.attempt_id).exists()
     assert result.execution.token_usage is None
 
 
 @pytest.mark.parametrize('delay,expected', [(2.5, 'completed'), (7, 'failed')])
-def test_cli_allows_one_bounded_transport_recovery(work, cli_process, delay, expected):
-    cli = Cli(work[0])
-    profile = ExecutionProfile().model_copy(update={'timeout_seconds': 2})
-    result = cli.execute('req', 'translation', {'recover': delay}, TokenizationResponse, profile, preflight=cli_process)
+def test_cli_allows_one_bounded_transport_recovery(timed_cli, delay, expected):
+    events = [(0, INFERENCE_STARTED),
+              (.1, {'type': 'inference_failed', 'error': 'idle timeout waiting for websocket'}),
+              (.2, INFERENCE_STARTED)]
+    result, diagnostics = timed_cli.run(events, finish=delay, timeout=2)
     assert result.execution.status == expected
     assert (result.error or {}).get('code') == ('EXECUTION_TIMEOUT' if expected == 'failed' else None)
-    with cli.r.connection() as db:
-        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
-        assert cli.r.document(db, ref)['cli_diagnostics']['recovery_seconds'] == 2
+    assert diagnostics['recovery_seconds'] == 2
 
 
 def test_capacity_retries_do_not_extend_the_transport_recovery_deadline(tmp_path):
@@ -307,23 +343,34 @@ def test_capacity_retries_do_not_extend_the_transport_recovery_deadline(tmp_path
     assert not transport_recovery_started(tmp_path)
 
 
-@pytest.mark.parametrize('generation,status', [(.6, 'completed'), (1.6, 'failed')])
-def test_capacity_wait_does_not_consume_the_generation_budget(work, cli_process, generation, status):
-    cli = Cli(work[0])
-    result = cli.execute('req', 'translation', {'capacity': 'once', 'generation': generation},
-        TokenizationResponse, ExecutionProfile().model_copy(update={'timeout_seconds': 1}), preflight=cli_process)
+@pytest.mark.parametrize('generation,observer_delay,status', [
+    (.6, 0, 'completed'),
+    (1.2, 0, 'failed'),
+    (.6, 3, 'completed'),
+    (1.6, 3, 'failed'),
+])
+def test_capacity_wait_does_not_consume_the_generation_budget(timed_cli, monkeypatch, generation,
+                                                             observer_delay, status):
+    def sleep(seconds):
+        # A descheduled observer can wake up after the guardian has already exited.
+        delay = observer_delay if timed_cli.clock.monotonic() == 1 else seconds
+        timed_cli.advance(delay)
+
+    if observer_delay:
+        monkeypatch.setattr(timed_cli.clock, 'sleep', sleep)
+    events = [(0, INFERENCE_STARTED), (0, CAPACITY_FAILURE), (.6, INFERENCE_STARTED)]
+    result, diagnostics = timed_cli.run(events, finish=.6 + generation)
+
     assert result.execution.status == status
-    with cli.r.connection() as db:
-        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
-        diagnostics = cli.r.document(db, ref)['cli_diagnostics']
-    assert diagnostics['model_capacity_wait_ms'] >= 500
+    assert (result.error or {}).get('code') == ('EXECUTION_TIMEOUT' if status == 'failed' else None)
+    assert diagnostics['model_capacity_wait_ms'] == 600
     assert diagnostics['recovery_seconds'] == 0
     assert diagnostics['process_ms'] > 1000
 
 
-
-def test_generation_deadline_refreshes_capacity_events_before_timing_out(work, cli_process, monkeypatch):
-    cli = Cli(work[0])
+@pytest.mark.parametrize('observation_delay', [.4, 1.1])
+def test_generation_deadline_refreshes_capacity_events_before_timing_out(timed_cli, monkeypatch, observation_delay):
+    cli = timed_cli.cli
     observe = cli._observe_inference_failures
     observations = 0
 
@@ -332,19 +379,18 @@ def test_generation_deadline_refreshes_capacity_events_before_timing_out(work, c
         observations += 1
         events = observe(*args)
         if observations == 1:
-            time.sleep(.4)  # Put the next periodic trace check beyond the initial deadline.
-            return []
+            timed_cli.advance(observation_delay)  # The trace can change while the initial observation is blocked.
         return events
 
     monkeypatch.setattr(cli, '_observe_inference_failures', delayed_first_observation)
-    result = cli.execute('req', 'translation', {'capacity': 'once', 'generation': .6},
-        TokenizationResponse, ExecutionProfile().model_copy(update={'timeout_seconds': 1}), preflight=cli_process)
+    events = [(.1, INFERENCE_STARTED), (.2, CAPACITY_FAILURE), (.7, INFERENCE_STARTED)]
+    result, _ = timed_cli.run(events, finish=1.3)
     assert observations >= 2 and result.execution.status == 'completed'
 
 
 @pytest.mark.parametrize('generation,status', [(.4, 'completed'), (4, 'failed')])
-def test_late_capacity_admission_preserves_a_bounded_generation_window(work, cli_process, monkeypatch, generation, status):
-    cli = Cli(work[0])
+def test_late_capacity_admission_preserves_a_bounded_generation_window(timed_cli, monkeypatch, generation, status):
+    cli = timed_cli.cli
     observe = cli._observe_inference_failures
     delayed = False
 
@@ -354,34 +400,25 @@ def test_late_capacity_admission_preserves_a_bounded_generation_window(work, cli
         if not delayed and events and events[-1].get('failure') == 'model_capacity':
             # Admission can happen between reading the old failure and the boundary recheck.
             delayed = True
-            until = time.monotonic() + 5
-            while time.monotonic() < until:
-                admitted = observe(*args)
-                if admitted and admitted[-1]['kind'] == 'inference_started':
-                    break
-                time.sleep(.01)
-            else:
-                pytest.fail('The fixture did not resume inference.')
+            timed_cli.advance(2.2)
         return events
 
     monkeypatch.setattr(cli, '_observe_inference_failures', slow_observation)
-    result = cli.execute('req', 'translation', {'capacity': 'once', 'capacity_backoff': 3, 'generation': generation},
-        TokenizationResponse, ExecutionProfile().model_copy(update={'timeout_seconds': 3}), preflight=cli_process)
+    events = [(.05, INFERENCE_STARTED), (.15, CAPACITY_FAILURE), (3.15, INFERENCE_STARTED)]
+    result, diagnostics = timed_cli.run(events, finish=3.15 + generation, timeout=3)
     assert delayed and result.execution.status == status
+    assert diagnostics['model_capacity_wait_ms'] == 3100
     if status == 'failed':
         assert result.error['code'] == 'EXECUTION_TIMEOUT'
         assert result.error['message'] == 'The CLI exceeded its configured time limit.'
 
 
-def test_capacity_wait_itself_has_a_bounded_limit(work, cli_process):
-    cli = Cli(work[0])
-    result = cli.execute('req', 'translation', {'capacity': 'forever'}, TokenizationResponse,
-        ExecutionProfile().model_copy(update={'timeout_seconds': 1}), preflight=cli_process)
+def test_capacity_wait_itself_has_a_bounded_limit(timed_cli):
+    events = [(.1, INFERENCE_STARTED), (.2, CAPACITY_FAILURE)]
+    result, diagnostics = timed_cli.run(events)
     assert result.error['code'] == 'EXECUTION_TIMEOUT' and 'capacity waiting' in result.error['message']
-    with cli.r.connection() as db:
-        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
-        diagnostics = cli.r.document(db, ref)['cli_diagnostics']
-    assert 900 <= diagnostics['process_ms'] < 3000
+    assert diagnostics['model_capacity_wait_ms'] == 1000
+    assert diagnostics['process_ms'] == 1100
     assert diagnostics['recovery_seconds'] == 0
 
 
@@ -423,18 +460,20 @@ def test_capacity_admission_after_large_trace_prefix_is_observed(tmp_path):
 
 
 @pytest.mark.parametrize('operation', ['tokenization', 'translation'])
-def test_slow_trace_observation_honors_the_recovery_deadline(work, cli_process, monkeypatch, operation):
-    cli = Cli(work[0])
+def test_slow_trace_observation_honors_the_recovery_deadline(timed_cli, monkeypatch, operation):
+    cli = timed_cli.cli
     observe = cli._observe_inference_failures
 
     def delayed_observation(*args):
         events = observe(*args)
-        time.sleep(3)  # The subprocess can finish while observation is blocked.
+        timed_cli.advance(3)  # The subprocess can finish while observation is blocked.
         return events
 
     monkeypatch.setattr(cli, '_observe_inference_failures', delayed_observation)
-    result = cli.execute('req', operation, {'recover':1.2}, TokenizationResponse,
-        ExecutionProfile().model_copy(update={'timeout_seconds':1}), preflight=cli_process)
+    events = [(.1, INFERENCE_STARTED),
+              (.2, {'type': 'inference_failed', 'error': 'idle timeout waiting for websocket'}),
+              (.3, INFERENCE_STARTED)]
+    result, _ = timed_cli.run(events, finish=1.2, operation=operation)
     assert result.error and result.error['code'] == 'EXECUTION_TIMEOUT'
 
 
