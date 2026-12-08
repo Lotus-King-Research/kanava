@@ -1,7 +1,8 @@
 import pytest
 from conftest import response_for, retain_execution
+from fastapi.testclient import TestClient
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.cli import Result
 from kanava.contracts import (
     DraftCommit,
@@ -129,6 +130,23 @@ def test_memory_reuse_preserves_origin_and_requires_fresh_alignment(library):
         assert s.workspace.head(db,eid,1)['pair_revision_id']==pair['pair_revision_id']
         origin=s.workspace.repo.document(db,draft['provenance_ref'])
         assert origin['memory_record_ref']==entry['record_ref']
+
+
+def test_memory_reuse_route_protects_the_current_draft(library):
+    s, _, eid, pair = library
+    entry = s.memory.search('Tibetan')['entries'][0]
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        passage = f'/api/editions/{eid}/segments/1'
+        body = {'operation_id': 'reuse-memory', 'record_id': entry['record_id'], 'client_id': 'test',
+                'expected_sequence': 0, 'expected_parent_revision': pair['revision']}
+        draft = client.post(passage + '/reuse', json=body).raise_for_status().json()
+        assert (draft['text'], draft['origin'], draft['alignment']) == (entry['target_text'], 'memory_reuse', None)
+        refused = client.post(passage + '/reuse', json={**body, 'operation_id': 'stale-reuse'})
+        assert (refused.status_code, refused.json()['code']) == (409, 'DRAFT_CONFLICT')
+        current = client.get(passage).raise_for_status().json()
+        assert current['draft']['sequence'] == draft['sequence']
+        assert current['head']['pair_revision_id'] == pair['pair_revision_id']
 
 
 def test_find_examples_has_real_corpus_and_memory_without_cli(library):
