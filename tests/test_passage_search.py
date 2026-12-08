@@ -62,7 +62,7 @@ def test_status_filters_keep_accepted_checkpoints_distinct_from_dirty_drafts(pub
     assert ids(s, eid, 'untranslated') == []
 
 
-def test_policy_updates_use_applicable_changes_and_explicit_human_acknowledgement(published):
+def test_policy_updates_use_applicable_changes_and_explicit_human_acknowledgement(published, person_actor):
     s, _, request = published
     eid = request.translation_edition_id
     ready(published)
@@ -156,7 +156,7 @@ def test_editing_window_counts_ai_findings_as_the_filter_does(published):
     assert all('list_item_id' in item for item in s.reading.index(eid)['items'])
 
 
-def test_ready_projection_cannot_borrow_another_edition_human_event(published):
+def test_ready_projection_cannot_borrow_another_edition_human_event(published, person_actor):
     s, project, request = published
     eid = request.translation_edition_id
     ready(published)
@@ -202,7 +202,7 @@ def test_find_ignores_case_in_english_and_keeps_tibetan_exact(published):
     assert found('བོད༌', 'source') == {} and found('བོད་ཡིག', 'source') == {}
 
 
-def test_unresolved_navigation_uses_source_order_filters_and_current_edition(published):
+def test_unresolved_navigation_uses_source_order_filters_and_current_edition(published, person_actor):
     s, project, request = published
     eid = request.translation_edition_id
     other = next(e['translation_edition_id'] for e in project['editions'] if e['translation_edition_id'] != eid)
@@ -272,7 +272,7 @@ def test_compiled_policy_delta_matches_retained_fingerprint(published, change):
         assert (all_passages or any(term in source for term in terms)) == (s.policies.fingerprint(before, source) != s.policies.fingerprint(after, source))
 
 
-def test_initial_translation_uncertainty_is_visible_even_after_ai_review_passes(work, segmented):
+def test_initial_translation_uncertainty_is_visible_even_after_ai_review_passes(work, segmented, person_actor):
     from conftest import response_for, retain_execution
 
     from kanava.api import Services

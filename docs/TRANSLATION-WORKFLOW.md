@@ -143,6 +143,8 @@ The editor works from the current saved English of every passage, with review fi
 
 A passage's notes are its conversation ([PRODUCT.md](PRODUCT.md#the-passage-inspector)). **Ask the translator** sends a note to the AI translator (`annotation` role, "Note replies"), which replies in it and saves any change as a draft, never Ready.
 
+**Keep the wording** settles the translator questions in that point for the accepted revision and its current evidence. Reopening the point also reopens its questions.
+
 When an investigation settles a translator question without changing the English, `POST /api/editions/{id}/segments/{n}/translation-issues/resolve` (`TranslationIssueResolution`) records the questions and evidence in a completed source note, accepts a revision with the remaining questions and queues a fresh review. English, source, alignment, formatting and Ready are unchanged.
 
 ## Source corrections keep unchanged English

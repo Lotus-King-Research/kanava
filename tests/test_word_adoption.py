@@ -78,7 +78,7 @@ def test_adoption_rejects_changed_comparison_atomically(library, change):
     assert s.editor.state(eid, 1) == before and s.realignment.list(eid, 1) == queued
 
 
-def test_queue_failure_rolls_back_adoption_and_ready(library, monkeypatch):
+def test_queue_failure_rolls_back_adoption_and_ready(library, monkeypatch, person_actor):
     s, p, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     change_other(s, p, eid)
@@ -91,7 +91,7 @@ def test_queue_failure_rolls_back_adoption_and_ready(library, monkeypatch):
     assert s.realignment.list(eid, 1) == []
 
 
-def test_adoption_clears_ready_and_portable_restore_retains_dependency_graph(library, tmp_path):
+def test_adoption_clears_ready_and_portable_restore_retains_dependency_graph(library, tmp_path, person_actor):
     from test_backups import completed, upload
     s, p, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')

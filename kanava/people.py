@@ -15,7 +15,7 @@ import threading
 from collections import OrderedDict
 from contextlib import contextmanager
 
-from .storage import AUDIT_ACCOUNT
+from .storage import AUDIT_ACCOUNT, KANAVA_AUTOMATION
 
 PERSON = 'local-user'  # The actor of a person's own request; agents, workers and imports act under other names.
 _EDITION_KINDS = ('draft.saved', 'translation.accepted', 'points.decided', 'proposal.accepted', 'proposal.declined')
@@ -139,9 +139,12 @@ def people(services, project_id=None, edition_id=None):
 def name_notes(services, project_id, notes):
     """Name who wrote each note of a thread list or a thread's replies."""
     with people(services, project_id=project_id) as found:
-        if found:
-            for note in notes:
+        for note in notes:
+            if found:
                 found.note(note)
+            if note.get('actor') == KANAVA_AUTOMATION and 'Final edit' in note.get('tags', []):
+                # The existing thread renderer uses this role with the Final edit tag to display Editor.
+                note.update(actor='agent', audit_actor=KANAVA_AUTOMATION)
     return notes
 
 

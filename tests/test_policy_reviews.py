@@ -16,7 +16,7 @@ def jobs(s):
         return [dict(row) for row in db.execute("SELECT * FROM jobs WHERE kind='review' ORDER BY rowid")]
 
 
-def test_dictionary_permission_changes_queue_current_review_and_preserve_accepted_text(library):
+def test_dictionary_permission_changes_queue_current_review_and_preserve_accepted_text(library, person_actor):
     from kanava.contracts import SettingSave
     from kanava.dictionary_access import NO_DICTIONARIES, save
 
@@ -51,7 +51,7 @@ def policy(s, project, revision=0, style="Use concise English.", entries=None):
     )["policy"]
 
 
-def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(library):
+def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(library, person_actor):
     s, project, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     policy(s, project)

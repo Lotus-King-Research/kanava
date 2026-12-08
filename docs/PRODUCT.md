@@ -85,6 +85,8 @@ The Reader shows the selected edition alone, continuously, in one of five layout
 
 Publish chooses the source edition, the translation edition, one of the five layouts, which notes to include (Research references, Editorial comments, Pedurma apparatus), draft or final, and the publication's typography, with an unsaved live preview. Output is HTML, editable Word, PDF, text or Markdown. Saved publications keep immutable text, style and font snapshots. Final output accepts only passages that are accepted and Ready; Draft can include working text. The whole text's problems for a final publication are counted once for the setup, grouped by kind, each linking to its passage in Translate (`POST /api/projects/{id}/publication-problems`, which saves nothing); the draft banner names that count and the passages the preview page holds. Publish chooses its editions in its own setup, so the bar shows no edition picker there.
 
+**Print-friendly PDF** is on by default and gives PDFs white pages with dark text. The live preview uses the publication's palette. Turn off Print-friendly PDF to use that palette in the PDF.
+
 ## Library and New project
 
 The **Library** is the home place, one view at home and over an open text: a ledger of every project.

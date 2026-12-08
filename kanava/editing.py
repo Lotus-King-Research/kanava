@@ -43,7 +43,7 @@ from .integrity import (
 )
 from .passages import AI_REVIEW, policy_change
 from .policies import Policies
-from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
+from .storage import SHARED_PROJECT, editor_actor, identity, now
 from .translation import Translations
 
 REVIEW_RUBRIC = {
@@ -108,7 +108,8 @@ class Editor:
             diagnostics = [Diagnostic(code="ALIGNMENT_INCOMPLETE", path="alignment", message="Text is saved; alignment needs review.")]
         if not valid and not self.w.word_matching(db, edition.project_id):
             alignment, valid, diagnostics = alignment or [], True, []
-        origin = "agent" if AUDIT_ACTOR.get() == "agent" and request.origin == "human" else request.origin
+        actor = editor_actor()
+        origin = "agent" if actor == "agent" and request.origin == "human" else request.origin
         if origin not in {"human", "agent"} and request.provenance_ref is None:
             fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")
         if request.provenance_ref:
@@ -118,7 +119,9 @@ class Editor:
             provenance = {'schema_version': 1, 'kind': origin + '_draft_edit'}
         else:
             provenance = self.r.document(db, request.provenance_ref)
-        provenance_ref = self.r.artifact(db, {**provenance, 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'translator-ai' if request.origin == 'ai_annotation' else 'local-user', 'action': request.action,
+        if request.origin == 'ai_annotation' and actor != 'agent':
+            actor = 'translator-ai'
+        provenance_ref = self.r.artifact(db, {**provenance, 'actor': actor, 'action': request.action,
             'operation_id': request.operation_id, 'client_id': request.client_id,
             'input_provenance_ref': request.provenance_ref,
             'previous_draft_ref': self.r.reference(db, previous_row[0]) if previous_row else None,
@@ -195,8 +198,8 @@ class Editor:
             if old and cuts == [t.end for t in old.tokens[:-1]]:
                 fail('TOKEN_SNAPSHOT_INVALID', 'The proposed word grouping is unchanged.')
             _, manifest_ref = self.w.manifest(db, edition.text_version_id)
-            actor = 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user'
-            provider = 'agent' if actor == 'agent' else 'human'
+            actor = editor_actor()
+            provider = 'human' if actor == 'local-user' else 'agent'
             profile_ref = self.r.artifact(db, {'schema_version': 1, 'profile_id': provider + '-source-boundaries-1',
                 'offset_unit': 'unicode-scalar', 'canonical_text': 'unchanged', 'actor': actor})
             provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_correction', 'actor': actor,
@@ -250,7 +253,7 @@ class Editor:
             if snapshot_id == preferred.token_snapshot_id:
                 fail('TOKEN_SNAPSHOT_INVALID', 'This translation already uses the preferred word grouping.')
             validate_tokens(segment.source_text, preferred.tokens, self.w.character(db, preferred.character_profile_ref))
-            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_adoption', 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user',
+            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_adoption', 'actor': editor_actor(),
                 'operation_id': request.operation_id, 'translation_edition_id': edition_id,
                 'previous_snapshot_ref': self.r.reference(db, snapshot_id) if snapshot_id else None,
                 'adopted_snapshot_ref': self.r.reference(db, preferred.token_snapshot_id),
@@ -341,7 +344,7 @@ class Editor:
                 if not record or record[0] not in record_kinds:
                     fail("ARTIFACT_MISSING", "Memory origin must be a retained translation.")
         policy_ref = self.p.pin(db, edition)
-        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
+        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor=editor_actor(),
                               kind=draft.origin, before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
                               after_ref=candidate_ref, lineage_ref=draft.provenance_ref,
                               expected_parent_revision=request.expected_parent_revision,
@@ -487,7 +490,7 @@ class Editor:
                 new_text = new_text[:proposal.start] + proposal.new_text + new_text[proposal.end:]
             provenance = self.r.artifact(db, {"schema_version": 1, "kind": "suggestion_acceptance",
                                              "proposal_ids": request.proposal_ids, "operation_id": request.operation_id,
-                                             "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user", "before": text, "after": new_text})
+                                             "actor": editor_actor(), "before": text, "after": new_text})
             # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
             full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
             alignment = first.proposed_alignment if full else None
@@ -564,7 +567,7 @@ class Editor:
     def _review(self, db, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None):
         pair = self.r.load(db, pair_id, PairRevision, "pair_revision")
         policy_ref = None
-        reviewer_id = "local-user"
+        reviewer_id = editor_actor()
         if reviewer_kind == "ai":
             if not execution_ref:
                 fail("ARTIFACT_MISSING", "AI review requires its retained execution.")
@@ -581,6 +584,8 @@ class Editor:
             if context.get("policy"):
                 policy_ref = self.r.artifact(db, context["policy"])
         else:
+            if reviewer_id != 'local-user':
+                fail('HUMAN_REVIEW_REQUIRED', 'A human editor must record a human review.', 403)
             policy_ref = self.p.pin(db, self.w.edition(db, pair.translation_edition_id))
         source = self.w.load_snapshot(db, pair.source_token_snapshot_id, pair.text_version_id, pair.segment_id, "source")
         source_ids = {t.token_id for t in source.tokens}
@@ -657,8 +662,8 @@ class Editor:
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
         # Ready is an explicit human review contract, including direct service callers.
-        if request.ready and AUDIT_ACTOR.get() == "agent":
-            fail("HUMAN_REVIEW_REQUIRED", "An agent cannot grant human Ready approval.", 403)
+        if request.ready and editor_actor() != "local-user":
+            fail("HUMAN_REVIEW_REQUIRED", "A human editor must mark this passage Ready.", 403)
         payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)
@@ -677,7 +682,9 @@ class Editor:
             status = self.p.status(db, edition, source, head["policy_snapshot_ref"])
             reviews = self._reviews(db, head["pair_revision_id"])
             latest = {review["reviewer_kind"]: review for review in reviews}
-            findings = bool(head["translation_issues"] or status["outdated"] or status["conflicts"] or
+            current = self.points_in(db, edition, segment_id, head, source=source, reviews=reviews, status=status)
+            issues = passage_points.unanswered_issues(head, current)
+            findings = bool(issues or status["outdated"] or status["conflicts"] or
                             any(r["outcome"] != "pass" or r["findings"] for r in latest.values()))
             validation = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation")
             findings |= bool(validation.diagnostics)
@@ -688,7 +695,7 @@ class Editor:
                     diagnostics = list(validation.diagnostics)
                     for code, path, messages in (
                         ('ALIGNMENT_UNCERTAIN', 'alignment', uncertainties),
-                        ('TRANSLATION_ISSUE', 'translation', [issue['note'] for issue in head['translation_issues']]),
+                        ('TRANSLATION_ISSUE', 'translation', [issue['note'] for issue in issues]),
                         ('POLICY_REVIEW', 'policy', [finding['message'] for finding in status['conflicts'] + terminology]),
                     ):
                         diagnostics.extend(Diagnostic(code=code, path=path, message=message, severity='notice') for message in messages)
@@ -700,7 +707,6 @@ class Editor:
             event_id = self.record_ready(db, edition, segment_id, head["revision"], pair_ref, policy_ref,
                                          ready=request.ready, acknowledge_findings=request.acknowledge_findings)
             # Ready keeps the wording: what is still open is recorded as kept by it, and withdrawing Ready withdraws that.
-            current = self.points_in(db, edition, segment_id, head, source=source, reviews=reviews, status=status)
             kept = []
             basis = self._basis(db, head)
             if request.ready:
@@ -721,7 +727,7 @@ class Editor:
         """Store the Ready authority and projection inside the caller's validated transaction."""
         edition_id = edition.translation_edition_id
         event = {"segment_id": segment_id, "revision": revision,
-                 "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
+                 "actor": editor_actor(),
                  "pair_revision_ref": pair_ref, "text_version_id": edition.text_version_id,
                  "policy_snapshot_ref": policy_ref, "ready": ready, "acknowledge_findings": acknowledge_findings}
         if project_approval_event_id:
@@ -756,10 +762,17 @@ class Editor:
         row = db.execute(AI_REVIEW.format(revision="?"), (head["pair_revision_id"],)).fetchone() if head else None
         return json.loads(row[0])["review_event_id"] if row else None
 
+    def unanswered_translation_issues(self, db, edition, segment, head, answers, policy):
+        issues = head['translation_issues']
+        if issues and segment.segment_id in answers:
+            current = self.points_in(db, edition, segment.segment_id, head, source=segment.source_text, policy=policy)
+            return passage_points.unanswered_issues(head, current)
+        return issues
+
     def decide_point(self, edition_id: str, segment_id: int, point_id: str, request: PointDecision):
         """Keep the wording as it is for one point, or withdraw that answer; attributed to whoever made it."""
         payload = {"kind": "point_decision", "edition_id": edition_id, "segment_id": segment_id, "point_id": point_id,
-                   "request": request.model_dump(), "actor": AUDIT_ACTOR.get()}
+                   "request": request.model_dump(), "actor": editor_actor()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
@@ -887,8 +900,8 @@ class Editor:
         return self.r.load(db, record_id, kind="target_marks")["marks"] if row else []
 
     def _actor(self, document):
-        # Who acted, as the conversation names them: an agent, or the person using Kanava.
-        return "agent" if document.get("actor") == "agent" else "human"
+        actor = document.get("actor")
+        return "human" if actor == "local-user" else actor
 
     def _revision_by(self, db, revision):
         """Who made a revision: for a taken suggestion whoever took it, otherwise whoever committed it."""
@@ -960,7 +973,7 @@ class Editor:
             head = self.r.load(db, row[0], kind="pair_revision")
             marks = self._retained_marks(db, head)
         with self.r.transaction() as db:
-            provenance = self.r.artifact(db, {"schema_version": 1, "kind": "history_restore", "pair_revision_id": head["pair_revision_id"], "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"})
+            provenance = self.r.artifact(db, {"schema_version": 1, "kind": "history_restore", "pair_revision_id": head["pair_revision_id"], "actor": editor_actor()})
         restored = request.model_copy(update={"text": head["target_text"], "alignment": self._head_alignment(head),
                                              "source_token_snapshot_id": head["source_token_snapshot_id"], "marks": [Mark.model_validate(m) for m in marks],
                                              "origin": "human", "provenance_ref": provenance})

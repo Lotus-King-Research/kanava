@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
+import sqlite3
+from collections import Counter, OrderedDict
 from contextlib import nullcontext
+from threading import Lock
 
 from .contracts import PairRevision, Project, SourceEdition, TranslationEdition, ValidationRecord
 from .errors import KanavaError
 from .integrity import digest, json_bytes, validate_manifest
+from .passage_points import answered
 from .passages import Passages
 from .phonetics import input_fingerprint
 from .signoff import passage_finding
@@ -15,6 +18,54 @@ from .signoff import passage_finding
 _JOB_KINDS = {'pipeline', 'review', 'alignment', 'research', 'annotation', 'passage_fix'}
 _UNFINISHED = {'queued', 'running', 'blocked', 'paused', 'failed'}
 _FINAL_EDIT_FINISHED = {'final_edit_ready', 'final_edit_unchanged', 'final_edit_held'}
+
+
+class StatusCache:
+    """Reuse serialized status reports while the library snapshot stays current."""
+
+    def __init__(self, services):
+        self.services = services
+        self.path = services.workspace.repo.path
+        self.observer = None
+        self.version = None
+        self.responses = OrderedDict()
+        self.lock = Lock()
+
+    def _refresh(self):
+        if self.observer is None:
+            self.observer = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, check_same_thread=False)
+        # SQLite compares data_version across reads of the same connection. It observes commits by every writer,
+        # including a second workbench, even when a write did not create an audit event.
+        version = self.observer.execute('PRAGMA data_version').fetchone()[0]
+        if version != self.version:
+            self.responses.clear()
+            self.version = version
+        return version
+
+    def read(self, project_id):
+        with self.lock:
+            version = self._refresh()
+            if project_id in self.responses:
+                self.responses.move_to_end(project_id)
+                return self.responses[project_id]
+
+        body = json_bytes(status(self.services, project_id))
+        with self.lock:
+            # A report computed while a write was committing may have read the preceding snapshot.
+            if version == self._refresh():
+                self.responses[project_id] = body
+                self.responses.move_to_end(project_id)
+                if len(self.responses) > 8:
+                    self.responses.popitem(last=False)
+        return body
+
+    def close(self):
+        with self.lock:
+            if self.observer is not None:
+                self.observer.close()
+                self.observer = None
+            self.version = None
+            self.responses.clear()
 
 
 def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
@@ -99,6 +150,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
             ready_events = dict(db.execute(
                 "SELECT segment_id,event_id FROM ready WHERE edition_id=?", (eid,))) if for_approval else {}
             proposals = _open_proposals(r, db, eid) if approval_checks else {}
+            point_answers = answered(db, eid)
             members = []
             counts = dict(total=len(segments), translated=0, reviewed=0, structurally_valid=0,
                           phonetics=phonetics, uncommitted_drafts=0, review_findings=0,
@@ -135,7 +187,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 if dirty:
                     counts['uncommitted_drafts'] += 1
                     pending_segment('DRAFT_UNCOMMITTED', 'Accept or discard the differing translation draft.', sid)
-                counts['translation_issues'] += len(head['translation_issues'])
+                issues = services.editor.unanswered_translation_issues(db, edition, segment, head, point_answers, policy)
+                counts['translation_issues'] += len(issues)
                 counts['validation_findings'] += len(validation.diagnostics)
                 terminology = policies.checks(policy, segment.source_text, head['target_text'])
                 counts['terminology_findings'] += len(terminology)
@@ -174,8 +227,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                         pending_segment('AI_REVISION_REQUIRED', 'Resolve the material defects identified by the current AI review, then review the revised translation.', sid)
                 elif (project.signoff_cycle and not acknowledged and valid and not dirty and not conflicts
                       and not open_thread and not open_wording
-                      and (latest['outcome'] != 'pass' or latest['findings'] or head['translation_issues'] or terminology)):
-                    finding = passage_finding(r, db, head, retained, current_policy_ref, terminology)
+                      and (latest['outcome'] != 'pass' or latest['findings'] or issues or terminology)):
+                    finding = passage_finding(r, db, head, retained, current_policy_ref, terminology, issues)
                     signoff_findings.append(finding)
                     if finding['state'] == 'pending':
                         pending_segment('SIGNOFF_PREPARATION_PENDING', 'The agent is preparing findings for project sign-off.', sid)

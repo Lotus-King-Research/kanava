@@ -143,7 +143,7 @@ def test_an_answer_recorded_at_another_place_of_a_check_stays_with_it(passage, m
     assert data['decisions'] == {check['point_id']: answer}
 
 
-def test_keeping_a_point_is_recorded_with_its_reason_and_can_be_reopened(passage):
+def test_keeping_a_point_is_recorded_with_its_reason_and_can_be_reopened(passage, person_actor):
     s, _, eid = passage
     point = points(s, eid)[0]
     operation = identity()
@@ -219,7 +219,7 @@ def test_asking_the_translator_records_the_question_and_a_reply_links_without_de
     assert error.value.code == 'POINT_SUPERSEDED'
 
 
-def test_ready_keeps_what_is_open_and_withdrawing_it_restores_every_earlier_answer(passage):
+def test_ready_keeps_what_is_open_and_withdrawing_it_restores_every_earlier_answer(passage, person_actor):
     s, pid, eid = passage
     first, second = points(s, eid)
     asked = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
@@ -242,7 +242,7 @@ def test_ready_keeps_what_is_open_and_withdrawing_it_restores_every_earlier_answ
     assert second['decision']['reason'] == 'Mine.' and first['decision']['outcome'] == 'ask'
 
 
-def test_ready_without_open_points_keeps_nothing_and_an_agent_still_cannot_mark_ready(passage):
+def test_ready_without_open_points_keeps_nothing_and_an_agent_still_cannot_mark_ready(passage, person_actor):
     s, _, eid = passage
     for point in points(s, eid):
         decide(s, eid, point['point_id'], 'keep')
@@ -260,7 +260,7 @@ def proposal_state(s, eid, proposal_id):
     return next(p['state'] for p in s.editor.state(eid, 1)['proposals'] if p['proposal_id'] == proposal_id)
 
 
-def test_keeping_a_point_declines_its_suggestion_and_reopening_offers_it_again(passage):
+def test_keeping_a_point_declines_its_suggestion_and_reopening_offers_it_again(passage, person_actor):
     s, _, eid = passage
     first = points(s, eid)[0]
     suggestion = first['voices'][0]['proposal_id']
@@ -297,7 +297,7 @@ def test_sending_a_reply_about_a_point_to_the_translator_asks_about_it(passage):
     assert decision['outcome'] == 'ask' and decision['note_id'] == reply['annotation_id']
 
 
-def test_keeping_a_point_resolves_the_conversation_about_it_and_reopening_opens_it_again(passage):
+def test_keeping_a_point_resolves_the_conversation_about_it_and_reopening_opens_it_again(passage, person_actor):
     s, pid, eid = passage
     first = points(s, eid)[0]
     asked = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,

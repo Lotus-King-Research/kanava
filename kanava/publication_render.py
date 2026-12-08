@@ -235,6 +235,9 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
         + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf)
         + "</style></head><body><article>",
     ]
+    if scope is not None:
+        parts.append('<p class="meta">This preview uses the publication colors. '
+                     'Print-friendly PDF uses white pages with dark text.</p>')
     if document.include_metadata:
         parts.extend([
             '<h1 class="title">' + escape(document.title) + "</h1>",
