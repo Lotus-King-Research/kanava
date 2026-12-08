@@ -314,7 +314,7 @@ def test_editor_and_agent_record_external_review_through_the_shared_project(host
     assert call(editor, 'PUT', f"{run}/sessions/{owner_session['session_id']}/usage", {
         'operation_id': 'other-account-usage', 'external_session_id': 'owner-execution', 'expected_version': 0,
         'complete': True, 'usage': {'input_tokens': 10, 'output_tokens': 5},
-    }, status=403, actor=agent)['code'] == 'REVIEW_IDENTITY'
+    }, status=403, actor=agent)['code'] == 'REVIEW_IDENTITY_FORBIDDEN'
 
     def review_context(reviewer, purpose='review'):
         session = call(editor, 'POST', run + '/sessions', {

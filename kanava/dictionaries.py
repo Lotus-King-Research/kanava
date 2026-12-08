@@ -107,7 +107,7 @@ class ResourceFiles:
         if self.verified.get(sha) != signature:
             if self.hash(path) != sha:
                 fail(
-                    "RESOURCE_HASH_MISMATCH", "A cached dictionary file failed its retained hash check.", 409
+                    "RESOURCE_CACHE_CORRUPT", "A cached dictionary file failed its retained hash check.", 409
                 )
             self.verified[sha] = signature
         return path
@@ -206,7 +206,7 @@ class Dictionaries:
                     data = (package_root / name / item["path"]).read_bytes()
                     if digest(data) != patches.get(item["path"], item["sha256"]):
                         fail(
-                            "RESOURCE_HASH_MISMATCH",
+                            "INTEGRITY_CHECK_FAILED",
                             f"The bundled {name} lookup code differs from its provenance.",
                             500,
                         )
@@ -568,7 +568,7 @@ class Dictionaries:
                 db.execute("INSERT INTO search(search) VALUES('optimize')")
                 db.commit()
                 if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    fail("RESOURCE_HASH_MISMATCH", "The new dictionary index failed its integrity check.")
+                    fail("INTEGRITY_CHECK_FAILED", "The new dictionary index failed its integrity check.", 500)
             index_hash, index_bytes = self.files.put(index)
             return index_hash, index_bytes, count, skipped
         except (UnicodeError, csv.Error, zipfile.BadZipFile, sqlite3.Error) as exc:

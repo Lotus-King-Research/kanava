@@ -110,7 +110,7 @@ class Policies:
             fail("NOT_FOUND", "This collection revision does not exist.", 404)
         policy = self.r.load(db, row[0], kind="policy")
         if policy['policy_id'] != policy_id or policy['revision'] != revision:
-            fail("HASH_MISMATCH", "The collection revision does not match its retained history.", 500)
+            fail("INTEGRITY_CHECK_FAILED", "The collection revision does not match its retained history.", 500)
         return policy, row[0]
 
     def revision(self, policy_id, revision):

@@ -243,7 +243,7 @@ class Research:
             if db.execute('SELECT 1 FROM entities WHERE id=?', (annotation_id,)).fetchone():
                 note, _ = self.r.entity(db, annotation_id, kind='annotation')
                 if note['project_id'] != result.project_id:
-                    fail('NOT_FOUND', 'The requested annotation does not exist.', 404)
+                    fail('NOT_FOUND', 'The requested note does not exist.', 404)
                 return note
             context = self._result_context(db, result)
             selected, base = context['selection'], context['target_base']

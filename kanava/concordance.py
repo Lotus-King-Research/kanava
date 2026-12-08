@@ -447,7 +447,7 @@ class Concordance:
                     fail("CONCORDANCE_INDEX", "Rebuild the concordance index for this version of Kanava.", 409)
                 yield db, manifest
         except sqlite3.Error:
-            fail("CONCORDANCE_INDEX", "The concordance index could not be read. Rebuild it from the source Markdown.", 500)
+            fail("CONCORDANCE_INDEX_CORRUPT", "The concordance index could not be read. Rebuild it from the source Markdown.", 500)
 
     def _indexes(self, stack, project_id):
         paths = self.sources.paths(project_id)
@@ -508,7 +508,7 @@ class Concordance:
             projects = self._segment_projects(db, request.segment.text_version_id)
             inferred = next(iter(projects)) if len(projects) == 1 else None
             if request.project_id is not None and inferred is not None and request.project_id != inferred:
-                fail("CONCORDANCE_PROJECT", "The fixed source segment belongs to a different project.")
+                fail("CONCORDANCE_PROJECT", "The fixed source passage belongs to a different project.")
             return request.project_id or inferred
 
     @staticmethod
@@ -533,16 +533,16 @@ class Concordance:
                 binding = item.segment
                 key = self._source_records_key(binding)
                 if key in seen:
-                    fail("CONCORDANCE_SOURCE", "Each segment needs one source record list.")
+                    fail("CONCORDANCE_SOURCE", "Each passage needs one source record list.")
                 seen.add(key)
                 if project_id not in self._segment_projects(db, binding.text_version_id):
-                    fail("CONCORDANCE_PROJECT", "The fixed source segment belongs to a different project.")
+                    fail("CONCORDANCE_PROJECT", "The fixed source passage belongs to a different project.")
                 segment = self.workspace.segment(db, binding.text_version_id, binding.segment_id)
                 if segment.source_sha256 != item.source_sha256:
-                    fail("CONCORDANCE_STALE", "The source record does not match the fixed segment.", 409)
+                    fail("CONCORDANCE_STALE", "The source record does not match the fixed passage.", 409)
                 records = [record.model_dump(mode="json", exclude_unset=True) for record in item.records]
                 if len(json_bytes(records)) > 65536:
-                    fail("CONCORDANCE_SOURCE", "Source records exceed 64 KiB for this segment.", 413)
+                    fail("CONCORDANCE_SOURCE_TOO_LARGE", "Source records exceed 64 KiB for this passage.", 413)
                 refs = [repo.artifact(db, record) for record in records]
                 total += len(refs)
                 value = {"source_sha256": item.source_sha256, "record_refs": refs}

@@ -335,7 +335,7 @@ class CarryForward:
             except KanavaError:
                 source, alignment = None, None
                 diagnostics = [Diagnostic(code='ALIGNMENT_INCOMPLETE', path='alignment',
-                                          message='The earlier mapping could not be rebound; align this passage again.')]
+                                          message='The earlier alignment could not be carried forward. Align this passage again.')]
         return marks, source, alignment, diagnostics
 
     def _carry_draft(self, db, ctx, segment, draft_id, draft, checked, base):

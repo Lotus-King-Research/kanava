@@ -95,15 +95,15 @@ def validate_manifest(version: TextVersion, manifest: Manifest) -> list[Diagnost
         content = segment.source_content
         nontext = content is not None and content.kind != "text"
         if segment.segment_id != i or segment.text_version_id != version.text_version_id:
-            error("SEGMENT_MISMATCH", path, "Segment IDs must be unique and follow source order.")
+            error("SEGMENT_MISMATCH", path, "Passage IDs must be unique and follow source order.")
         if not (0 <= segment.source_start <= segment.source_end <= len(text)) or (segment.source_start == segment.source_end and not nontext):
             error("PARTITION_INVALID", path, "Source range is out of bounds or empty.")
             continue
         actual = text[segment.source_start:segment.source_end]
         if segment.source_text != actual or segment.source_sha256 != digest(actual):
-            error("SEGMENT_MISMATCH", path, "Segment text/hash must equal its exact source slice.")
+            error("SEGMENT_MISMATCH", path, "A passage’s text and hash must match its exact source range.")
         if is_separator(actual, segment.source_start) and not nontext:
-            error("SOURCE_EMPTY", path, "A segment must contain non-separator content.")
+            error("SOURCE_EMPTY", path, "A passage must contain text beyond separators.")
         if content and content.kind == "image" and actual != "":
             error("SEGMENT_MISMATCH", path, "Image-only objects have empty source text.")
         if content and content.kind == "empty" and not is_separator(actual, segment.source_start):
@@ -130,9 +130,9 @@ def validate_manifest(version: TextVersion, manifest: Manifest) -> list[Diagnost
             seen.append(part.segment_id)
             segment = segment_map.get(part.segment_id)
             if segment is None or (segment.source_start, segment.source_end) != (part.source_start, part.source_end):
-                error("SEGMENT_MISMATCH", path, "Part does not resolve to its exact segment range.")
+                error("SEGMENT_MISMATCH", path, "This part does not match its exact passage range.")
     if cursor != len(text) or seen != list(range(1, len(manifest.segments) + 1)):
-        error("PARTITION_INVALID", "source_parts", "Source must be completely covered with each segment exactly once.")
+        error("PARTITION_INVALID", "source_parts", "Cover the full source and include each passage exactly once.")
     return checked(ds)
 
 
@@ -142,7 +142,7 @@ def materialize_segments(version: TextVersion, proposals: list[SegmentProposal])
     for i, proposal in enumerate(proposals, 1):
         start = text.find(proposal.text, cursor)
         if start < 0 or not is_separator(text[cursor:start], cursor):
-            fail("SEGMENT_MISMATCH", f"Segment proposal {i} omits or changes source content.")
+            fail("SEGMENT_MISMATCH", f"Proposed passage {i} omits or changes source content.")
         if start > cursor:
             parts.append(SourcePart(kind="separator", source_start=cursor, source_end=start, segment_id=None))
         end = start + len(proposal.text)
@@ -263,7 +263,7 @@ def validate_alignment(source: list[Token], target: list[Token], groups: list[Al
         elif group.transliteration_profile_ref is not None or group.transliteration_tag is not None:
             valid = False
         if not valid:
-            message = "The declared relationship has invalid token kinds, sides, or metadata."
+            message = "The link has invalid token kinds, sides, or metadata."
             if group.kind == "target_grammar":
                 message = ("target_grammar requires target-only lexical ownership: empty source_token_ids, "
                            "nonempty target tokens/spans, an explicit reason, and no transliteration metadata. "

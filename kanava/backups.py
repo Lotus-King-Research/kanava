@@ -348,7 +348,7 @@ def audit_snapshot(db):
                 fail('BACKUP_INTEGRITY', 'Source correspondence differs from its retained draft.')
             if not draft.base_manifest_ref:
                 if lineage.entries:
-                    fail('BACKUP_INTEGRITY', 'Unsegmented source drafts cannot claim parent segment identities.')
+                    fail('BACKUP_INTEGRITY', 'A source draft with no passage boundaries cannot refer to passages from the prior version.')
                 continue
             parent_segments = {r[0]: r[1] for r in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=?', (parent.text_version_id,))}
             child_segments = {r[0]: r[1] for r in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=?', (child.text_version_id,))}
@@ -357,23 +357,23 @@ def audit_snapshot(db):
                 a, b = entry.parent_segment_ids, entry.child_segment_ids
                 if (a != sorted(set(a)) or b != sorted(set(b)) or not set(a) <= parent_segments.keys()
                         or not set(b) <= child_segments.keys() or set(a) & seen_parents or set(b) & seen_children):
-                    fail('BACKUP_INTEGRITY', 'Source correspondence repeats or misidentifies a segment.')
+                    fail('BACKUP_INTEGRITY', 'The source correspondence repeats or misidentifies a passage.')
                 relation = 'removed' if not b else 'split' if len(a) == 1 and len(b) > 1 else 'merged' if len(a) > 1 and len(b) == 1 else 'split_merged' if len(a)+len(b) > 2 else 'unchanged' if parent_segments[a[0]] == child_segments[b[0]] else 'edited'
                 if entry.relation != relation:
                     fail('BACKUP_INTEGRITY', 'Source correspondence has an inconsistent relation.')
                 seen_parents.update(a)
                 seen_children.update(b)
             if seen_parents != parent_segments.keys() or seen_children != child_segments.keys():
-                fail('BACKUP_INTEGRITY', 'Source correspondence omits a source segment.')
+                fail('BACKUP_INTEGRITY', 'The source correspondence omits a passage.')
         for row in db.execute("SELECT id FROM records WHERE kind='policy_draft'"):
             draft = PolicyDraft.model_validate(record(row[0]))
             edition_row = db.execute("SELECT data FROM entities WHERE id=? AND kind='translation_edition'", (draft.translation_edition_id,)).fetchone()
             if not edition_row or json.loads(edition_row[0])['project_id'] != draft.project_id:
-                fail('BACKUP_INTEGRITY', 'A policy draft belongs to a missing or different edition.')
+                fail('BACKUP_INTEGRITY', 'A collection draft refers to a different edition or one that is missing.')
             if draft.base_policy_ref:
                 base = json.loads(stored(draft.base_policy_ref))
                 if (base.get('policy_id'), base.get('revision'), base.get('scope'), base.get('scope_id')) != (draft.policy.policy_id, draft.policy.revision, draft.policy.scope, draft.policy.scope_id):
-                    fail('BACKUP_INTEGRITY', 'A policy draft differs from its retained collection base.')
+                    fail('BACKUP_INTEGRITY', 'A collection draft differs from its retained base revision.')
             elif draft.policy.revision:
                 fail('BACKUP_INTEGRITY', 'An existing collection draft requires its retained base.')
 
@@ -431,7 +431,7 @@ def audit_snapshot(db):
                 )
             ]
             if segments != json.loads(row[2])["segments"]:
-                fail("BACKUP_INTEGRITY", "The segment index differs from the immutable manifest.")
+                fail("BACKUP_INTEGRITY", "The passage index differs from the immutable manifest.")
         from .completed_packages import audit_completed_packages
         audit_completed_packages(db)
         from .external_review_integrity import audit_external_reviews
@@ -495,7 +495,7 @@ class Backups:
             fail("BACKUP_DIRECTORY", "Choose an absolute backup directory.")
         path = path.resolve()
         if getattr(self.r, "hosted_root", None) and not path.is_relative_to(self.r.hosted_root):
-            fail("BACKUP_DIRECTORY", "Hosted backups require a destination in the account directory.", 403)
+            fail("BACKUP_DIRECTORY_FORBIDDEN", "Hosted backups require a destination in the account directory.", 403)
         if path == self.r.directory or path.is_relative_to(self.r.directory):
             fail("BACKUP_DIRECTORY", "Backups must be outside the live library directory.")
         return path
@@ -573,17 +573,17 @@ class Backups:
             archive_path = None
             if upload_id:
                 if not re.fullmatch(r"upload_[0-9a-f]{32}", upload_id):
-                    fail("BACKUP_NOT_FOUND", "Choose an uploaded Kanava archive.")
+                    fail("BACKUP_UPLOAD_INVALID", "Choose an uploaded Kanava archive.")
                 archive = self.incoming / (upload_id + ".kanava")
                 if not archive.is_file() or archive.is_symlink():
                     fail("BACKUP_NOT_FOUND", "The uploaded archive is unavailable.", 404)
                 archive_path = str(archive)
                 target = Path(destination).expanduser()
                 if not target.is_absolute():
-                    fail("RESTORE_DESTINATION", "Choose an absolute path for the new library.")
+                    fail("RESTORE_DESTINATION_INVALID", "Choose an absolute path for the new library.")
                 target = target.resolve()
                 if getattr(self.r, "hosted_root", None) and not target.is_relative_to(self.r.hosted_root):
-                    fail("RESTORE_DESTINATION", "Hosted restores require a destination in the account directory.", 403)
+                    fail("RESTORE_DESTINATION_FORBIDDEN", "Hosted restores require a destination in the account directory.", 403)
                 if target.exists() or target == self.r.directory or target.is_relative_to(self.r.directory):
                     fail(
                         "RESTORE_DESTINATION",
@@ -612,7 +612,7 @@ class Backups:
         with self.r.transaction() as db:
             task, version = self.r.entity(db, task_id, BackupTask, "backup_task")
             if task.library_id != self.library_id:
-                fail("BACKUP_NOT_FOUND", "This task belongs to a different library instance.")
+                fail("BACKUP_NOT_FOUND", "This task belongs to a different library instance.", 404)
             task = task.model_copy(update={**changes, "updated_at": now()})
             self.r.put_entity(db, task_id, "backup_task", task, version)
             return task

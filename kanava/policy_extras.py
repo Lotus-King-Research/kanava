@@ -93,7 +93,7 @@ class PolicyExtras:
     def impact_page(self, policy_id, expected_revision, after_edition='', after_segment=0, limit=40):
         from .integrity import digest, json_bytes
         if after_segment < 0 or not 1 <= limit <= 100:
-            fail('SCHEMA_INVALID', 'Choose a valid policy-impact page.')
+            fail('SCHEMA_INVALID', 'Choose a valid page of passages affected by the collection.')
         with self.r.connection() as db:
             db.execute('BEGIN')
             policy, revision = self.r.entity(db, policy_id, kind='policy')

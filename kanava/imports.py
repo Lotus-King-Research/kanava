@@ -139,7 +139,7 @@ def fetch_lotsawa(url: str, client: httpx.Client | None = None) -> Imported:
                 return extract_lotsawa(b"".join(pieces), supplied, str(response.url), content_type)
         fail("IMPORT_FAILED", "The source redirected too many times.")
     except httpx.HTTPError as exc:
-        fail("IMPORT_FAILED", f"Lotsawa House retrieval failed: {type(exc).__name__}.", 502)
+        fail("IMPORT_RETRIEVAL_FAILED", f"Lotsawa House retrieval failed: {type(exc).__name__}.", 502)
     finally:
         if owned:
             client.close()

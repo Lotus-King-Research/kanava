@@ -49,7 +49,7 @@ class ReviewRunStart(Model):
         if len(ids) != len(set(ids)) or any(not value.strip() for value in ids):
             raise ValueError("Each declared reviewer has one distinct identity and role.")
         if self.segment_ids is not None and len(self.segment_ids) != len(set(self.segment_ids)):
-            raise ValueError("A review inventory cannot repeat a segment.")
+            raise ValueError("A review inventory cannot repeat a passage.")
         return self
 
 

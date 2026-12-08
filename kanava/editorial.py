@@ -112,7 +112,7 @@ class Editorial:
 
     def notes(self, project_id, *, kind=None, state=None, query='', before=0, limit=40, segment_id=None):
         if kind not in {None, 'research', 'editorial', 'pedurma'} or state not in {None, 'open', 'resolved', 'completed', 'closed'}:
-            fail('SCHEMA_INVALID', 'Unknown annotation filter.')
+            fail('SCHEMA_INVALID', 'Choose a valid note filter.')
         if len(query) > 1000:
             fail('SCHEMA_INVALID', 'Use a query of at most 1,000 characters.')
         clauses, args = ["project_id=?", "kind='annotation'"], [project_id]
@@ -171,7 +171,7 @@ class Editorial:
                 return prior
             old, _ = self.r.entity(db, annotation_id, kind='annotation')
             if old['project_id'] != project_id:
-                fail('TARGET_MISMATCH', 'The annotation belongs to another project.')
+                fail('TARGET_MISMATCH', 'The note belongs to another project.')
             # The new anchor brings its own other passages; otherwise they are kept only within the same source version.
             value = {k: old[k] for k in AnnotationInput.model_fields if k in old and k != 'additional_segments'}
             from .annotations import ANCHOR_FIELDS

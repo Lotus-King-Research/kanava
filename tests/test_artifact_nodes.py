@@ -177,7 +177,7 @@ def test_damaged_nodes_fail_reads(repo):
         damage(repo, statement)
         with pytest.raises(KanavaError) as error:
             read(repo, ref)
-        assert error.value.code == "HASH_MISMATCH"
+        assert (error.value.code, error.value.status) == ("INTEGRITY_CHECK_FAILED", 500)
 
 
 def test_nodes_are_immutable(repo):
@@ -201,12 +201,12 @@ def test_schema_versions(tmp_path):
     assert Repository(tmp_path / "two").schema == 2
     with pytest.raises(KanavaError) as error:
         Repository(tmp_path / "two", schema=1)
-    assert error.value.code == "SCHEMA_INVALID"
+    assert (error.value.code, error.value.status) == ("LIBRARY_SCHEMA_UNSUPPORTED", 409)
     with repository.connection() as db:
         db.execute("UPDATE metadata SET value='3' WHERE key='schema_version'")
     with pytest.raises(KanavaError) as error:
         Repository(tmp_path / "two")
-    assert error.value.code == "SCHEMA_INVALID"
+    assert (error.value.code, error.value.status) == ("LIBRARY_SCHEMA_UNSUPPORTED", 409)
     default = Repository(tmp_path / "default")
     assert default.schema == storage.SCHEMA_VERSION
     with default.connection() as db:
@@ -480,7 +480,7 @@ def test_restore_reports_a_piece_named_by_anything_but_a_file_name(repo, tmp_pat
 def test_an_explicit_schema_zero_is_refused(tmp_path):
     with pytest.raises(KanavaError) as error:
         Repository(tmp_path / "library", schema=0)
-    assert error.value.code == "SCHEMA_INVALID"
+    assert (error.value.code, error.value.status) == ("LIBRARY_SCHEMA_UNSUPPORTED", 409)
 
 
 def test_libraries_created_at_once_keep_the_tables_of_their_recorded_schema(tmp_path):
@@ -508,7 +508,7 @@ def test_libraries_created_at_once_keep_the_tables_of_their_recorded_schema(tmp_
         recorded = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
         nodes = db.execute("SELECT 1 FROM sqlite_master WHERE name='artifact_nodes'").fetchone()
         db.close()
-        assert sorted(outcomes.values()) == sorted([recorded, "SCHEMA_INVALID"])
+        assert sorted(outcomes.values()) == sorted([recorded, "LIBRARY_SCHEMA_UNSUPPORTED"])
         assert (nodes is not None) == (recorded == "2")
 
 
@@ -520,7 +520,7 @@ def test_a_damaged_node_already_stored_under_a_hash_is_never_reused(repo):
     _insert_node(repo, bytes.fromhex(root), size, body[:-1] + bytes((body[-1] ^ 1,)))
     with pytest.raises(KanavaError) as error:
         store(repo, value)
-    assert error.value.code == "HASH_MISMATCH"
+    assert (error.value.code, error.value.status) == ("INTEGRITY_CHECK_FAILED", 500)
     with repo.connection() as db:
         assert db.execute("SELECT 1 FROM artifacts WHERE hash=?", (root,)).fetchone() is None
 
@@ -568,7 +568,7 @@ def test_a_metadata_view_is_refused_before_any_table_is_made(tmp_path, name):
     db.close()
     with pytest.raises(KanavaError) as error:
         Repository(directory)
-    assert error.value.code == "SCHEMA_INVALID"
+    assert (error.value.code, error.value.status) == ("LIBRARY_SCHEMA_UNSUPPORTED", 409)
     db = sqlite3.connect(directory / "kanava.sqlite3")
     assert db.execute("SELECT type,name FROM sqlite_master").fetchall() == [("view", name)]
     db.close()
@@ -578,7 +578,7 @@ def test_a_metadata_view_is_refused_before_any_table_is_made(tmp_path, name):
 def test_a_schema_that_is_not_an_integer_is_refused(tmp_path, schema):
     with pytest.raises(KanavaError) as error:
         Repository(tmp_path / "library", schema=schema)
-    assert error.value.code == "SCHEMA_INVALID"
+    assert (error.value.code, error.value.status) == ("LIBRARY_SCHEMA_UNSUPPORTED", 409)
     assert Repository(tmp_path / "library").schema == storage.SCHEMA_VERSION  # nothing was recorded for it
 
 
@@ -594,7 +594,7 @@ def test_a_node_body_stored_as_text_is_a_hash_mismatch(repo, insert):
         db.execute(sql, (digest(data), len(data), body))
     with pytest.raises(KanavaError) as error:
         store(repo, value)
-    assert error.value.code == "HASH_MISMATCH"
+    assert (error.value.code, error.value.status) == ("INTEGRITY_CHECK_FAILED", 500)
     with repo.connection() as db:
         assert db.execute("SELECT 1 FROM artifacts WHERE hash=?", (digest(data),)).fetchone() is None
         with pytest.raises(artifact_nodes.DamagedNode):

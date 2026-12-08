@@ -28,7 +28,7 @@ def retain_profiles(repository, db) -> tuple[str, str, str]:
     for record in provenance['files']:
         content = (ROOT / record['path']).read_bytes()
         if digest(content) != record['sha256']:
-            fail('HASH_MISMATCH', 'The installed BoPhono engine or rules differ from their pinned manifest.', 500)
+            fail('INTEGRITY_CHECK_FAILED', 'The installed BoPhono engine or rules differ from their pinned manifest.', 500)
         files.append({'path': record['path'], 'artifact_ref': repository.artifact(db, content)})
     common = {'schema_version': 1, 'engine': 'Esukhia/bophono', 'commit': provenance['commit'],
               'unknownSyllableMarker': True, 'resources': files,
@@ -224,7 +224,7 @@ class Phonetics:
                 return previous
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
             if source.active_text_version_id != text_version_id:
-                fail('TARGET_MISMATCH', 'The phonetic edit belongs to a different source version.', 409)
+                fail('TARGET_STALE', 'The phonetic edit belongs to a different source version.', 409)
             segment = self.w.segment(db, text_version_id, segment_id)
             current = self.current(db, segment.text_version_id, segment_id)
             if not current or current.revision != request.expected_revision:

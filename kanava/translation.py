@@ -81,7 +81,7 @@ class Translations:
             if existing:
                 req = self.r.load(db, existing[0], TranslationRequest, "translation_request")
                 if [t.translation_edition_id for t in req.edition_targets] != edition_ids or req.target_segment_id != segment_id:
-                    fail("IDEMPOTENCY_CONFLICT", "Request ID was reused with different editions or segment.", 409)
+                    fail("IDEMPOTENCY_CONFLICT", "The request ID was reused with different editions or a different passage.", 409)
                 return req
             editions = [self.w.edition(db, eid) for eid in edition_ids]
             first = editions[0]
@@ -96,7 +96,7 @@ class Translations:
                 pair = self.r.load(db, repair["pair_revision_id"], PairRevision, "pair_revision")
                 snapshot = self.w.load_snapshot(db, pair.source_token_snapshot_id, source.text_version_id, segment_id, "source")
             if not snapshot:
-                fail("TOKEN_SNAPSHOT_INVALID", "Source word boundaries must be available before translation.", 409)
+                fail("TOKEN_SNAPSHOT_INVALID", "Source word boundaries must be available before translation.")
             targets, policy_map, profile_map, bases = [], {}, {}, {}
             for edition in editions:
                 head = self.w.head(db, edition.translation_edition_id, segment_id)
@@ -106,7 +106,7 @@ class Translations:
                                                       "head_ref": self.r.reference(db, head["pair_revision_id"]) if head else None}
                 policy = self.p.effective(db, edition)
                 if any(c["headword"] in segment.source_text for c in policy["conflicts"]):
-                    fail("POLICY_CONFLICT", "Resolve conflicting mandatory glossary entries for this passage before generation.", 409)
+                    fail("POLICY_CONFLICT", "Resolve conflicting mandatory glossary entries for this passage before generation.")
                 policy_ref = self.r.artifact(db, policy)
                 policy_map[edition.translation_edition_id] = policy_ref
                 targets.append(EditionTarget(translation_edition_id=edition.translation_edition_id,
@@ -205,7 +205,7 @@ class Translations:
                     fail("RESPONSE_ENVELOPE_INVALID", "Candidate differs from the retained execution response.")
                 if (response.request_id, response.text_version_id, response.target_segment_id, response.source_token_snapshot_id) != (
                     request.request_id, request.text_version_id, request.target_segment_id, request.source_token_snapshot_id):
-                    fail("RESPONSE_ENVELOPE_INVALID", "Model response echoes a different request, source, segment or token snapshot.")
+                    fail("RESPONSE_ENVELOPE_INVALID", "The model response refers to a different request, source, passage, or token snapshot.")
                 output_ids = [o.translation_edition_id for o in response.outputs]
                 requested_ids = [e.translation_edition_id for e in request.edition_targets]
                 if len(output_ids) != len(set(output_ids)) or set(output_ids) != set(requested_ids):

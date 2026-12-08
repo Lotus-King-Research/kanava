@@ -797,7 +797,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         from .antigravity_review import uses_antigravity
 
         if uses_antigravity(r):
-            fail("EXECUTION_FORBIDDEN", "AI review uses the managed Antigravity Google sign-in.", 409)
+            fail("EXECUTION_FORBIDDEN", "AI review uses the managed Antigravity Google sign-in.")
         return GeminiReview(w).save_key(body.api_key.get_secret_value())
 
     @app.get("/api/settings/{scope}/{key}")
@@ -1165,7 +1165,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             from .source_content import image_media
             raw = w.repo.content(db, ref)
             if digest(raw) != ref:
-                fail("HASH_MISMATCH", "The retained artifact failed its hash check.")
+                fail("INTEGRITY_CHECK_FAILED", "The retained artifact failed its hash check.", 500)
             media = image_media(raw)
             return Response(raw, media_type=media or "application/octet-stream", headers={
                 "Content-Disposition": "inline" if media else "attachment", "Cache-Control": "private, no-store",

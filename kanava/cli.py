@@ -115,19 +115,19 @@ class Cli:
             fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
         executable = self.executable(profile)
         if not executable:
-            fail("EXECUTION_FAILED", "Codex CLI is not installed or its executable is unavailable.", 409)
+            fail("EXECUTION_FAILED", "Codex CLI is not installed or its executable is unavailable.")
         if not profile.enabled:
-            fail("EXECUTION_DISABLED", "AI processing is paused in Kanava settings.", 409)
+            fail("EXECUTION_DISABLED", "AI processing is paused in Kanava settings.")
         try:
             version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=15, env=self.environment(), check=True)
             login = subprocess.run([executable, "login", "status"], capture_output=True, text=True, timeout=20, env=self.environment())
         except (subprocess.SubprocessError, OSError) as exc:
-            fail("EXECUTION_FAILED", f"Codex CLI preflight failed: {type(exc).__name__}.", 409)
+            fail("EXECUTION_FAILED", f"Codex CLI preflight failed: {type(exc).__name__}.")
         cli_version = re.match(r"^codex-cli (\d+)\.(\d+)\.(\d+)\b", version.stdout)
         if not cli_version:
-            fail("EXECUTION_FAILED", "The configured executable did not identify itself as Codex CLI.", 409)
+            fail("EXECUTION_FAILED", "The configured executable did not identify itself as Codex CLI.")
         if login.returncode or "Logged in using ChatGPT" not in login.stdout + login.stderr:
-            fail("AUTHENTICATION_REQUIRED", CODEX_SIGN_IN_REQUIRED, 409)
+            fail("AUTHENTICATION_REQUIRED", CODEX_SIGN_IN_REQUIRED)
         if tuple(map(int, cli_version.groups())) < (0, 166, 0):
             fail("MODEL_UNAVAILABLE", "Kanava requires Codex CLI 0.166.0 or later. Update Codex CLI, then retry.", 409)
         codex_directory = self.credential_file().parent
@@ -136,13 +136,13 @@ class Cli:
             models = metadata.get("models", []) if isinstance(metadata, dict) else metadata
             model = next(m for m in models if m.get("slug") == profile.model)
         except (OSError, ValueError, StopIteration, TypeError):
-            fail("CONTEXT_UNVERIFIED", "Codex model metadata is unavailable. Open Codex CLI once to refresh its model catalog.", 409)
+            fail("CONTEXT_UNVERIFIED", "Codex model metadata is unavailable. Open Codex CLI once to refresh its model catalog.")
         if profile.reasoning not in [level.get("effort") for level in model.get("supported_reasoning_levels", [])]:
             fail("MODEL_UNAVAILABLE", f"The installed Codex catalog does not support {profile.model} at {profile.reasoning} reasoning.", 409)
         window = model.get("context_window")
         percentage = model.get("effective_context_window_percent")
         if not isinstance(window, int) or not isinstance(percentage, (float, int)) or not 1 <= percentage <= 100:
-            fail("CONTEXT_UNVERIFIED", "The model catalog does not declare a usable context window.", 409)
+            fail("CONTEXT_UNVERIFIED", "The model catalog does not declare a usable context window.")
         metadata = {k: model[k] for k in ("slug", "context_window", "max_context_window",
                                           "effective_context_window_percent", "supported_reasoning_levels") if k in model}
         return {"schema_version": 1, "executable": executable, "cli_version": version.stdout.strip(),
@@ -181,7 +181,7 @@ class Cli:
         if any(not isinstance(event, dict) for event in events):
             fail("EXECUTION_INCOMPLETE", "Every CLI event must be a JSON object.")
         if not events or events[0].get("type") != "thread.started" or not isinstance(events[0].get("thread_id"), str) or not events[0]["thread_id"]:
-            fail("CONTEXT_UNVERIFIED", "The execution did not establish a new isolated CLI thread.")
+            fail("CONTEXT_UNVERIFIED", "The CLI did not start a new isolated session.")
         completed, messages, notices = [], [], []
         started = False
         for index, event in enumerate(events):
@@ -192,7 +192,7 @@ class Cli:
                 fail("CONTEXT_UNVERIFIED", "The CLI emitted events after completing the isolated turn.")
             if kind == "thread.started":
                 if index != 0:
-                    fail("CONTEXT_UNVERIFIED", "A text-only request must use exactly one isolated CLI thread.")
+                    fail("CONTEXT_UNVERIFIED", "A text-only request must use exactly one isolated CLI session.")
                 continue
             if kind == "turn.started":
                 if started:
@@ -245,7 +245,7 @@ class Cli:
                           if per_request else "Reported input/output fit the retained context budget.")
         return {"usage": usage, "messages": messages, "events": len(events), "transport_notices": notices,
                 "inference_usage": [{"input_tokens": i, "output_tokens": o} for i, o in per_request],
-                "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events. " + usage_evidence
+                "context_evidence": "New session for one request. The prompt covered the whole source within the context limit. No tools or compaction were used. " + usage_evidence
                 + (f" {len(notices)} retained transport notices preceded successful completion of that same turn." if notices else "")}
 
     @staticmethod

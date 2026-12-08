@@ -331,9 +331,9 @@ def _clear_finished(library: Path, library_id: str, schema: int):
 def _library(db) -> tuple[int, str]:
     rows = dict(db.execute("SELECT key,value FROM main.metadata WHERE key IN ('schema_version','library_id')").fetchall())
     if rows.get("schema_version") not in {str(v) for v in SCHEMA_VERSIONS}:
-        fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+        fail("LIBRARY_SCHEMA_UNSUPPORTED", "This library uses an unsupported database schema.", 409)
     if not rows.get("library_id"):
-        fail("REBUILD_SOURCE", "This library has no library_id yet. Open it in Kanava once, then rebuild it.", 409)
+        fail("REBUILD_SOURCE", "This library has no library_id yet. Open it in Kanava once, then rebuild it.")
     return int(rows["schema_version"]), rows["library_id"]
 
 

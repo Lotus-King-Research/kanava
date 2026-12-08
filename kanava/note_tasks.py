@@ -63,15 +63,15 @@ class NoteTasks:
         edition = self.s.note_threads.edition(db, root['project_id'], root.get('translation_edition_id') or edition_id)
         project, _ = self.r.entity(db, edition.project_id, Project, 'project')
         if project.archived:
-            fail('PROJECT_ARCHIVED', 'Restore this project before assigning Translator.')
+            fail('NOTE_ASSIGNMENT_UNAVAILABLE', 'Restore this project before assigning Translator.')
         if getattr(edition, 'archived', False):
-            fail('EDITION_ARCHIVED', 'Restore this translation edition before assigning Translator.')
+            fail('NOTE_ASSIGNMENT_UNAVAILABLE', 'Restore this translation edition before assigning Translator.')
         if root.get('segment_id') and root['text_version_id'] != edition.text_version_id:
             fail('TARGET_MISMATCH', 'Open the note’s original source edition before assigning Translator.')
         work, setting_version = self.r.setting(db, root['annotation_id'], 'annotation_work', {})
         previous = db.execute('SELECT state FROM jobs WHERE id=?', (work.get('job_id'),)).fetchone()
         if explicit and previous and previous[0] in {'queued', 'running'}:
-            fail('REVISION_CONFLICT', 'Translator is already handling this thread.', 409)
+            fail('REVISION_CONFLICT', 'Translator is already handling this note.', 409)
         self.cancel(db, root['annotation_id'])
         sid = root.get('segment_id')
         segment = self.w.segment(db, edition.text_version_id, sid) if sid else None
@@ -132,7 +132,7 @@ class NoteTasks:
             root, version = self.s.note_threads.root(db, context['thread_id'])
             work, _ = self.r.setting(db, root['annotation_id'], 'annotation_work', {})
             if thread_state(root) != 'open' or root.get('assigned_to') != 'translator' or work.get('job_id') != job_id or self.signature(db, root['annotation_id']) != context['thread_signature']:
-                fail('EXECUTION_CANCELLED', 'The thread changed or its assignment was withdrawn.', 409)
+                fail('EXECUTION_CANCELLED', 'The note changed or its assignment was withdrawn.')
             strict_text(response.body)
             if not response.body.strip():
                 fail('RESPONSE_ENVELOPE_INVALID', 'Translator must explain the result.')
@@ -143,7 +143,7 @@ class NoteTasks:
             for index, edit in enumerate(edits):
                 strict_text(edit.new_text)
                 if not 0 <= edit.start <= edit.end <= len(base['text']) or base['text'][edit.start:edit.end] != edit.old_text:
-                    fail('RESPONSE_ENVELOPE_INVALID', 'The proposed annotation edit does not match its captured text.')
+                    fail('RESPONSE_ENVELOPE_INVALID', 'The edit proposed in response to the note does not match the captured text.')
                 if index and (edit.start < edits[index-1].end or edit.start == edits[index-1].end and (edit.start == edit.end or edits[index-1].start == edits[index-1].end)):
                     fail('RESPONSE_ENVELOPE_INVALID', 'Translator edits overlap or compete at the same boundary.')
             edition = self.w.edition(db, context['translation_edition_id'])

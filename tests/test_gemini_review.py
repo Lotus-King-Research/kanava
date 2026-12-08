@@ -39,7 +39,7 @@ def test_key_can_be_replaced_without_returning_or_backing_it_up(tmp_path, monkey
         assert url.endswith(f"/models/{MODEL}")
         key = headers["x-goog-api-key"]
         if key != KEY:
-            return httpx.Response(403, json={"error": {"message": key}})
+            return httpx.Response(401, json={"error": {"message": key}})
         return httpx.Response(200, json={"name": f"models/{MODEL}"})
 
     monkeypatch.setattr(httpx.Client, "get", verify)
@@ -50,7 +50,8 @@ def test_key_can_be_replaced_without_returning_or_backing_it_up(tmp_path, monkey
         assert client.request("GET", endpoint).json() == {**expected, "configured": False}
         assert client.put(endpoint, json={"api_key": KEY}).json() == expected
         rejected = client.put(endpoint, json={"api_key": KEY + "-replacement"})
-        assert not rejected.is_success and KEY not in rejected.text
+        assert (rejected.status_code, rejected.json()["code"]) == (422, "AUTHENTICATION_REQUIRED")
+        assert KEY not in rejected.text
         assert client.request("GET", endpoint).json() == expected
     workspace = api.state.services.workspace
     reviewer = GeminiReview(workspace)

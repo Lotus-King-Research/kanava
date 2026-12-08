@@ -467,7 +467,7 @@ class Pipeline:
         def check(db):
             row = db.execute('SELECT state,kind,payload FROM jobs WHERE id=?', (job_id,)).fetchone()
             if self.stopping.is_set() or (halted is not None and halted.is_set()) or row is None or row[0] != 'running':
-                fail('EXECUTION_CANCELLED', 'Processing was paused, cancelled or interrupted before acceptance.', 409)
+                fail('EXECUTION_CANCELLED', 'Processing was paused, cancelled or interrupted before acceptance.')
             # Translator keeps its own archive rule (its answer becomes a stale reply); research writes only notes.
             if row['kind'] in ARCHIVE_STOPS:
                 payload = json.loads(row['payload'])
@@ -823,11 +823,11 @@ class Pipeline:
             if pending['state'] != 'queued' or pending['reason'] != 'policy_change' or pending['id'] == (matching or job_id):
                 continue
             db.execute("UPDATE jobs SET state='cancelled',error=?,updated_at=? WHERE id=?",
-                (json_bytes({'code': 'POLICY_SUPERSEDED', 'message': 'A newer policy review replaced this queued request.'}).decode(), now(), pending['id']))
+                (json_bytes({'code': 'POLICY_SUPERSEDED', 'message': 'A review with updated instructions replaced this queued request.'}).decode(), now(), pending['id']))
             if db.execute('SELECT 1 FROM entities WHERE id=?', (pending['run_id'],)).fetchone():
                 superseded, version = self.r.entity(db, pending['run_id'], PipelineRun, 'pipeline_run')
                 superseded.state, superseded.updated_at = 'cancelled', now()
-                superseded.error = Diagnostic(code='POLICY_SUPERSEDED', path='policy', message='A newer policy replaced this queued review.')
+                superseded.error = Diagnostic(code='POLICY_SUPERSEDED', path='policy', message='Updated instructions replaced this queued review.')
                 self.r.put_entity(db, superseded.pipeline_run_id, 'pipeline_run', superseded, version, pair.project_id)
             self.w.audit(db, pending['id'], 'review.superseded', {'replacement_job_id': replacement, 'retained_review_event_id': existing_review['review_event_id'] if existing_review else None, 'policy_snapshot_ref': policy_ref})
         if existing_review or matching:

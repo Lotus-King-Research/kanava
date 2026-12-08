@@ -26,7 +26,7 @@ STRIP_SPACES = "".join(sorted(WHITESPACE))
 def _engine():
     data = PACK.read_bytes()
     if digest(data) != PACK_SHA:
-        fail("HASH_MISMATCH", "The installed Botok dictionary differs from the pinned release.", 500)
+        fail("INTEGRITY_CHECK_FAILED", "The installed Botok dictionary differs from the pinned release.", 500)
     with TemporaryDirectory(prefix="kanava-botok-") as directory, ZipFile(BytesIO(data)) as archive:
         archive.extractall(directory)
         config = Config.from_path(Path(directory) / "general")

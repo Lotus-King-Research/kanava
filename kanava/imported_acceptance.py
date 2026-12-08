@@ -173,7 +173,7 @@ class ImportedAcceptance:
             if edition.archived or source.archived:
                 fail('EDITION_ARCHIVED', 'Restore the edition before aligning its imported English.', 409)
             if source.active_text_version_id != edition.text_version_id:
-                fail('TARGET_MISMATCH', 'The imported English belongs to an earlier source version.', 409)
+                fail('TARGET_STALE', 'The imported English belongs to an earlier source version.', 409)
             if self.owns(db, edition_id):
                 fail('ALREADY_RUNNING', 'This imported English is already being aligned. Resume or cancel that run in Processing.', 409)
             settings, _ = self.r.setting(db, 'global', 'execution', {})
@@ -420,7 +420,7 @@ class ImportedAcceptance:
 
         def request():
             if requests is None:
-                fail('ARTIFACT_MISSING', 'The interrupted batch request is no longer retained.')
+                fail('ARTIFACT_DEPENDENCY_MISSING', 'The interrupted batch request is no longer retained.')
             from .realignment import INSTRUCTIONS, WINDOW_NOTE
             return batch._prepare('alignment', INSTRUCTIONS + WINDOW_NOTE, requests, AlignmentBatchResponse, role='alignment')
 
@@ -578,7 +578,7 @@ class ImportedAcceptance:
                 text=draft['text'], source_token_snapshot_id=item['base']['source_snapshot_id'], alignment=response.alignment,
                 marks=[Mark.model_validate(mark) for mark in draft['marks']], origin='agent', provenance_ref=provenance))
             if not saved.alignment_valid:
-                raise KanavaError('VALIDATION_FAILED', 'The proposed mapping failed current validation.',
+                raise KanavaError('VALIDATION_FAILED', 'The proposed alignment did not pass the current checks.',
                                   diagnostics=saved.diagnostics)
             pair = self.s.editor._commit(db, edition.translation_edition_id, segment_id, DraftCommit(
                 operation_id='imported_commit_' + digest(request_id)[:32], expected_sequence=saved.sequence,

@@ -476,7 +476,7 @@ class PassageFixes:
         if step.state == 'completed':
             return True
         if step.state == 'interrupted' and step.error and step.error.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
-            fail(step.error.code, step.error.message, 409)
+            fail(step.error.code, step.error.message)
         with self.r.connection() as db:
             # Match the exact child request in saved batch inputs, independent of
             # which passages are claimed together after a restart or settings change.
@@ -524,7 +524,7 @@ class PassageFixes:
                 raise
             return True
         if error := result.get('stopped_members', {}).get(step.request_id):
-            fail(error['code'], error['message'], 409)
+            fail(error['code'], error['message'])
         return True
 
     def _batch_steps(self, actions, profile, preflight):
@@ -594,7 +594,7 @@ class PassageFixes:
                         db.executemany("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=? AND state='running'",
                                        ((retry_at, action.run.job_id) for action, _, _ in prepared.values()))
             return runnable, {action.run.job_id: error for action, _, _ in prepared.values()}
-        return runnable, {prepared[request_id][0].run.job_id: KanavaError(error['code'], error['message'], 409)
+        return runnable, {prepared[request_id][0].run.job_id: KanavaError(error['code'], error['message'])
                           for request_id, error in result.get('stopped_members', {}).items()}
 
     def _cycle(self, run, profile, payload):

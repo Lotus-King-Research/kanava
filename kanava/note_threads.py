@@ -33,7 +33,7 @@ class NoteThreads:
         seen = set()
         while note.get('parent_annotation_id'):
             if note_id in seen:
-                fail('ANNOTATION_CYCLE', 'This thread contains a cycle.')
+                fail('ANNOTATION_CYCLE', 'The replies to this note form a cycle.')
             seen.add(note_id)
             note_id = note['parent_annotation_id']
             note, version = self.r.entity(db, note_id, kind='annotation')
@@ -130,12 +130,12 @@ class NoteThreads:
 
     def comments(self, project_id, note_id, after=0, limit=30):
         if after < 0 or not 1 <= limit <= 100:
-            fail('SCHEMA_INVALID', 'Choose a valid comment page.')
+            fail('SCHEMA_INVALID', 'Choose a valid page of replies.')
         with self.r.connection() as db:
             db.execute('BEGIN')
             root, version = self.root(db, note_id)
             if root['project_id'] != project_id:
-                fail('TARGET_MISMATCH', 'This thread belongs to another project.')
+                fail('TARGET_MISMATCH', 'This note belongs to another project.')
             rows = self.messages(db, root['annotation_id'], after=after, limit=limit + 1)
             entries = [{**json.loads(row['data']), 'entity_version': row['version'], 'depth': row['depth'], 'cursor': row['rowid']} for row in rows[:limit]]
             return {'thread': self.describe(db, root, version), 'entries': entries,
@@ -202,7 +202,7 @@ class NoteThreads:
             if request.assigned_to == 'translator' and 'golden-edition' in note.get('tags', []):
                 fail('TARGET_MISMATCH', 'Source commentary uses editorial roles.')
             if note.get('parent_annotation_id') and (request.state is not None or request.assigned_to is not None):
-                fail('SCHEMA_INVALID', 'Assignment and status belong to the original post, not a comment.')
+                fail('SCHEMA_INVALID', 'Set the assignment and status on the original note.')
             if version != request.expected_revision:
                 fail('REVISION_CONFLICT', 'This note changed in another window. Refresh it before deciding.', 409)
             value = note_input(note)
@@ -212,7 +212,7 @@ class NoteThreads:
             if request.body is not None and request.body != note['body']:
                 value['body_marks'] = []  # This composer explicitly edits plain text.
             if request.state == 'closed' and not request.reason.strip():
-                fail('SCHEMA_INVALID', 'Explain why this thread is being closed without completion.')
+                fail('SCHEMA_INVALID', 'Explain why you are closing this note without resolving it.')
             if request.state is not None:
                 value['closure_reason'] = request.reason if request.state == 'closed' else ''
             if value == note_input(note):
@@ -278,9 +278,9 @@ class NoteThreads:
             self.edition(db, project_id, request.edition_id)
             note, version = self.root(db, note_id)
             if note['project_id'] != project_id or version != request.expected_revision:
-                fail('REVISION_CONFLICT', 'The thread changed. Refresh it before retrying.', 409)
+                fail('REVISION_CONFLICT', 'The note changed. Refresh it before retrying.', 409)
             if thread_state(note) != 'open' or note.get('assigned_to') != 'translator':
-                fail('REVISION_CONFLICT', 'Reopen this thread and assign it to Translator before retrying.', 409)
+                fail('REVISION_CONFLICT', 'Reopen this note and assign it to Translator before retrying.', 409)
             result = self.s.note_tasks.enqueue(db, note, request.edition_id, explicit=True)
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()

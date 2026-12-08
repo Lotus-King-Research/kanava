@@ -140,7 +140,8 @@ def test_pending_work_and_changed_approval_snapshot_leave_no_partial_marks(libra
         'edition_id': eid, 'segment_id': 2, 'body': 'Check the source reading.', 'assigned_to': 'reviewer'})
     assert thread.status_code == 200, thread.text
     state = client.get(path).json()
-    assert any(item['code'] == 'EDITORIAL_THREADS_OPEN' and item['segment_ids'] == [2] for item in state['blockers'])
+    assert {'code': 'EDITORIAL_THREADS_OPEN', 'segment_ids': [2], 'translation_edition_id': eid,
+            'message': 'Resolve the open editorial comments and research references.'} in state['blockers']
     blocked = approval(client, path, current)
     assert blocked.status_code == 409 and blocked.json()['code'] == 'PROJECT_NOT_READY'
     with services.workspace.repo.connection() as db:
@@ -266,4 +267,6 @@ def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_fini
         pass
     failed = client.get(workflow).json()
     assert not failed['ready_for_review'] and failed['state'] == 'blocked'
-    assert [item['code'] for item in failed['blockers']] == ['JOB_FAILED']
+    assert failed['blockers'] == [
+        {'code': 'JOB_FAILED', 'message': 'Translation work failed.', 'job_id': job_id},
+    ]

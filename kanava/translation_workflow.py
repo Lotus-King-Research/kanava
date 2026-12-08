@@ -182,7 +182,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     elif finding['state'] == 'needs_work':
                         pending_segment('SIGNOFF_NEEDS_WORK', 'These findings need further editorial work.', sid)
                 if open_thread:
-                    pending_segment('EDITORIAL_THREADS_OPEN', 'Resolve the open editorial or research threads.', sid)
+                    pending_segment('EDITORIAL_THREADS_OPEN', 'Resolve the open editorial comments and research references.', sid)
                 if open_wording:
                     pending_segment('WORDING_DECISIONS_OPEN', 'Decide on the outstanding wording suggestions.', sid)
                 if for_approval:
@@ -249,7 +249,9 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
             if row['kind'] == 'signoff' and row['state'] == 'cancelled' and not row['error'] and signoff_pending.intersection(payload['input_refs']):
                 block('JOB_CANCELLED', 'Sign-off preparation was cancelled.', job_id=row['id'])
             if row['state'] in _UNFINISHED:
-                block('JOB_' + row['state'].upper(), 'Translation work is ' + row['state'] + '.', job_id=row['id'])
+                block('JOB_' + row['state'].upper(),
+                      'Translation work failed.' if row['state'] == 'failed' else f"Translation work is {row['state']}.",
+                      job_id=row['id'])
                 for item in results:
                     if item['translation_edition_id'] in payload['edition_ids']:
                         item['ready_for_review'] = False

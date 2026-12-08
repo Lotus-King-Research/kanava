@@ -93,7 +93,7 @@ class PolicyDrafts:
 
     def list(self, edition_id, before=0, limit=30):
         if before < 0 or not 1 <= limit <= 100:
-            fail('SCHEMA_INVALID', 'Choose a valid policy-draft page.')
+            fail('SCHEMA_INVALID', 'Choose a valid page of collection drafts.')
         with self.r.connection() as db:
             edition = self.w.edition(db, edition_id)
             rows = db.execute("""SELECT rowid,id,version,updated_at,json_extract(data,'$.client_id') client_id,

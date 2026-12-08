@@ -236,7 +236,7 @@ def test_backup_rejects_changed_source_metadata(client, mapped):
     repo = client.app.state.services.workspace.repo
     # A changed adapter interpretation must not silently validate old native metadata.
     checked['pairs'][0]['source_content']['heading'] = 'invented'
-    with repo.connection() as db, pytest.raises(KanavaError, match='mapping differs'):
+    with repo.connection() as db, pytest.raises(KanavaError, match='differs from the original input'):
         audit_completed_packages(db)
 
 

@@ -85,7 +85,7 @@ def audit_external_reviews(db):
         for key in ("project_id", "translation_edition_id", "text_version_id"):
             require(value.get(key) == run[key], f"a dependency has a different {key}.")
         if sid is not None:
-            require(value.get("segment_id") == sid, "a dependency belongs to another segment.")
+            require(value.get("segment_id") == sid, "a dependency belongs to another passage.")
 
     @lru_cache(maxsize=128)
     def run_for(run_id):
@@ -108,8 +108,8 @@ def audit_external_reviews(db):
         require(source["text_version_id"] == run["text_version_id"], "a binding has a different source version.")
         segment = document(value["segment_ref"])
         require((segment["text_version_id"], segment["segment_id"], segment["source_sha256"])
-                == (run["text_version_id"], sid, value["source_sha256"]), "a segment binding is inconsistent.")
-        require(digest(segment["source_text"]) == value["source_sha256"], "a source segment hash is inconsistent.")
+                == (run["text_version_id"], sid, value["source_sha256"]), "the reference to a passage is inconsistent.")
+        require(digest(segment["source_text"]) == value["source_sha256"], "a source passage hash is inconsistent.")
         for key in ("source_snapshot_ref", "preferred_source_snapshot_ref"):
             if value.get(key):
                 snapshot = retained(value[key], "token_snapshot")
@@ -223,7 +223,7 @@ def audit_external_reviews(db):
             available = {item["segment_id"] for item in manifest["segments"]}
             ids = [item["segment_id"] for item in inventory["entries"]]
             require(len(ids) == run["expected"] > 0 and len(ids) == len(set(ids)) and set(ids) <= available,
-                    "the finite segment inventory is incomplete or inconsistent.")
+                    "the passage inventory is incomplete or inconsistent.")
             document(run["instructions_ref"])
             for entry in inventory["entries"]:
                 bound = binding(entry["binding_ref"], run, entry["segment_id"])
@@ -236,7 +236,7 @@ def audit_external_reviews(db):
                     require(package["result"]["edition_id"] == run["translation_edition_id"], "an external pair maps to another edition.")
                     require(any(item["segment_id"] == entry["segment_id"] and item["pair_id"] == mapped["pair_id"]
                                 and item["baseline_ref"] == mapped["baseline_ref"] for item in package["result"]["mappings"]),
-                            "an external pair mapping differs from the native import.")
+                            "an imported source and translation pair has different links.")
                     document(mapped["baseline_ref"])
         elif kind == "external_review_session":
             session_for(record_id, run)
@@ -268,7 +268,7 @@ def audit_external_reviews(db):
                     require(excerpt["locator"]["path"] == pin.path and excerpt["match_span"] == [pin.start, pin.end]
                             and 0 <= start <= pin.start < pin.end <= start + len(excerpt["tibetan"]),
                             "concordance evidence has inconsistent source offsets.")
-            require(value["instructions_ref"] == run["instructions_ref"], "a context has another instruction policy.")
+            require(value["instructions_ref"] == run["instructions_ref"], "a context uses different review instructions.")
             if value.get("reading_ref"):
                 reading = retained(value["reading_ref"], "external_review_reading")
                 require((reading["context_id"], reading["context_ref"], reading["session_ref"])
@@ -292,7 +292,7 @@ def audit_external_reviews(db):
         elif kind == "segment_review":
             SegmentReviewRecord.model_validate(value)
             expected_id = "segment_review_" + digest(f"{run['run_id']}:{value['segment_id']}")[:32]
-            require(value["record_id"] == expected_id, "a disposition differs from its canonical segment identity.")
+            require(value["record_id"] == expected_id, "a disposition refers to a different passage.")
             scope(value, run, value["segment_id"])
             ctx = context_for(value["context_id"])
             require((ctx["run_id"], ctx["segment_id"], ctx["context_ref"], ctx["session_ref"], ctx["purpose"])

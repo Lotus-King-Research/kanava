@@ -126,7 +126,7 @@ def _check_checkout(source, revision, env):
     if _git(source, env, 'rev-parse', '--verify', 'HEAD').strip() != revision or _git(
         source, env, 'status', '--porcelain', '--untracked-files=all', '--ignored'
     ):
-        fail('CONCORDANCE_SOURCE', 'The retained corpus checkout differs from its pinned Git revision.')
+        fail('INTEGRITY_CHECK_FAILED', 'The retained corpus checkout differs from its pinned Git revision.', 500)
 
 
 def _fetch_checkout(parent, root, env, url, ref):

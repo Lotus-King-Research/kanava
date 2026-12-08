@@ -53,7 +53,7 @@ class Publications:
     def entity_ref(self, db, entity_id):
         row = db.execute('SELECT record_id FROM entities WHERE id=?', (entity_id,)).fetchone()
         if row is None:
-            fail('ARTIFACT_MISSING', 'A publication entity is unavailable.')
+            fail('ARTIFACT_DEPENDENCY_MISSING', 'A publication entity is unavailable.')
         return self.r.reference(db, row[0])
 
     def fonts(self, db):
@@ -124,7 +124,7 @@ class Publications:
             if state:
                 event = db.execute('SELECT artifact_ref,kind,entity_id FROM events WHERE event_id=?', (state['event_id'],)).fetchone()
                 if event is None:
-                    fail('ARTIFACT_MISSING', 'The human Ready event is missing.')
+                    fail('ARTIFACT_DEPENDENCY_MISSING', 'The human Ready event is missing.')
                 ready_ref = event['artifact_ref']
                 value = self.r.document(db, ready_ref)
                 ready = bool(state['ready'] and state['revision'] == head['revision']
@@ -232,7 +232,7 @@ class Publications:
             bibliography = []
             ids, refs = annotation.get('reference_ids', []), annotation.get('reference_refs', [])
             if len(ids) != len(refs):
-                fail('ARTIFACT_MISSING', 'An included note lacks its pinned bibliography dependencies.')
+                fail('ARTIFACT_DEPENDENCY_MISSING', 'An included note lacks its pinned bibliography dependencies.')
             for reference_id, reference_ref in zip(ids, refs, strict=True):
                 retained = self.r.document(db, reference_ref)
                 if retained.get('project_id') != project_id or retained.get('reference_id') != reference_id:
@@ -255,7 +255,7 @@ class Publications:
         for ref in refs:
             raw = self.r.content(db, ref)
             if digest(raw) != ref:
-                fail('HASH_MISMATCH', 'A publication image differs from its retained hash.')
+                fail('INTEGRITY_CHECK_FAILED', 'A publication image differs from its retained hash.', 500)
             if image_media(raw):
                 assets[ref] = raw
         return assets

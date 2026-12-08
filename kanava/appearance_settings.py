@@ -109,7 +109,7 @@ class AppearanceSettings:
                     self.resolve(db, project_id, view, layers=layers)
                 except KanavaError as error:
                     project, _ = self.r.entity(db, project_id, Project, "project")
-                    fail(error.code, f"{project.title} · {view}: {error.message}", error.status)
+                    fail(error.code, f"{project.title} · {view}: {error.message}")
         version = self.r.save_setting(db, scope, "appearance", data, request.expected_version)
         return {"data": data, "version": version}
 

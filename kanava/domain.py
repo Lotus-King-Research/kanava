@@ -76,7 +76,7 @@ class Workspace:
         artifact = self.repo.load(db, v.source_artifact_id, kind="source_artifact")
         if (v.source_sha256 != digest(v.source_text) or artifact["original_sha256"] != v.source_sha256
                 or self.repo.content(db, artifact["original_bytes_ref"]) != v.source_text.encode()):
-            fail("HASH_MISMATCH", "Canonical text differs from its original source artifact.", 500)
+            fail("INTEGRITY_CHECK_FAILED", "Canonical text differs from its original source artifact.", 500)
         return v
 
     def manifest(self, db, version_id: str) -> tuple[Manifest, str]:
@@ -85,13 +85,13 @@ class Workspace:
             fail("MANIFEST_MISSING", "This text has not been divided into passages yet.", 409)
         manifest = self.repo.load(db, row[0], Manifest, "manifest")
         if self.repo.reference(db, row[0]) != row[1]:
-            fail("HASH_MISMATCH", "Manifest projection differs from retained artifact.", 500)
+            fail("INTEGRITY_CHECK_FAILED", "Manifest projection differs from retained artifact.", 500)
         return manifest, row[1]
 
     def segment(self, db, version_id: str, segment_id: int) -> Segment:
         row = db.execute("SELECT data FROM segments WHERE text_version_id=? AND segment_id=?", (version_id, segment_id)).fetchone()
         if not row:
-            fail("SEGMENT_MISMATCH", "The requested segment does not exist.", 404)
+            fail("PASSAGE_NOT_FOUND", "The requested passage does not exist.", 404)
         return Segment.model_validate_json(row[0])
 
     def freeze(self, db: sqlite3.Connection, manifest: Manifest) -> str:
@@ -117,7 +117,7 @@ class Workspace:
         if not row:
             fail("MANIFEST_MISSING", "This text has not been divided into passages yet.", 409)
         if self.repo.reference(db, row[0]) != row[1]:
-            fail("HASH_MISMATCH", "Manifest projection differs from retained artifact.", 500)
+            fail("INTEGRITY_CHECK_FAILED", "Manifest projection differs from retained artifact.", 500)
         return row[1]
 
     def snapshot(self, db, snapshot: TokenSnapshot, text: str) -> str:
@@ -127,7 +127,7 @@ class Workspace:
         if snapshot.manifest_hash != manifest_ref or snapshot.text_sha256 != digest(text):
             fail("TOKEN_SNAPSHOT_INVALID", "Snapshot source binding or text hash is incorrect.")
         if snapshot.side == "source" and (text != segment.source_text or snapshot.language != "bo" or snapshot.provider == "unicode"):
-            fail("TOKEN_SNAPSHOT_INVALID", "Source tokens must describe the exact Tibetan segment.")
+            fail("TOKEN_SNAPSHOT_INVALID", "Source tokens must describe the exact Tibetan passage.")
         validate_tokens(text, snapshot.tokens, self.character(db, snapshot.character_profile_ref))
         for ref in (snapshot.profile_ref, snapshot.provenance_ref):
             self.repo.content(db, ref)
@@ -139,7 +139,7 @@ class Workspace:
     def load_snapshot(self, db, snapshot_id: str, version_id: str, segment_id: int, side: str) -> TokenSnapshot:
         snapshot = self.repo.load(db, snapshot_id, TokenSnapshot, "token_snapshot")
         if (snapshot.text_version_id, snapshot.segment_id, snapshot.side) != (version_id, segment_id, side):
-            fail("TOKEN_SNAPSHOT_INVALID", "Token snapshot belongs to a different source, segment, or side.")
+            fail("TOKEN_SNAPSHOT_INVALID", "The token snapshot belongs to a different source, passage, or side.")
         return snapshot
 
     def latest_source_snapshot(self, db, version_id: str, segment_id: int) -> TokenSnapshot | None:
@@ -162,6 +162,6 @@ class Workspace:
         if row:
             value = self.repo.load(db, row[0], kind="draft")
             if json_bytes(value).decode() != row[1]:
-                fail("HASH_MISMATCH", "Draft projection differs from its retained record.", 500)
+                fail("INTEGRITY_CHECK_FAILED", "Draft projection differs from its retained record.", 500)
             return value
         return None

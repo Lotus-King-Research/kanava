@@ -152,7 +152,7 @@ class Repository:
         """Open a library, or create one at `schema` (default SCHEMA_VERSION). An existing
         library keeps its own version; asking for a different one is refused."""
         if schema is not None and (type(schema) is not int or schema not in SCHEMA_VERSIONS):
-            fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+            fail("LIBRARY_SCHEMA_UNSUPPORTED", "This library uses an unsupported database schema.", 409)
         self.directory = Path(directory).expanduser().resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "kanava.sqlite3"
@@ -165,15 +165,15 @@ class Repository:
                 # CREATE TABLE IF NOT EXISTS leaves a view or anything else named metadata in place (names are
                 # case-insensitive), and a version read from it would decide the tables.
                 if db.execute("SELECT group_concat(type) FROM sqlite_master WHERE lower(name)='metadata'").fetchone()[0] != "table":
-                    fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+                    fail("LIBRARY_SCHEMA_UNSUPPORTED", "This library uses an unsupported database schema.", 409)
                 version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
                 stored = version[0] if version else None
                 if stored is not None and (stored not in {str(v) for v in SCHEMA_VERSIONS}
                                            or schema is not None and stored != str(schema)):
-                    fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+                    fail("LIBRARY_SCHEMA_UNSUPPORTED", "This library uses an unsupported database schema.", 409)
                 self.schema = int(stored) if stored is not None else SCHEMA_VERSION if schema is None else schema
                 if self.schema not in SCHEMA_VERSIONS:
-                    fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+                    fail("LIBRARY_SCHEMA_UNSUPPORTED", "This library uses an unsupported database schema.", 409)
                 if stored is None:
                     db.execute("INSERT INTO metadata VALUES('schema_version',?)", (str(self.schema),))
                 db.commit()
@@ -250,7 +250,7 @@ class Repository:
                 return ref, True
             # An empty row in schema 2 is a shared artifact: its nodes must give back these bytes.
             if stored or self.schema < 2 or artifact_nodes.read_artifact(db, ref) != data:
-                fail("HASH_MISMATCH", "A stored artifact does not match its hash.", 500)
+                fail("INTEGRITY_CHECK_FAILED", "A stored artifact does not match its hash.", 500)
             return ref, False
         nodes = artifact_nodes.encode(data) if share and self.schema >= 2 and artifact_nodes.shareable(media_type) else None
         if nodes and self._nodes(db, nodes):
@@ -282,7 +282,7 @@ class Repository:
                 except artifact_nodes.DamagedNode:
                     verified = False
                 if not verified:
-                    fail("HASH_MISMATCH", "A stored shared artifact piece does not match its hash.", 500)
+                    fail("INTEGRITY_CHECK_FAILED", "A stored shared artifact piece does not match its hash.", 500)
             heights = {}  # each node's levels, itself included, with reused nodes as stored
             for key, (_, body) in nodes.items():
                 heights[key] = verifier.heights[bytes.fromhex(key)] if key in reused else 1 + max(
@@ -361,7 +361,7 @@ class Repository:
         # Read the immutable authority, not only the mutable query projection.
         value = self.load(db, row[3], model)
         if json_bytes(value).decode() != row[0]:
-            fail("HASH_MISMATCH", "An entity projection does not match its retained revision.", 500)
+            fail("INTEGRITY_CHECK_FAILED", "An entity projection does not match its retained revision.", 500)
         return value, row[1]
 
     def put_entity(self, db: sqlite3.Connection, entity_id: str, kind: str, value: BaseModel | dict,
