@@ -136,7 +136,7 @@ export class NoteTools {
       try {
         await commit();
         // Text typed while the note was being added stays here, and adding again saves it to the same note.
-        if (recoveryStorage.getItem(journalKey) !== null) { notify('Note added. Post again to save newer edits.'); return; }
+        if (recoveryStorage.getItem(journalKey) !== null) { notify('Note added. Add it again to save newer edits.'); return; }
         modal.close(); await this.host.changed();
       } finally { add!.disabled = false; }
     }, 'primary');
@@ -147,7 +147,7 @@ export class NoteTools {
     modal.append(field('Note type', type), field('Attached to', scope), el('blockquote', '', draft.anchor_text || 'No text selected; the note is attached to the passage, or to the whole text.'),
       field('Note body', body), field('Tags, comma separated', tags), apparatus, references,
       button('Attach bibliography reference', () => this.pickResource('bibliography', item => { if (!draft.reference_ids.includes(item.reference_id!)) draft.reference_ids.push(item.reference_id!); renderReferences(); edited(); }), 'quiet'),
-      el('p', 'muted', note ? 'Changes autosave to note history.' : 'Draft stored in this browser until posted.'), ...(add ? [add] : []));
+      el('p', 'muted', note ? 'Changes autosave to note history.' : 'Draft stored in this browser until the note is added.'), ...(add ? [add] : []));
     modal.addEventListener('input', journal);
     try {
       const localRaw = recoveryStorage.getItem(journalKey), legacyRaw = localRaw === null ? recoveryStorage.getItem(legacyKey) : null;

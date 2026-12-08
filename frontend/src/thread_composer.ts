@@ -31,7 +31,7 @@ const quote = (text: string) => {const chars = Array.from(text.trim()); return c
 /** The one composer, for a new note, a reply and an edit, in a passage's Review tab and in Notes. It is one quiet line
  * until you write in it. A new note says whom it is for (no one, or the translator) and, when it began from a selection,
  * the words it is about; both go back to their defaults once it is posted. Submitted messages and newer typing never
- * share a mutable request object, and a post whose answer was lost is sent again with the same operation. */
+ * share a mutable request object, and a note whose answer was lost is sent again with the same operation. */
 export class ThreadComposer {
   readonly root = el('section', 'thread-composer'); readonly text = el('textarea', 'thread-input');
   private status = el('span', 'thread-compose-status'); private hint = el('p', 'thread-assignment-hint');
@@ -98,8 +98,8 @@ export class ThreadComposer {
       this.assigned = value.assigned; this.attempt = value.attempt; this.editBase = value.baseRevision ?? this.editBase; this.editOriginal = value.baseBody ?? this.editOriginal;
       if (root) this.anchor = value.anchor ?? null;
       const post = saved as Note | undefined; if (this.edit && post) this.edit = post;
-      this.status.textContent = post && this.text.value && (this.edit ? this.text.value !== post.body : true) ? 'Posted · newer typing kept' : message;
-      this.conflict.hidden = !(this.edit && !post && message.startsWith('This post changed elsewhere')); this.sync();
+      this.status.textContent = post && this.text.value && (this.edit ? this.text.value !== post.body : true) ? 'Sent · newer typing kept' : message;
+      this.conflict.hidden = !(this.edit && !post && message.startsWith('Note changed elsewhere')); this.sync();
       if (this.edit && post && !this.composing && this.text.value === post.body) {recoveryStorage.removeItem(this.key); this.root.dispatchEvent(new CustomEvent('thread:edited', {detail: post}));}
     });
     this.sync();
@@ -112,7 +112,7 @@ export class ThreadComposer {
     this.anchor = anchor; this.retain(); this.sync();
   }
   private async details(type: NoteInput['type']) {
-    // An unconfirmed post keeps its field and recovery copy until sending again reconciles it (#393).
+    // An unconfirmed note keeps its field and recovery copy until sending again reconciles it (#393).
     if (!this.host.details || this.busy || this.attempt) return;
     const body = this.text.value; this.text.value = ''; this.anchor = null; this.assigned = this.initial; recoveryStorage.removeItem(this.key); this.status.textContent = ''; this.sync();
     await this.host.details(type, body);
@@ -142,9 +142,9 @@ export class ThreadComposer {
       const drop = button('×', () => {this.setAnchor(null); this.focus();}, 'conv-link thread-anchor-drop'); drop.setAttribute('aria-label', 'Write about the whole passage instead');
       this.anchorLine.replaceChildren('On ', words, ' ', drop); this.anchorLine.dataset.words = anchored;
     } else if (!this.anchor) delete this.anchorLine.dataset.words;
-    // The field opens while you write in it, and stays open while it holds words, a choice or an unconfirmed post.
+    // The field opens while you write in it, and stays open while it holds words, a choice or an unconfirmed note.
     this.root.toggleAttribute('data-open', this.root.contains(document.activeElement) || !!this.text.value || !!this.attempt || !!this.edit || !!this.anchor
-      || this.assigned !== this.initial || !!this.status.textContent && this.status.textContent !== 'Posted');
+      || this.assigned !== this.initial || !!this.status.textContent && this.status.textContent !== 'Sent');
   }
   setAvailable(value: boolean) {this.available = value; this.text.disabled = !value; this.sync();}
   focus() {this.text.focus({preventScroll: true});}
@@ -166,7 +166,7 @@ export class ThreadComposer {
     const root = !this.parent && !this.edit;
     this.attempt ??= {op: operation(), id: this.edit?.annotation_id ?? operation(), body: this.text.value.trim() ? this.text.value : fallback!, assigned: this.assigned, revision: this.editBase,
       anchor: root ? this.anchor ?? this.host.point?.anchor ?? null : null};
-    const sent = this.attempt; this.busy = true; this.retain(); this.status.textContent = 'Posting…'; this.sync();
+    const sent = this.attempt; this.busy = true; this.retain(); this.status.textContent = 'Sending…'; this.sync();
     try {
       await this.host.prepare?.();
       let saved: Note;
@@ -180,10 +180,10 @@ export class ThreadComposer {
       settleFormRecovery<Journal>(this.key, j => j.attempt?.op === sent.op, j => {
         const next = structuredClone(j); delete next.attempt;
         if (this.edit) {next.baseRevision = saved.entity_version; next.baseBody = saved.body;}
-        // Posted: whom it was for and the words it was about go back to their defaults with the field.
+        // Sent: whom it was for and the words it was about go back to their defaults with the field.
         else if (next.body === sent.body) {next.body = ''; next.assigned = this.initial; next.anchor = null;}
         return next;
-      }, 'Posted', saved);
+      }, 'Sent', saved);
       document.dispatchEvent(new Event('kanava:notes-changed'));
       await this.host.posted();
       if (!this.text.value && !this.edit && this.root.isConnected) this.focus();

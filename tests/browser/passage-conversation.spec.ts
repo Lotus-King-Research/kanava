@@ -237,11 +237,11 @@ test('the editor’s final pass arrives as a question and a wording, each its ow
   const wording = conversation(page).locator('.conv-thread').filter({hasText: 'Let the line land on its noun.'});
   await expect(wording.locator('.conv-message-head')).toContainText('suggests a final wording');
   await expect(wording.locator('.conv-proposal-label')).toHaveText('The editor’s wording');
-  await expect(conversation(page).locator('.conv-chip[data-turn=you]')).toHaveText('2 for you');
+  await expect(conversation(page).locator('.conv-chip[data-turn=you]')).toHaveText('1 suggestion and 1 note for you');
   await wording.getByRole('button', {name: 'Use this wording', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan, plainly said.');
   // A taken wording is settled: it leaves Review, and History tells it.
-  await expect(wording).toHaveCount(0); await expect(conversation(page).locator('.conv-chip[data-turn=you]')).toHaveText('1 for you');
+  await expect(wording).toHaveCount(0); await expect(conversation(page).locator('.conv-chip[data-turn=you]')).toHaveText('1 note for you');
   // Answering the editor is a reply; resolving the question settles it.
   await query.getByRole('textbox', {name: 'Reply to this note', exact: true}).fill('Keep the name; it is the established term.');
   await query.getByRole('button', {name: 'Reply', exact: true}).click(); await expect(query.locator('.conv-message')).toHaveCount(2);
@@ -365,7 +365,7 @@ test('a point is answered on its own thread: keep the wording with a reason, reo
   // Ask the translator with nothing written sends the point itself as the question; the point then waits for the translator.
   await point.getByRole('button', {name: 'Ask the translator', exact: true}).click();
   await expect(point).toContainText('Please look at this point again.');
-  await expect(conversation(page).locator('.conv-chip[data-turn=translator]')).toHaveText('1 with the translator');
+  await expect(conversation(page).locator('.conv-chip[data-turn=translator]')).toHaveText('1 point with the translator');
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point waits for the translator. Mark Ready keeps the wording and records it as kept.');
   // Withdraw the queued translator work, so no later test's fixture run picks it up.
   const entries = (await (await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json()).entries;

@@ -133,3 +133,19 @@ test('a newer version arriving during an older-page request appears on its own, 
   await expect(pane(page).locator('.version-entry')).toHaveCount(25);
   expect(new Set(await pane(page).locator('.version-entry').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-version')))).size).toBe(25);
 });
+
+test('History names who made each version from the naming table, an agent as Agent (#423)',async({page,browser,baseURL})=>{
+  await setup(page);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  // A draft an agent saves through the API, with the access of a person who can open the project (scripts/serve_test.py).
+  const agent=await browser.newContext({baseURL});await agent.addCookies([{name:'kanava-test-person',value:'person-first',url:baseURL!}]);
+  try{
+    const path=`/api/editions/${eid}/segments/1`,state=await(await agent.request.get(path)).json();
+    const saved=await agent.request.put(`${path}/draft`,{headers:{...headers,'X-Kanava-Test-Agent':'grant-first'},data:{client_id:'agent-fixture',operation_id:crypto.randomUUID(),
+      expected_sequence:state.draft?.sequence??0,expected_parent_revision:state.head?.revision??0,text:'An agent’s wording.',source_token_snapshot_id:state.source_tokens.token_snapshot_id}});
+    expect(saved.ok(),await saved.text()).toBeTruthy();
+  }finally{await agent.close();}
+  await page.reload();await open(page);
+  const authors=pane(page).locator('.version-entry .version-author');
+  await expect(authors.first()).toHaveText('Agent');await expect(authors.last()).toHaveText('Translator · AI');
+  await expect(pane(page)).not.toContainText('Agent · AI');await expect(pane(page)).not.toContainText('Authorship not recorded');
+});

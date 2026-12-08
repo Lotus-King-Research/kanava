@@ -97,7 +97,7 @@ async function execute(message: any): Promise<unknown> {
     });
     return {items: selected.slice(0, message.limit), next: selected.length > message.limit ? (selected[message.limit - 1] as any).key : null};
   }
-  throw new Error('Unknown policy worker operation.');
+  throw new Error('Unknown glossary worker operation.');
 }
 async function send(key: string) {
   const database = await db, pending = await requestValue(database.transaction('pending').objectStore('pending').get(key));

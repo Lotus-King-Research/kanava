@@ -7,9 +7,26 @@ export function count(value: number, one: string, many = one + 's'): string {
   return `${numbers.format(value)} ${value === 1 ? one : many}`;
 }
 
+/** What is open on a passage, by kind (#420): the review's points, suggested wordings and notes, as the naming table
+ * names them. */
+export interface OpenKinds {points: number; suggestions: number; notes: number}
+/** Open items as one phrase with their units: "1 point", "1 suggestion and 2 notes". Empty when nothing is open. */
+export function openItems(kinds: OpenKinds): string {
+  const parts = ([[kinds.points, 'point'], [kinds.suggestions, 'suggestion'], [kinds.notes, 'note']] as const)
+    .filter(([value]) => value).map(([value, one]) => count(value, one));
+  return parts.length < 2 ? parts[0] ?? '' : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
 /** A passage as people refer to it: "Passage 7". The gutter alone pads its numbers, so a column of them aligns. */
 export function passageLabel(id: number | string): string {
   return `Passage ${id}`;
+}
+
+const runStates: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed',
+  cancelled: 'Cancelled', completed: 'Done'};
+/** A run's state as Processing and Research name it: Waiting, never the stored "queued". */
+export function runState(state: string): string {
+  return runStates[state] ?? state.replaceAll('_', ' ');
 }
 
 /** Whose turn a note is, as every list of notes says it (Q15): the person using Kanava is "you"; the translator is the
@@ -37,11 +54,22 @@ export function termsChanged(made: 'Reviewed' | 'Suggested', change: {terms: rea
   return change?.terms.length ? `${made} before the glossary changed for ${quotedList(change.terms)}.` : '';
 }
 
-const origins: Record<string, string> = {
-  ai: 'Translator · AI', human: 'You', agent: 'Agent', imported: 'Imported English',
-  accepted_suggestion: 'Accepted suggestion', research: 'Research suggestion',
-};
-/** Who made a revision, as History names its versions: never the stored code. */
-export function originLabel(origin: string): string {
-  return origins[origin] ?? origin.replaceAll('_', ' ');
+/** Someone of a shared project who can no longer open it, where their name would be (#400). A collaborator, never an
+ * "editor": Editor names the AI role alone (#425). */
+export const FORMER_COLLABORATOR = 'Former collaborator';
+/** Another person of a shared project as every list names them: their username, or Former collaborator once they can
+ * no longer open the project. */
+export function personName(username: string | null | undefined): string {
+  return username ?? FORMER_COLLABORATOR;
+}
+
+const authors: Record<string, string> = {translator: 'Translator · AI', ai: 'Translator · AI', agent: 'Agent',
+  imported: 'Imported English', accepted_suggestion: 'Accepted suggestion'};
+/** Who made a revision, as History names its versions and PRODUCT.md's naming table lists them: Translator · AI, You
+ * (another person's username in a shared project), Agent, Imported English, Accepted suggestion, or Not recorded where
+ * the library holds no record of it. Takes the versions API's codes (the person is "reviewer", an unrecorded author
+ * "unknown") and the stored origins; never shows a code. */
+export function revisionAuthor(code: string, username?: string | null): string {
+  if (code === 'reviewer' || code === 'human') return username === undefined ? 'You' : personName(username);
+  return authors[code] ?? 'Not recorded';
 }

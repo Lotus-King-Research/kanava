@@ -23,6 +23,6 @@ export function wordAdoption(state: SegmentState, adopt: () => Promise<void>) {
     try { await adopt(); } finally { apply.disabled = false; }
   }, 'quiet');
   root.append(el('h3', '', 'Newer word grouping'), comparison,
-    el('p', 'muted', 'Adoption clears the draft mapping and queues a new suggestion. Review the suggestion before accepting the revision.'), apply);
+    el('p', 'muted', 'Adoption clears the draft’s word links and queues a new suggestion. Review the suggestion before accepting the revision.'), apply);
   return root;
 }
