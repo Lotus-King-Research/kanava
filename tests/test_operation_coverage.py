@@ -207,6 +207,9 @@ HUMAN_CALLERS = {
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/reuse'): 'main.ts:researchPanel',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens'): 'main.ts:editWordBoundaries',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt'): 'main.ts:alignmentPanel',
+    # A person settles a translator's questions with Keep the wording on their point in Review (#416); an agent's
+    # resolution also keeps its investigation as a source note.
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve'): 'passage_conversation.ts:decidePoint',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/word-draft'): 'passage_conversation.ts:wordDraftControl',
     ('POST', '/api/golden-editions'): 'golden_edition.ts:start',
     ('POST', '/api/golden-editions/{preparation_id}/control'): 'golden_edition.ts:control',
@@ -313,10 +316,6 @@ HUMAN_CALLERS = {
     ('PUT', '/api/sources/{version_id}/segments/{segment_id}/formatting'): 'main.ts:changeFormatting',
 }
 
-HUMAN_GAPS = {
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve'),  #412
-}
-
 OWNER_EXCEPTIONS = {
     ('GET', '/api/account/recovery'): "Recovery of the browser's account workspace.",
     ('PUT', '/api/account/recovery'): "Recovery of the browser's account workspace.",
@@ -381,8 +380,8 @@ def test_each_route_has_agent_and_human_coverage(route_apps):
         for route in app.routes
         for method in getattr(route, 'methods', None) or {'MOUNT'}
     }
-    human_records = HUMAN_CALLERS.keys() | HUMAN_GAPS | OWNER_EXCEPTIONS.keys()
-    assert len(human_records) == len(HUMAN_CALLERS) + len(HUMAN_GAPS) + len(OWNER_EXCEPTIONS)
+    human_records = HUMAN_CALLERS.keys() | OWNER_EXCEPTIONS.keys()
+    assert len(human_records) == len(HUMAN_CALLERS) + len(OWNER_EXCEPTIONS)
     assert not (registered.keys() - human_records), sorted(registered.keys() - human_records)
     assert not (human_records - registered.keys()), sorted(human_records - registered.keys())
 
