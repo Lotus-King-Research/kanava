@@ -73,7 +73,6 @@
   .words-memory-target { display: -webkit-box; margin: 0 0 var(--space-1); overflow: hidden; font-size: var(--note-size); -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
   .words-section > summary { min-height: var(--control-sm); }
   .words-section-body { padding-top: var(--space-2); }
-  .translation-history .translation-preview { font-size: var(--note-size); }
 
   /* Places take the whole text area (places.css). */
   .fullscreen-view { position: absolute; inset: 0; z-index: var(--layer-pane); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ground); outline: none; }

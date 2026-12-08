@@ -97,13 +97,13 @@
   /* Every on/off field is a switch: the label, then the switch at the end of the row, the hint below. */
   .field.field-switch { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-4); }
   .field.field-switch > small { grid-column: 1 / -1; }
-  .field-switch > input[type=checkbox], .projects-archived > input[type=checkbox] {
+  .field-switch > input[type=checkbox] {
     display: inline-flex; flex: none; align-items: center; inline-size: 2rem; block-size: 1.125rem; padding-inline: var(--space-1);
     border: 1px solid var(--hairline); border-radius: var(--radius-control); background: var(--control); appearance: none; cursor: pointer;
   }
-  .field-switch > input[type=checkbox]::after, .projects-archived > input[type=checkbox]::after { content: ''; flex: none; inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; background: var(--muted); }
-  .field-switch > input[type=checkbox]:checked, .projects-archived > input[type=checkbox]:checked { justify-content: flex-end; border-color: var(--accent); background: var(--accent); }
-  .field-switch > input[type=checkbox]:checked::after, .projects-archived > input[type=checkbox]:checked::after { background: var(--on-accent, var(--ground)); }
+  .field-switch > input[type=checkbox]::after { content: ''; flex: none; inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; background: var(--muted); }
+  .field-switch > input[type=checkbox]:checked { justify-content: flex-end; border-color: var(--accent); background: var(--accent); }
+  .field-switch > input[type=checkbox]:checked::after { background: var(--on-accent, var(--ground)); }
   .field-switch > input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 
   /* Edit source fills its place: the source editor's own bar, then the draft beside the base text. */

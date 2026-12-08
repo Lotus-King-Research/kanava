@@ -13,7 +13,6 @@ const sessions = new Map<string, PolicyDraftSession>();
 const compositions = new Map<HTMLElement, {done: Promise<void>; finish: () => void}>();
 export function beginPolicyComposition(node: HTMLElement) {if (compositions.has(node)) return;let finish!: () => void;const done = new Promise<void>(resolve => {finish = resolve;});compositions.set(node, {done, finish});}
 export function endPolicyComposition(node: HTMLElement) {compositions.get(node)?.finish();compositions.delete(node);}
-export function policyInput(node: HTMLInputElement | HTMLTextAreaElement, update: () => void) {let composing = false;node.addEventListener('compositionstart', () => {composing = true;beginPolicyComposition(node);});node.addEventListener('compositionend', () => {composing = false;update();endPolicyComposition(node);});node.addEventListener('input', event => {if (!composing && !(event as InputEvent).isComposing) update();});}
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open(accountDatabase('kanava-policy-drafts'));
   request.onupgradeneeded = () => {if (!request.result.objectStoreNames.contains('journals')) request.result.createObjectStore('journals', {keyPath: 'key'});};

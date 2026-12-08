@@ -119,7 +119,6 @@
   .project-search .find-row > .find-field { max-inline-size: none; font-size: var(--text-md); }
   .project-search > :is(.project-search-hint, .project-search-status) { margin: 0; font-size: var(--text-sm); }
   .project-search-status:empty { display: none; }
-  .search-model { margin-block-end: var(--space-4); }
 
   @media (width < 900px) {
     .find-bar { padding-inline: var(--space-3); }

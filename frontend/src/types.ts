@@ -40,7 +40,6 @@ export interface Parameter { key: string; group: string; label: string; type: 'n
 export type Values = Record<string, number | string>;
 export interface Preferences { schema_version: number; values: Values; retired_values?: Values }
 export interface Settings<T> { data: T; version: number }
-export interface SourceVersion { version: { text_version_id: string; source_text: string }; manifest_ref: string | null; segment_count: number }
 export interface GlossaryEntry { entry_id: string; headword: string; preferred: string; language: string; aliases: string[]; allowed: string[]; discouraged: string[]; definition: string; grammatical_forms?: string; related_entries?: string; status?: string; context: string; rationale: string; references: {title: string; author: string; url: string; locator: string; passage: string; passage_marks?: Mark[]}[]; phonetic: string; mandatory: boolean; active: boolean; prose_marks?: Partial<Record<'definition' | 'context' | 'rationale', Mark[]>> }
 export interface Guidelines { translation: string; terminology: string; style: string; context: string; prose_marks?: Partial<Record<'translation' | 'terminology' | 'style' | 'context', Mark[]>> }
 export interface Policy { policy_id: string; name: string; scope: string; scope_id: string | null; revision: number; entries: GlossaryEntry[]; guidelines: Guidelines; active: boolean; selected_only?: boolean }
