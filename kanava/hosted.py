@@ -119,6 +119,8 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 repo.hosted_server_root = root
                 # Usernames of the people who can open one of its projects, to name their work there (people.py).
                 repo.project_people = lambda project_id, aid=aid, name=name: accounts.project_people(aid, name, project_id)
+                # Which agent a hosted grant is, by its label, to say which agent reopened a passage (people.py).
+                repo.agent_grant = accounts.agent_grant
                 inner.state.services.pipeline.cli.slots = slots
                 inner.state.services.pipeline.cli.review_slots = review_slots
                 await stack.enter_async_context(inner.router.lifespan_context(inner))

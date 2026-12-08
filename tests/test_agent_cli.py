@@ -240,6 +240,71 @@ def mock_api(monkeypatch, handler):
         **kwargs, transport=httpx.MockTransport(handler)))
 
 
+@pytest.mark.parametrize("name", [*agent_cli._WRITES, *agent_cli._NOTE_ALIASES])
+def test_native_write_reaches_its_route_as_agent(name, tmp_path, monkeypatch, capsys):
+    operation = agent_cli._WRITES[agent_cli._NOTE_ALIASES.get(name, name)]
+    arguments = {key: "3" if key in {"segment_id", "revision"} else f"test-{key}" for key in operation.arguments}
+    params = {key: f"test-{key}" for key in (*operation.query, *operation.required_query)}
+    body = {"operation_id": "body-key", "expected_version": 2, "text": "ཆོས།"}
+    content = b"\x00archive\xff"
+    argv = ["--no-profile", name, *arguments.values()]
+    for key, value in params.items():
+        argv.extend(["--" + key.replace("_", "-"), value])
+    if operation.operation_id:
+        argv.extend(["--operation-id", "header-key"])
+    if operation.model:
+        path = tmp_path / "request.json"
+        path.write_text(json.dumps(body), encoding="utf-8")
+        argv.extend(["--input", str(path)])
+    if operation.upload:
+        path = tmp_path / "test archive.csv"
+        path.write_bytes(content)
+        argv.extend(["--file", str(path)])
+
+    def handler(request):
+        assert request.method == operation.method
+        assert request.url.path == operation.path.format(**arguments)
+        assert dict(request.url.params) == params
+        assert request.headers["X-Kanava-Client"] == "agent-cli"
+        assert request.headers.get("X-Operation-Id") == ("header-key" if operation.operation_id else None)
+        if operation.model:
+            assert json.loads(request.read()) == body
+        elif operation.upload:
+            assert request.headers["Content-Type"] == "application/octet-stream"
+            assert request.read() == content
+            expected_filename = "test%20archive.csv" if operation.filename_header else None
+            assert request.headers.get("X-Kanava-Filename") == expected_filename
+        else:
+            assert not request.read()
+        return httpx.Response(200, json={"dispatched": True})
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(argv) == 0
+    assert json.loads(capsys.readouterr().out) == {"dispatched": True}
+
+
+def test_legacy_note_names_are_hidden_from_help():
+    help_text = agent_cli._parser().format_help()
+    for legacy, name in agent_cli._NOTE_ALIASES.items():
+        assert name in help_text
+        assert legacy not in help_text
+
+
+def test_reopen_passage_sends_only_reopening(monkeypatch, capsys):
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/editions/english/segments/1/ready"
+        assert request.headers["X-Kanava-Client"] == "agent-cli"
+        assert request.headers["X-Operation-Id"] == "reopen"
+        assert json.loads(request.read()) == {"revision": 7, "ready": False}
+        return httpx.Response(200, json={"ready": False})
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(["--no-profile", "reopen-passage", "english", "1",
+                           "--revision", "7", "--operation-id", "reopen"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ready": False}
+
+
 @pytest.mark.parametrize("command", ["wait", "status"])
 @pytest.mark.parametrize("state,ready,code", [("ready_for_review", True, 0), ("blocked", False, 1), ("revision_required", False, 1)])
 def test_terminal_states(monkeypatch, capsys, command, state, ready, code):

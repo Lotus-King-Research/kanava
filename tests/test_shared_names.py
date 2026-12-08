@@ -69,7 +69,8 @@ def views(client, project, edition):
     reviews = [r for revision in answers['history'] for r in revision['reviews'] if r['reviewer_kind'] == 'human']
     # Ready decisions on the accepted revision, as the full and the paged history each give them.
     accepted = [next(r for r in revisions if r['revision'] == 2) for revisions in (answers['history'], answers['page']['items'])]
-    ready = [[(event['ready'], event['by'], names(event, 'by')) for event in revision['ready_events']] for revision in accepted]
+    ready = [[(event['ready'], event['by'], names(event, 'by'), event.get('agent_label')) for event in revision['ready_events']]
+             for revision in accepted]
     return answers['state'], versions, notes, reviews, ready, text
 
 
@@ -110,7 +111,7 @@ def test_shared_work_names_the_other_person_and_keeps_you_for_the_asker(hosted):
         assert notes['agent-note']['actor'] == 'agent' and names(notes['agent-note'], 'author') == {}
         assert names(state, 'ready_by') == ({'ready_by': 'second'} if client is owner else {})
         assert [names(review, 'reviewer') for review in reviews] == [{'reviewer': 'second'} if client is owner else {}]
-        assert ready == [[(True, 'human', {'by': 'second'} if client is owner else {})]] * 2
+        assert ready == [[(True, 'human', {'by': 'second'} if client is owner else {}, None)]] * 2
 
     # Someone who can no longer open the project keeps their work, unnamed but never You.
     assert owner.delete(f'/api/projects/{project}/access/{second}', headers=USER).status_code == 200
@@ -121,15 +122,15 @@ def test_shared_work_names_the_other_person_and_keeps_you_for_the_asker(hosted):
     assert names(notes['editor-note'], 'author') == {'author': None}
     assert [names(review, 'reviewer') for review in reviews] == [{'reviewer': None}]
     assert names(versions[own[0]], 'author', 'saved_by') == {}
-    assert ready == [[(True, 'human', {'by': None})]] * 2
+    assert ready == [[(True, 'human', {'by': None}, None)]] * 2
 
-    # An agent may reopen a person's Ready (#399): that is the agent's, never a person's.
+    # An agent may reopen a person's Ready (#399): that is the agent's, never a person's, named by its grant's label.
     reopened = owner.post(passage + '/ready', json={'revision': 2, 'ready': False}, headers={
         'Authorization': f"Bearer {issued['token']}", 'X-Kanava-Client': 'agent-cli', 'X-Operation-Id': 'agent-reopen'})
     assert reopened.status_code == 200, reopened.text
     state, versions, notes, reviews, ready, text = views(owner, project, edition)
     assert state['ready'] is False and 'ready_by_username' not in state
-    assert ready == [[(True, 'human', {'by': None}), (False, 'agent', {})]] * 2
+    assert ready == [[(True, 'human', {'by': None}, None), (False, 'agent', {}, 'Owner agent')]] * 2
 
 
 def test_local_kanava_names_no_one(tmp_path):
@@ -145,3 +146,19 @@ def test_local_kanava_names_no_one(tmp_path):
         entries = client.get(f'/api/projects/{project}/threads', params={'edition_id': edition}).json()['entries']
         assert [entry['annotation_id'] for entry in entries] == ['local-note']
         assert 'author_username' not in entries[0]
+
+
+def test_an_agent_is_named_by_its_label_only_while_its_account_can_open_the_project():
+    from types import SimpleNamespace
+
+    from kanava.people import People
+    grants = {'owner-grant': {'account_id': 'owner', 'label': 'Owner agent'},
+              'former-grant': {'account_id': 'former', 'label': 'Former editor agent'}}
+    repo = SimpleNamespace(account_id='owner', project_people=lambda project_id: {'owner': 'first'}, agent_grant=grants.get)
+    events = People(repo, None, 'project').ready_events([
+        {'event_id': 'a', 'ready': False, 'by': 'agent', 'credential_id': 'owner-grant'},
+        {'event_id': 'b', 'ready': False, 'by': 'agent', 'credential_id': 'former-grant'},
+        {'event_id': 'c', 'ready': False, 'by': 'agent', 'credential_id': 'unknown-grant'},
+        {'event_id': 'd', 'ready': False, 'by': 'agent', 'credential_id': None}])
+    assert [event.get('agent_label') for event in events] == ['Owner agent', None, None, None]
+    assert not any('by_username' in event for event in events)

@@ -3,8 +3,10 @@
 Hosted Kanava keeps the account every event was made under (storage.Repository.event). A shared project's screens name
 another person by username and keep "You" for the person asking, so an answer gains a `<role>_username` field only
 where some other person acted: their username, or null once that person can no longer open the project. Local Kanava,
-the asker's own work and the work of an agent, the AI or an import gain nothing. No account id, and nothing about an
-account but the username of someone who can open the project, leaves this module.
+the asker's own work and the work of an agent, the AI or an import gain nothing. An agent's reopening of a passage is
+the agent's, named by the label of its hosted grant (`agent_label`) while that grant's account can open the project
+(#399). No account id, and nothing about an account but the username of someone who can open the project and the
+labels of their agents, leaves this module.
 """
 from __future__ import annotations
 
@@ -107,10 +109,16 @@ class People:
         return reviews
 
     def ready_events(self, events):
-        """Who marked a revision Ready or reopened it, where a person did; an agent's reopening stays the agent's."""
+        """Who marked a revision Ready or reopened it: another person by username, and an agent, never a person, by
+        its grant's label where the grant's account can open the project (#399)."""
+        grant = getattr(self.repo, 'agent_grant', None)
         for event in events:
             if event.get('by') == 'human':
                 self.mark(event, 'by', self._event('e.event_id=?', (event['event_id'],)))
+            elif event.get('by') == 'agent' and event.get('credential_id') and grant:
+                found = grant(event['credential_id'])
+                if found and found['account_id'] in self.members:
+                    event['agent_label'] = found['label']
         return events
 
 

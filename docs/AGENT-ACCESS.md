@@ -136,28 +136,48 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Group | Commands |
 | --- | --- |
 | Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
-| Read | `api-get PATH`, `api-get /api/artifacts/SHA256 --output FILE`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
+| Read | `api-get PATH [--output FILE]`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION PASSAGE`, `alignments EDITION PASSAGE`, `usage [PROJECT]` |
 | Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Resume stopped project processing | `processing-resume PROJECT` |
+| Projects and editions | `project-create`, `project-update`, `project-manage`, `project-process`, `edition-create`, `edition-update`, `edition-duplicate`, `language-add`, `workspace-save` |
+| Hosted account | `library-select --input FILE` (`{"name":"RESTORED_LIBRARY"}`), `project-editor-add PROJECT --input FILE` (`{"username":"EDITOR"}`), `project-editor-remove PROJECT MEMBER`, `agent-credential-revoke CREDENTIAL` |
+| Source editions | `source-edition-derive`, `source-edition-rename`, `source-draft-open`, `source-draft-save`, `source-draft-window`, `source-draft-position-save`, `source-draft-finish`, `source-draft-abandon` |
+| Read and Translate | `reading-window`, `reading-position-save`, `editing-window`, `editing-position-save` |
 | Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
+| Passages and alignment | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `word-draft-save`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `alignment-prepare`, `alignment-decide`, `memory-reuse` |
+| Reopen a passage | `reopen-passage EDITION PASSAGE --revision N --operation-id ID` |
 | Review again under current instructions | `review-again EDITION --operation-id ID` |
-| Post a note or reply | `thread-post PROJECT --input FILE` (`ThreadPost`, with `parent_id` for a reply) |
-| Edit, assign or close a note | `thread-update PROJECT NOTE --input FILE` (`ThreadUpdate`) |
-| Retry Translator work on a thread | `thread-retry PROJECT NOTE --input FILE` (`ThreadRetry`) |
-| Answer a passage point | `point-answer EDITION SEGMENT POINT --input FILE` (`PointDecision`) |
-| Resolve translator questions | `translation-issues-resolve EDITION SEGMENT --input FILE` (`TranslationIssueResolution`) |
+| Post a note or reply | `note-post PROJECT --input FILE` (`ThreadPost`, with `parent_id` for a reply) |
+| Edit, assign or close a note | `note-update PROJECT NOTE --input FILE` (`ThreadUpdate`) |
+| Retry Translator work on a note | `note-retry PROJECT NOTE --input FILE` (`ThreadRetry`) |
+| Editorial notes | `note-save`, `note-reattach`, `note-variant-draft`, `bibliography-save`, `witness-save` |
+| Answer a passage point | `point-answer EDITION PASSAGE POINT --input FILE` (`PointDecision`) |
+| Resolve translator questions | `translation-issues-resolve EDITION PASSAGE --input FILE` (`TranslationIssueResolution`) |
+| Research | `research-start`, `research-pin` |
+| Glossary and Guidelines | `collection-save`, `collection-restore`, `shared-collections-select`, `glossary-select`, `glossary-collection-create`, `glossary-table-save` |
+| Import a collection | `collection-import-inspect`, `collection-import-preview`, `collection-import-accept` |
+| Collection drafts | `collection-draft-save`, `collection-draft-apply`, `collection-draft-discard`, `collection-draft-copy`, `collection-draft-compare`, `collection-draft-merge`, `collection-checkpoint-recover` |
+| Guidelines presets | `guideline-preset-save`, `guideline-preset-use`, `guideline-preset-import` |
+| Phonetics | `phonetics-edit`, `phonetics-draft-save`, `phonetics-draft-accept`, `phonetics-draft-recover`, `phonetics-candidate-accept`, `phonetics-exceptions-save` |
+| Golden Edition | `golden-edition-create`, `golden-edition-sources-save`, `golden-edition-control`, `golden-reading-save`, `golden-reading-clear` |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
-| Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE` |
+| Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE`, `publication-preview`, `publication-capture`, `publication-render`, `publication-task-create`, `publication-task-control`, `publication-delete`, `publish-reader` |
 | Check publication problems | `publication-problems PROJECT --input FILE` (`PublicationRequest`) |
+| Backups | `backup-preferences-save`, `backup-create`, `backup-retry`, `backup-import --file ARCHIVE`, `backup-restore` |
 | Review of existing drafts | `review-start`, `review-runs`, `review-status`, `review-session`, `review-context`, `review-page`, `review-collect`, `review-reading`, `review-submit`, `review-correct`, `review-verify`, `review-record`, `review-terminology`, `review-usage` ([EXTERNAL-REVIEW.md](EXTERNAL-REVIEW.md)) |
-| Concordance | `concordance --input query.json [--compact]`, `concordance-register-records` ([CONCORDANCE.md](CONCORDANCE.md)) |
-| Library settings | `review-key-set --key-file FILE` (the Gemini API key for AI review) |
+| Project sign-off preparation | `signoff-decisions PROJECT --input FILE` |
+| Concordance | `concordance --input query.json [--compact]`, `concordance-register-records`, `concordance-source-connect` ([CONCORDANCE.md](CONCORDANCE.md)) |
+| Dictionaries | `dictionary-install`, `dictionary-refresh`, `dictionary-catalog-select`, `dictionary-version-select`, `dictionary-task-control`, `dictionary-import LABEL --file FILE --catalog-id ID --operation-id ID` |
+| Appearance | `appearance-save`, `appearance-preset-create`, `appearance-preset-update`, `appearance-preset-apply`, `appearance-preset-import` |
+| Library settings | `settings-save`, `review-key-set --key-file FILE` (the Gemini API key for AI review) |
 | Save model assignments | `models-save --input FILE` (`SaveModels`) |
 | Refresh the model catalogue | `models-refresh --input FILE` (`RefreshModels`) |
 
 Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
 
-`kanava agent COMMAND --help` gives each command's arguments. The common setup options:
+`kanava agent COMMAND --help` gives each command's arguments. Commands with `--input FILE` take the native request JSON, including any revision guards and operation ID fields in the schema. Supply `--operation-id ID` when the command takes the operation ID as an HTTP header. Use the same ID and input when retrying.
+
+A saved connection uses its fixed library. `library-select` uses the native library switch for legacy credentials. The hosted server requires a human password session to manage project editors and revoke a credential by its ID. An agent can revoke its own saved credential with `connection-remove NAME --revoke`.
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
 - Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
@@ -166,7 +186,7 @@ Use the version returned by `api-get /api/settings/models` as `expected_version`
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.
 
-Use `kanava agent api-get /api/artifacts/SHA256 --output FILE` to download an artifact with the selected connection. The CLI writes the file after its bytes match the SHA-256 in the path.
+Use `kanava agent api-get PATH --output FILE` to download a response such as a saved publication or a backup with the selected connection. For `/api/artifacts/SHA256` the bytes must match the SHA-256 in the path before the CLI publishes the file.
 
 ## Publish a saved edition to Padma Reader
 
