@@ -55,7 +55,9 @@ def register_account_routes(app, root, accounts, library, authenticated):
         inner = await library(account['id'], account.get('library', 'library'))
         repo = inner.state.services.workspace.repo
         with repo.connection() as db:
-            return {'entries': repo.entities(db, 'account_recovery')}
+            entries = repo.entities(db, 'account_recovery')
+        # A browser sends each record on its own; an empty snapshot is a record it removed (#445).
+        return {'entries': [entry for entry in entries if entry['value']['local'] or entry['value']['databases']]}
 
     @app.put('/api/account/recovery')
     async def save_recovery(request: Request):

@@ -24,7 +24,7 @@ Hosted mode adds invite-only accounts around the same library application. Each 
 | `backup --checkout DIR`, `restore --checkout DIR --destination DIR` | Private Git checkpoints and empty-server recovery (below). |
 | `storage-rebuild LIBRARY [--schema 2/1] [--swap]` | Move a library between storage schemas (below). |
 
-Browser recovery is scoped to the account. Pending work caches are mirrored into native immutable records every two seconds while connected; failures appear in the bar's save state. Offline keystrokes remain on their originating browser until reconnection. Sign-out flushes normal saves and recovery. Local mode does not run the recovery mirror.
+Browser recovery is scoped to the account. Pending work caches are mirrored into native immutable records every two seconds while connected, one record per changed draft, journal row or stored value, so a change sends only that record; failures appear in the bar's save state. Offline keystrokes remain on their originating browser until reconnection. Sign-out flushes normal saves and recovery. Local mode does not run the recovery mirror.
 
 ## Shared projects
 

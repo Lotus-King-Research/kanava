@@ -53,6 +53,20 @@ def login(client, name='first'):
     return client.cookies.get(COOKIE)
 
 
+def test_recovery_leaves_out_removed_records(hosted):
+    _, client, _, _ = hosted
+    login(client)
+    headers = {'Origin': ORIGIN, 'X-Kanava-Client': 'browser'}
+
+    def save(key, local):
+        assert client.put('/api/account/recovery', headers=headers, json={'key': key, 'value': {'local': local, 'databases': []}}).status_code == 200
+
+    save('kanava-browser:test:kept', {'kanava-note': 'Unsaved work'})
+    save('kanava-browser:test:removed', {'kanava-note-2': 'Saved since'})
+    save('kanava-browser:test:removed', {})
+    assert [entry['key'] for entry in client.get('/api/account/recovery').json()['entries']] == ['kanava-browser:test:kept']
+
+
 def test_agent_dictionary_permissions_cannot_be_bypassed_by_a_browser_client_label(hosted):
     _, client, _, _ = hosted
     login(client)
