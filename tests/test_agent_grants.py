@@ -30,30 +30,37 @@ def headers(issued, **extra):
     return {"Authorization": "Bearer " + issued["token"], "X-Kanava-Client": "agent-cli", **extra}
 
 
+def save_connection(call, tmp_path, name, issued, *, default=False):
+    token_file = tmp_path / f'{name}.token'
+    token_file.write_text(issued['token'], encoding='ascii')
+    token_file.chmod(0o600)
+    try:
+        return call('connection-add', name, '--base-url', protocol.ORIGIN, '--token-file', str(token_file),
+                    *(['--default'] if default else []), secrets=(issued['token'],))
+    finally:
+        token_file.unlink()
+
+
 @pytest.fixture
 def saved_agent(hosted, tmp_path, capsys, monkeypatch):
     app, _, first, _ = hosted
     issued = grant(app, first)
-    token_file = tmp_path / 'transfer.token'
-    token_file.write_text(issued['token'], encoding='ascii')
-    token_file.chmod(0o600)
     monkeypatch.setattr(agent_cli.httpx, 'Client', lambda **kwargs: TestClient(
         app, base_url=kwargs['base_url'], headers=kwargs['headers'], follow_redirects=kwargs['follow_redirects']))
     request_file = tmp_path / 'request.json'
 
-    def call(*args, body=None, exit_code=0):
+    def call(*args, body=None, exit_code=0, secrets=()):
         argv = list(args)
         if body is not None:
             request_file.write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
             argv.extend(['--input', str(request_file)])
         code = agent_cli.main(argv)
         output = capsys.readouterr()
-        assert issued['token'] not in output.out + output.err
+        assert all(secret not in output.out + output.err for secret in (issued['token'], *secrets))
         assert code == exit_code, output.out
         return json.loads(output.out)
 
-    call('connection-add', 'editorial', '--default', '--base-url', protocol.ORIGIN, '--token-file', str(token_file))
-    token_file.unlink()
+    save_connection(call, tmp_path, 'editorial', issued, default=True)
     return call
 
 
@@ -238,6 +245,109 @@ def test_saved_connection_creates_updates_and_deletes_through_native_routes(host
             assert (event['actor'], event['account_id'], event['credential_id']) == ('agent', account_id, credential)
 
 
+def test_saved_owner_connection_manages_project_editors(hosted, saved_agent, tmp_path):
+    app, browser, owner, editor = hosted
+    protocol.login(browser)
+    owner_credential = saved_agent('connection-status')['account']['credential']['id']
+    editor_grant = grant(app, editor)
+    save_connection(saved_agent, tmp_path, 'editor', editor_grant)
+    editor_profile = ('--profile', 'editor')
+    project = saved_agent('project-create', '--operation-id', 'owned-project',
+                          body={'title': 'Shared translation', 'text': 'ཆོས།', 'auto_process': False})
+    project_id = project['project']['project_id']
+    path = f'/api/projects/{project_id}'
+    editor_input = {'username': 'second'}
+
+    assert saved_agent('project-editor-list', project_id) == {'owner': 'first', 'editors': []}
+    assert saved_agent('project-editor-add', project_id, body=editor_input) == {'granted': True}
+    added = {'owner': 'first', 'editors': [{'id': editor, 'username': 'second', 'enabled': 1}]}
+    assert saved_agent('project-editor-list', project_id) == added
+    assert browser.get(path + '/access').json() == added
+    assert saved_agent(*editor_profile, 'api-get', path)['shared_by'] == 'first'
+    for command, args, body in [('project-editor-list', (), None), ('project-editor-add', (), {'username': 'first'}),
+                                ('project-editor-remove', (editor,), None)]:
+        refused = saved_agent(*editor_profile, command, project_id, *args, body=body, exit_code=1)
+        assert refused['error']['code'] == 'PROJECT_OWNER_REQUIRED'
+    refused = saved_agent(*editor_profile, 'agent-credential-revoke', owner_credential, exit_code=1)
+    assert refused['error']['code'] == 'AGENT_CREDENTIAL_MISSING'
+    assert saved_agent('project-editor-remove', project_id, editor) == {'removed': True}
+    assert saved_agent('project-editor-list', project_id) == {'owner': 'first', 'editors': []}
+    assert saved_agent(*editor_profile, 'api-get', path, exit_code=1)['error']['http_status'] == 404
+
+    with app.state.accounts.connection() as db:
+        events = [tuple(row) for row in db.execute('''SELECT kind,actor,account_id,credential_id,target_id FROM access_audit
+            WHERE library='library' AND project_id=? ORDER BY sequence''', (project_id,))]
+    assert events == [
+        ('project.editors_listed', 'agent', owner, owner_credential, None),
+        ('project.editor_added', 'agent', owner, owner_credential, editor),
+        ('project.editors_listed', 'agent', owner, owner_credential, None),
+        ('project.editors_listed', 'local-user', owner, None, None),
+        ('project.editor_removed', 'agent', owner, owner_credential, editor),
+        ('project.editors_listed', 'agent', owner, owner_credential, None),
+    ]
+
+
+def test_saved_connection_lists_and_revokes_its_accounts_credentials(hosted, saved_agent, tmp_path, monkeypatch):
+    app, browser, owner, editor = hosted
+    accounts = app.state.accounts
+    protocol.login(browser)
+    owner_id = saved_agent('connection-status')['account']['credential']['id']
+    other_grant, editor_grant = grant(app, owner), grant(app, editor)
+    other_id = save_connection(saved_agent, tmp_path, 'owner-other', other_grant)['credential_id']
+    editor_id = save_connection(saved_agent, tmp_path, 'editor', editor_grant)['credential_id']
+    legacy = accounts.issue(owner)
+    secrets = (other_grant['token'], editor_grant['token'], legacy)
+    listing = saved_agent('agent-credential-list', secrets=secrets)['credentials']
+    assert {(item['id'], item['persistent']) for item in listing if item['persistent']} == {(owner_id, True), (other_id, True)}
+    legacy_entry, = [item for item in listing if not item['persistent']]
+    legacy_id = legacy_entry['id']
+    assert legacy_entry['expires_at'] > time.time()
+    assert 'hash' not in json.dumps(listing)
+    assert all(hashlib.sha256(secret.encode()).hexdigest() not in json.dumps(listing) for secret in secrets)
+
+    # An owner cookie and a supplied account query cannot retarget the editor's bearer.
+    editor_listing = browser.get('/auth/agents', params={'account_id': owner}, headers=headers(editor_grant))
+    assert editor_listing.status_code == 200 and all(secret not in editor_listing.text for secret in secrets)
+    assert [item['id'] for item in editor_listing.json()['credentials']] == [editor_id]
+    for command in [('--profile', 'editor', 'agent-credential-revoke', other_id),
+                    ('--profile', 'editor', 'agent-credential-revoke', legacy_id),
+                    ('agent-credential-revoke', editor_id)]:
+        assert saved_agent(*command, exit_code=1, secrets=secrets)['error']['code'] == 'AGENT_CREDENTIAL_MISSING'
+
+    receipt = {'credential_id': other_id, 'revoked': True}
+    assert saved_agent('agent-credential-revoke', other_id, secrets=secrets) == receipt
+    assert saved_agent('agent-credential-revoke', other_id, secrets=secrets) == receipt
+    assert saved_agent('--profile', 'owner-other', 'connection-status', exit_code=1, secrets=secrets)[
+        'error']['code'] == 'AUTHENTICATION_REQUIRED'
+    assert saved_agent('--profile', 'editor', 'connection-status', secrets=secrets)['authenticated']
+    assert saved_agent('agent-credential-revoke', legacy_id, secrets=secrets) == {'credential_id': legacy_id, 'revoked': True}
+    legacy_headers = {'Authorization': 'Bearer ' + legacy}
+    assert browser.get('/auth/session', headers=legacy_headers).status_code == 401
+    listing = saved_agent('agent-credential-list', secrets=secrets)['credentials']
+    assert {item['id'] for item in listing} == {owner_id, other_id}
+    assert next(item for item in listing if item['id'] == other_id)['revoked_at'] is not None
+
+    self_revoke = accounts.issue(owner)
+    token_file = tmp_path / 'legacy.token'
+    token_file.write_text(self_revoke, encoding='ascii')
+    token_file.chmod(0o600)
+    self_id = next(item['id'] for item in saved_agent('agent-credential-list', secrets=(*secrets, self_revoke))[
+        'credentials'] if not item['persistent'])
+    monkeypatch.setenv('KANAVA_TOKEN_FILE', str(token_file))
+    assert saved_agent('--no-profile', '--base-url', protocol.ORIGIN, 'agent-token-revoke',
+                       secrets=(*secrets, self_revoke)) == {'revoked': True}
+    assert browser.get('/auth/session', headers={'Authorization': 'Bearer ' + self_revoke}).status_code == 401
+
+    with accounts.connection() as db:
+        revocations = [tuple(row) for row in db.execute('''SELECT actor,account_id,credential_id,target_id FROM access_audit
+            WHERE kind='agent.credential_revoked' ORDER BY sequence''')]
+        readers = {tuple(row) for row in db.execute('''SELECT actor,account_id,credential_id FROM access_audit
+            WHERE kind='agent.credentials_listed' ''')}
+    assert revocations == [('agent', owner, owner_id, other_id), ('agent', owner, owner_id, other_id),
+                           ('agent', owner, owner_id, legacy_id), ('agent', owner, self_id, self_id)]
+    assert readers == {('agent', owner, owner_id), ('agent', editor, editor_id)}
+
+
 def test_persistent_grant_restart_metadata_and_legacy_lifetimes(hosted, monkeypatch):
     app, client, first, _ = hosted
     accounts = app.state.accounts
@@ -246,7 +356,8 @@ def test_persistent_grant_restart_metadata_and_legacy_lifetimes(hosted, monkeypa
     for body in ({"label": "Synthetic", "library": "library"},
                  {"label": "Synthetic", "library": "library", "persistent": False}):
         assert client.post('/auth/agents', headers={'Origin': protocol.ORIGIN}, json=body).status_code == 422
-    assert accounts.list_agents(first) == []
+    legacy_entry, = accounts.list_agents(first)
+    assert not legacy_entry['persistent']
     response = client.post('/auth/agents', headers={'Origin': protocol.ORIGIN}, json={
         'label': 'Synthetic workstation', 'library': 'library', 'persistent': True})
     assert response.status_code == 200
@@ -370,7 +481,7 @@ def test_hosted_agent_reopens_ready_with_credential_attribution(hosted):
         assert reopen['by'] == 'agent' and reopen['credential_id'] == credential_id
 
 
-def test_grant_management_is_owner_and_session_authorized(hosted):
+def test_grant_libraries_are_account_bound_and_provisioning_requires_a_human_session(hosted):
     app, client, first, second = hosted
     first_grant, second_grant = grant(app, first), grant(app, second)
     accounts = app.state.accounts
@@ -401,13 +512,19 @@ def test_grant_management_is_owner_and_session_authorized(hosted):
     assert 'hash' not in json.dumps(listing) and second_grant['token'] not in json.dumps(listing)
     other_id = first_grant['credential']['id']
     assert client.delete('/auth/agents/' + other_id, headers={'Origin': protocol.ORIGIN}).status_code == 404
-    # A valid human cookie alongside an agent bearer cannot mint or administer grants.
+    # A valid human cookie and a browser client label cannot give an agent a human session.
     auth = headers(first_grant, Origin=protocol.ORIGIN)
-    assert client.get('/auth/agents', headers=auth).status_code == 401
-    assert client.post('/auth/agents', headers=auth,
-                       json={'label': 'Denied child grant', 'library': 'library', 'persistent': True}).status_code == 401
-    assert client.post('/auth/tokens', headers=auth).status_code == 401
-    assert client.delete('/auth/agents/' + other_id, headers=auth).status_code == 401
+    auth['X-Kanava-Client'] = 'browser'
+    denied = [client.post('/auth/agents', headers=auth,
+                          json={'label': 'Denied child grant', 'library': 'library', 'persistent': True}),
+              client.post('/auth/tokens', headers=auth),
+              client.post('/auth/login', headers=auth, json={'username': 'first', 'password': protocol.PASSWORD}),
+              client.get('/api/account/recovery', headers=auth),
+              client.put('/api/account/recovery', headers=auth, json={})]
+    for response in denied:
+        assert response.status_code == 401
+        assert 'token' not in response.json() and first_grant['token'] not in response.text
+    assert client.get('/auth/session').json()['id'] == second
     protocol.login(client)
     assert client.delete('/auth/agents/' + other_id, headers={'Origin': protocol.ORIGIN}).json()['revoked']
     assert client.get('/auth/session', headers=headers(first_grant)).status_code == 401

@@ -159,8 +159,11 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         request.scope['kanava.actor'] = 'agent' if kind == 'agent' else 'local-user'
         request.scope['kanava.account'] = account['id']
-        request.scope['kanava.credential_id'] = account.get('credential', {}).get('id')
+        request.scope['kanava.credential_id'] = account.pop('legacy_credential_id', None) or account.get('credential', {}).get('id')
         return account
+
+    def audit_actor(request):
+        return request.scope['kanava.actor'], request.scope['kanava.credential_id']
 
     @app.middleware('http')
     async def boundary(request, next_call):
@@ -214,6 +217,8 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @app.post('/auth/login')
     async def login(request: Request):
+        if request.headers.get('authorization') is not None:
+            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         body = await request.body()
         if len(body) > 8192:
             fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
@@ -254,17 +259,17 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @app.delete('/auth/tokens')
     def revoke_token(request: Request):
-        authenticated(request)
-        authorization = request.headers.get('authorization', '')
-        if authorization[:7].lower() != 'bearer ':
+        account = authenticated(request)
+        credential_id = request.scope['kanava.credential_id']
+        if credential_id is None:
             fail('TOKEN_INVALID', 'Supply the agent token to revoke.')
-        accounts.revoke(authorization[7:])
+        accounts.revoke_agent(account['id'], credential_id, audit=audit_actor(request))
         return {'revoked': True}
 
     @app.get('/auth/agents')
     def agents(request: Request):
-        account = authenticated(request, session_only=True)
-        return {'credentials': accounts.list_agents(account['id'])}
+        account = authenticated(request)
+        return {'credentials': accounts.list_agents(account['id'], audit=audit_actor(request))}
 
     @app.post('/auth/agents')
     async def issue_agent(request: Request):
@@ -280,11 +285,11 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @app.delete('/auth/agents/{credential_id}')
     def revoke_agent(credential_id: str, request: Request):
-        account = authenticated(request, session_only=True)
-        return accounts.revoke_agent(account['id'], credential_id)
+        account = authenticated(request)
+        return accounts.revoke_agent(account['id'], credential_id, audit=audit_actor(request))
 
-    async def own_library(request, *, session_only=False):
-        account = authenticated(request, session_only=session_only)
+    async def own_library(request):
+        account = authenticated(request)
         inner = await library(account['id'], account['library'])
         return account, inner.state.services
 
@@ -304,14 +309,15 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         return await shared.desk(account, services, ids.split(','), overview)
 
     async def managing_account(project_id, request):
-        account, services = await own_library(request, session_only=True)
+        account, services = await own_library(request)
         await shared.require_owned(account, services, project_id)
         return account
 
     @app.get('/api/projects/{project_id}/access')
     async def project_access(project_id: str, request: Request):
         account = await managing_account(project_id, request)
-        editors = await asyncio.to_thread(accounts.project_editors, account['id'], account['library'], project_id)
+        editors = await asyncio.to_thread(accounts.project_editors, account['id'], account['library'], project_id,
+                                          audit=audit_actor(request))
         return {'owner': account['username'], 'editors': editors}
 
     @app.put('/api/projects/{project_id}/access')
@@ -322,13 +328,14 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         if await shared.owns_copy(member, project_id):
             fail('PROJECT_EDITOR_CONFLICT', 'This account already has its own copy of this project in its library.', 409)
         await asyncio.to_thread(accounts.add_project_editor, account['id'], account['library'], project_id, body.username,
-                                member_library=member['library'])
+                                member_library=member['library'], audit=audit_actor(request))
         return {'granted': True}
 
     @app.delete('/api/projects/{project_id}/access/{member_id}')
     async def remove_project_editor(project_id: str, member_id: str, request: Request):
         account = await managing_account(project_id, request)
-        await asyncio.to_thread(accounts.remove_project_editor, account['id'], account['library'], project_id, member_id)
+        await asyncio.to_thread(accounts.remove_project_editor, account['id'], account['library'], project_id, member_id,
+                                audit=audit_actor(request))
         return {'removed': True}
 
     @app.get('/api/appearance/context')
@@ -361,7 +368,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @app.get('/api/account/recovery')
     async def recovery(request: Request):
-        account = authenticated(request)
+        account = authenticated(request, session_only=True)
         inner = await library(account['id'], account.get('library', 'library'))
         repo = inner.state.services.workspace.repo
         with repo.connection() as db:
@@ -369,7 +376,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @app.put('/api/account/recovery')
     async def save_recovery(request: Request):
-        account = authenticated(request)
+        account = authenticated(request, session_only=True)
         raw = await request.body()
         if len(raw) > 64 * 1024**2:
             fail('RECOVERY_TOO_LARGE', 'This recovery copy exceeds sixty-four megabytes.', 413)
