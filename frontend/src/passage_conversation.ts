@@ -82,6 +82,11 @@ interface PointContext {
   openState: (...arrived: [] | [string | null | undefined]) => Thread['state'];
 }
 
+/** What of a passage's state its conversation shows: when this changes, the conversation reads the passage again. */
+export const conversationSignature = (state: SegmentState) => JSON.stringify([state.head?.revision, state.draft?.sequence,
+  state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings, state.fix,
+  state.ready, state.needs_policy_review, state.memory, state.ready_draft, state.word_draft_available, state.points]);
+
 function applied(current: string, proposal: Proposal) {
   const chars = scalars(current);
   return chars.slice(proposal.start, proposal.end).join('') === proposal.old_text
@@ -176,9 +181,7 @@ export class PassageConversation implements ThreadOwner {
     const ticket = ++this.stateTicket;
     const state = await api<SegmentState>(`/editions/${this.host.editionId}/segments/${this.host.segmentId}`);
     if (!this.alive || ticket !== this.stateTicket) return;
-    const key = JSON.stringify([state.head?.revision, state.draft?.sequence, state.head?.translation_issues, state.validation_findings, state.reviews,
-      state.proposals, state.terminology_findings, state.fix, state.ready, state.needs_policy_review, state.memory,
-      state.ready_draft, state.word_draft_available, state.points]);
+    const key = conversationSignature(state);
     if (key === this.stateKey) return;
     const history = await this.loadHistory(state);
     if (!this.alive || ticket !== this.stateTicket) return;
@@ -627,8 +630,9 @@ export class PassageConversation implements ThreadOwner {
     this.standing.textContent = this.standingText(); this.status.hidden = !this.standing.textContent && this.chips.hidden;
     this.renderWordDraftOffer();
     this.colophon.hidden = !this.state?.ready; if (this.state?.ready) this.colophon.replaceChildren(...this.colophonNodes());
-    if ('summarized' in this.host) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId, yours: counts.you, translator: counts.translator, open: counts.open,
-      writing: open.some(thread => !!thread.writing)});
+    // Counted once its notes and review rounds have loaded, so a partial count never shows, and never after it is gone (#403).
+    if ('summarized' in this.host && this.alive && this.notesKey && this.historyKey) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId,
+      yours: counts.you, translator: counts.translator, open: counts.open, writing: open.some(thread => !!thread.writing)});
     // Only what was on screen counts as seen.
     if (!this.root.closest('[hidden], [inert]')) try {localStorage.setItem(this.seenKey, new Date().toISOString());} catch {/* Seen marks are a convenience. */}
     this.revealNow();

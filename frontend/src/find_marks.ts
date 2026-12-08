@@ -5,16 +5,29 @@ import {readText, textPoint, utf16ToScalar} from './text';
 
 const sides = (scope: string) => scope === 'source' ? ['source'] : scope === 'target' ? ['target'] : scope === 'annotations' ? [] : ['source', 'target'];
 
+/** Lowercases letters one for one, as the library's searches do (kanava/case_folding.py, #404): a character whose
+ * lowercase is not one character of the same width stays, so every offset in the result is the same offset in the text. */
+function fold(text: string) {
+  let folded = '';
+  for (const char of text) {const lower = char.toLowerCase(); folded += lower.length === char.length && Array.from(lower).length === 1 ? lower : char;}
+  return folded;
+}
+/** Whether case can matter to a query. Only then are texts folded: English matches in any case, and a Tibetan query,
+ * which has no case, matches exactly, tsheg included. */
+const cased = (query: string) => query.toLowerCase() !== query.toUpperCase();
+
 /** The ranges of every occurrence in one passage, its Tibetan first and then its translation, as the library counts them. */
 export function findRanges(row: Element, query: string, scope: string): Range[] {
   const ranges: Range[] = [];
   if (!query) return ranges;
+  const read = cased(query) ? fold : (text: string) => text, needle = read(query);
   for (const side of sides(scope)) {
     const node = row.querySelector<HTMLElement>(`[data-side="${side}"], [data-reader-part="${side}"]`); if (!node) continue;
-    const text = readText(node);
-    for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + query.length)) {
+    // A match in the folded text is the same span of the text itself.
+    const text = readText(node), hay = read(text);
+    for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
-      range.setStart(...textPoint(node, utf16ToScalar(text, at))); range.setEnd(...textPoint(node, utf16ToScalar(text, at + query.length)));
+      range.setStart(...textPoint(node, utf16ToScalar(text, at))); range.setEnd(...textPoint(node, utf16ToScalar(text, at + needle.length)));
       ranges.push(range);
     }
   }

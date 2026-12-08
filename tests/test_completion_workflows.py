@@ -296,6 +296,41 @@ def test_project_search_exact_occurrences_drafts_notes_and_stale_cursor(project)
     audit_database(s.workspace.repo.path)
 
 
+def test_project_search_ignores_case_in_english_and_keeps_tibetan_exact(project):
+    """Project search and ⌘P (#404): an English word is found in any case, at the start of a sentence too, and each
+    match is the span of the text itself; a Tibetan query matches only the same characters, tsheg included."""
+    s, p, pid, eid = project
+    s.editor.save(eid, 1, DraftSave(client_id='test', operation_id='case-text', expected_sequence=0,
+        expected_parent_revision=1, text='Primordial wisdom is present. It is primordial.'))
+
+    def found(query, scope='target'):
+        within = {'translation_edition_id': eid} if scope == 'target' else {}
+        return [(m['segment_id'], m['start'], m['end'], m['matched_text']) for m in s.project_search.search(pid, query, scope=scope, **within)['entries']]
+    assert found('primordial') == found('PRIMORDIAL') == found('Primordial') == [(1, 0, 10, 'Primordial'), (1, 36, 46, 'primordial')]
+    # Two letters are below the trigram index: the comparison alone finds them.
+    assert found('it') == [(1, 30, 32, 'It')]
+    # The other passages' accepted translations open with the words: "Tibetan text."
+    assert found('TIBETAN TEXT') == [(segment, 0, 12, 'Tibetan text') for segment in (2, 3, 4)]
+    assert found('བོད་', 'source') == [(segment, 0, 4, 'བོད་') for segment in (1, 2, 3, 4)]
+    # The non-breaking tsheg is another character, and nothing joins the syllables across the space.
+    assert found('བོད༌', 'source') == [] and found('བོད་ཡིག', 'source') == []
+
+
+def test_passage_list_query_ignores_case_in_english_and_keeps_tibetan_exact(tmp_path):
+    """The passage list's query (#404) finds an English word in any case and Tibetan exactly."""
+    app = create_app(tmp_path / 'http', enable_workers=False)
+    eid = seed(app.state.services)['editions'][0]['translation_edition_id']
+    with TestClient(app, base_url='http://127.0.0.1:8743') as client:
+        def found(query):
+            result = client.get(f'/api/editions/{eid}/segments', params={'query': query})
+            assert result.status_code == 200, result.text
+            return [row['segment']['segment_id'] for row in result.json()['rows']]
+        # Every accepted translation opens with the word: "Tibetan text."
+        assert found('tibetan') == found('TIBETAN') == found('Tibetan') == [1, 2, 3, 4]
+        assert found('བོད་') == [1, 2, 3, 4]
+        assert found('བོད༌') == [] and found('བོད་ཡིག') == []
+
+
 def test_project_search_cross_edition_unicode_and_cross_project_isolation(project):
     s, p, pid, eid = project
     other = p['editions'][1]['translation_edition_id']

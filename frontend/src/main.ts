@@ -28,9 +28,8 @@ import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
 import {connectionMessage, describe, processingPanel, resumeProcessing, segmentationStatus, type ConnectionCheck, type TextStatus} from './processing_status';
 import {OutlineRail, type Earlier} from './outline_rail';
-import {openSuggestions} from './reviews';
-import {PassageConversation, type PassageSummary} from './passage_conversation';
-import {PassageReady, footWords, openPoints} from './passage_ready';
+import {PassageConversation, conversationSignature, type ConversationHost, type PassageSummary} from './passage_conversation';
+import {PassageReady, footWords} from './passage_ready';
 import {wordAdoption} from './word_adoption';
 import {boundaryRecovery, wordBoundaries} from './token_boundaries';
 import './styles/index.css';
@@ -164,6 +163,8 @@ class Workbench {
   private referencesShow: ((kind: 'bibliography' | 'witness') => Promise<void>) | null = null;
   private settingsReload: (() => Promise<void>) | null = null; private settingsRefreshPicker: (() => void) | null = null;
   private conversation: PassageConversation | null = null; private summary: PassageSummary | null = null; private composeIntent: boolean | NoteAnchor = false; private noteIntent = '';
+  /** The passage's conversation, out of sight, that Words and History count what waits from (#403), and what it was made for. */
+  private counter: PassageConversation | null = null; private counterKey = '';
   private tabIntent: {tab: InspectorTab; id: number; eid: string; focus: WordsFocus} | null = null;
   private noteCounts=new Map<number,{total:number;open:number}>();
   private noteCountEdition='';private noteCountAt=0;private noteCountBusy=false;
@@ -821,7 +822,7 @@ class Workbench {
     };
     let title: string, detail: string;
     if (!query) [title, detail] = good[filter] ?? ['No passages match.', ''];
-    else if (!matching) [title, detail] = [`No passage contains “${query}”.`, `Searched ${where}. Check spelling and tsheg.`];
+    else if (!matching) [title, detail] = [`No passage contains “${query}”.`, `Searched ${where}: English in any case, Tibetan exactly, tsheg included.`];
     else [title, detail] = [good[filter]?.[0] ?? 'No passages match.', `Among the ${matching} ${matching === 1 ? 'passage' : 'passages'} that contain “${query}”.`];
     actions.append(button('Show all passages', () => this.clearFind(), 'primary'));
     if (query && matching && filter !== 'all') actions.append(button(`Show the ${matching} with “${query}”`, () => this.applyFind({...this.findState, filter: 'all'}), 'quiet'));
@@ -1790,7 +1791,11 @@ class Workbench {
     this.syncPairControls();this.syncToolbar();
     // A new passage, or a changed revision, draft or word grouping, renders the tab again; Review and Notes refresh themselves.
     if (render && this.inspectorMotion.open && (this.renderedPanel !== this.binding() || this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history'))) await this.renderPanel(!prepared);
-    else {if (render && this.tab === 'words' && termsKey(state) !== this.renderedTerms) this.refreshWords(true); this.syncInspector();}
+    else {
+      if (render && this.tab === 'words' && termsKey(state) !== this.renderedTerms) this.refreshWords(true);
+      if (render && this.inspectorMotion.open && this.tab !== 'review') this.countWaiting();
+      this.syncInspector();
+    }
   }
   private formatRow(article: HTMLElement, format: string) {
     article.dataset.format = format;const name=passageStyles.find(([value])=>value===format)?.[1]??format;
@@ -1889,7 +1894,7 @@ class Workbench {
   private binding() {return `${this.tab}:${this.edition?.translation_edition_id}:${this.active}`;}
   /** Tab content belongs to one project's passage: it goes when the project changes or source editing begins. */
   private clearInspector() {
-    this.conversation?.dispose(); this.conversation = null; this.summary = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
+    this.conversation?.dispose(); this.conversation = null; this.summary = null; this.dropCounter(); this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
     this.inspectorBody.replaceChildren(); this.renderedPanel = ''; this.renderedState = '';
   }
   private async openInspector(tab: InspectorTab, focus: WordsFocus = '') {
@@ -1911,7 +1916,7 @@ class Workbench {
   }
   private async closePanel(restoreFocus = true) {
     await flushThreadInput();
-    this.panelIntent++; this.tabIntent = null;
+    this.panelIntent++; this.tabIntent = null; this.dropCounter();
     const focused = this.inspector.contains(document.activeElement);
     const moving = this.inspectorMotion.set(false); this.syncPairControls(); this.syncToolbar(); clearAlignmentHighlight();
     if (restoreFocus && focused) this.returnFocus?.focus({preventScroll: true});
@@ -1919,7 +1924,8 @@ class Workbench {
   }
   private async renderPanel(animate = true) {
     if (!this.inspectorMotion.open) return;
-    this.conversation?.dispose(); this.conversation = null; this.summary = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
+    // The count of what waits stays with its passage until it is counted again, so changing tabs never blanks it.
+    this.conversation?.dispose(); this.conversation = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
     const replacement = el('div', 'inspector-body pane-body'); replacement.id = 'inspector-tabpanel'; replacement.setAttribute('role', 'tabpanel'); replacement.setAttribute('aria-labelledby', `inspector-tab-${this.tab}`);
     this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
     if (this.active && this.edition && this.activeState?.segment.segment_id !== this.active) await this.activate(this.active, false);
@@ -1930,9 +1936,25 @@ class Workbench {
       if (animate) requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open) replacement.animate({opacity: [.45, 1]}, motion('fast'));});
     }
     this.renderedState = stateKey(this.activeState); this.answersKey = ''; this.inspector.inert = false; this.inspector.dataset.tab = this.tab; this.syncInspector();
-    if (!this.active || !this.edition || !this.activeState) {replacement.append(el('p', 'pane-empty', 'Select a passage to inspect it.')); return;}
-    if (this.tab === 'review') await this.reviewTab(); else if (this.tab === 'words') this.wordsTab(); else await this.historyTab();
+    if (!this.active || !this.edition || !this.activeState) {this.dropCounter(); replacement.append(el('p', 'pane-empty', 'Select a passage to inspect it.')); return;}
+    if (this.tab === 'review') {this.dropCounter(); await this.reviewTab(); return;}
+    if (this.tab === 'words') this.wordsTab(); else await this.historyTab();
+    if (replacement === this.inspectorBody) this.countWaiting();
   }
+  /** Words and History count what waits from the passage's conversation too (#403), kept out of sight: hidden and never
+   * placed in the page, it marks nothing as seen and does not poll. It counts again when what the conversation shows of
+   * the passage changes (activate), when the passage's notes do (refreshNoteCounts), and each time the inspector opens. */
+  private countWaiting() {
+    const id = this.active, eid = this.edition?.translation_edition_id, state = this.activeState, project = this.project?.project.project_id;
+    if (!id || !eid || !state || !project) {this.dropCounter(); return;}
+    const key = JSON.stringify([project, eid, id, conversationSignature(state)]);
+    if (this.counter && this.counterKey === key) return;
+    this.dropCounter();
+    const counter = new PassageConversation(this.conversationHost(project, eid, id, false), state);
+    counter.root.hidden = true; this.counter = counter; this.counterKey = key;
+    void counter.mount();
+  }
+  private dropCounter() {this.counter?.dispose(); this.counter = null; this.counterKey = '';}
   /** The header names the passage and its translation, the tabs count what each holds, and the footer carries Ready. */
   private syncInspector() {
     const id = this.active, state = this.shownState(id), eid = this.edition?.translation_edition_id;
@@ -1940,10 +1962,11 @@ class Workbench {
     // The translation line follows the text as it is typed.
     const live = id ? this.sessions.get(id)?.node : undefined;
     this.inspectorContext.textContent = live?.isConnected ? readText(live) || 'Not translated yet' : state ? (state.draft?.text ?? state.head?.target_text ?? '') || 'Not translated yet' : '';
-    // The conversation counts its open threads; until it has, the open points, suggestions and open notes stand in.
+    // What waits for you is one count on every tab (#403): the open threads of the passage's conversation, which the
+    // Review tab lists and Words and History count out of sight (countWaiting). Nothing shows until it has counted.
     const summary = this.summary?.segmentId === id && this.summary.editionId === eid ? this.summary : null;
     const notes = id && this.noteCountEdition === eid ? this.noteCounts.get(id) : undefined;
-    const waiting = summary ? summary.yours + summary.translator + summary.open : state ? openPoints(state).length + openSuggestions(state) + (notes?.open ?? 0) : 0;
+    const waiting = summary ? summary.yours + summary.translator + summary.open : 0;
     const counts: Record<InspectorTab, number> = {review: state?.ready ? 0 : waiting, words: 0, history: state?.head?.revision ?? 0};
     for (const [tab, control] of this.tabs) {const selected = tab === this.tab; control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1; control.querySelector('.tab-count')!.textContent = counts[tab] ? String(counts[tab]) : '';}
     const draft = this.tab === 'review' ? state?.ready_draft : null;
@@ -2032,7 +2055,18 @@ class Workbench {
   /** Review: the passage conversation (passage_conversation.ts). Suggestions keep the draft session's guards. */
   private async reviewTab() {
     const project = this.project!.project.project_id, eid = this.edition!.translation_edition_id, id = this.active!, state = this.activeState!;
-    const conversation = new PassageConversation({projectId: project, editionId: eid, libraryId: this.appearance.libraryId, segmentId: id,
+    const conversation = new PassageConversation(this.conversationHost(project, eid, id), state);
+    this.conversation = conversation;
+    if (this.hasGoldenEvidence()) this.inspectorBody.append(button('Golden Edition readings', () =>
+      this.openSourceEvidence(id, state.segment.source_text), 'quiet golden-source-link'));
+    this.inspectorBody.append(conversation.root);
+    if (this.noteIntent) {conversation.show(this.noteIntent); this.noteIntent = '';}
+    await conversation.mount();
+    if (this.composeIntent && this.conversation === conversation) {const intent = this.composeIntent; this.composeIntent = false; conversation.focusComposer(intent === true ? undefined : intent);}
+  }
+  /** What a passage's conversation asks of the workbench. Counting out of sight (countWaiting), it marks no words. */
+  private conversationHost(project: string, eid: string, id: number, shown = true): ConversationHost {
+    return {projectId: project, editionId: eid, libraryId: this.appearance.libraryId, segmentId: id,
       prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== eid) throw new Error('Draft retained. Reopen its project and edition to post.');},
       decide: (proposalId, decision) => this.decideSuggestion(id, eid, proposalId, decision),
       useMemory: (recordId, seen) => this.useMemorySuggestion(id, eid, recordId, seen),
@@ -2049,16 +2083,9 @@ class Workbench {
       summarized: summary => {this.summary = summary; this.syncInspector();},
       allNotes: async () => {await this.projectNotes();}, references: async () => {await this.openFullscreen('references');}, notes: this.noteTools(),
       currentPassage: async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);},
-      highlight: spans => {if (this.active === id && this.edition?.translation_edition_id === eid) this.highlightThread(spans);},
+      highlight: shown ? spans => {if (this.active === id && this.edition?.translation_edition_id === eid) this.highlightThread(spans);} : undefined,
       // An answered point changes what the gutter and Contents count.
-      answered: () => {if (this.edition?.translation_edition_id === eid) {void this.viewport?.refreshMounted().catch(() => {}); this.scheduleRailRefresh();}}}, state);
-    this.conversation = conversation;
-    if (this.hasGoldenEvidence()) this.inspectorBody.append(button('Golden Edition readings', () =>
-      this.openSourceEvidence(id, state.segment.source_text), 'quiet golden-source-link'));
-    this.inspectorBody.append(conversation.root);
-    if (this.noteIntent) {conversation.show(this.noteIntent); this.noteIntent = '';}
-    await conversation.mount();
-    if (this.composeIntent && this.conversation === conversation) {const intent = this.composeIntent; this.composeIntent = false; conversation.focusComposer(intent === true ? undefined : intent);}
+      answered: () => {if (this.edition?.translation_edition_id === eid) {void this.viewport?.refreshMounted().catch(() => {}); this.scheduleRailRefresh();}}};
   }
   private async decideSuggestion(id: number, eid: string, proposalId: string, decision: 'accept' | 'decline') {
     let session: DraftSession | undefined;
@@ -2844,7 +2871,12 @@ class Workbench {
     const eid=this.edition?.translation_edition_id;if(!eid||this.noteCountBusy||!force&&this.noteCountEdition===eid&&Date.now()-this.noteCountAt<3500)return;
     this.noteCountBusy=true;
     try{const result=await api<{counts:{segment_id:number;total:number;open:number}[]}>(`/editions/${eid}/note-counts`);
-      if(this.edition?.translation_edition_id!==eid)return;this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();this.syncInspector();
+      if(this.edition?.translation_edition_id!==eid)return;
+      const id=this.active,before=id&&this.noteCountEdition===eid?this.noteCounts.get(id):undefined;
+      this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();this.syncInspector();
+      // The active passage's notes changed: Words and History count what waits again (#403); Review reads its own.
+      const after=id?this.noteCounts.get(id):undefined;
+      if(this.counter&&(before?.total??0)+':'+(before?.open??0)!==(after?.total??0)+':'+(after?.open??0))void this.counter.refreshNotes().catch(()=>{});
     }finally{this.noteCountBusy=false;}
   }
   /** The tools every note shares, wherever it shows: its details, history, anchor and variant readings, and the project's references. */
