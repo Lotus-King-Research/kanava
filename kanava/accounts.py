@@ -267,6 +267,13 @@ class Accounts:
                 WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? AND a.enabled=1
             ''', (owner_id, owner_id, library, project_id))}
 
+    def agent_grant(self, credential_id):
+        """The account and label of an agent grant, revoked or not, or None: to say which agent did something, by
+        the label its account gave it (people.py)."""
+        with self.connection() as db:
+            row = db.execute('SELECT account_id,label FROM agent_grants WHERE id=?', (credential_id,)).fetchone()
+            return {'account_id': row['account_id'], 'label': row['label']} if row else None
+
     @staticmethod
     def _project_member(db, owner_id, username):
         member = db.execute('SELECT id,library FROM accounts WHERE username=? AND enabled=1',
