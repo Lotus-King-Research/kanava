@@ -56,8 +56,10 @@ def register_account_routes(app, root, accounts, library, authenticated):
         repo = inner.state.services.workspace.repo
         with repo.connection() as db:
             entries = repo.entities(db, 'account_recovery')
-        # A browser sends each record on its own; an empty snapshot is a record it removed (#445).
-        return {'entries': [entry for entry in entries if entry['value']['local'] or entry['value']['databases']]}
+        # A browser sends each record on its own; an empty snapshot is a record it removed (#445). A removal stays in the
+        # answer while the whole snapshot from before, under the key its record keys extend, still holds the record (#468).
+        present = {entry['key'] for entry in entries if entry['value']['local'] or entry['value']['databases']}
+        return {'entries': [entry for entry in entries if entry['key'] in present or entry['key'].rpartition(':')[0] in present]}
 
     @app.put('/api/account/recovery')
     async def save_recovery(request: Request):

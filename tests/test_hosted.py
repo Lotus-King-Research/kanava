@@ -67,6 +67,28 @@ def test_recovery_leaves_out_removed_records(hosted):
     assert [entry['key'] for entry in client.get('/api/account/recovery').json()['entries']] == ['kanava-browser:test:kept']
 
 
+def test_recovery_keeps_a_removal_while_the_whole_snapshot_from_before_remains(hosted):
+    _, client, _, _ = hosted
+    login(client)
+    headers = {'Origin': ORIGIN, 'X-Kanava-Client': 'browser'}
+
+    def save(key, local):
+        assert client.put('/api/account/recovery', headers=headers, json={'key': key, 'value': {'local': local, 'databases': []}}).status_code == 200
+
+    def keys():
+        return sorted(entry['key'] for entry in client.get('/api/account/recovery').json()['entries'])
+
+    # The browser sent its records and a removal, but not yet the empty whole snapshot (#468).
+    save('kanava-browser:test', {'kanava-note': 'Unsaved work', 'kanava-note-2': 'Saved since'})
+    save('kanava-browser:test:kept', {'kanava-note': 'Unsaved work'})
+    save('kanava-browser:test:removed', {'kanava-note-2': 'Saved since'})
+    save('kanava-browser:test:removed', {})
+    save('kanava-browser:other:removed', {})
+    assert keys() == ['kanava-browser:test', 'kanava-browser:test:kept', 'kanava-browser:test:removed']
+    save('kanava-browser:test', {})
+    assert keys() == ['kanava-browser:test:kept']
+
+
 def test_agent_dictionary_permissions_cannot_be_bypassed_by_a_browser_client_label(hosted):
     _, client, _, _ = hosted
     login(client)
