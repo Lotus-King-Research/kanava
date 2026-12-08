@@ -11,7 +11,7 @@ from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes
 from .policy_prose import semantic_entry
-from .storage import AUDIT_ACTOR, now
+from .storage import AUDIT_ACTOR, SHARED_PROJECT, now
 
 BASELINE = "Preserve the source's meaning, qualifications, negation and uncertainty. Use modern, readable language. User style is otherwise unspecified."
 
@@ -72,9 +72,14 @@ class Policies:
         else:
             edition = self.w.edition(db, request.scope_id)
             project_id = edition.project_id
+        if shared := SHARED_PROJECT.get():
+            if project_id != shared:
+                fail('PROJECT_OWNER_REQUIRED', 'Only the owner can change a library collection.', 403)
         old = None
-        existing = db.execute("SELECT kind FROM entities WHERE id=?", (policy_id,)).fetchone()
+        existing = db.execute("SELECT project_id FROM entities WHERE id=?", (policy_id,)).fetchone()
         if existing:
+            if shared and existing['project_id'] != shared:
+                fail('NOT_FOUND', 'The requested item does not exist.', 404)
             old, _ = self.r.entity(db, policy_id, kind="policy")
             if (old["scope"], old["scope_id"]) != (request.scope, request.scope_id):
                 fail("POLICY_CONFLICT", "A collection's scope is fixed; copy it to create another scope.")
@@ -157,6 +162,14 @@ class Policies:
             if previous is not None:
                 return previous
             self.r.entity(db, project_id, Project, "project")
+            if SHARED_PROJECT.get():
+                shared, chosen, _ = selection(self.r, db, project_id)
+                collections = [p for p in self.r.entities(db, 'policy') if p['scope'] == 'global']
+                visible = {p['policy_id'] for p in collections if governs(p, project_id, None, shared, chosen)}
+                selected = (set(collection_ids) if collection_ids is not None else
+                            {p['policy_id'] for p in collections if governs(p, project_id, None, None, chosen)})
+                if selected - visible:
+                    fail('PROJECT_OWNER_REQUIRED', 'Only the owner can add library collections to the project.', 403)
             if collection_ids is not None:
                 if len(collection_ids) != len(set(collection_ids)):
                     fail("SCHEMA_INVALID", "Choose each shared collection once.")

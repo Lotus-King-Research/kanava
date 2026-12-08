@@ -24,7 +24,7 @@ from .review_contracts import (
     SegmentReviewRecord,
     SegmentReviewSubmit,
 )
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import AUDIT_ACCOUNT, AUDIT_ACTOR, SHARED_PROJECT, identity, now
 
 REVIEW_INSTRUCTIONS = """Review the fixed source before revealing current English and prior conclusions.
 Follow the Reference dictionary permissions in the governing policy. Organization glossary means its authoritative terminology; Reference dictionaries are separate author dictionaries. Use the project-scoped dictionary lookup API only for permitted sources.
@@ -258,7 +258,8 @@ class ExternalReviews:
             session = {"schema_version": 1, "session_id": session_id, "run_id": run_id,
                 **request.model_dump(exclude={"operation_id"}), "role": roles[request.reviewer_id],
                 "reviewer_kind": "external_agent", "transport": "external",
-                "identity_assurance": "external_session_declared", "account_id": getattr(self.r, "account_id", None)}
+                "identity_assurance": "external_session_declared",
+                "account_id": AUDIT_ACCOUNT.get() or getattr(self.r, "account_id", None)}
             self.r.record(db, session_id, "external_review_session", session)
             result = {**session, "session_ref": self.r.reference(db, session_id)}
             self.r.finish_operation(db, request.operation_id, payload, result)
@@ -288,6 +289,11 @@ class ExternalReviews:
             self._check_model(session)
         return session
 
+    @staticmethod
+    def _require_session_account(session):
+        if SHARED_PROJECT.get() and session.get("account_id") != AUDIT_ACCOUNT.get():
+            fail("REVIEW_IDENTITY", "Use an external execution session registered by your account.", 403)
+
     def report_usage(self, run_id, session_id, request):
         payload = {"run_id": run_id, "session_id": session_id, "request": request.model_dump(),
                    "operation": "review.usage"}
@@ -297,6 +303,7 @@ class ExternalReviews:
                 return previous
             run = self._run(db, run_id)
             session = self._session(db, run, session_id, historical=True)
+            self._require_session_account(session)
             if session["external_session_id"] != request.external_session_id:
                 fail("REVIEW_IDENTITY", "The usage report belongs to a different external execution.", 409)
             if request.source == "codex_session_log" and "codex" not in session["tool"].casefold():
@@ -348,6 +355,7 @@ class ExternalReviews:
                 return previous
             run = self._run(db, run_id)
             session = self._session(db, run, request.session_id)
+            self._require_session_account(session)
             edition, _ = self._scope(db, run, segment_id)
             binding, binding_ref = self._binding(db, edition, segment_id)
             if binding_ref != request.expected_binding:
@@ -434,7 +442,9 @@ class ExternalReviews:
             if previous is not None:
                 return previous
             context, version = self.r.entity(db, context_id, kind="external_review_context")
-            self._check_model(self.r.document(db, context["session_ref"]))
+            session = self.r.document(db, context["session_ref"])
+            self._require_session_account(session)
+            self._check_model(session)
             if request.stage == "reveal" and not context["reading_ref"]:
                 fail("REVIEW_SOURCE_FIRST", "Retain the initial source reading before revealing English and prior conclusions.", 409)
             result = self._page(db, context, request.stage, request.offset, request.limit)
@@ -451,7 +461,9 @@ class ExternalReviews:
             if previous is not None:
                 return previous
             context, version = self.r.entity(db, context_id, kind="external_review_context")
-            self._check_model(self.r.document(db, context["session_ref"]))
+            session = self.r.document(db, context["session_ref"])
+            self._require_session_account(session)
+            self._check_model(session)
             if context["reading_ref"]:
                 fail("REVIEW_READING_RETAINED", "The initial reading is immutable. Open a new context for another reading.", 409)
             if context["delivered"]["source"] != list(range(len(self._parts(db, context, "source")))):
@@ -519,6 +531,7 @@ class ExternalReviews:
                 return previous
             run = self._run(db, run_id)
             context, session, edition, binding = self._checked_context(db, run, segment_id, request.context_id, request.cited_reference_ids)
+            self._require_session_account(session)
             if context["purpose"] != "review" or session["role"] not in {"lead", "adjudicator"}:
                 fail("REVIEW_AUTHORITY", "The lead or designated adjudicator records the authoritative disposition.", 403)
             old, version = self._existing(db, run_id, segment_id)
@@ -567,6 +580,7 @@ class ExternalReviews:
                 return previous
             run = self._run(db, run_id)
             session = self._session(db, run, request.session_id)
+            self._require_session_account(session)
             if run["edit_authority"] != "draft_corrections" or session["reviewer_id"] != run["lead_reviewer_id"]:
                 fail("REVIEW_AUTHORITY", "Only the designated editor in a draft-corrections run can change English.", 403)
             record, version = self._existing(db, run_id, segment_id)
@@ -616,6 +630,7 @@ class ExternalReviews:
                 return previous
             run = self._run(db, run_id)
             context, session, _, _ = self._checked_context(db, run, segment_id, request.context_id, request.cited_reference_ids)
+            self._require_session_account(session)
             record, version = self._existing(db, run_id, segment_id)
             if not record or version != request.expected_version or context["subject_ref"] != self._subject(record):
                 fail("REVIEW_STALE", "The decision or corrected output changed before verification.", 409)

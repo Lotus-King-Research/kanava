@@ -5,7 +5,7 @@ from __future__ import annotations
 from . import appearance
 from .contracts import AppearancePreset, AppearancePresetSave, AppearanceSave, Project
 from .errors import KanavaError, fail
-from .storage import identity, now
+from .storage import SHARED_PROJECT, identity, now
 
 LAYERS = ["global", "project", "editor", "reader", "publication"]
 
@@ -118,6 +118,8 @@ class AppearanceSettings:
             return self.save_in(db, request)
 
     def save_preset(self, request: AppearancePresetSave, operation_id, preset_id=None):
+        if SHARED_PROJECT.get() and request.project_id != SHARED_PROJECT.get():
+            fail('TARGET_MISMATCH', 'The preset belongs to a different project.')
         payload = {"preset_id": preset_id, "request": request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)
@@ -160,6 +162,8 @@ class AppearanceSettings:
     def apply_preset(self, preset_id, request):
         with self.r.transaction() as db:
             preset, version = self.r.entity(db, preset_id, AppearancePreset, "appearance_preset")
+            if SHARED_PROJECT.get() and preset.project_id != SHARED_PROJECT.get():
+                fail('NOT_FOUND', 'The requested preset does not exist in this project.', 404)
             if version != request.expected_preset_version:
                 fail("REVISION_CONFLICT", "The selected preset changed. Reload it before applying.", 409)
             if preset.archived or preset.project_id not in {None, request.project_id}:

@@ -7,7 +7,10 @@ from .contracts import PolicyDraft, PolicyDraftContent
 from .errors import fail
 from .integrity import digest, json_bytes
 from .policy_prose import prose_part, set_prose
-from .storage import identity, now
+from .storage import SHARED_PROJECT, identity, now
+
+DRAFT_SCOPE = """((? AND json_extract(data,'$.policy.scope')='global') OR project_id=?
+    AND (json_extract(data,'$.policy.scope')='project' OR json_extract(data,'$.policy.scope_id')=?))"""
 
 
 class PolicyDrafts:
@@ -15,7 +18,17 @@ class PolicyDrafts:
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
     def _load(self, db, draft_id):
-        return self.r.entity(db, draft_id, PolicyDraft, 'policy_draft')
+        draft, version = self.r.entity(db, draft_id, PolicyDraft, 'policy_draft')
+        if project := SHARED_PROJECT.get():
+            if draft.project_id != project:
+                fail('NOT_FOUND', 'The requested item does not exist.', 404)
+            self._require_project_policy(draft.policy)
+        return draft, version
+
+    @staticmethod
+    def _require_project_policy(policy):
+        if policy.scope == 'global':
+            fail('PROJECT_OWNER_REQUIRED', 'Only the owner can access drafts for library collections.', 403)
 
     def get(self, draft_id):
         with self.r.connection() as db:
@@ -29,6 +42,10 @@ class PolicyDrafts:
             fail('REVISION_CONFLICT', 'Continue these changes in this window before editing them.', 409)
 
     def _base(self, db, policy, project_id, edition_id):
+        if shared := SHARED_PROJECT.get():
+            if project_id != shared:
+                fail('TARGET_MISMATCH', 'These changes belong to a different project.')
+            self._require_project_policy(policy)
         edition = self.w.edition(db, edition_id)
         if edition.project_id != project_id:
             fail('TARGET_MISMATCH', 'These changes belong to a different text.')
@@ -83,9 +100,9 @@ class PolicyDrafts:
                 json_extract(data,'$.policy.policy_id') policy_id,json_extract(data,'$.policy.name') name,
                 json_extract(data,'$.policy.revision') base_revision,json_array_length(json_extract(data,'$.policy.entries')) entry_count
                 FROM entities WHERE kind='policy_draft' AND json_extract(data,'$.state')='active'
-                AND (json_extract(data,'$.policy.scope')='global' OR project_id=? AND (json_extract(data,'$.policy.scope')='project' OR json_extract(data,'$.policy.scope_id')=?))
+                AND """ + DRAFT_SCOPE + """
                 AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?""",
-                (edition.project_id, edition_id, before, before, limit + 1)).fetchall()
+                (not SHARED_PROJECT.get(), edition.project_id, edition_id, before, before, limit + 1)).fetchall()
             items = [dict(row) for row in rows[:limit]]
             return {'items': items, 'next_before': items[-1]['rowid'] if len(rows) > limit else None}
 
@@ -134,6 +151,8 @@ class PolicyDrafts:
             base = self.r.document(db, draft.base_policy_ref) if draft.base_policy_ref else blank
             exists = db.execute("SELECT record_id FROM entities WHERE id=? AND kind='policy'", (local['policy_id'],)).fetchone()
             current = self.r.load(db, exists[0], kind='policy') if exists else blank
+            if SHARED_PROJECT.get() and (current['scope'], current['scope_id']) != (local['scope'], local['scope_id']):
+                fail('NOT_FOUND', 'The requested collection does not belong to this draft.', 404)
             current_ref = self.r.reference(db, exists[0]) if exists else None
             conflicts = []
 

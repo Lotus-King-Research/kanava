@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -28,6 +28,7 @@ AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
 AUDIT_CREDENTIAL = ContextVar[str | None]("kanava_audit_credential", default=None)
 AUDIT_ACCOUNT = ContextVar[str | None]("kanava_audit_account", default=None)
 SHARED_PROJECT = ContextVar[str | None]("kanava_shared_project", default=None)
+OPERATION_PROJECT = ContextVar[Callable[[sqlite3.Connection], str | None] | None]("kanava_operation_project", default=None)
 # Work to run once a transaction() commits, by its connection; dropped when it rolls back.
 _AFTER_COMMIT: dict[int, list] = {}
 
@@ -43,6 +44,10 @@ def identity(prefix: str = "") -> str:
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def operation_scope_id(key: str) -> str:
+    return "operation_scope_" + digest(key)
 
 
 _SCHEMA = """
@@ -390,9 +395,14 @@ class Repository:
         return self.document(db, row[1])
 
     def finish_operation(self, db: sqlite3.Connection, key: str, payload: BaseModel | dict, result: dict | list,
-                         *, share: bool = False):
+                         *, share: bool = False, project_id: str | None = None):
         ref = self.artifact(db, result, share=share)
         db.execute("INSERT INTO operations VALUES(?,?,?,?)", (key, digest(json_bytes(payload)), ref, now()))
+        project_id = project_id or SHARED_PROJECT.get()
+        if project_id is None and (resolve := OPERATION_PROJECT.get()):
+            project_id = resolve(db)
+        if project_id:
+            self.record(db, operation_scope_id(key), "operation_scope", {"project_id": project_id})
 
     def setting(self, db: sqlite3.Connection, scope: str, key: str, default=None):
         row = db.execute("SELECT data,version FROM settings WHERE scope=? AND key=?", (scope, key)).fetchone()
