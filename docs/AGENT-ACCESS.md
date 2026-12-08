@@ -127,7 +127,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 
 - **One API.** The app, the CLI and any future adapter call the same routes. `/openapi.json` describes them; `kanava agent schema` lists the native request models and `kanava agent schema NAME` returns one as a complete JSON Schema. The generated schemas are also under `schemas/` in the repository.
 - **Writes** need an `X-Kanava-Client` header. The CLI sends `agent-cli`, which the audit records as `agent`; locally, other clients are recorded as the local user, and hosted requests take their actor from the credential.
-- **Operation IDs.** Every change takes an operation ID. Retrying the same ID with the same input returns the original receipt (`GET /api/operations/OPERATION_ID`); the same ID with different input is rejected.
+- **Operation IDs.** Write commands pass operation IDs to the endpoints that take them. Retrying the same ID with the same input returns the original receipt (`GET /api/operations/OPERATION_ID`). The same ID with different input is rejected.
 - **Guards.** Edits carry the exact state they were based on, such as `expected_sequence` and `expected_parent_revision` for a draft or `expected_version` for settings. A stale guard fails; the CLI never refreshes a guard for you.
 - **Output.** CLI commands print JSON and exit nonzero on errors, an expired `wait`, and `blocked` or `revision_required` workflow states.
 
@@ -138,12 +138,24 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
 | Read | `api-get PATH`, `api-get /api/artifacts/SHA256 --output FILE`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
 | Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
+| Resume stopped project processing | `processing-resume PROJECT` |
 | Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
+| Review again under current instructions | `review-again EDITION --operation-id ID` |
+| Post a note or reply | `thread-post PROJECT --input FILE` (`ThreadPost`, with `parent_id` for a reply) |
+| Edit, assign or close a note | `thread-update PROJECT NOTE --input FILE` (`ThreadUpdate`) |
+| Retry Translator work on a thread | `thread-retry PROJECT NOTE --input FILE` (`ThreadRetry`) |
+| Answer a passage point | `point-answer EDITION SEGMENT POINT --input FILE` (`PointDecision`) |
+| Resolve translator questions | `translation-issues-resolve EDITION SEGMENT --input FILE` (`TranslationIssueResolution`) |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
 | Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE` |
+| Check publication problems | `publication-problems PROJECT --input FILE` (`PublicationRequest`) |
 | Review of existing drafts | `review-start`, `review-runs`, `review-status`, `review-session`, `review-context`, `review-page`, `review-collect`, `review-reading`, `review-submit`, `review-correct`, `review-verify`, `review-record`, `review-terminology`, `review-usage` ([EXTERNAL-REVIEW.md](EXTERNAL-REVIEW.md)) |
 | Concordance | `concordance --input query.json [--compact]`, `concordance-register-records` ([CONCORDANCE.md](CONCORDANCE.md)) |
 | Library settings | `review-key-set --key-file FILE` (the Gemini API key for AI review) |
+| Save model assignments | `models-save --input FILE` (`SaveModels`) |
+| Refresh the model catalogue | `models-refresh --input FILE` (`RefreshModels`) |
+
+Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
 
 `kanava agent COMMAND --help` gives each command's arguments. The common setup options:
 
