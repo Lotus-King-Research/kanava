@@ -1,4 +1,4 @@
-import {actionBar, api, button, dialog, el, field, input, report, select} from './client';
+import {actionBar, api, button, dialog, el, field, input, report, select, sessionEnded} from './client';
 import {PassageConversation} from './passage_conversation';
 import {iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
@@ -312,6 +312,7 @@ function sourceFields(root: HTMLElement, previous: WitnessInput[] = [], onWitnes
       let content = text.value || undefined;
       if (treatment.value !== 'extract' && !content && witness?.text_ref) {
         const response = await fetch('/api/artifacts/' + witness.text_ref);
+        if (response.status === 401) sessionEnded();
         if (!response.ok) throw new Error('The saved witness text could not be loaded.');
         content = await response.text();
       }

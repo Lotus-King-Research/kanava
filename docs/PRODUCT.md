@@ -112,7 +112,7 @@ Policy edits autosave as drafts in the library and in the browser; **Apply chang
 
 ## Notes, References and other places
 
-- **Notes** of every kind live in one store and one list: the conversation in a passage's Review tab, and the Notes place with search, filters (including by kind: `GET /api/projects/{id}/threads?type=research`), scope and paging. A note is an Editorial comment, a Research reference or a Pedurma apparatus; its states are Open, Resolved and Closed. Both use the same thread and composer: the person is You, a new note goes to no one until you choose the translator, and the choice resets after sending. A thread shows Ask the translator and Resolve; the rarer actions sit behind ⋯ (Edit note, which edits in place with its kind, references and apparatus behind Details; Note history; Reattach to the selected text; Apply … reading for each variant; Close without resolving; Unassign).
+- **Notes** of every kind live in one store and one list: the conversation in a passage's Review tab, and the Notes place with search, filters (including by kind: `GET /api/projects/{id}/threads?type=research`), scope and paging. A note is an Editorial comment, a Research reference or a Pedurma apparatus; its states are Open, Resolved and Closed. Both use the same thread and composer: the person is You (in a shared project another person goes by their username), a new note goes to no one until you choose the translator, and the choice resets after sending. A thread shows Ask the translator and Resolve; the rarer actions sit behind ⋯ (Edit note, which edits in place with its kind, references and apparatus behind Details; Note history; Reattach to the selected text; Apply … reading for each variant; Close without resolving; Unassign).
 - The Notes place has **References** beside its filter. An empty list says there are no notes yet, with Write a note, or, with a filter on, that none match.
 - **References** holds the project's bibliography and witnesses: **New reference** or **New witness** in the header, and an empty list offers to add the first.
 - **Processing** opens with **Tokens**, the tokens the project's model calls reported ("at least" where some did not), open for the input and output, how many attempts reported, and each operation's share. Then it lists the runs, one line each: what ran, on which editions (or the one passage a review, fix, alignment or note reply was about), its progress, how it ended, how long it took, and Pause, Resume or Cancel; steps on demand; for imported editions, the Imported English section. **Translate untranslated passages** appears only when an edition has passages without an accepted translation.
@@ -173,7 +173,7 @@ Pages are put together from one kit (`frontend/src/page_kit.ts`, `actionBar`, `a
 
 ## Saving and recovery
 
-Every edit saves itself and waits for the library's acknowledgement. A failed save of a translation, note, word boundaries or form is kept in this browser and offered back; the bar says **Not saved** until a save succeeds. A passage changed in another window shows both versions to compare. Each window holds its own recovery identity (a Web Lock), so two open windows never overwrite each other's unsaved work; a new window can take over the identity, and the recovery, of one that has closed. Undo stays the safety net.
+Every edit saves itself and waits for the library's acknowledgement. A failed save of a translation, note, word boundaries or form is kept in this browser and offered back; the bar says **Not saved** until a save succeeds. A passage changed in another window shows both versions to compare. Each window holds its own recovery identity (a Web Lock), so two open windows never overwrite each other's unsaved work; a new window can take over the identity, and the recovery, of one that has closed. Hosted, a request refused because the sign-in has ended says so once (**Signed out**) and offers **Sign in again**; signing in returns the window to the same place, where what was not saved is offered back. Undo stays the safety net.
 
 ## One name for one thing
 
@@ -190,8 +190,8 @@ Every edit saves itself and waits for the library's acknowledgement. A failed sa
 | A finding in Review, answered once | a point (2 points are yours): Keep the wording, Ask the translator, Reply; Mark Ready keeps the wording on those still open |
 | What keeps a text from a final publication | problems, counted for the whole text (never "unresolved checks") |
 | Glossary and guideline collections | glossary, guidelines, collection; never policy |
-| The person and the AI roles | You for the person, everywhere (a note you wrote, a revision you made); Reviewer, Translator and Editor only for the AI roles |
-| Who made a revision | Translator · AI, You, Agent, Imported English, Accepted suggestion |
+| The person and the AI roles | You for the person, everywhere (a note you wrote, a revision you made); in a shared project another person goes by their username (their notes and replies, revisions, decisions and Ready), and someone who can no longer open the project is Former editor; Reviewer, Translator and Editor only for the AI roles |
+| Who made a revision | Translator · AI, You (another person's username in a shared project), Agent, Imported English, Accepted suggestion |
 | What a review is made under | instructions: the glossary, the guidelines, the reference dictionaries and Kanava's built-in instructions; a change is Instructions changed, taken up by Review again |
 | Processing mode | Passage by passage, Batch, Whole text |
 | Whole-project search | Project search |

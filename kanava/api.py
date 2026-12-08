@@ -96,6 +96,7 @@ from .editing import Editor
 from .errors import KanavaError, fail
 from .gemini_review import GeminiReview
 from .memory import Memory
+from .people import name_history, name_state
 from .pipeline import Pipeline
 from .policies import Policies
 from .policy_drafts import PolicyDrafts
@@ -527,7 +528,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}")
     def segment_state(edition_id: str, segment_id: int):
-        return services.editor.state(edition_id, segment_id)
+        return name_state(services, edition_id, services.editor.state(edition_id, segment_id))
 
     @app.post("/api/sources/{version_id}/segments/{segment_id}/tokenize")
     def tokenize_source(version_id: str, segment_id: int):
@@ -567,7 +568,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}/history")
     def history(edition_id: str, segment_id: int):
-        return services.editor.history(edition_id, segment_id)
+        return name_history(services, edition_id, services.editor.history(edition_id, segment_id))
 
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}")
     def restore(edition_id: str, segment_id: int, revision: int, body: DraftSave):
