@@ -10,7 +10,7 @@ type Preset = {preset_id: string; project_id: string | null; name: string; purpo
 type Context = {library_id: string; project_id: string | null; view: View; layers: Partial<Record<Layer, LayerData>>; presets: Preset[]};
 /** The passage the preview shows. */
 type Sample = {label: string; source: string; target: string; phonetic: string};
-const names: Record<Layer | 'default', string> = {global: 'Global', project: 'This project', editor: 'Editor', reader: 'Reader', publication: 'Publication', default: 'Default'};
+const names: Record<Layer | 'default', string> = {global: 'Global', project: 'This project', editor: 'Translate', reader: 'Read', publication: 'Publication', default: 'Default'};
 
 export class Appearance {
   parameters: Parameter[] = []; values: Values = {}; private version = 0; private saved: Preferences = {schema_version: 1, values: {}};

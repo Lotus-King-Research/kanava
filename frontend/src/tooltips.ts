@@ -47,8 +47,8 @@ export function installTooltips() {
     // Icon buttons, buttons with a shortcut to teach, and the gutter's state glyph and style tag, which show state without words.
     const target = event.target instanceof Element ? event.target : null, node = target?.closest<HTMLElement>('button, .passage-state, .style-tag');
     if (node && (node.querySelector('svg') || node.dataset.shortcut || node.classList.contains('glossary-table-close') || node.classList.contains('style-tag')) && !node.closest('[role=menu]')) return node;
-    // Words that say what a column head counts, or what a status line means (weak spots E5, T6).
-    return target?.closest<HTMLElement>('th[data-tooltip], .rail-earlier-text[data-tooltip]') ?? null;
+    // Words that say what a column head or a tab's count counts (#420), or what a status line means (weak spots E5, T6).
+    return target?.closest<HTMLElement>('th[data-tooltip], .tab-count[data-tooltip]:not([data-tooltip=""]), .rail-earlier-text[data-tooltip]') ?? null;
   };
   document.addEventListener('pointerover', event => {
     const node = control(event);

@@ -45,7 +45,9 @@ function meter(ready: number, accepted: number, withText: number, total: number)
   return bar;
 }
 const cells = () => Array.from({length: COLUMNS}, () => el('td'));
-const waits = (count: number) => `${n(count)} ${count === 1 ? 'passage waits' : 'passages wait'} for you`;
+/** What waits for you, by its unit (#421): an edition's passages, or a project's translations, one for each passage in
+ * each current edition, so a passage is never counted twice as "passages". */
+const waits = (count: number, unit: 'passage' | 'translation' = 'passage') => `${n(count)} ${unit}${count === 1 ? ' waits' : 's wait'} for you`;
 
 /** The Library (one view, 5 Dec 2026): a ledger of every project, summed across its current editions, with each
  * edition a + away and the project's details behind its chevron. The backend pages, orders, filters and counts
@@ -102,10 +104,12 @@ export class LibraryBrowser {
       head.append(th);
     };
     heading('', 'ledger-plus', undefined, 'Editions'); heading('Project', 'ledger-project', 'title');
-    heading('Translated', 'col-text num', undefined, undefined, 'Passages with a translation, of all passages in the current editions. + shows each edition.');
-    heading('Accepted', 'col-accepted num', undefined, undefined, 'Passages with an accepted revision.');
-    heading('Ready', 'col-ready num', undefined, undefined, 'Passages you marked Ready.');
-    heading('Waiting', 'col-waiting num', undefined, undefined, 'Passages waiting for you. The number opens the first.');
+    // A project's numbers count translations, one for each passage in each current edition (#421); + counts each
+    // edition's passages.
+    heading('Translated', 'col-text num', undefined, undefined, 'Translations written, of one for each passage in each current edition. + shows each edition.');
+    heading('Accepted', 'col-accepted num', undefined, undefined, 'Translations with an accepted revision.');
+    heading('Ready', 'col-ready num', undefined, undefined, 'Translations you marked Ready.');
+    heading('Waiting', 'col-waiting num', undefined, undefined, 'Translations waiting for you. The number opens the first.');
     heading('Open notes', 'col-notes num', 'notes', undefined, 'Open notes on the project, on any version of its source. Replies are not counted.');
     heading('Processing & attention', 'col-status', undefined, undefined, 'What processing is doing, and the first thing that needs attention.');
     heading('Last activity', 'col-last', 'activity'); heading('', 'ledger-actions', undefined, 'Actions');
@@ -295,7 +299,7 @@ export class LibraryBrowser {
     parts[4].replaceChildren(...this.ready(o.ready, o.accepted, o.with_text, total));
     const first = summary.editions.find(edition => edition.waiting?.count);
     parts[5].replaceChildren(summary.pipeline.prepare_signoff ? '—'
-      : this.waits(row, o.waiting ?? 0, first?.translation_edition_id, first?.waiting?.first));
+      : this.waits(row, o.waiting ?? 0, first?.translation_edition_id, first?.waiting?.first, 'translation'));
     parts[6].replaceChildren(n(o.open_threads)); parts[6].classList.toggle('muted', !o.open_threads);
     parts[7].replaceChildren(...this.attention(summary));
     parts[8].replaceChildren(o.last_activity_at ? timestamp(o.last_activity_at) : '—');
@@ -327,11 +331,11 @@ export class LibraryBrowser {
     }
   }
 
-  /** Passages waiting for you: the number opens the first of them at its Review. */
-  private waits(row: Row, count: number, edition?: string, segment?: number | null): Node {
+  /** What waits for you: the number opens the first of it at its Review. */
+  private waits(row: Row, count: number, edition?: string, segment?: number | null, unit: 'passage' | 'translation' = 'passage'): Node {
     if (!count || !edition || !segment || !this.host.openPassage) return el('span', 'muted', n(count));
     const link = button(n(count), () => this.host.openPassage!(row.project.project_id, edition, segment), 'quiet ledger-waits');
-    link.setAttribute('aria-label', `${row.project.title}: ${waits(count)}`); return link;
+    link.setAttribute('aria-label', `${row.project.title}: ${waits(count, unit)}`); return link;
   }
   /** The Ready count; where the Accepted and Translated columns fold away, the cell carries their share too. */
   private ready(ready: number, accepted: number, withText: number, total: number | null) {
@@ -385,7 +389,7 @@ export class LibraryBrowser {
     if (this.strip.hidden) this.waitingOpen(false);
   }
 
-  /** Waiting for you, in the strip: how many passages in how many projects are yours to settle, and a list of each
+  /** Waiting for you, in the strip: how many translations in how many projects are yours to settle, and a list of each
    * text and edition, most recently active first, that opens its first such passage at its Review. */
   private async loadWaiting() {
     if (!this.host.openPassage) return;
@@ -396,7 +400,8 @@ export class LibraryBrowser {
     else {
       const toggle = button('', () => this.waitingOpen(this.waitingList.hidden), 'quiet library-waiting-toggle');
       toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-controls', this.waitingList.id);
-      const total = `${n(result.passages)} ${result.passages === 1 ? 'passage' : 'passages'} in ${n(result.projects)} ${result.projects === 1 ? 'project' : 'projects'}${result.complete ? '' : ' (most recent)'}`;
+      // Summed over editions, so translations: a passage waiting in two editions is two (#421).
+      const total = `${n(result.passages)} ${result.passages === 1 ? 'translation' : 'translations'} in ${n(result.projects)} ${result.projects === 1 ? 'project' : 'projects'}${result.complete ? '' : ' (most recent)'}`;
       toggle.append(el('span', 'library-strip-label', 'Waiting for you'), el('span', 'library-waiting-total', total)); toggle.setAttribute('aria-label', `Waiting for you: ${total}`);
       // The list opens below the strip, inside this region, so its texts belong to Waiting for you.
       this.waiting.replaceChildren(toggle, this.waitingList);

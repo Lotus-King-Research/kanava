@@ -20,6 +20,9 @@ test('project, reader and publication appearance inherit independently and named
   await expect(page.locator('[data-parameter="target-size"] .parameter-origin')).toContainText('Inherited');
   // Appearance is in Settings, over the text: close it to switch views, then reopen it on the new view.
   const reopen = async (view: 'Reader' | 'Editor') => { await page.keyboard.press('Escape'); await expect(page.locator('dialog[open]')).toHaveCount(0); await page.getByRole('button',{name:view === 'Reader' ? 'Read' : 'Translate',exact:true}).click(); await openSettings(page, 'Appearance'); };
+  // The scopes are named for the modes; Editor is the AI role's name alone (#425).
+  const scopes = await layer.locator('option').allTextContents();
+  expect(scopes).toEqual(expect.arrayContaining(['Translate', 'Read'])); expect(scopes).not.toContain('Editor'); expect(scopes).not.toContain('Reader');
   await reopen('Reader'); await layer.selectOption('reader'); await change(page,'bo-size','32');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','32px');
   // Publication typography has one home, in Publish beside the publication's preview; Settings links to it.

@@ -78,8 +78,9 @@
 
   /* Project settings: titled sections separated by rules, actions in a row. */
   .project-settings { display: flex; flex-direction: column; }
-  .settings-section { padding-block: var(--space-6); border-bottom: 1px solid var(--hairline); }
-  .settings-section:first-child { padding-top: 0; }
+  /* Only a section after a shown one is spaced from it: one section shown alone starts where every other place's does (#428). */
+  .settings-section { padding-block: 0 var(--space-6); border-bottom: 1px solid var(--hairline); }
+  .settings-section:not([hidden]) ~ .settings-section { padding-top: var(--space-6); }
   .settings-section:last-child { border-bottom: 0; }
   .settings-heading { margin: 0 0 var(--space-1); }
   .settings-lead { margin: 0 0 var(--space-4); font-size: var(--text-sm); }

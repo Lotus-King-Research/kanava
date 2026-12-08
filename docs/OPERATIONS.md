@@ -28,9 +28,9 @@ Browser recovery is scoped to the account. Pending work caches are mirrored into
 
 ## Shared projects
 
-Open **Settings › Project › Access** and add an existing Kanava username as an editor. The project appears in that user's selected library. Both users work on the same passages, drafts, editions, notes, and project workflows. Their reading position and workspace preferences are personal. The owner manages access, archives and restores projects and editions, deletes saved publications, and starts acceptance of imported English. Removing an editor takes effect on their next request.
+Open **Settings › Project › Access** and add an existing Kanava username as a collaborator. The project appears in that user's selected library. Both users work on the same passages, drafts, editions, notes, and project workflows. Their reading position and workspace preferences are personal. The owner manages access, archives and restores projects and editions, deletes saved publications, and starts acceptance of imported English. Removing an editor takes effect on their next request.
 
-The hosted API uses the same project and edition IDs for both accounts. With an owner session, use `GET /api/projects/PROJECT_ID/access` to list editors, `PUT /api/projects/PROJECT_ID/access` with `{"username":"EDITOR"}` to grant access, and `DELETE /api/projects/PROJECT_ID/access/ACCOUNT_ID` to remove it. Editor access is bound to the libraries selected when it was granted. Named credentials for the editor's library can read shared passages and save drafts under the existing agent permissions.
+The hosted API uses the same project and edition IDs for both accounts. With an owner session, use `GET /api/projects/PROJECT_ID/access` to list collaborators, `PUT /api/projects/PROJECT_ID/access` with `{"username":"USERNAME"}` to grant access, and `DELETE /api/projects/PROJECT_ID/access/ACCOUNT_ID` to remove it. A collaborator's access is bound to the libraries selected when it was granted. Named credentials for the editor's library can read shared passages and save drafts under the existing agent permissions.
 
 The private server checkpoint preserves project access alongside account identities. A portable library backup contains the project's native work and history. Access belongs to the original hosted library.
 

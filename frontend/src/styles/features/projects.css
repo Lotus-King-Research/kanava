@@ -87,5 +87,23 @@
     .library-show > .segment { padding-inline: var(--space-2); }
     .library-waiting-toggle { flex-wrap: wrap; min-width: 0; text-align: start; }
     .library-waiting-total { white-space: normal; }
+    /* Each project takes two lines, so its title has the row's width (#431): + down the side, the names across the first
+       line, then Ready, Waiting and the actions under them, Ready and Waiting under their heads. The ten cells keep their
+       order at every width; the folded ones are already gone above. */
+    .library-ledger, .library-ledger :is(thead, tbody) { display: block; }
+    .library-ledger tr { display: grid; grid-template-columns: var(--control-md) 8rem 5rem minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--hairline); }
+    .library-ledger thead tr { border-bottom-color: var(--border); }
+    .library-ledger tr > * { border-bottom: 0; }
+    .library-ledger :is(.ledger-plus, .ledger-project, .ledger-actions) { inline-size: auto; }
+    .library-ledger tr > :nth-child(1) { grid-row: 1 / span 2; grid-column: 1; align-self: start; }
+    .library-ledger tr > :nth-child(2) { grid-row: 1; grid-column: 2 / -1; }
+    .library-ledger tr > :nth-child(5) { grid-row: 2; grid-column: 2; }
+    .library-ledger tr > :nth-child(6) { grid-row: 2; grid-column: 3; }
+    .library-ledger tr > :nth-child(10) { grid-row: 2; grid-column: 5; }
+    .library-ledger :is(.ledger-details, .library-empty) > td { grid-row: auto; grid-column: 1 / -1; }
+    .library-ledger .num { text-align: start; }
+    .ledger-meter { margin-inline-start: 0; }
+    .ledger-row.selected { background: var(--control); }
+    .ledger-edition { border-bottom-style: dashed; background: var(--sub-row); }
   }
 }
