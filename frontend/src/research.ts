@@ -1,7 +1,7 @@
 import {dictionaryEntry} from './dictionaries';
 import {stamped, timestamp} from './dates';
+import {passageLabel, runState} from './labels';
 import {ApiError, api, button, el, field, input, notify, report, select} from './client';
-import {passageLabel} from './labels';
 import type {CorpusEntry, DictionaryEntry, MemoryEntry, ResearchAction, ResearchDetail, ResearchHistory} from './types';
 
 interface Origin {
@@ -60,11 +60,11 @@ export class ResearchPane {
       const back = button('← Earlier', () => show(latest[index + 1].request_id), 'quiet'); back.disabled = index >= latest.length - 1;
       const forward = button('Later →', () => show(latest[index - 1].request_id), 'quiet'); forward.disabled = index <= 0;
       navigation.append(back, el('small', 'muted', `${latest.length - index} / ${latest.length}`), forward);
-      history.append(navigation, el('h3', '', commands.find(v => v.value === item.action)?.label), stamped(el('small', 'muted'), item.created_at), el('p', 'research-status', item.state));
+      history.append(navigation, el('h3', '', commands.find(v => v.value === item.action)?.label), stamped(el('small', 'muted'), item.created_at), el('p', 'research-status', runState(item.state)));
       if (item.error) { let message = item.error; try {message = JSON.parse(item.error).message;} catch {} history.append(el('p', 'finding', message)); }
       if (item.job_id && item.state !== 'completed') {
         const controls = el('div', 'panel-actions');
-        for (const action of (['running', 'queued'].includes(item.state) ? ['pause', 'cancel'] : ['resume'])) controls.append(button(action, async () => { await api(`/jobs/${item.job_id}/control`, 'POST', {action}); showing = ''; await refresh(); }, 'quiet'));
+        for (const action of (['running', 'queued'].includes(item.state) ? ['pause', 'cancel'] : ['resume'])) controls.append(button(action[0].toUpperCase() + action.slice(1), async () => { await api(`/jobs/${item.job_id}/control`, 'POST', {action}); showing = ''; await refresh(); }, 'quiet'));
         history.append(controls);
       }
       if (item.result_id) {
@@ -107,7 +107,12 @@ export class ResearchPane {
     }
     for (const proposal of detail.proposals) {
       const card = el('article', 'suggestion'); card.tabIndex = 0; card.setAttribute('aria-label', 'Research suggestion'); card.append(el('small', 'muted', proposal.state), el('del', 'before', proposal.old_text), el('ins', 'after', proposal.new_text), el('p', '', proposal.reason));
-      if (['pending', 'conflicted'].includes(proposal.state)) { const decisions = el('div', 'panel-actions'); decisions.append(button('Accept', async () => { await origin.decide(proposal.proposal_id, 'accept'); await reload(); }, 'primary'), button('Decline', async () => { await origin.decide(proposal.proposal_id, 'decline'); await reload(); }, 'quiet')); card.append(decisions); }
+      if (['pending', 'conflicted'].includes(proposal.state)) { const decisions = el('div', 'panel-actions'); // Named and marked as the conversation names them, so ⌘⌥Y and ⌘⌥N press them too (#424).
+        for (const [label, decision, style] of [['Use this wording', 'accept', 'primary'], ['Keep the current one', 'decline', 'quiet']] as const) {
+          const control = button(label, async () => { await origin.decide(proposal.proposal_id, decision); await reload(); }, style);
+          control.dataset.decision = decision; decisions.append(control);
+        }
+        card.append(decisions); }
       container.append(card);
     }
     container.append(button('Pin as research note', async () => { await api(`/research/${detail.result.research_result_id}/pin`, 'POST'); notify('Research note saved on its original passage.'); }, 'quiet'));

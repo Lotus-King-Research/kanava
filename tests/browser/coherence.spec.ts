@@ -277,7 +277,7 @@ test.describe('Stage 4 · completeness', () => {
     await page.goto('/');
     // The Library's strip says how much waits; its list names each text and edition.
     const band = page.getByRole('region', {name: 'Waiting for you', exact: true});
-    await band.getByRole('button', {name: /^Waiting for you: \d+ passages? in \d+ projects?/}).click();
+    await band.getByRole('button', {name: /^Waiting for you: \d+ translations? in \d+ projects?/}).click();
     const text = band.getByRole('button', {name: `${p.project.title}, Readable: 1 passage waits for you`, exact: true});
     await expect(text).toBeVisible(); await text.click();
     await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);

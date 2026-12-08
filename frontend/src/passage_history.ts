@@ -21,7 +21,7 @@ export interface ReadyChange {event_id: string; created_at: string; ready: boole
 export interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[];
   /** Who made it: for a taken suggestion whoever took it, otherwise whoever committed it. */ by?: 'agent' | 'human' | null;
   imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}; ready_events?: ReadyChange[]}
-export interface HistoryEvent {key: string; time: string; who: Who; /** Another person's username or Former editor, or which agent. */ name?: string; what: string; meta?: string[]; body: () => Node[]}
+export interface HistoryEvent {key: string; time: string; who: Who; /** Another person's username or Former collaborator, or which agent. */ name?: string; what: string; meta?: string[]; body: () => Node[]}
 
 /** Offsets from the server count Unicode scalar values, not UTF-16 units. */
 export const scalars = (text: string) => Array.from(text);

@@ -60,13 +60,17 @@ test('research suggestions show exact before and after, accept once, and survive
   const submitted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/projects/${project.project_id}/research`));
   await page.getByRole('button', {name: 'Suggest translation', exact: true}).click();
   const request = await (await submitted).json();
+  // Waiting with processing off, the request names its state and its controls as Processing does (#422).
+  const waiting = page.locator('.research-history');
+  await expect(waiting.locator('.research-status').first()).toHaveText('Waiting');
+  for (const name of ['Pause', 'Cancel']) await expect(waiting.getByRole('button', {name, exact: true})).toBeVisible();
   const completed = await page.request.post(`/__test/research/complete/${request.request_id}`, {headers: {'X-Kanava-Client': 'browser-test'}});
   expect(completed.ok()).toBeTruthy();
   await expect(page.getByText('Browser research fixture', {exact: true})).toBeVisible();
   await expect(page.locator('.research-history del')).toHaveText('Tibetan text.');
   await expect(page.locator('.research-history ins')).toHaveText('Tibetan writing.');
   await page.screenshot({path: 'test-results/research-suggestion.png', fullPage: true});
-  await page.getByRole('button', {name: 'Accept', exact: true}).click();
+  await page.getByRole('button', {name: 'Use this wording', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Translation passage 2', exact: true})).toHaveText('Tibetan writing.');
   await expect(page.locator('.research-history .suggestion')).toContainText('accepted');
   const state = await (await page.request.get(`/api/editions/${edition.translation_edition_id}/segments/2`)).json();
@@ -92,7 +96,7 @@ test('typing during suggestion acceptance is preserved and can be merged with sa
   const gate = new Promise<void>(resolve => { release = resolve; });
   const committed = new Promise<void>(resolve => { accepted = resolve; });
   await page.route('**/api/proposals/decide', async route => { const response = await route.fetch(); accepted(); await gate; await route.fulfill({response}); });
-  await page.getByRole('button', {name: 'Accept', exact: true}).click();
+  await page.getByRole('button', {name: 'Use this wording', exact: true}).click();
   await committed;
   const target = page.getByRole('textbox', {name: 'Translation passage 3', exact: true});
   await target.fill('My concurrent revision.');

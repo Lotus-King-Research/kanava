@@ -1,4 +1,5 @@
 import {api, button, el, input} from './client';
+import {count} from './labels';
 import {chips, scopes} from './find_bar';
 export interface ProjectMatch {
   project_id: string; kind: 'source' | 'target' | 'annotations'; side: string;
@@ -47,6 +48,9 @@ export class ProjectSearch {
   readonly field = input('', 'Tibetan, translation or note text…');
   private readonly results = el('div', 'project-search-results'); private readonly navigation = el('div', 'panel-actions'); private readonly status = el('p', 'muted project-search-status');
   private readonly choice; private flight = 0; private timer = 0; private alive = true;
+  /** The passages and notes matched on the pages read so far, from the first: a passage once, whether its Tibetan or any
+   * edition's translation matched (#421). */
+  private seen = {passages: new Set<string>(), notes: new Set<string>()};
   constructor(private projectId: string, private state: ProjectQuery, private navigate: (match: ProjectMatch) => Promise<void>, private change: (state: ProjectQuery) => void) {
     if (!scopes.some(([value]) => value === state.scope)) this.state = {...state, scope: 'all'};
     this.choice = chips('Search in', scopes, this.state.scope, scope => {this.state = {...this.state, scope}; this.change(this.state); void this.search().catch(() => {});});
@@ -96,9 +100,16 @@ export class ProjectSearch {
       const page = await api<Results>(`/projects/${this.projectId}/search?${params}`);
       if (ticket !== this.flight || !this.alive) return;
       this.results.replaceChildren(); this.navigation.replaceChildren();
-      // In the app's words (cohesion C20): each matching text is a passage's Tibetan or translation, or a note.
-      const texts = page.matching_documents;
-      this.status.textContent = texts ? `${texts} ${texts === 1 ? 'passage or note matches' : 'passages and notes match'}` : '';
+      // In the app's words (cohesion C20), each passage once (#421): its Tibetan and every edition's translation are one
+      // passage; a note is a note. Until the last page is read the count is of the pages read, and says so.
+      if (!cursor) this.seen = {passages: new Set(), notes: new Set()};
+      for (const match of page.entries) {
+        if (match.kind === 'annotations') this.seen.notes.add(match.annotation_id ?? match.doc_key);
+        else this.seen.passages.add(match.segment_id !== null ? `${match.text_version_id}:${match.segment_id}` : match.doc_key);
+      }
+      const found = [this.seen.passages.size && count(this.seen.passages.size, 'passage'), this.seen.notes.size && count(this.seen.notes.size, 'note')].filter(Boolean);
+      const one = this.seen.passages.size + this.seen.notes.size === 1;
+      this.status.textContent = found.length ? `${page.next ? 'At least ' : ''}${found.join(' and ')} ${one ? 'matches' : 'match'}` : '';
       const repeated = new Map<string, number>(); for (const match of page.entries) repeated.set(match.doc_key, (repeated.get(match.doc_key) ?? 0) + 1);
       const nth = new Map<string, number>();
       for (const match of page.entries) {

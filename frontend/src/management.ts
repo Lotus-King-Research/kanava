@@ -102,7 +102,7 @@ export class ProjectSettings {
   }
   private mountAccess() {
     const sharedBy = this.detail.shared_by;
-    const section = this.section('access', sharedBy ? `${sharedBy} owns this project. You have editor access.` : 'Add an existing Kanava account by username.');
+    const section = this.section('access', sharedBy ? `${sharedBy} owns this project. You are a collaborator.` : 'Add an existing Kanava account by username as a collaborator.');
     if (sharedBy) return;
     const path = `/projects/${this.detail.project.project_id}/access`;
     const people = el('div'), status = el('p', 'muted'), form = el('form', 'settings-actions');
@@ -112,7 +112,7 @@ export class ProjectSettings {
     username.autocomplete = 'off';
     // The server allows 100 characters; maxLength would count UTF-16 units and stop shorter valid names.
     username.addEventListener('input', () => username.setCustomValidity([...username.value.trim()].length > 100 ? 'Use a username of up to 100 characters.' : ''));
-    const add = el('button', 'primary', 'Add editor');
+    const add = el('button', 'primary', 'Add collaborator');
     add.type = 'submit';
     let loading = 0;
     rosterRead?.abort(); rosterRead = null;
@@ -141,7 +141,7 @@ export class ProjectSettings {
           } finally {remove.disabled = false;}
         }, 'quiet');
         remove.setAttribute('aria-label', `Remove access for ${editor.username}`);
-        row.append(el('span', '', `${editor.username} · Editor${editor.enabled ? '' : ' · Disabled'}`), remove);
+        row.append(el('span', '', `${editor.username} · Collaborator${editor.enabled ? '' : ' · Disabled'}`), remove);
         people.append(row);
       }
       return true;
@@ -157,7 +157,7 @@ export class ProjectSettings {
           await api(path, 'PUT', {username: name});
           // A name typed while this grant was pending is kept for the next one.
           if (username.value.trim() === name) username.value = '';
-          if (await load()) status.textContent = `Granted editor access to ${name}.`;
+          if (await load()) status.textContent = `Granted access to ${name}.`;
         } finally {add.disabled = false;}
       })().catch(report);
     });

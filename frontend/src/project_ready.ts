@@ -147,7 +147,8 @@ export class ProjectReady {
     } else if (state.state === 'eligible') {
       body.append(el('p', 'project-signoff-standing', 'Agent work is complete. Confirm human sign-off for the current text.'));
     } else if (state.state === 'ready') {
-      body.append(el('p', 'project-signoff-standing', state.ready + '/' + state.total + ' passages Ready.'));
+      // One for each passage in each edition being signed off (#421).
+      body.append(el('p', 'project-signoff-standing', `${state.ready}/${state.total} ${state.total === 1 ? 'translation' : 'translations'} Ready.`));
     } else {
       body.append(el('p', '', 'Prepare for sign-off is off. Mark passages Ready in Translate.'));
     }

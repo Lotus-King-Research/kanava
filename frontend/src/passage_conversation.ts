@@ -1,5 +1,5 @@
 import {api, ApiError, button, clientId, el, operation, report} from './client';
-import {termsChanged} from './labels';
+import {count, openItems, termsChanged, type OpenKinds} from './labels';
 import {motion} from './motion';
 import {plainCheck} from './plain_checks';
 import {ExternalReviewPane} from './external_reviews';
@@ -25,8 +25,9 @@ interface Page {entries: ThreadNote[]; total: number; next_before: number | null
 interface WordDraftPreview {edition_name: string; before: string; after: string; preview_ref: string}
 type Turn = 'you' | 'translator' | 'open';
 
-/** What the inspector's foot says about the open threads: whose turn they are. */
-export interface PassageSummary {editionId: string; segmentId: number; yours: number; translator: number; open: number; writing: boolean}
+/** What the inspector's foot says about the open threads: whose turn they are, and what they are (`kinds`: points,
+ * suggestions and notes, which the Review tab's count names, #420). */
+export interface PassageSummary {editionId: string; segmentId: number; yours: number; translator: number; open: number; writing: boolean; kinds: OpenKinds}
 export interface ConversationHost {
   projectId: string; editionId: string; libraryId: string; segmentId: number;
   prepare: () => Promise<void>;
@@ -72,7 +73,16 @@ const MEMORY_REASONS: Record<string, string> = {
   no_lineage: 'Kanava could not match this passage to the earlier source.',
 };
 /** The chips over the list: whose turn the open threads are. */
-const CHIPS: [Turn, string, string][] = [['you', 'for you', 'for you'], ['translator', 'with the translator', 'with the translator'], ['open', 'open note', 'open notes']];
+/** Each chip names what it counts and whose turn it is (#420): "1 point for you", "2 open notes". */
+const CHIPS: [Turn, (kinds: OpenKinds) => string][] = [['you', kinds => `${openItems(kinds)} for you`], ['translator', kinds => `${openItems(kinds)} with the translator`],
+  ['open', kinds => kinds.points || kinds.suggestions ? `${openItems(kinds)} open` : count(kinds.notes, 'open note')]];
+/** What an open thread is, as counts name it: a point of the review, a suggested wording, or a note. */
+const kindOf = (thread: Thread): keyof OpenKinds => thread.point ? 'points' : thread.key.startsWith('proposal:') ? 'suggestions' : 'notes';
+const kindsOf = (threads: readonly Thread[]): OpenKinds => {
+  const kinds: OpenKinds = {points: 0, suggestions: 0, notes: 0};
+  for (const thread of threads) kinds[kindOf(thread)]++;
+  return kinds;
+};
 
 /** The point a note was written about (passage_points.py), from its tag. */
 const pointOf = (note: ThreadNote) => note.tags?.find(tag => tag.startsWith('point:'))?.slice(6);
@@ -122,7 +132,7 @@ export class PassageConversation implements ThreadOwner {
     this.problem.hidden = true; this.problem.setAttribute('role', 'status'); this.doneGroup.hidden = true;
     this.overflow.hidden = true;
     this.wordDraftOffer.hidden = true;
-    this.chips.setAttribute('role', 'group'); this.chips.setAttribute('aria-label', 'Show open threads');
+    this.chips.setAttribute('role', 'group'); this.chips.setAttribute('aria-label', 'Show what is open');
     this.status.append(this.standing, this.chips);
     this.root.append(this.composer.root, this.problem, this.empty, this.openList, this.doneGroup, this.doneList, this.overflow);
     if ('currentPassage' in host) {
@@ -544,10 +554,14 @@ export class PassageConversation implements ThreadOwner {
     box.append(wording);
     const changed = termsChanged('Suggested', proposal.policy_change);
     if (!settled && changed) box.append(el('p', 'conv-aside', `${changed} Check it against the current entry.`));
-    const actions = el('div', 'conv-actions'), decide = (label: string, decision: 'accept' | 'decline', className: string) => button(label, async () => {
-      actions.querySelectorAll('button').forEach(b => b.disabled = true);
-      await this.decide(proposal, decision);
-    }, className);
+    const actions = el('div', 'conv-actions'), decide = (label: string, decision: 'accept' | 'decline', className: string) => {
+      const control = button(label, async () => {
+        actions.querySelectorAll('button').forEach(b => b.disabled = true);
+        await this.decide(proposal, decision);
+      }, className);
+      control.dataset.decision = decision; // What ⌘⌥Y and ⌘⌥N press (main.ts), whatever the label says.
+      return control;
+    };
     if (proposal.state === 'pending' && !stale) actions.append(decide('Use this wording', 'accept', 'conv-use'), ...inPoint ? [] : [decide('Keep the current one', 'decline', 'conv-link')]);
     if (stale) {box.append(el('p', 'conv-aside', 'The passage changed since this was suggested.')); if (!inPoint) actions.append(decide('Dismiss', 'decline', 'conv-link'));}
     if (actions.childElementCount) box.append(actions);
@@ -588,11 +602,11 @@ export class PassageConversation implements ThreadOwner {
         + (open.length ? ` ${cap(list(open))} acknowledged.` : ''))];
   }
   /** The chips: whose turn the open threads are, each filtering the list to its own. */
-  private renderChips(counts: Record<Turn, number>) {
-    if (this.filter && !counts[this.filter]) this.filter = null;
+  private renderChips(counts: Record<Turn, readonly Thread[]>) {
+    if (this.filter && !counts[this.filter].length) this.filter = null;
     const focused = this.chips.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.turn : undefined;
-    const chips = CHIPS.filter(([turn]) => counts[turn]).map(([turn, one, many]) => {
-      const n = counts[turn], chip = button(turn === 'open' ? `${n} ${n === 1 ? one : many}` : `${n} ${one}`, () => {this.filter = this.filter === turn ? null : turn; this.render();}, 'conv-chip');
+    const chips = CHIPS.filter(([turn]) => counts[turn].length).map(([turn, name]) => {
+      const chip = button(name(kindsOf(counts[turn])), () => {this.filter = this.filter === turn ? null : turn; this.render();}, 'conv-chip');
       chip.dataset.turn = turn; chip.setAttribute('aria-pressed', String(this.filter === turn)); return chip;
     });
     this.chips.replaceChildren(...chips); this.chips.hidden = !chips.length;
@@ -618,7 +632,7 @@ export class PassageConversation implements ThreadOwner {
       }
     };
     place(this.openList, open); place(this.doneList, done);
-    const turns = (turn: Thread['turn']) => open.filter(thread => thread.turn === turn).length;
+    const turns = (turn: Thread['turn']) => open.filter(thread => thread.turn === turn);
     const counts = {you: turns('you'), translator: turns('translator'), open: turns('open')};
     this.renderChips(counts);
     // A chip shows only its own open threads; the resolved ones wait until it is pressed again.
@@ -632,7 +646,8 @@ export class PassageConversation implements ThreadOwner {
     this.colophon.hidden = !this.state?.ready; if (this.state?.ready) this.colophon.replaceChildren(...this.colophonNodes());
     // Counted once its notes and review rounds have loaded, so a partial count never shows, and never after it is gone (#403).
     if ('summarized' in this.host && this.alive && this.notesKey && this.historyKey) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId,
-      yours: counts.you, translator: counts.translator, open: counts.open, writing: open.some(thread => !!thread.writing)});
+      yours: counts.you.length, translator: counts.translator.length, open: counts.open.length, writing: open.some(thread => !!thread.writing),
+      kinds: kindsOf([...counts.you, ...counts.translator, ...counts.open])});
     // Only what was on screen counts as seen.
     if (!this.root.closest('[hidden], [inert]')) try {localStorage.setItem(this.seenKey, new Date().toISOString());} catch {/* Seen marks are a convenience. */}
     this.revealNow();

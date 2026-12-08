@@ -60,7 +60,7 @@ import {layouts, readIndexForOpening, TextViewport, type Item, type ReadingIndex
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
 import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, notifyUndo, operation, report, select, retryRead, type PlaceSave} from './client';
-import {count, passageLabel} from './labels';
+import {count, openItems, passageLabel} from './labels';
 import {findRanges, markCurrent, markFinds} from './find_marks';
 import {motion} from './motion';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -420,8 +420,9 @@ class Workbench {
       {id: 'alignment', title: 'Alignment', group: 'Passage', chords: [{key: 'm', mod: true, alt: true}], aliases: ['Relationships', 'Mapping', 'Word links'], when: passage, run: ({keyboard}) => this.toggleTab('words', this.active!, eid(), 'alignment', keyboard)},
       {id: 'relationship.next', title: 'Next link', group: 'Passage', chords: [{key: 'ArrowRight', mod: true, alt: true}], when: () => this.inspectorMotion.open && this.tab === 'words', run: () => this.mappingStep(1)},
       {id: 'relationship.previous', title: 'Previous link', group: 'Passage', chords: [{key: 'ArrowLeft', mod: true, alt: true}], when: () => this.inspectorMotion.open && this.tab === 'words', run: () => this.mappingStep(-1)},
-      {id: 'suggestion.accept', title: 'Accept the focused suggestion', group: 'Passage', chords: [{key: 'y', mod: true, alt: true}], when: () => !!this.focusedDecision('Accept'), run: () => this.focusedDecision('Accept')?.click()},
-      {id: 'suggestion.decline', title: 'Decline the focused suggestion', group: 'Passage', chords: [{key: 'n', mod: true, alt: true}], when: () => !!this.focusedDecision('Decline'), run: () => this.focusedDecision('Decline')?.click()},
+      // Named like the buttons they press (#424); Accept and Decline stay search words.
+      {id: 'suggestion.accept', title: 'Use this wording', group: 'Passage', chords: [{key: 'y', mod: true, alt: true}], aliases: ['Accept the suggestion'], when: () => !!this.focusedDecision('accept'), run: () => this.focusedDecision('accept')?.click()},
+      {id: 'suggestion.decline', title: 'Keep the current one', group: 'Passage', chords: [{key: 'n', mod: true, alt: true}], aliases: ['Decline the suggestion'], when: () => !!this.focusedDecision('decline'), run: () => this.focusedDecision('decline')?.click()},
       {id: 'tools', title: 'Passage tools', group: 'Passage', chords: [{key: 'p', mod: true, alt: true}], when: () => editor() && !!this.active, run: () => this.focusTools()},
       {id: 'boundaries', title: 'Word boundaries', group: 'Passage', aliases: ['Split words', 'Join words', 'Tokens'], when: () => editor() && !!this.active, run: () => this.editWordBoundaries(this.active!, eid())},
       ...passageStyles.map(([value, label]): Command => ({id: `style.${value}`, title: `Style: ${label}`, group: 'Passage', aliases: ['Passage style', 'Format'], when: () => editor() && !!this.active, run: () => this.setStyle(value)})),
@@ -457,7 +458,7 @@ class Workbench {
       {id: 'text.measure', title: 'Default translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(0)},
       {id: 'settings', title: 'Settings', group: 'Settings', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Preferences', 'Options'], run: () => this.openSettings()},
       {id: 'manage', title: 'Project settings', group: 'Settings', aliases: ['Projects and editions', 'Manage', 'Archive', 'Rename', 'General'], when: () => !!this.settingsProject(), run: () => this.openSettings('general')},
-      {id: 'manage.access', title: 'Access', group: 'Settings', aliases: ['Project access', 'Share project', 'Add editor'], when: () => !!hostedAccount && !!this.settingsProject(), run: () => this.openSettings('access')},
+      {id: 'manage.access', title: 'Access', group: 'Settings', aliases: ['Project access', 'Share project', 'Add collaborator', 'Add editor'], when: () => !!hostedAccount && !!this.settingsProject(), run: () => this.openSettings('access')},
       {id: 'manage.processing', title: 'Processing settings', group: 'Settings', aliases: ['Pipeline', 'Processing mode', 'Auto-fix rounds', 'Batch size'], when: () => !!this.settingsProject(), run: () => this.openSettings('processing')},
       {id: 'source', title: 'Sources', group: 'Settings', aliases: ['Source editions', 'Original source'], when: () => !!this.settingsProject(), detail: () => this.project?.source_editions.find(item => item.source_edition_id === this.edition?.source_edition_id)?.name ?? '', run: () => this.openSettings('sources')},
       {id: 'editions', title: 'Editions', group: 'Settings', aliases: ['Translation editions', 'Languages'], when: () => !!this.settingsProject(), run: () => this.openSettings('editions')},
@@ -476,7 +477,7 @@ class Workbench {
       {id: 'notes', title: 'Notes', group: 'Project', aliases: ['Project notes', 'All notes', 'Threads', 'Annotations'], when: open, run: () => this.projectNotes()},
       {id: 'processing.history', title: 'Processing', group: 'Project', aliases: ['Processing status', 'What the AI is doing', 'Retry', 'Blocked', 'Processing history', 'Runs', 'Jobs'], when: open, run: () => this.openFullscreen('processing')},
       {id: 'source.edit', title: 'Edit source', group: 'Project', aliases: ['Edit the Tibetan', 'Source draft', 'Split or join passages', 'Resume source draft'], when: () => open() && !this.project!.project.archived, run: () => this.editSource()},
-      {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'EPUB', 'Publishing mode', 'Publication'], when: modes, run: () => this.goToMode('publish')},
+      {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'Publishing mode', 'Publication'], when: modes, run: () => this.goToMode('publish')},
       {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project', 'Library table', 'Project overview', 'Project status', 'Review backlog'], run: () => this.openLibrary()},
       {id: 'new', title: 'New project', group: 'Library', aliases: ['New translation', 'Import a text', 'Create a project', 'Tibetan text'], run: () => this.newProject('text')},
       {id: 'new.golden', title: 'New project from a Golden Edition', group: 'Library', aliases: ['Prepare a Golden Edition', 'Golden Edition', 'Collate source witnesses'], run: () => this.newProject('golden')},
@@ -903,13 +904,13 @@ class Workbench {
   }
   private hudTimer = 0;
   private showHud(text: string) {this.hud.textContent = text; this.hud.dataset.shown = 'true'; clearTimeout(this.hudTimer); this.hudTimer = window.setTimeout(() => delete this.hud.dataset.shown, 1400);}
-  private focusedDecision(label: 'Accept' | 'Decline') {
+  /** The focused suggestion's button for a decision, found by what it decides (data-decision), never by its label
+   * (#424). Inside a point, a suggestion is declined by keeping the wording, from the point's foot. */
+  private focusedDecision(decision: 'accept' | 'decline') {
     const card = document.activeElement instanceof HTMLElement ? document.activeElement.closest('.suggestion, .conv-proposal') : null;
-    // The conversation names its decisions for what they do to the passage.
-    const labels = card?.classList.contains('conv-proposal') ? (label === 'Accept' ? ['Use this wording'] : ['Keep the current one', 'Dismiss']) : [label];
-    // Inside a point, declining a suggestion is keeping the wording, from the point's foot.
-    const scope = card?.classList.contains('conv-proposal') && label === 'Decline' && !card.querySelector('button.conv-link') ? card.closest('.conv-thread') : card;
-    const control = [...(scope?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(node => [...labels, ...scope !== card ? ['Keep the wording'] : []].includes(node.textContent ?? ''));
+    const selector = `button[data-decision="${decision}"]`;
+    const control = card?.querySelector<HTMLButtonElement>(selector) ?? (decision === 'decline' && card?.classList.contains('conv-proposal')
+      ? [...card.closest('.conv-thread')?.querySelectorAll<HTMLButtonElement>(selector) ?? []].find(node => !node.closest('.conv-proposal')) : undefined);
     return control && !control.disabled && !control.closest('[hidden], [inert]') ? control : null;
   }
   private async setStyle(value: string) {
@@ -962,6 +963,8 @@ class Workbench {
   /** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
   private async aiReviewPanel(container: HTMLElement) {
     const settings = await api<{model: string; configured: boolean; transport?: 'antigravity' | 'cli' | 'claude'}>('/settings/ai-review');
+    // What the section holds, said as every other section does (#428).
+    container.append(el('p', 'muted settings-lead', 'The model that reviews translations, and how Kanava reaches it.'));
     if (settings.transport === 'claude') {
       container.append(el('p', '', settings.model + (settings.configured ? ' · Claude Code' : ' · Sign in to Claude Code on the Kanava host.')));
       return;
@@ -1447,7 +1450,10 @@ class Workbench {
     await this.flush();if (!current()) return;this.view = view;
     await this.appearance.setContext(project, view, appearance?.());if (!current()) return;this.rememberView();this.renderHeader();await this.loadRows();if (!current()) return;
     const viewport = this.viewport;
-    if (view === 'reader') { if (!viewport?.location() || id > 1) await viewport?.jump(id); }
+    // A passage outside what Find shows (or a Find that matches nothing) is not gone to: Find's own empty state or
+    // results speak, never a second notice from the change of mode (#430).
+    if (!viewport?.contains(id)) return;
+    if (view === 'reader') { if (!viewport.location() || id > 1) await viewport.jump(id); }
     else { await viewport?.jump(id, anchor ?? undefined);if (!current() || this.viewport !== viewport) return;await this.activate(id);if (!current() || this.viewport !== viewport) return;
       // Native centering loses large virtual-document offsets. Place the
       // target's logical text point through the measured viewport instead.
@@ -1970,7 +1976,14 @@ class Workbench {
     const notes = id && this.noteCountEdition === eid ? this.noteCounts.get(id) : undefined;
     const waiting = summary ? summary.yours + summary.translator + summary.open : 0;
     const counts: Record<InspectorTab, number> = {review: state?.ready ? 0 : waiting, words: 0, history: state?.head?.revision ?? 0};
-    for (const [tab, control] of this.tabs) {const selected = tab === this.tab; control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1; control.querySelector('.tab-count')!.textContent = counts[tab] ? String(counts[tab]) : '';}
+    // Each count says what it counts where you point at it (#420): the gutter's ◆ counts findings, Review what is open.
+    const units: Record<InspectorTab, string> = {review: summary && counts.review ? `${openItems(summary.kinds)} open` : '', words: '',
+      history: counts.history ? count(counts.history, 'accepted revision') : ''};
+    for (const [tab, control] of this.tabs) {
+      const selected = tab === this.tab; control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1;
+      const badge = control.querySelector<HTMLElement>('.tab-count')!; badge.textContent = counts[tab] ? String(counts[tab]) : '';
+      badge.dataset.tooltip = units[tab]; control.setAttribute('aria-label', units[tab] ? `${control.querySelector('.tab-label')!.textContent} · ${units[tab]}` : control.querySelector('.tab-label')!.textContent!);
+    }
     const draft = this.tab === 'review' ? state?.ready_draft : null;
     this.readyButton.textContent = draft ? (draft.status === 'needs_links' ? 'Check word links' : 'Accept and mark Ready')
       : state?.ready ? 'Reopen review' : 'Mark Ready';
@@ -2069,7 +2082,7 @@ class Workbench {
   /** What a passage's conversation asks of the workbench. Counting out of sight (countWaiting), it marks no words. */
   private conversationHost(project: string, eid: string, id: number, shown = true): ConversationHost {
     return {projectId: project, editionId: eid, libraryId: this.appearance.libraryId, segmentId: id,
-      prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== eid) throw new Error('Draft retained. Reopen its project and edition to post.');},
+      prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== eid) throw new Error('Draft retained. Reopen its project and edition to send it.');},
       decide: (proposalId, decision) => this.decideSuggestion(id, eid, proposalId, decision),
       useMemory: (recordId, seen) => this.useMemorySuggestion(id, eid, recordId, seen),
       changed: fresh => {
@@ -2399,7 +2412,7 @@ class Workbench {
     if (!this.project || !this.edition) return;
     const project = this.project.project.project_id, edition = this.edition, root = el('section', 'notes-workbench'); body.replaceChildren(root);
     const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: null, notes: this.noteTools(),
-      prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Draft retained. Reopen its project and edition to post.');},
+      prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Draft retained. Reopen its project and edition to send it.');},
       allNotes: async () => {}, references: async () => {await this.openFullscreen('references', {child: true});}, navigate: note => this.jump(async () => {await this.closeFullscreen(false); await this.showNote(note);})});
     this.threadPane = pane; view.dispose = () => {pane.dispose(); if (this.threadPane === pane) this.threadPane = null;}; await pane.mount();
   }
@@ -2992,7 +3005,7 @@ class Workbench {
         this.quick.refresh();
       }
       const processing = status.processing, active = processing.active;
-      const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at]), status.text_revision ?? 0]);
+      const signature = JSON.stringify([processing.counts, processing.worker_running, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at]), status.text_revision ?? 0]);
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;
       if (this.readyViewComplete && this.readyViewComplete === this.viewport) {
         const previous = this.status?.editions.find(item => item.translation_edition_id === eid);
@@ -3028,7 +3041,8 @@ class Workbench {
     // translations as history and are never sent to a run with the current ones.
     const current = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)?.active_text_version_id ?? edition.text_version_id;
     await processingHistory(root, project.project.project_id, edition.source_edition_id,
-      project.editions.filter(e => e.source_edition_id === edition.source_edition_id && e.text_version_id === current && !e.archived).map(e => e.translation_edition_id), () => this.processingPanel(container));
+      project.editions.filter(e => e.source_edition_id === edition.source_edition_id && e.text_version_id === current && !e.archived).map(e => e.translation_edition_id), () => this.processingPanel(container),
+      () => this.status?.processing?.worker_running !== false);
   }
 
   private glossaryTableKey(){return `kanava-glossary-table:${this.appearance.libraryId}:${clientId}:${this.project?.project.project_id}`;}
