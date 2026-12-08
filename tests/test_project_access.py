@@ -55,7 +55,10 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
         granted = owner.put(access, headers=USER, json={'username': ' SECOND '})
         assert granted.status_code == 200, granted.text
     assert owner.get(access).json() == {'owner': 'first', 'editors': [{'id': second, 'username': 'second', 'enabled': 1}]}
-    assert editor.put(access, headers=USER, json={'username': 'second'}).status_code == 404
+    for method, url, kwargs in [('GET', access, {}), ('PUT', access, {'json': {'username': 'second'}}),
+                                ('DELETE', f'{access}/{second}', {})]:
+        refused = editor.request(method, url, headers=USER, **kwargs)
+        assert refused.status_code == 403 and refused.json()['code'] == 'PROJECT_OWNER_REQUIRED'
     assert editor.get(path).json()['shared_by'] == 'first'
     assert editor.get(path + '/ready').json()['state'] == 'manual'
     assert {item['project_id'] for item in editor.get('/api/projects').json()} == {project, own_project}
@@ -107,6 +110,7 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
     restarted = create_hosted_app(app.state.accounts.directory, ORIGIN, enable_workers=False)
     with TestClient(restarted, base_url=ORIGIN) as reopened:
         assert reopened.get(passage, headers=agent).json()['draft']['text'] == 'Dharma.'
+        assert reopened.get('/api/operations/editing-together', headers=agent).json()['result'] == written.json()
         ready = reopened.post(passage + '/ready', headers={**agent, 'X-Operation-Id': 'agent-ready'},
                               json={'revision': 1, 'ready': True})
         assert ready.status_code == 403 and ready.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
@@ -373,9 +377,22 @@ def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(host
     assert editor.get(golden).json() == draft
     assert editor.get(golden + '/text').json() == expected_text.json()
 
+    frozen_sources = editor.put(golden + '/sources', headers={**USER, 'X-Operation-Id': 'editor-witnesses'},
+                                json={'expected_version': draft['entity_version'], 'witnesses': payload['witnesses']})
+    assert frozen_sources.status_code == 409 and frozen_sources.json()['code'] == 'REVISION_CONFLICT'
+    variant = expected_text.json()['variants'][0]['variant_id']
+    chosen = editor.put(golden + '/reading', headers={**USER, 'X-Operation-Id': 'editor-reading'},
+                        json={'expected_version': draft['entity_version'], 'variant_id': variant, 'reading': 0})
+    assert chosen.status_code == 200 and chosen.json()['decision_count'] == 1, chosen.text
+    cleared = editor.post(golden + '/reading/clear', headers={**USER, 'X-Operation-Id': 'editor-clear'},
+                          json={'expected_version': chosen.json()['entity_version'], 'variant_id': variant})
+    assert cleared.status_code == 200 and cleared.json()['decision_count'] == 0, cleared.text
+    draft = owner.get(golden).json()
+    assert editor.get(golden + '/variant').json() == owner.get(golden + '/variant').json()
+
     # Freezing unlinks the preparation from the project; the grant still covers it.
     for index, action in enumerate(('accept', 'accept', 'run')):
-        advanced = owner.post(golden + '/control', headers={**USER, 'X-Operation-Id': f'golden-freeze-{index}'},
+        advanced = editor.post(golden + '/control', headers={**USER, 'X-Operation-Id': f'golden-freeze-{index}'},
                               json={'expected_version': draft['entity_version'], 'action': action})
         assert advanced.status_code == 200, advanced.text
         if action == 'run':
