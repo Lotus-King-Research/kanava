@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from conftest import response_for, retain_execution
@@ -14,10 +15,12 @@ from kanava.contracts import (
     SourceDraftSave,
     SourceEdition,
     SourceEditionRename,
+    SourceLineage,
     SourcePassageEdit,
 )
 from kanava.errors import KanavaError
 from kanava.source_editing import SourceEditing
+from kanava.storage import KANAVA_AUTOMATION
 
 
 @pytest.fixture
@@ -75,6 +78,13 @@ def test_a_source_rename_sent_again_with_its_operation_applies_once(edits):
     with pytest.raises(KanavaError) as stale:
         editor.rename(source_id, SourceEditionRename(expected_revision=first['entity_version'], name='Stale rename'))
     assert stale.value.code == 'REVISION_CONFLICT'
+
+
+def test_source_lineage_schema_documents_automation():
+    schema_file = Path(__file__).resolve().parents[1] / 'schemas' / 'SourceLineage.json'
+    schema = json.loads(schema_file.read_text())
+    assert schema == SourceLineage.model_json_schema()
+    assert KANAVA_AUTOMATION in schema['properties']['actor']['examples']
 
 
 def test_finish_exact_unicode_source_lineage_and_translation_branches(edits):

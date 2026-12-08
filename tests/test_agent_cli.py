@@ -240,9 +240,9 @@ def mock_api(monkeypatch, handler):
         **kwargs, transport=httpx.MockTransport(handler)))
 
 
-@pytest.mark.parametrize("name", [*agent_cli._WRITES, *agent_cli._NOTE_ALIASES])
+@pytest.mark.parametrize("name", [*agent_cli._WRITES, *agent_cli._WRITE_ALIASES])
 def test_native_write_reaches_its_route_as_agent(name, tmp_path, monkeypatch, capsys):
-    operation = agent_cli._WRITES[agent_cli._NOTE_ALIASES.get(name, name)]
+    operation = agent_cli._WRITES[agent_cli._WRITE_ALIASES.get(name, name)]
     arguments = {key: "3" if key in {"segment_id", "revision"} else f"test-{key}" for key in operation.arguments}
     params = {key: f"test-{key}" for key in (*operation.query, *operation.required_query)}
     body = {"operation_id": "body-key", "expected_version": 2, "text": "ཆོས།"}
@@ -283,11 +283,18 @@ def test_native_write_reaches_its_route_as_agent(name, tmp_path, monkeypatch, ca
     assert json.loads(capsys.readouterr().out) == {"dispatched": True}
 
 
-def test_legacy_note_names_are_hidden_from_help():
+def test_legacy_command_names_are_hidden_from_help(capsys):
     help_text = agent_cli._parser().format_help()
-    for legacy, name in agent_cli._NOTE_ALIASES.items():
+    aliases = [*agent_cli._WRITE_ALIASES.items(), ("project-editor-list", "project-collaborator-list")]
+    for legacy, name in aliases:
         assert name in help_text
         assert legacy not in help_text
+    with pytest.raises(SystemExit) as exit:
+        agent_cli.main(["--no-profile", "project-editor-add", "--help"])
+    assert exit.value.code == 0
+    alias_help = capsys.readouterr().out
+    assert "project-collaborator-add" in alias_help and "collaborator's username" in alias_help
+    assert "project-editor-" not in alias_help
 
 
 def test_reopen_passage_sends_only_reopening(monkeypatch, capsys):

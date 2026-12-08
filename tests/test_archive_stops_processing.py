@@ -5,7 +5,7 @@ from test_pipeline import FixtureCli
 
 from kanava.api import Services
 from kanava.completion_contracts import EditionUpdate, ProjectManage
-from kanava.contracts import ProjectCreate, SegmentProposal, SourceEdition
+from kanava.contracts import ProjectCreate, SegmentProposal, SourceEdition, TranslationIssue
 from kanava.storage import identity
 
 
@@ -162,7 +162,9 @@ def test_an_archived_editions_discarded_output_is_not_judged(library):
         if operation == 'translation':
             for output in value.outputs:
                 if output.translation_edition_id == archived:
-                    output.translation_issues = [{'code': 'ambiguous_reading', 'note': 'Broken reference.', 'source_token_ids': [999]}]
+                    output.translation_issues = [
+                        TranslationIssue(code='ambiguous_reading', note='Broken reference.', source_token_ids=[999])
+                    ]
         return value
 
     fixture.during_call, fixture.transform_result = archive_once, break_archived

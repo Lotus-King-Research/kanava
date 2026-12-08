@@ -21,6 +21,7 @@ from kanava.contracts import (
     Guidelines,
     PolicyInput,
     ProjectCreate,
+    ReviewResponse,
     SegmentProposal,
 )
 from kanava.errors import KanavaError
@@ -307,10 +308,19 @@ def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch,
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_: client)
     profile = GeminiReviewProfile(timeout_seconds=30, retry_limit=0, enabled=True)
-    evidence = {}
-    reviewer = GeminiReview(library[0].workspace)
-    report = asyncio.run(reviewer._stream(KEY, "review input", {}, profile, evidence))
-    assert report == '{"outcome":"pass"}'
+    workspace = library[0].workspace
+    reviewer = GeminiReview(workspace)
+    monkeypatch.setattr(reviewer, "key", lambda: KEY)
+    prompt = {"instructions": "Review this wording.", "context": {"formats": {}, "policies": {}}}
+    result = reviewer.execute("gemini-continuation", prompt, ReviewResponse, profile)
+    assert result.error is None and result.value.outcome == "pass"
+    record = result.execution
+    assert record.context_verified and record.effective_model == MODEL and record.transport == "gemini"
+    assert (record.token_usage.input_tokens, record.token_usage.cached_input_tokens,
+            record.token_usage.output_tokens, record.token_usage.reasoning_output_tokens) == (10000, 8192, 72743, 72736)
+    with workspace.repo.connection() as db:
+        assert workspace.repo.load(db, record.attempt_id, kind="execution") == record.model_dump()
+        evidence = workspace.repo.document(db, record.stdout_ref)
     assert requests[0]["generation_config"] == {"thinking_level": "xhigh", "max_output_tokens": 131072}
     assert requests[0]["stream"] and not requests[0]["store"]
     assert requests[1] == {**requests[0], "continuation_token": "checkpoint"}

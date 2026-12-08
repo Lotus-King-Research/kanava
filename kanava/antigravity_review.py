@@ -19,11 +19,12 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from . import antigravity_inputs
-from .cli import Cli, Result
-from .contracts import Diagnostic, ExecutionRecord, require_model
+from .cli import Cli
+from .contracts import Diagnostic, require_model
 from .errors import KanavaError, fail
+from .execution import ExecutionAttempt
 from .integrity import json_bytes
-from .storage import identity, now
+from .storage import now
 from .token_usage import reported_usage
 
 SETTINGS = {"toolPermission": "strict", "agentMode": "", "allowNonWorkspaceAccess": False, "useG1Credits": False}
@@ -301,8 +302,8 @@ class AntigravityReview:
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
         require_model("gemini", profile.model)
         selector = f"{profile.model}-{profile.reasoning}"
-        started, attempt_id = now(), identity("attempt_")
-        directory = self.r.directory / "runtime" / attempt_id
+        attempt = ExecutionAttempt(self.w, request_id, "review", profile, transport="antigravity")
+        attempt_id, directory = attempt.id, attempt.directory
         # Preserve the compact review and the native schema used by the downstream writer.
         complete = json_bytes(prompt)
         previous = (prompt.get('previous_attempt_diagnostics') or {}).get('error') or {}
@@ -325,15 +326,8 @@ class AntigravityReview:
         agent_name = f"kanava-{'file' if file_input else 'inline'}-review-{attempt_id.removeprefix('attempt_')}"
         agent_definition = _agent_definition(agent_name, schema, file_input=file_input)
         with self.r.transaction() as db:
-            profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json", share=True)
-            schema_ref = self.r.artifact(db, schema)
-            agent_ref = self.r.artifact(db, agent_definition, "text/markdown")
-            self.w.audit(db, request_id, "execution.started", {
-                "attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
-                "response_schema_ref": schema_ref, "antigravity_agent_ref": agent_ref,
-                "operation": "review", "started_at": started,
-            })
+            attempt.start(db, prompt_bytes, schema,
+                          antigravity_agent_ref=self.r.artifact(db, agent_definition, "text/markdown"))
         command, stdout = [], b""
         status, exit_code, process_started = "failed", None, False
         value = error = result = None
@@ -373,7 +367,7 @@ class AntigravityReview:
                         "deny": ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]}}
                     with self.r.transaction() as db:
                         self.w.audit(db, request_id, "execution.input_prepared", {
-                            "attempt_id": attempt_id, "mode": "files", "input_ref": prompt_ref,
+                            "attempt_id": attempt_id, "mode": "files", "input_ref": attempt.prompt_ref,
                             "transport_schema_ref": self.r.artifact(db, transport_schema),
                             "manifest_ref": self.r.artifact(db, wire_prompt, "application/json")})
                 request_file.write_bytes(json_bytes({"event": "user", "message": {"content": wire_prompt.decode()}}) + b"\n")
@@ -483,34 +477,22 @@ class AntigravityReview:
         usage = (result or {}).get("usage") or {}
         tokens = reported_usage({**usage, "cached_input_tokens": usage.get("cache_read_tokens"),
                                  "reasoning_output_tokens": usage.get("thinking_tokens")})
-        with self.r.transaction() as db:
-            record = ExecutionRecord(
-                token_usage=tokens, process_started=process_started, attempt_id=attempt_id, request_id=request_id,
-                operation="review", transport="antigravity", execution_profile_ref=profile_ref,
-                prompt_ref=prompt_ref, response_schema_ref=schema_ref,
-                stdout_ref=self.r.artifact(db, stdout if value is not None else b"", "application/x-ndjson"),
-                stderr_ref=self.r.artifact(db, json_bytes(evidence) if evidence else b"", "application/json"),
-                response_ref=self.r.artifact(db, value) if value is not None else None,
-                command=command, requested_model=profile.model, requested_reasoning=profile.reasoning,
-                effective_model=profile.model if value is not None else None,
-                effective_reasoning=profile.reasoning if value is not None else None,
-                context_verified=value is not None,
-                context_evidence=(("The Antigravity CLI confirmed the reviewer, model and schema; every named input fragment "
-                                   "was delivered byte-for-byte before the validated review." if file_input else
-                                   "The Antigravity CLI confirmed the inline review agent, selected model and schema and returned a validated review.")
-                                  if value is not None else "Antigravity review completion was not verified."),
-                exit_code=exit_code, status=status, started_at=started, completed_at=now(),
-            )
-            self.r.record(db, attempt_id, "execution", record)
-            finished = {
-                "attempt_id": attempt_id, "status": status, "error": error,
-                **({"provider_diagnostics": evidence} if evidence else {}),
-                **({"input_delivery": delivery_evidence} if delivery_evidence else {}),
-            }
-            if denied_tools:
-                finished["warnings"] = [{"code": "TOOL_PERMISSION_DENIED", "count": denied_tools,
-                                         "message": "Antigravity denied a tool request before execution."}]
-            self.w.audit(db, request_id, "execution.finished", finished)
-        if directory.is_dir():
-            shutil.rmtree(directory)
-        return Result(record, value, error)
+        finished = {
+            **({"provider_diagnostics": evidence} if evidence else {}),
+            **({"input_delivery": delivery_evidence} if delivery_evidence else {}),
+        }
+        if denied_tools:
+            finished["warnings"] = [{"code": "TOOL_PERMISSION_DENIED", "count": denied_tools,
+                                     "message": "Antigravity denied a tool request before execution."}]
+        return attempt.finish(
+            value, error, status=status, stdout=stdout if value is not None else b"",
+            stderr=json_bytes(evidence) if evidence else b"", stderr_media_type="application/json",
+            token_usage=tokens, process_started=process_started, command=command, exit_code=exit_code,
+            effective_model=profile.model if value is not None else None,
+            effective_reasoning=profile.reasoning if value is not None else None,
+            context_evidence=(("The Antigravity CLI confirmed the reviewer, model and schema; every named input fragment "
+                               "was delivered byte-for-byte before the validated review." if file_input else
+                               "The Antigravity CLI confirmed the inline review agent, selected model and schema and returned a validated review.")
+                              if value is not None else "Antigravity review completion was not verified."),
+            audit=finished, scratch=directory,
+        )

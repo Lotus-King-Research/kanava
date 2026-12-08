@@ -100,6 +100,13 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     result = imported(client, 5)
     eid, pid = result['edition_id'], result['project_id']
     before = english(s, eid, 5)
+    versions_path = f'/api/editions/{eid}/segments/1/versions'
+    initial = client.get(versions_path).raise_for_status().json()['items'][0]
+    assert initial['author'] == 'imported'
+    with s.workspace.repo.transaction() as db:
+        # Simulate the cached author from before the application could name the import.
+        db.execute("UPDATE memory_versions SET author='unknown' WHERE record_id=?", (initial['record_id'],))
+        db.execute("DELETE FROM metadata WHERE key='memory_versions_authors_v2'")
     exported = client.get(f"/api/completed-packages/{result['package_id']}/export")
     assert exported.status_code == 200, exported.text
     export = exported.json()
@@ -156,6 +163,10 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
             assert r.document(db, lineage['baseline_ref'])['source_pair_id'] == f'WORK-{sid}'
     history = client.get(f'/api/editions/{eid}/segments/1/history').json()
     assert history[0]['imported']['source_pair_id'] == 'WORK-1' and history[0]['by'] == KANAVA_AUTOMATION
+    versions = client.get(versions_path).raise_for_status().json()['items']
+    assert len(versions) > 1 and versions[0]['saved_by'] == KANAVA_AUTOMATION
+    assert all(item['author'] == 'imported' for item in versions)
+    assert versions[-1] == {**initial, 'current': False}
     versions = client.get(f'/api/editions/{eid}/segments/1/versions').raise_for_status().json()['items']
     assert versions[0]['saved_by'] == KANAVA_AUTOMATION
     page = client.get(f'/api/editions/{eid}/segments/1/history-page').json()

@@ -167,8 +167,9 @@ def test_editor_uses_start_points_research_reuse_and_receipts_in_the_shared_libr
     agent = {'Authorization': f"Bearer {issued['token']}", 'X-Kanava-Client': 'browser'}
     assert call(editor, 'GET', start_path, actor=agent) == call(owner, 'GET', start_path)
     bibliography = {'operation_id': 'agent-bib', 'expected_version': 0, 'reference': {'title': 'A witness'}}
-    assert call(editor, 'PUT', path + '/bibliography/bib', bibliography, status=403, actor=agent)[
-        'code'] == 'HUMAN_EDITOR_REQUIRED'
+    refused = call(editor, 'PUT', path + '/bibliography/bib', bibliography, status=403, actor=agent)
+    assert refused['code'] == 'HUMAN_EDITOR_REQUIRED'
+    assert refused['message'] == 'Sign in as a collaborator to make this change.'
     assert call(editor, 'GET', private_path + '/start-context', status=404, actor=agent)['code'] == 'NOT_FOUND'
     assert call(editor, 'POST', ed + '/imported-acceptance', {'operation_id': 'agent-import'}, status=403, actor=agent)[
         'code'] == 'PROJECT_OWNER_REQUIRED'

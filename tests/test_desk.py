@@ -355,6 +355,13 @@ def test_desk_routes(tmp_path):
         assert client.get(f'/api/projects/{pid}/place', headers=headers).json()['place']['view'] == 'editor'
         overview = client.get(f'/api/library/desk?ids={pid}&overview=true', headers=headers).json()['projects'][pid]['overview']
         assert (overview['with_text'], overview['accepted'], overview['ready'], overview['total']) == (8, 8, 0, 8)
+        for item in project['editions']:
+            app.state.services.editor.save(item['translation_edition_id'], 1, DraftSave(
+                operation_id=f"desk-blank-{item['translation_edition_id']}", client_id='test', text='',
+                expected_sequence=0, expected_parent_revision=1))
+        overview = client.get(f'/api/library/desk?ids={pid}&overview=true', headers=headers).json()['projects'][pid]['overview']
+        assert overview['untranslated'] == 2
+        assert '2 untranslated translations across 2 editions' in overview['attention']
 
 
 def test_overview_uses_editor_counts_for_blank_drafts_and_human_ready(library, person_actor):
@@ -456,8 +463,10 @@ def test_attention_phrases_agree_with_their_numbers():
     assert desk.attention_counts(totals) == ['1 passage needs alignment', '1 unaccepted draft', '27 passages with findings',
                                              '2 passages whose instructions changed']
     assert desk.attention_counts({'alignment': 3, 'draft': 0}) == ['3 passages need alignment']
-    # The totals add up every current edition; with two, the phrase says so (coherence review V4).
-    assert desk.attention_counts({'ai_findings': 27}, 2) == ['27 passages with findings across 2 editions']
+    assert desk.attention_counts(totals, 2) == [
+        '1 translation needs alignment across 2 editions', '1 unaccepted draft across 2 editions',
+        '27 translations with findings across 2 editions', '2 translations whose instructions changed across 2 editions',
+    ]
 
 
 def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path, person_actor):

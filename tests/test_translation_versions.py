@@ -1,6 +1,7 @@
 """Every saved string remains reachable, correctly hashed and independently scoped."""
 import pytest
 from fastapi.testclient import TestClient
+from test_editing import proposal
 
 from kanava.api import Services, create_app
 from kanava.contracts import DraftCommit, DraftSave
@@ -139,6 +140,22 @@ def test_reading_versions_never_changes_translation_or_ready(versions):
         result = client.get(f'/api/editions/{eid}/segments/1/versions')
         assert result.status_code == 200 and result.json()['total'] == 1
         assert client.get(f'/api/editions/{eid}/segments/1/versions?before=-1').status_code == 422
+
+
+def test_versions_names_an_accepted_suggestion_without_a_translator(versions):
+    s, _, _, eid = versions
+    head = s.editor.state(eid, 1)['head']
+    suggestion = proposal(s.editor, head, head['target_text'], 0, 7, 'Written Tibetan', sequence=0)
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'test'}) as client:
+        client.post('/api/proposals/decide', json={
+            'operation_id': 'take-suggestion', 'client_id': 'test', 'proposal_ids': [suggestion.proposal_id],
+            'decision': 'accept',
+        }).raise_for_status()
+        items = client.get(f'/api/editions/{eid}/segments/1/versions').raise_for_status().json()['items']
+    assert [(item['author'], item['saved_by']) for item in items] == [
+        ('accepted_suggestion', 'reviewer'), ('translator', 'translator'),
+    ]
 
 
 def test_backup_restore_preserves_all_autosaves_and_authorship(versions, tmp_path):
