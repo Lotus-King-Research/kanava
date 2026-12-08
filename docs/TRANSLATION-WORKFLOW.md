@@ -10,7 +10,7 @@ These are different facts and are never merged.
 | --- | --- | --- |
 | Who | The machine workflow (`ready_for_review` in `kanava agent status`) | A person via **Mark Ready** on a passage or **Mark project Ready** in the Library |
 | Means | Every passage of every active edition on the selected source version is translated, accepted (with valid word links, unless word matching is off), structurally valid, has current phonetics and a current AI review, and no work is pending | The person has approved the passage directly or as part of project sign-off |
-| Can an agent do it | Yes: it is a report | No. An agent's request fails with `HUMAN_REVIEW_REQUIRED` (403) |
+| What an agent can do | Report Ready for review | Reopen a passage, with the change credited to Agent in History. Only a person grants Ready. An agent's grant request fails with `HUMAN_REVIEW_REQUIRED` (403). |
 | Counts for | Handing the text to a human | Final publication, the bar's "n / N Ready", the Library's Ready column |
 
 Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
@@ -18,6 +18,8 @@ Agents and their reports say *Ready for review*; *Ready* always means the human 
 In Readable's passage Review panel, **Accept and mark Ready** accepts the exact working draft and its current word links. Like Mark Ready, it keeps the wording on the points still open in the passage's Review and records each as kept by that decision, attributed to you; its notice offers Undo, which withdraws only those records, and nothing asks first. **Also apply to Word** previews an exact matching replacement in the Word edition. **Save Word draft** applies the preview as a separate draft.
 
 The passage state supplies `ready_draft`. Send its alignment request ID and the shown draft sequence in `accept_draft` with the current accepted revision (0 for a first draft) to `POST /api/editions/{id}/segments/{n}/ready`. Read the optional Word preview at `GET …/word-draft` and confirm it with `POST …/word-draft` using its `preview_ref`. The two editions must still match the preview at save time.
+
+To reopen a passage, send `ready: false` with its current accepted revision to the same Ready route. Both `history` and `history-page` return the revision's `ready_events`, with `by: "agent"` for an agent's decision and a credential ID for a named hosted grant.
 
 Enable **Prepare for sign-off** in Settings › Project › Processing to hand all the current editions to one human approval. The editor runs after accepted coverage, current AI reviews, and the other enabled processing stages. It examines the remaining uncertainties, translator questions and glossary flags, and records why the text can stand or what work remains. An authorized agent can submit the same decisions with a source-based reason. Unresolved material review findings, conflicting glossary rules, unfinished drafts, open threads and pending wording decisions still require editorial work.
 
@@ -123,7 +125,7 @@ When it is off:
 
 - **Accepting.** A passage is accepted without word links. Links that validate are kept; any others are dropped, and none are required. A passage without its word grouping gets it locally when accepted. The accepted change records `word_matching: off`.
 - **Drafts.** A saved draft is complete without links, so no passage shows *alignment needs review*. Saved manual links remain available while you work on the mapping.
-- **Ready.** Unchanged: a human decision only. In the app, **Mark Ready** on an edited passage first accepts the edit.
+- **Ready.** Only a person grants Ready. An agent may reopen a passage and History credits Agent. In the app, **Mark Ready** on an edited passage first accepts the edit.
 - **Translation.** The model is told to return no word links. Its response can still be accepted without links if the setting changes during the call.
 - **Word linking.** Nothing is queued automatically. Waiting automatic requests finish without a model call. An editor can still ask for links on one passage.
 - **Imported English.** Accepted as it stands, without any model call. An active run uses the current setting for the remaining passages ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).

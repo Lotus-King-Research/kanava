@@ -14,6 +14,7 @@ from kanava.accounts import Accounts
 from kanava.api import create_app
 from kanava.errors import KanavaError
 from kanava.hosted import create_hosted_app
+from scripts.serve_test import seed
 
 hosted = protocol.hosted
 
@@ -117,6 +118,45 @@ def test_authorization_header_never_falls_back_to_valid_human_cookie(hosted):
                            json={'label': 'Denied', 'library': 'library', 'persistent': True}).status_code == 401
     assert app.state.accounts.list_agents(first) == []
     assert client.get('/auth/session').json()['id'] == first
+
+
+def test_hosted_agent_reopens_ready_with_credential_attribution(hosted):
+    app, client, first, _ = hosted
+    protocol.login(client)
+    services = app.state.libraries[(first, 'library')].state.services
+    project = seed(services)
+    edition = project['editions'][0]['translation_edition_id']
+    passage = f'/api/editions/{edition}/segments/1'
+    human = {'Origin': protocol.ORIGIN, 'X-Kanava-Client': 'browser', 'X-Operation-Id': 'human-ready'}
+    approval = client.post(passage + '/ready', headers=human,
+                           json={'revision': 1, 'ready': True, 'acknowledge_findings': True})
+    assert approval.status_code == 200 and approval.json()['ready']
+
+    issued = grant(app, first)
+    agent = headers(issued, **{'X-Kanava-Client': 'browser'})
+    reopened = client.post(passage + '/ready', headers={**agent, 'X-Operation-Id': 'agent-reopen'},
+                           json={'revision': 1, 'ready': False})
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()['ready'] is False
+    denied = client.post(passage + '/ready', headers={**agent, 'X-Operation-Id': 'agent-ready'},
+                         json={'revision': 1, 'ready': True})
+    assert denied.status_code == 403 and denied.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
+    assert client.get(passage).json()['ready'] is False
+
+    repo = services.workspace.repo
+    event_id = reopened.json()['event_id']
+    credential_id = issued['credential']['id']
+    with repo.connection() as db:
+        ref = db.execute('SELECT artifact_ref FROM events WHERE event_id=?', (event_id,)).fetchone()[0]
+        event = repo.document(db, ref)
+        assert (event['actor'], event['account_id'], event['credential_id']) == ('agent', first, credential_id)
+    history = client.get(passage + '/history').json()
+    page = client.get(passage + '/history-page').json()
+    for revision in (history[0], page['items'][0]):
+        mark, reopen = revision['ready_events']
+        assert mark['by'] == 'human' and mark['ready'] is True
+        assert reopen['event_id'] == event_id and reopen['ready'] is False
+        assert reopen['by'] == 'agent' and reopen['credential_id'] == credential_id
 
 
 def test_grant_management_is_owner_and_session_authorized(hosted):
