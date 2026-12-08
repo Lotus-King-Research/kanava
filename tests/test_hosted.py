@@ -203,6 +203,18 @@ def test_hosted_sign_in_throttles_the_address_and_keeps_failures_indistinguishab
         other.close()
 
 
+def test_sign_in_to_another_account_leaves_target_failures_counted(hosted):
+    _, client, _, _ = hosted
+    headers = {'Origin': ORIGIN}
+    wrong = {'username': 'first', 'password': 'wrong-test-password'}
+    for _ in range(2):
+        for _ in range(5):
+            assert client.post('/auth/login', headers=headers, json=wrong).status_code == 401
+        login(client, 'second')
+    denied = client.post('/auth/login', headers=headers, json=wrong)
+    assert denied.status_code == 429 and denied.json()['code'] == 'LOGIN_RATE_LIMIT'
+
+
 @pytest.mark.parametrize(('peer', 'trusted', 'forwarded', 'expected'), [
     ('172.19.0.4', '*', '192.0.2.1, 198.51.100.1', '198.51.100.1'),
     ('172.19.0.4', '*', '192.0.2.1, 2606:4700::1', '203.0.113.1'),

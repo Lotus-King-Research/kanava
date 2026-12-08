@@ -115,23 +115,27 @@ class Accounts:
 
     def login(self, username: str, password: str, ip: str):
         # Earlier releases counted successful sign-ins too. Those rows expire under their old keys.
-        key = 'failed:' + ip
+        username = username.strip().lower()
+        address_key = 'failed:' + ip
+        target_key = 'failed-user:' + ip + '/' + hashlib.sha256(username.encode()).hexdigest()
+        keys = (address_key, target_key)
         # Keep concurrent sign-ins from checking the same budget without holding a SQLite write lock during scrypt.
         with self._login_locks_guard:
-            address_lock = self._login_locks.setdefault(key, threading.Lock())
+            address_lock = self._login_locks.setdefault(address_key, threading.Lock())
         with address_lock, self.connection() as db:
             cutoff = time.time() - _LOGIN_WINDOW_SECONDS
-            failures = db.execute('SELECT count(*) FROM login_attempts WHERE ip=? AND attempted_at>=?',
-                                  (key, cutoff)).fetchone()[0]
-            if failures >= _LOGIN_FAILURE_LIMIT:
+            exhausted = db.execute('SELECT 1 FROM login_attempts WHERE ip IN (?,?) AND attempted_at>=? '
+                                   'GROUP BY ip HAVING count(*)>=?', (*keys, cutoff, _LOGIN_FAILURE_LIMIT)).fetchone()
+            if exhausted:
                 fail('LOGIN_RATE_LIMIT', 'Too many sign-in attempts. Try again in fifteen minutes.', 429)
             db.execute('DELETE FROM login_attempts WHERE attempted_at<?', (cutoff,))
             row = db.execute('SELECT id,password_hash,enabled FROM accounts WHERE username=?',
-                             (username.strip().lower(),)).fetchone()
+                             (username,)).fetchone()
             if password_matches(password, row['password_hash'] if row else '') and row and row['enabled']:
-                db.execute('DELETE FROM login_attempts WHERE ip=?', (key,))
+                db.execute('DELETE FROM login_attempts WHERE ip IN (?,?)', keys)
                 return self.issue(row['id'], 'session', days=7)
-            db.execute('INSERT INTO login_attempts VALUES(?,?)', (key, time.time()))
+            stamp = time.time()
+            db.execute('INSERT INTO login_attempts VALUES(?,?),(?,?)', (address_key, stamp, target_key, stamp))
         fail('LOGIN_FAILED', 'The username or password is incorrect.', 401)
 
     def issue(self, account_id: str, kind='agent', *, days=30):

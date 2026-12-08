@@ -36,7 +36,7 @@ The private server checkpoint preserves project access alongside account identit
 
 ## Deployment
 
-Hosted sign-in allows ten failed password checks per client address in a rolling fifteen-minute window. A successful sign-in clears failures for its address. Keep port 8743 unpublished and restrict connections to trusted infrastructure on the private network. Standalone and Padma route public traffic through their edge proxies. `FORWARDED_ALLOW_IPS` defaults to `*` for those private listeners. For a custom deployment, set it to the addresses or CIDRs of the proxies allowed to forward headers.
+Hosted sign-in allows ten failed password checks per client address in a rolling fifteen-minute window. A successful sign-in clears the shared address count and the count for the signed-in account on that address. Other accounts' counts on that address expire on their own. Keep port 8743 unpublished and restrict connections to trusted infrastructure on the private network. Standalone and Padma route public traffic through their edge proxies. `FORWARDED_ALLOW_IPS` defaults to `*` for those private listeners. For a custom deployment, set it to the addresses or CIDRs of the proxies allowed to forward headers.
 
 The edge must set `X-Forwarded-Proto` from the connection and put its verified client address last in `X-Forwarded-For`. Standalone Caddy sets the address itself. Padma's Nginx appends its peer address. When that peer is in Cloudflare's published networks, Kanava uses the visitor address from `CF-Connecting-IP`. Keep that header enabled at Cloudflare and preserve it through Nginx. Update the network list in `kanava/hosted.py` when Cloudflare changes it. [Cloudflare IP ranges](https://www.cloudflare.com/ips/)
 
