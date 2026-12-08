@@ -44,7 +44,7 @@ def files(document, publication_id, assets, restricted):
     def image(ref, alt):
         data = assets.get(ref)
         if not data:
-            fail('ARTIFACT_MISSING', 'A retained publication image is unavailable for Padma Reader.', 409)
+            fail('READER_ASSET_MISSING', 'A retained publication image is unavailable for Padma Reader.', 409)
         extension = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
                      'image/gif': 'gif'}[image_media(data)]
         path = f'{directory}/images/{ref}.{extension}'

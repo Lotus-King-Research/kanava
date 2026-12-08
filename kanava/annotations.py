@@ -82,14 +82,14 @@ class Annotations:
         except ValueError as exc:
             fail('SCHEMA_INVALID', str(exc))
         if a.state == 'closed' and not a.parent_annotation_id and not a.closure_reason.strip():
-            fail('SCHEMA_INVALID', 'A closed thread needs a reason; use Completed when its request was addressed.')
+            fail('SCHEMA_INVALID', 'Give a reason to close this note. Choose Resolve note if its request was addressed.')
         if a.parent_annotation_id and a.assigned_to == 'translator':
-            fail('SCHEMA_INVALID', 'Assign the original post, not an individual comment, to Translator.')
+            fail('SCHEMA_INVALID', 'Assign the original note to Translator.')
         old = None
         if request.expected_revision:
             old, old_version = self.r.entity(db, annotation_id, kind='annotation')
             if old['project_id'] != project_id:
-                fail('TARGET_MISMATCH', 'The annotation belongs to another project.')
+                fail('TARGET_MISMATCH', 'The note belongs to another project.')
             if old_version != request.expected_revision:
                 fail('REVISION_CONFLICT', 'This note changed in another window.', 409)
             if 'additional_segments' not in a.model_fields_set:
@@ -126,7 +126,7 @@ class Annotations:
             seen.add(parent_id)
             parent, _ = self.r.entity(db, parent_id, kind='annotation')
             if parent['project_id'] != project_id or parent['type'] != a.type:
-                fail('TARGET_MISMATCH', 'A reply must use its parent’s project and annotation type.')
+                fail('TARGET_MISMATCH', 'A reply must use the parent note’s project and kind.')
             parent_id = parent.get('parent_annotation_id')
         if len(a.reference_ids) != len(set(a.reference_ids)):
             fail('SCHEMA_INVALID', 'Choose each bibliography reference once.')
@@ -160,7 +160,7 @@ class Annotations:
             anchor_ref, text_hash = old['anchor_ref'], old['anchor_text_sha256']
         else:
             if old and not a.reattachment_reason.strip():
-                fail('ANNOTATION_ANCHOR_UNRESOLVED', 'Explain an explicit change of annotation anchor.', 409)
+                fail('ANNOTATION_ANCHOR_UNRESOLVED', 'Explain why the note’s anchor is changing.', 409)
             anchor_ref, text = self._anchor(db, project_id, a, source_cache=source_cache)
             text_hash = digest(text) if text is not None else None
             if old:
@@ -205,38 +205,38 @@ class Annotations:
                 cache[project_id] = versions
             versions = cache[project_id]
             if a.text_version_id not in versions:
-                fail('TARGET_MISMATCH', 'The annotation source version belongs to another project.')
+                fail('TARGET_MISMATCH', 'The note’s source version belongs to another project.')
             if a.segment_id is not None:
                 text = self.w.segment(db, a.text_version_id, a.segment_id).source_text
                 anchor_ref = self.r.reference(db, a.text_version_id)
         elif a.segment_id is not None:
-            fail('SCHEMA_INVALID', 'A segment anchor needs its exact source version.')
+            fail('SCHEMA_INVALID', 'A passage anchor needs its exact source version.')
         if a.translation_edition_id:
             edition = self.w.edition(db, a.translation_edition_id)
             if edition.project_id != project_id or edition.text_version_id != a.text_version_id:
-                fail('TARGET_MISMATCH', 'The annotation edition and source version disagree.')
+                fail('TARGET_MISMATCH', 'The note’s edition and source version do not match.')
         if a.anchor_side == 'target':
             if not a.translation_edition_id or a.segment_id is None:
-                fail('SCHEMA_INVALID', 'A translation anchor needs an edition and segment.')
+                fail('SCHEMA_INVALID', 'A translation anchor needs an edition and passage.')
             if a.draft_sequence is not None:
                 draft = self.w.draft(db, a.translation_edition_id, a.segment_id)
                 if draft is None or draft['sequence'] != a.draft_sequence:
-                    fail('DRAFT_CONFLICT', 'The translation changed before this annotation was saved.', 409)
+                    fail('DRAFT_CONFLICT', 'The translation changed before this note was saved.', 409)
                 if a.revision is not None and a.revision != draft['base_revision']:
-                    fail('TARGET_MISMATCH', 'The annotation revision does not match its captured draft base.')
+                    fail('TARGET_MISMATCH', 'The note’s revision does not match the draft it was attached to.')
                 text, anchor_ref = draft['text'], self.r.artifact(db, draft)
             else:
                 row = db.execute('SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',
                                  (a.translation_edition_id, a.segment_id, a.revision)).fetchone()
                 if row is None:
-                    fail('ARTIFACT_MISSING', 'The annotation’s translation revision is unavailable.')
+                    fail('ARTIFACT_DEPENDENCY_MISSING', 'The note’s translation revision is unavailable.')
                 pair = self.r.load(db, row[0], kind='pair_revision')
                 text, anchor_ref = pair['target_text'], self.r.reference(db, row[0])
         if (a.start is None) != (a.end is None):
-            fail('SCHEMA_INVALID', 'An annotation range needs both start and end offsets.')
+            fail('SCHEMA_INVALID', 'A note’s range needs both start and end offsets.')
         if a.start is not None:
             if text is None or not 0 <= a.start <= a.end <= len(text) or text[a.start:a.end] != a.anchor_text:
-                fail('ANNOTATION_ANCHOR_UNRESOLVED', 'The selected passage no longer matches its exact annotation range.', 409)
+                fail('ANNOTATION_ANCHOR_UNRESOLVED', 'The selected passage no longer matches the note’s exact range.', 409)
         elif a.anchor_text:
             fail('SCHEMA_INVALID', 'Quoted anchor text needs its exact range.')
         return anchor_ref, text

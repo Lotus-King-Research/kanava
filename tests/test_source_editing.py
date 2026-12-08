@@ -175,7 +175,7 @@ def test_delayed_direct_phonetic_correction_is_bound_to_the_source_version(edits
 
         delayed = client.put(path, params={'text_version_id': old['text_version_id']}, json=correction)
         assert delayed.status_code == 409, delayed.json()
-        assert delayed.json()['code'] == 'TARGET_MISMATCH'
+        assert delayed.json()['code'] == 'TARGET_STALE'
         assert client.put(path, json=correction).status_code == 422
         assert client.get(path).json()['revision'] == new
 

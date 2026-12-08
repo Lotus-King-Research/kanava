@@ -28,13 +28,13 @@ def split_relationships(container):
     cursor = matches[0].start()
     relationships = []
     for match in matches:
-        need(match.start() == cursor, container["id"], "Unexpected prose between DTG relationship tails.")
+        need(match.start() == cursor, container["id"], "Unexpected text appears between the DTG note links.")
         links = list(LINK.finditer(match[2]))
         residue = LINK.sub("", match[2])
         need(
             links and re.fullmatch(r"[ ,.]*", residue),
             container["id"],
-            "Unknown DTG relationship scaffolding.",
+            "The DTG note links use an unrecognized format.",
         )
         for link in links:
             label, href = link.groups()
@@ -42,11 +42,11 @@ def split_relationships(container):
             need(
                 href.startswith(prefix),
                 container["id"],
-                "Relationship points outside its original note document.",
+                "The link points outside its original note document.",
             )
             anchor = href[len(prefix) :]
             if match[1] == "Earlier notes":
-                need(label.lower() == anchor, container["id"], "Legacy relationship identity mismatch.")
+                need(label.lower() == anchor, container["id"], "The earlier note link does not match its anchor.")
                 ident = label
             else:
                 need(re.fullmatch(r"[a-z0-9-]+", anchor), container["id"], "Invalid review section anchor.")
@@ -66,7 +66,7 @@ def split_relationships(container):
                 }
             )
         cursor = match.end()
-    need(cursor == len(markdown), container["id"], "Translated content follows DTG relationship tails.")
+    need(cursor == len(markdown), container["id"], "Translated text appears after the DTG note links.")
     return markdown[: matches[0].start()], relationships
 
 
@@ -79,7 +79,7 @@ def target_projection(container, note_ids, spec):
         need(
             relationship["note_id"] in note_ids,
             container["id"],
-            "Missing relationship annotation.",
+            "A linked note is missing.",
             "COMPLETED_NOTES",
         )
         native["calls"].append({**relationship, "offset": len(native["text"])})

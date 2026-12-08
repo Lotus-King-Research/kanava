@@ -146,17 +146,17 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         authorization = request.headers.get('authorization')
         kind = 'agent' if authorization is not None else 'session'
         if session_only and kind != 'session':
-            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
+            fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         if kind == 'agent':
             parts = authorization.split(' ', 1)
             if len(parts) != 2 or parts[0].lower() != 'bearer' or not parts[1] or any(c.isspace() for c in parts[1]):
-                fail('AUTHENTICATION_REQUIRED', 'Supply a valid agent bearer credential.', 401)
+                fail('KANAVA_AUTHENTICATION_REQUIRED', 'Supply a valid agent bearer credential.', 401)
             token = parts[1]
         else:
             token = request.cookies.get(COOKIE, '')
         account = accounts.identify(token, kind) if token else None
         if not account:
-            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
+            fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         request.scope['kanava.actor'] = 'agent' if kind == 'agent' else 'local-user'
         request.scope['kanava.account'] = account['id']
         request.scope['kanava.credential_id'] = account.pop('legacy_credential_id', None) or account.get('credential', {}).get('id')
@@ -218,17 +218,17 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     @app.post('/auth/login')
     async def login(request: Request):
         if request.headers.get('authorization') is not None:
-            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
+            fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         body = await request.body()
         if len(body) > 8192:
-            fail('LOGIN_FAILED', 'Invalid login request.', 400)
+            fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
         is_json = request.headers.get('content-type', '').startswith('application/json')
         try:
             data = json.loads(body) if is_json else {key: value[0] for key, value in parse_qs(body.decode()).items()}
         except (ValueError, UnicodeError):
-            fail('LOGIN_FAILED', 'Invalid login request.', 400)
+            fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
         if not isinstance(data, dict):
-            fail('LOGIN_FAILED', 'Invalid login request.', 400)
+            fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
         try:
             token = await asyncio.to_thread(accounts.login, str(data.get('username', '')), str(data.get('password', '')),
                                             _login_address(request))

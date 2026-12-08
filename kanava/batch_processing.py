@@ -305,7 +305,7 @@ class BatchProcessing:
                         passage = passage_of(binding, batch_context)
                         failure = failure or KanavaError(exc.code,
                             f"Batch item {member_id} (passage {passage}): {exc.message}",
-                            exc.status, exc.diagnostics)
+                            diagnostics=exc.diagnostics)
                     else:
                         raise
                 except ValidationError:
@@ -388,7 +388,7 @@ class BatchProcessing:
                     def guard(db):
                         self.p.guard(self.run.job_id)(db)
                         if not available(db, member_id):
-                            fail('EXECUTION_CANCELLED', 'The companion review was paused or cancelled.', 409)
+                            fail('EXECUTION_CANCELLED', 'The companion review was paused or cancelled.')
                     return self.s.editor.review(pair.pair_revision_id, value, 'ai',
                         self.p._execution_ref(execution), operation_id=execution.request_id,
                         guard=guard, proposals=self.p.review_proposals(pair, value, execution))

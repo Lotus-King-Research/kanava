@@ -126,7 +126,7 @@ def test_ai_annotation_saves_appear_as_translator_versions(versions):
     assert Pipeline(s, NoteCli(s)).run_next()
     latest = history.page(eid, 1)['items'][0]
     assert latest['author'] == latest['saved_by'] == 'translator'
-    assert latest['text'] == 'Written Tibetan.' and latest['activity'] == 'AI annotation'
+    assert latest['text'] == 'Written Tibetan.' and latest['activity'] == 'Edited in response to a note'
 
 
 def test_reading_versions_never_changes_translation_or_ready(versions):
@@ -160,7 +160,7 @@ def test_an_index_mismatch_is_not_presented_as_valid_history(versions):
         db.execute('UPDATE memory_versions SET text_sha256=? WHERE record_id=?', ('0' * 64, first['record_id']))
     with pytest.raises(KanavaError) as error:
         history.page(eid, 1)
-    assert error.value.code == 'HASH_MISMATCH'
+    assert (error.value.code, error.value.status) == ('INTEGRITY_CHECK_FAILED', 500)
 
 
 def test_reused_ai_text_keeps_its_author_after_human_acceptance(versions, person_actor):

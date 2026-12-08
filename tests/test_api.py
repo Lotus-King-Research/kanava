@@ -44,7 +44,7 @@ def test_execution_settings_upgrade_and_leave_model_selection_to_catalog(tmp_pat
         assert settings['version'] == 1
         assert settings['data'] == {**legacy, 'model': 'gpt-6.2-sol', 'reasoning': 'max'}
         preflight = client.get('/api/execution/preflight')
-        assert preflight.status_code == 409 and preflight.json()['code'] == 'EXECUTION_DISABLED'
+        assert preflight.status_code == 422 and preflight.json()['code'] == 'EXECUTION_DISABLED'
         headers = {'X-Kanava-Client': 'test'}
         for data in [legacy, {**settings['data'], 'reasoning': 'xhigh'}, {**settings['data'], 'multi_agent': True}]:
             response = client.put('/api/settings/global/execution',

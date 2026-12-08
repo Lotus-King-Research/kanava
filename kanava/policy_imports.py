@@ -80,9 +80,9 @@ class PolicyImports:
         try:
             data = json.loads(text)
         except ValueError:
-            fail('POLICY_INVALID', 'The policy file must contain a native PolicyInput JSON object.')
+            fail('POLICY_INVALID', 'The glossary and guidelines file must contain a Kanava PolicyInput JSON object.')
         if not isinstance(data, dict):
-            fail('POLICY_INVALID', 'The policy file must contain a native PolicyInput JSON object.')
+            fail('POLICY_INVALID', 'The glossary and guidelines file must contain a Kanava PolicyInput JSON object.')
         candidate = PolicyInput.model_validate({**data, 'scope': 'project', 'scope_id': None, 'expected_revision': 0})
         if not candidate.active:
             fail('GLOSSARY_SCOPE', 'Choose an active glossary for the project.')

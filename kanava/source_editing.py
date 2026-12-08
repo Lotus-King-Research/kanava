@@ -71,7 +71,7 @@ class SourceEditing:
         if draft.base_manifest_ref:
             manifest = Manifest.model_validate(self.r.document(db, draft.base_manifest_ref))
             if manifest.text_version_id != version.text_version_id or manifest.source_sha256 != version.source_sha256:
-                fail('HASH_MISMATCH', 'The source draft layout does not match its retained source.')
+                fail('INTEGRITY_CHECK_FAILED', 'The source draft layout does not match its retained source.', 500)
             return version, manifest.segments
         # An unsegmented import can still be corrected before CLI setup succeeds.
         return version, [Segment(text_version_id=version.text_version_id, segment_id=1, source_start=0,
@@ -340,7 +340,7 @@ class SourceEditing:
             return {1: segments[0]}
         manifest = db.execute('SELECT artifact_ref FROM manifests WHERE text_version_id=?', (draft.base_text_version_id,)).fetchone()
         if not manifest or manifest[0] != draft.base_manifest_ref:
-            fail('HASH_MISMATCH', 'The indexed source layout differs from the pinned draft layout.')
+            fail('INTEGRITY_CHECK_FAILED', 'The indexed source layout differs from the pinned draft layout.', 500)
         # The append-only segment projection is verified against this immutable manifest at freeze/restore.
         # Reading a viewport or retaining its position must not deserialize the entire long source.
         return {i: self.w.segment(db, draft.base_text_version_id, i) for i in segment_ids}

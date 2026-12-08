@@ -169,7 +169,7 @@ def validate(package: CompletedPackage):
                 or fmt != p["format"]
                 or s.get("supplement") != p.get("supplement")
             ):
-                reject(pid, "Source mapping differs from plan.", "COMPLETED_MAPPING")
+                reject(pid, "The source passages differ from the plan.", "COMPLETED_MAPPING")
             if members:
                 projection = "\n".join(lookup[g]["text"].removesuffix("\n") for g in members)
                 seen_golden.extend(members)

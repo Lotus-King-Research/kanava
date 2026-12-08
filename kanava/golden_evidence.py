@@ -51,7 +51,7 @@ def source_evidence(workspace, db, source, segment):
     repo = workspace.repo
     evidence = repo.document(db, source.golden_edition_ref)
     if evidence["source_sha256"] != source.source_sha256:
-        fail("HASH_MISMATCH", "The Golden Edition evidence identifies different source text.", 500)
+        fail("INTEGRITY_CHECK_FAILED", "The Golden Edition evidence identifies different source text.", 500)
     witnesses = {item["witness_id"]: item for item in evidence["witnesses"]}
     variants = passage_variants(
         evidence["variants"], segment.source_start, segment.source_end, len(source.source_text)

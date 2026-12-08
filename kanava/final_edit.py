@@ -110,7 +110,7 @@ def guard_final_edit_proposal(db, workspace, policies, proposal):
             or source.active_text_version_id != edition.text_version_id or format_revision != passage['formatting_revision']
             or digest(json_bytes(policy)) != context['policy_ref']
             or notes_changed):
-        fail('PROPOSAL_STALE', 'The reviewed text, glossary or comments changed. Run a new final edit after review.', 409)
+        fail('PROPOSAL_STALE', 'The reviewed text, glossary, or notes changed. Run a new final edit after review.', 409)
     return True
 
 
@@ -291,7 +291,7 @@ class FinalEdits:
         edition = self.w.edition(db, run.edition_ids[0])
         context = self._edition_inputs(db, project, edition)
         if context is None or digest(json_bytes(context)) != payload['input_ref']:
-            fail('FINAL_EDIT_SUPERSEDED', 'The reviewed text, glossary or comments changed before the final edit finished.', 409)
+            fail('FINAL_EDIT_SUPERSEDED', 'The reviewed text, glossary, or notes changed before the final edit finished.', 409)
         return context
 
     def process(self, run, profile, preflight, payload):

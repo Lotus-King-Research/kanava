@@ -118,7 +118,7 @@ def _field_prose(value):
 def _policy(m, files):
     policy = m.policy
     paths = [policy.glossary, policy.standard, *policy.context]
-    need(policy.revision == POLICY_REV, "policy", "Wrong shared policy revision.")
+    need(policy.revision == POLICY_REV, "policy", "The shared glossary and guidelines revision does not match the expected revision.")
     need(
         paths
         == [
@@ -129,13 +129,13 @@ def _policy(m, files):
             "policy/translations/HANDOFF.md",
         ],
         "policy",
-        "Shared policy file identity changed.",
+        "The shared glossary and guidelines use different files.",
     )
     for path in paths:
         need(
             path in files and digest(files[path]) == POLICY_HASHES[path.removeprefix("policy/")],
             path,
-            "Shared policy bytes differ from pinned template.",
+            "The shared glossary or guidelines file differs from its pinned template.",
             "HASH_MISMATCH",
         )
     rows = list(csv.reader(io.StringIO(strict_text(files[policy.glossary]), newline="")))
@@ -410,7 +410,7 @@ def validate_series(package):
         transport = validate_transport(files, m.adapter, spec)
         need(m.source_revision == spec["revision"], "manifest.source_revision", "Wrong source pin.")
         for key in ["golden", "plan", "coverage", "notes", "note_document", "source_layers", "supplements"]:
-            need(getattr(m, key) == spec[key], "manifest." + key, "Wrong original input mapping.")
+            need(getattr(m, key) == spec[key], "manifest." + key, "The links to the original input files do not match the package.")
         need(
             m.source == "paired/source.md" and m.translation == "paired/translation.md",
             "manifest",

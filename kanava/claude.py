@@ -70,12 +70,11 @@ def choices(repo):
 
 def preflight(repo, profile):
     if not profile.enabled:
-        fail("EXECUTION_DISABLED", "AI processing is paused in Kanava settings.", 409)
+        fail("EXECUTION_DISABLED", "AI processing is paused in Kanava settings.")
     if not connected(repo):
         fail(
             "AUTHENTICATION_REQUIRED",
             "Sign in to Claude Code on the Kanava host before using a Claude slot.",
-            409,
         )
     runtime = models(repo).get(profile.model, {})
     window = runtime.get("max_input_tokens")

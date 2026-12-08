@@ -50,7 +50,7 @@ class ReviewContext:
         source = self.w.version(db, edition.text_version_id)
         selected = next((i for i, segment in enumerate(manifest.segments) if segment.segment_id == segment_id), None)
         if selected is None:
-            fail('SEGMENT_MISMATCH', 'The requested segment does not exist.', 404)
+            fail('PASSAGE_NOT_FOUND', 'The requested passage does not exist.', 404)
         window = manifest.segments[max(0, selected-neighbor_radius):selected+neighbor_radius+1]
         items, unavailable = [], []
         ids = set()

@@ -140,7 +140,7 @@ class CompletedPackages:
                     if retained["package_sha256"] != fingerprint:
                         fail(
                             "COMPLETED_DUPLICATE_CHANGED",
-                            "This pinned work is already imported with different package content or mapping.",
+                            "This pinned work was already imported with different package content or passage links.",
                             409,
                         )
                     result = retained["result"]
@@ -219,7 +219,7 @@ class CompletedPackages:
                     if any(policy.get(k) != v for k, v in expected.items()):
                         fail(
                             "COMPLETED_POLICY_CHANGED",
-                            "The reusable imported policy changed; select an explicit new policy revision.",
+                            "The imported glossary or guidelines changed. Select the new collection revision.",
                             409,
                         )
                 else:
@@ -453,7 +453,7 @@ class CompletedPackages:
                 fail("NOT_FOUND", "This retained package has no such file.", 404)
             raw = self.r.content(db, ref)
             if digest(raw) != ref:
-                fail("HASH_MISMATCH", "The retained asset failed its hash check.")
+                fail("INTEGRITY_CHECK_FAILED", "The retained asset failed its hash check.", 500)
             return raw, image_media(raw) or "application/octet-stream"
 
 
@@ -527,7 +527,7 @@ def audit_completed_packages(db):
             fail("BACKUP_INTEGRITY", "The completed package fingerprint differs from its retained input.")
         result = retained["result"]
         if len(result["mappings"]) != len(checked["pairs"]):
-            fail("BACKUP_INTEGRITY", "The completed package has an incomplete native mapping.")
+            fail("BACKUP_INTEGRITY", "The completed package is missing links to the passages it created in Kanava.")
         for sid, (mapping, pair) in enumerate(zip(result["mappings"], checked["pairs"], strict=True), 1):
             segment = db.execute(
                 "SELECT data FROM segments WHERE text_version_id=? AND segment_id=?",
@@ -542,7 +542,7 @@ def audit_completed_packages(db):
                 or mapping["segment_id"] != sid
                 or baseline["extracted_payload"] != pair["target"]
             ):
-                fail("BACKUP_INTEGRITY", "A completed-package native mapping differs from its exact input.")
+                fail("BACKUP_INTEGRITY", "A passage linked to the completed package differs from the original input.")
         expected_notes = {n["id"]: n for n in checked["notes"]}
         pairs_by_id = {p["id"]: p for p in checked["pairs"]}
         segments_by_pair = {p["id"]: i for i, p in enumerate(checked["pairs"], 1)}
@@ -558,7 +558,7 @@ def audit_completed_packages(db):
             note = json.loads(nrow[0])
             expected = expected_notes[mapping["note_id"]]
             if mapping["segment_ids"] != [segments_by_pair[pid] for pid in expected["pairs"]]:
-                fail("BACKUP_INTEGRITY", "An imported note's original passage mapping changed.")
+                fail("BACKUP_INTEGRITY", "An imported note's link to its original passage changed.")
             if expected != json.loads(content(note["imported_note_ref"])):
                 fail("BACKUP_INTEGRITY", "An imported note lost its original identity/content.")
             paths = note_asset_paths(expected, pairs_by_id, checked["assets"])

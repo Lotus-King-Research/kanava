@@ -303,7 +303,7 @@ def read_artifact(db, ref: str) -> bytes | None:
         except DamagedNode:
             data = None
     if data is None or digest(data) != ref:
-        fail("HASH_MISMATCH", "A retained artifact failed integrity verification.", 500)
+        fail("INTEGRITY_CHECK_FAILED", "A retained artifact failed integrity verification.", 500)
     return data
 
 

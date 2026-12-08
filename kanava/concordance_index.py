@@ -97,7 +97,7 @@ def _read_markdown(path):
     except yaml.YAMLError:
         fail("CONCORDANCE_INPUT", f"Invalid YAML frontmatter: {path.name}")
     if not isinstance(values, dict):
-        fail("CONCORDANCE_INPUT", f"YAML frontmatter must be a mapping: {path.name}")
+        fail("CONCORDANCE_INPUT", f"The YAML front matter in {path.name} must contain key–value pairs.")
     if values.get("language", "bo") != "bo":
         return None
     start = front.end()

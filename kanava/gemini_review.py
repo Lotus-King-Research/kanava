@@ -168,6 +168,8 @@ class GeminiReview:
                 check_status(result)
                 if result.json().get("name") != f"models/{model}":
                     fail("MODEL_UNAVAILABLE", "The selected Gemini model could not be verified.")
+        except GeminiUnavailable as exc:
+            fail("NETWORK_UNAVAILABLE", str(exc), 503)
         except (httpx.RequestError, ValueError):
             fail("NETWORK_UNAVAILABLE", "Could not verify the selected model with Google.", 503)
         with NamedTemporaryFile(dir=self.key_path.parent, prefix=".gemini-review-", delete=False) as file:
@@ -283,14 +285,14 @@ class GeminiReview:
             interaction = response.json()
             evidence["setup_usage"] = usage_counts(interaction)
             if interaction.get("model") != setup["model"] or interaction.get("status") != "completed":
-                fail("EXECUTION_FAILED", "Gemini did not complete the batch policy setup.")
+                fail("EXECUTION_FAILED", "Gemini did not finish preparing the instructions for the batch.")
             steps = interaction["steps"]
             if any(step["type"] not in {"thought", "model_output"} for step in steps):
                 fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an unexpected batch setup step.")
             reply = "".join(part["text"] for step in steps if step["type"] == "model_output"
                             for part in step["content"] if part["type"] == "text")
             if json.loads(reply) != {"items": []}:
-                fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an invalid batch policy setup.")
+                fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an invalid setup for the batch instructions.")
             with self.r.transaction() as db:
                 row = db.execute("SELECT artifact_ref FROM records WHERE id=?", (setup_id,)).fetchone()
                 if row:
@@ -379,7 +381,7 @@ class GeminiReview:
 
 class GeminiUnavailable(KanavaError):
     def __init__(self, retry_after):
-        super().__init__("EXECUTION_FAILED", "Gemini is temporarily unavailable.", 503)
+        super().__init__("EXECUTION_FAILED", "Gemini is temporarily unavailable.")
         self.retry_at = time.time() + 2
         if not retry_after:
             return
@@ -413,4 +415,4 @@ def check_status(response):
             code, message = "AUTHENTICATION_REQUIRED", "Google rejected the Gemini API key."
         elif "token" in error and any(word in error for word in ("exceed", "too large", "too long")):
             code, message = "CONTEXT_TOO_LARGE", "The AI review exceeds the Gemini context window."
-    fail(code, message, status)
+    fail(code, message)

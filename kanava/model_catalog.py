@@ -137,9 +137,9 @@ def save(repo, request):
             fail("REVISION_CONFLICT", "Models changed in another window. Reload Settings.", 409)
         catalog.slots, catalog.roles, catalog.custom = request.slots, request.roles, request.custom
         if any(not model_allowed(c.provider, c.model) for c in catalog.custom):
-            fail("MODEL_UNAVAILABLE", "This model family is disabled in Kanava.", 422)
+            fail("MODEL_UNAVAILABLE", "This model family is disabled in Kanava.")
         if any(key not in catalog.choices() for key in catalog.slots.values()):
-            fail("MODEL_UNAVAILABLE", "Choose an available model for each slot.", 422)
+            fail("MODEL_UNAVAILABLE", "Choose an available model for each slot.")
         for role in ROLES:
             catalog.select(role)
         version = repo.save_setting(

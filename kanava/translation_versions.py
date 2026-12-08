@@ -112,13 +112,14 @@ class TranslationVersions:
         text = self.text(value)
         if (value['translation_edition_id'], value['segment_id'], value['text_version_id'], digest(text)) != (
                 row['edition_id'], row['segment_id'], row['version_id'], row['text_sha256']):
-            fail('HASH_MISMATCH', 'The history index differs from its retained translation.', 500)
+            fail('INTEGRITY_CHECK_FAILED', 'The history index differs from its retained translation.', 500)
         pair = 'target_text' in value
         return {'record_id': row['record_id'], 'cursor': row['cursor'], 'version': row['ordinal'],
                 'kind': 'accepted' if pair else 'draft', 'text': text, 'text_sha256': digest(text),
                 'record_sha256': self.r.reference(db, row['record_id']),
                 'timestamp': value['created_at'] if pair else value['updated_at'],
-                'author': row['author'], 'saved_by': self.saved_by(db, value), 'activity': row['activity'],
+                'author': row['author'], 'saved_by': self.saved_by(db, value),
+                'activity': 'Edited in response to a note' if row['activity'] == 'AI annotation' else row['activity'],
                 'text_changed': bool(row['text_changed']), 'current': row['record_id'] == current_id,
                 'accepted_revision': value.get('revision'), 'draft_sequence': value.get('sequence'),
                 'marks': self.s.editor._retained_marks(db, value) if pair else value.get('marks', [])}

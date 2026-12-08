@@ -64,7 +64,7 @@ def test_github_sync_rejects_ignored_markdown_before_rebuilding(tmp_path, monkey
     index.write_bytes(b"invalid existing index")
     with pytest.raises(KanavaError) as error:
         concordance_repository.sync_index(library, "example/corpus", ref=revision)
-    assert error.value.code == "CONCORDANCE_SOURCE"
+    assert (error.value.code, error.value.status) == ("INTEGRITY_CHECK_FAILED", 500)
     assert index.read_bytes() == b"invalid existing index"
 
 

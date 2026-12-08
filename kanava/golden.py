@@ -317,7 +317,7 @@ class GoldenEditions:
         elif draft["stage"] == "review":
             if AUDIT_ACTOR.get().startswith("agent") or AUDIT_ACTOR.get() == "system":
                 fail(
-                    "SOURCE_REVIEW_REQUIRED",
+                    "SOURCE_REVIEW_FORBIDDEN",
                     "Run independent agent review or confirm the edition as an editor.",
                     403,
                 )
@@ -344,7 +344,7 @@ class GoldenEditions:
         self._choosing(db, draft)
         variants = self._variants(db, draft)
         if request.variant_id < 1 or request.variant_id > len(variants):
-            fail("TARGET_MISMATCH", "This variant is unavailable in the current collation.", 404)
+            fail("VARIANT_NOT_FOUND", "This variant is unavailable in the current collation.", 404)
         self._validate_choice(draft, variants[request.variant_id - 1], request)
         draft["decisions"][str(request.variant_id)] = self._decision(
             request.reading, request.reason, AUDIT_ACTOR.get()
@@ -373,7 +373,7 @@ class GoldenEditions:
     def _clear(self, db, draft, version, request):
         self._choosing(db, draft)
         if request.variant_id > len(self._variants(db, draft)):
-            fail("TARGET_MISMATCH", "This variant is unavailable in the current collation.", 404)
+            fail("VARIANT_NOT_FOUND", "This variant is unavailable in the current collation.", 404)
         if draft["decisions"].pop(str(request.variant_id), None) is None:
             return version
         return self._reopen_review(db, draft, version)
@@ -403,7 +403,7 @@ class GoldenEditions:
             text, mapped = edition_text(base_text, variants, draft["decisions"])
             if variant_id is not None:
                 if not 1 <= variant_id <= len(mapped):
-                    fail("TARGET_MISMATCH", "That variant is unavailable.", 404)
+                    fail("VARIANT_NOT_FOUND", "That variant is unavailable.", 404)
                 offset = mapped[variant_id - 1]["start"]
             if not 0 <= offset <= len(text):
                 fail("SCHEMA_INVALID", "The source window is outside the edition.")
@@ -455,7 +455,7 @@ class GoldenEditions:
             if variant_id is None:
                 variant_id = next((i for i in open_ids if i > after), open_ids[0] if open_ids else None)
             elif not 1 <= variant_id <= len(mapped):
-                fail("TARGET_MISMATCH", "That variant is unavailable.", 404)
+                fail("VARIANT_NOT_FOUND", "That variant is unavailable.", 404)
             view = {
                 "entity_version": version,
                 "variant_count": len(mapped),
@@ -643,7 +643,7 @@ class GoldenEditions:
                 "code": "CONTEXT_UNVERIFIED",
                 "message": "The source preparation model did not verify its context.",
             }
-            fail(error["code"], error["message"], 409)
+            fail(error["code"], error["message"])
         with self.r.connection() as db:
             return result.value, self.r.reference(db, result.execution.attempt_id)
 
@@ -687,7 +687,7 @@ class GoldenEditions:
         actor = AUDIT_ACTOR.get()
         if actor in {"agent", "system"}:
             fail(
-                "WITNESS_VERIFICATION",
+                "WITNESS_VERIFICATION_FORBIDDEN",
                 "Run the independent verifier or confirm the witnesses as an editor.",
                 403,
             )
@@ -727,7 +727,7 @@ class GoldenEditions:
         if draft["project_id"]:
             self._validate_recollation(db, draft)
             if self.w.version(db, draft["source_version_id"]).source_text != text:
-                fail("WITNESS_ALIGNMENT", "The collation must use the existing base text.", 409)
+                fail("WITNESS_ALIGNMENT", "The collation must use the existing base text.")
             draft.update(collation_ref=ref, collation_profile=PROFILE, variant_count=len(variants))
             return
         result = self.s.projects.create(

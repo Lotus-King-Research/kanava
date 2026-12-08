@@ -88,7 +88,7 @@ def test_reattaching_after_a_join_applies_the_requested_passages(joined):
     with pytest.raises(KanavaError) as missing:
         s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattach-missing', expected_revision=3,
                              anchor=anchor.model_copy(update={'additional_segments': [5]}), reason='No such passage.'))
-    assert missing.value.code == 'SEGMENT_MISMATCH'
+    assert (missing.value.code, missing.value.status) == ('PASSAGE_NOT_FOUND', 404)
 
 
 def test_moving_a_note_never_carries_its_other_passage_numbers_into_another_source(joined):

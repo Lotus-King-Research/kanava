@@ -111,7 +111,7 @@ class Editor:
         actor = editor_actor()
         origin = "agent" if actor == "agent" and request.origin == "human" else request.origin
         if origin not in {"human", "agent"} and request.provenance_ref is None:
-            fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")
+            fail("ARTIFACT_DEPENDENCY_MISSING", "Suggestion and memory edits need their retained origin.")
         if request.provenance_ref:
             self.r.content(db, request.provenance_ref)
         previous_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)).fetchone()
@@ -317,7 +317,7 @@ class Editor:
         if draft.origin == "accepted_suggestion":
             origin = self.r.document(db, draft.provenance_ref)
             if origin.get("kind") != "suggestion_acceptance" or not origin.get("proposal_ids"):
-                fail("ARTIFACT_MISSING", "The suggestion acceptance origin is incomplete.")
+                fail("ARTIFACT_DEPENDENCY_MISSING", "The suggestion acceptance origin is incomplete.")
             for proposal_id in origin["proposal_ids"]:
                 proposal = self.r.load(db, proposal_id, Proposal, "proposal")
                 if (proposal.translation_edition_id, proposal.segment_id) != (edition_id, segment_id):
@@ -334,7 +334,7 @@ class Editor:
                 record_id, record_ref = origin.get("memory_record_id"), origin.get("memory_record_ref")
                 record_kinds = {"draft", "pair_revision", "proposal"}
             else:
-                fail("ARTIFACT_MISSING", "Memory reuse requires the original translation revision.")
+                fail("ARTIFACT_DEPENDENCY_MISSING", "Memory reuse requires the original translation revision.")
             if kind == "memory_reuse" and not record_id:
                 self.r.load(db, origin.get("pair_revision_id", ""), PairRevision, "pair_revision")
             else:
@@ -342,7 +342,7 @@ class Editor:
                     fail("HASH_MISMATCH", "Memory origin differs from its retained translation.")
                 record = db.execute("SELECT kind FROM records WHERE id=?", (record_id,)).fetchone()
                 if not record or record[0] not in record_kinds:
-                    fail("ARTIFACT_MISSING", "Memory origin must be a retained translation.")
+                    fail("ARTIFACT_DEPENDENCY_MISSING", "Memory origin must be a retained translation.")
         policy_ref = self.p.pin(db, edition)
         change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor=editor_actor(),
                               kind=draft.origin, before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
@@ -570,7 +570,7 @@ class Editor:
         reviewer_id = editor_actor()
         if reviewer_kind == "ai":
             if not execution_ref:
-                fail("ARTIFACT_MISSING", "AI review requires its retained execution.")
+                fail("ARTIFACT_DEPENDENCY_MISSING", "AI review requires its retained execution.")
             execution = self.r.document(db, execution_ref)
             reviewer_id = execution["requested_model"] if execution.get("transport") in {"cli", "gemini", "antigravity", "claude"} else "codex-cli"
             if execution.get("status") != "completed" or not execution.get("context_verified"):

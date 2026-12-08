@@ -311,5 +311,5 @@ def test_dtg_unknown_scaffolding_does_not_silently_disappear():
         "container_start": 0,
         "markdown": "English.\n\nEarlier notes: unrelated translated words.",
     }
-    with pytest.raises(KanavaError, match="scaffolding"):
+    with pytest.raises(KanavaError, match="note links use an unrecognized format"):
         split_relationships(container)

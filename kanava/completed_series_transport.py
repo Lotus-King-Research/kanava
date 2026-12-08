@@ -122,7 +122,7 @@ def validate_transport(files, adapter, spec):
             and entry["payload_path"] == path
             and pointer_path == POINTER_ROOT + path,
             path,
-            "LFS pointer path/commit relationship differs.",
+            "The LFS pointer path or commit does not match.",
         )
         need(
             pointer_path in files and path in files,

@@ -15,7 +15,7 @@ class PhoneticEditing:
     def _source(self, db, source_id, version_id, segment_id=None):
         source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
         if source.active_text_version_id != version_id:
-            fail('TARGET_MISMATCH', 'The phonetic edit belongs to a different source version.', 409)
+            fail('TARGET_STALE', 'The phonetic edit belongs to a different source version.', 409)
         if segment_id is not None:
             self.w.segment(db, version_id, segment_id)
         return source

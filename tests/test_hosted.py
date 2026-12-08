@@ -88,7 +88,8 @@ def test_agent_dictionary_permissions_cannot_be_bypassed_by_a_browser_client_lab
 def test_authentication_all_data_and_downloads_isolation_and_restart(hosted):
     app, client, first, second = hosted
     for path in ['/api/projects', '/api/artifacts/abc', '/api/backups', '/api/account/recovery']:
-        assert client.get(path).status_code == 401
+        response = client.get(path)
+        assert (response.status_code, response.json()['code']) == (401, 'KANAVA_AUTHENTICATION_REQUIRED')
     assert client.get('/', follow_redirects=False).headers['location'] == '/login'
     credential = login(client)
     cookie = client.cookies.get(COOKIE)
@@ -185,7 +186,11 @@ def test_repeated_successful_sign_ins_clear_address_failures(hosted):
 def test_hosted_sign_in_throttles_the_address_and_keeps_failures_indistinguishable(hosted):
     app, client, _, _ = hosted
     headers = {'Origin': ORIGIN}
+    malformed = client.post('/auth/login', headers=headers, json=['first'])
+    assert (malformed.status_code, malformed.json()['code']) == (400, 'LOGIN_REQUEST_INVALID')
     wrong = {'username': 'first', 'password': 'wrong-test-password'}
+    bearer_login = client.post('/auth/login', headers={**headers, 'Authorization': 'Bearer fixture'}, json=wrong)
+    assert (bearer_login.status_code, bearer_login.json()['code']) == (401, 'KANAVA_AUTHENTICATION_REQUIRED')
     missing = {**wrong, 'username': 'missing'}
     for _ in range(10):
         failure = client.post('/auth/login', headers=headers, json=wrong)

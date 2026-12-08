@@ -131,7 +131,7 @@ class Realignment:
         base, draft, head, text = self._base(db, edition, segment_id)
         self.w.segment(db, edition.text_version_id, segment_id)
         if not base['source_snapshot_id'] or not text.strip():
-            fail('ALIGNMENT_INCOMPLETE', 'A saved translation and source word grouping are needed before proposing a mapping.')
+            fail('ALIGNMENT_INCOMPLETE', 'Save the translation and source word grouping before proposing an alignment.')
         self.w.load_snapshot(db, base['source_snapshot_id'], edition.text_version_id, segment_id, 'source')
         self._supersede(db, edition.translation_edition_id, segment_id)
         row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition.translation_edition_id, segment_id)).fetchone()
@@ -169,7 +169,7 @@ class Realignment:
             base, _, _, _ = self._base(db, edition, segment_id)
             if (base['sequence'], base['revision'], base['source_snapshot_id']) != (request.expected_sequence,
                     request.expected_parent_revision, request.expected_source_snapshot_id):
-                fail('DRAFT_CONFLICT', 'The text or word grouping changed before mapping was requested.', 409)
+                fail('DRAFT_CONFLICT', 'The text or word grouping changed before alignment was requested.', 409)
             result = self._queue(db, edition, segment_id, automatic=False)
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
@@ -226,13 +226,13 @@ class Realignment:
         if (retained['request_id'] != request_id or retained['operation'] != 'alignment' or retained['status'] != 'completed'
                 or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response))
                 or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref'], request.request_id) or retained['response_schema_ref'] != request.response_schema_ref):
-            fail('RESPONSE_ENVELOPE_INVALID', 'The mapping differs from its completed retained CLI response.')
+            fail('RESPONSE_ENVELOPE_INVALID', 'The alignment differs from the retained CLI response.')
         context = self.r.document(db, request.context_ref)
         item, version = self.r.entity(db, request_id, kind='alignment_request')
         if (response.request_id, response.translation_edition_id, response.text_version_id, response.segment_id,
             response.source_token_snapshot_id, response.target_text_sha256) != (request_id, item['translation_edition_id'],
                 item['text_version_id'], item['segment_id'], item['base']['source_snapshot_id'], item['base']['text_sha256']):
-            fail('RESPONSE_ENVELOPE_INVALID', 'The mapping belongs to a different text or word grouping.')
+            fail('RESPONSE_ENVELOPE_INVALID', 'The alignment belongs to a different text or word grouping.')
         from .contracts import Token
         diagnostics = validate_alignment([Token.model_validate(t) for t in context['source_tokens']['tokens']],
             [Token.model_validate(t) for t in context['target_tokens']], response.alignment, {context.get('phonetic_profile_ref', context.get('kvp_profile_ref'))})
@@ -336,7 +336,7 @@ class Realignment:
                 return previous
             item, version = self.r.entity(db, request_id, kind='alignment_request')
             if item['state'] not in {'pending', 'conflicted'} or not item['result_ref']:
-                fail('PROPOSAL_STALE', 'This mapping has no undecided proposal.', 409)
+                fail('PROPOSAL_STALE', 'There is no pending proposal for this alignment.', 409)
             draft = None
             if request.decision == 'accept':
                 if not self._matches(db, item):
@@ -359,7 +359,7 @@ class Realignment:
                     alignment=response.alignment, marks=current['marks'] if current else self.s.editor._retained_marks(db, head),
                     origin=origin, provenance_ref=provenance))
                 if not draft.alignment_valid:
-                    fail('ALIGNMENT_INCOMPLETE', 'The proposed mapping failed current validation.')
+                    fail('ALIGNMENT_INCOMPLETE', 'The proposed alignment did not pass the current checks.')
             # _save may supersede other queued requests, but never this completed proposal.
             status = 'accepted' if request.decision == 'accept' else 'declined'
             self._record_decision(db, item, version, status, request.operation_id, draft.sequence if draft else None)

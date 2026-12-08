@@ -177,7 +177,7 @@ class Management:
             project, _ = self.r.entity(db, project_id, Project, 'project')
             source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
             if source.project_id != project_id or source.archived or source.active_text_version_id != request.expected_text_version_id:
-                fail('TARGET_MISMATCH', 'Select this project’s current source edition.', 409)
+                fail('TARGET_STALE', 'Select this project’s current source edition.', 409)
             language = request.language.lower()
             if db.execute("SELECT 1 FROM entities WHERE kind='language_version' AND project_id=? "
                           "AND lower(json_extract(data,'$.language'))=?", (project_id, language)).fetchone():

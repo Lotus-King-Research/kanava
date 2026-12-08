@@ -144,7 +144,7 @@ def image_path(link, base, repo):
         need(
             parsed.netloc in {"github.com", "raw.githubusercontent.com"} and parsed.path.startswith(prefix),
             base,
-            "Image has no pinned local repository mapping.",
+            "The image has no pinned path in the local repository.",
             "COMPLETED_MISSING",
         )
         rest = parsed.path[len(prefix) :]

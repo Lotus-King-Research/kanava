@@ -82,7 +82,7 @@ class ExternalReviews:
         entries = self.r.document(db, run["inventory_ref"])["entries"]
         entry = next((item for item in entries if item["segment_id"] == segment_id), None)
         if entry is None:
-            fail("REVIEW_SCOPE", "This segment is outside the run's finite inventory.", 409)
+            fail("REVIEW_SCOPE", "This passage is outside the run's review inventory.")
         edition = self.w.edition(db, run["translation_edition_id"])
         if edition.text_version_id != run["text_version_id"]:
             fail("REVIEW_STALE", "The edition now identifies a different source version.", 409)
@@ -172,14 +172,14 @@ class ExternalReviews:
                 return previous
             edition = self.w.edition(db, request.translation_edition_id)
             if edition.project_id != project_id or edition.text_version_id != request.expected_text_version_id:
-                fail("TARGET_MISMATCH", "Review must identify the exact project, edition and fixed source.", 409)
+                fail("TARGET_STALE", "Review must identify the exact project, edition and fixed source.", 409)
             manifest, manifest_ref = self.w.manifest(db, edition.text_version_id)
             available = [item.segment_id for item in manifest.segments]
             scoped = sorted(request.segment_ids) if request.segment_ids is not None else available
             if not scoped or not set(scoped) <= set(available) or len(scoped) > 10000:
                 fail("REVIEW_SCOPE", "Select a nonempty finite inventory from this source manifest.")
             if request.expected_segment_count is not None and len(scoped) != request.expected_segment_count:
-                fail("REVIEW_INVENTORY_CHANGED", "The live segment count differs from the declared assignment.", 409)
+                fail("REVIEW_INVENTORY_CHANGED", "The current passage count differs from the declared assignment.", 409)
             mappings, base = self._mapping(db, edition), self._binding_base(db, edition)
             run_id = identity("review_run_")
             run = {"schema_version": 1, "run_id": run_id, "project_id": project_id,
@@ -245,9 +245,9 @@ class ExternalReviews:
             run = self._run(db, run_id)
             roles = {run["lead_reviewer_id"]: "lead", **dict.fromkeys(run["checker_ids"], "checker"), **dict.fromkeys(run["adjudicator_ids"], "adjudicator")}
             if request.reviewer_id not in roles:
-                fail("REVIEW_IDENTITY", "The reviewer is not a declared participant in this run.", 403)
+                fail("REVIEW_IDENTITY_FORBIDDEN", "The reviewer is not a declared participant in this run.", 403)
             if not request.execution_evidence.strip():
-                fail("REVIEW_IDENTITY", "Retain truthful external session and execution evidence.")
+                fail("REVIEW_IDENTITY_INVALID", "Retain truthful external session and execution evidence.")
             self._check_model(request.model_dump())
             for row in db.execute("SELECT id FROM records WHERE kind='external_review_session'"):
                 previous_session = self.r.load(db, row[0], kind="external_review_session")
@@ -278,13 +278,13 @@ class ExternalReviews:
                                  ("claude", ("claude", "anthropic"))):
             if any(label in tool or label in name for label in labels):
                 if not name:
-                    fail("REVIEW_IDENTITY", "Declare the actual external review model.", 422)
+                    fail("REVIEW_IDENTITY_INVALID", "Declare the actual external review model.", 422)
                 require_model(provider, name)
 
     def _session(self, db, run, session_id, *, historical=False):
         session = self.r.load(db, session_id, kind="external_review_session")
         if session["run_id"] != run["run_id"]:
-            fail("REVIEW_IDENTITY", "This external session belongs to another run.", 403)
+            fail("REVIEW_IDENTITY_FORBIDDEN", "This external session belongs to another run.", 403)
         if not historical:
             self._check_model(session)
         return session
@@ -292,7 +292,7 @@ class ExternalReviews:
     @staticmethod
     def _require_session_account(session):
         if SHARED_PROJECT.get() and session.get("account_id") != AUDIT_ACCOUNT.get():
-            fail("REVIEW_IDENTITY", "Use an external execution session registered by your account.", 403)
+            fail("REVIEW_IDENTITY_FORBIDDEN", "Use an external execution session registered by your account.", 403)
 
     def report_usage(self, run_id, session_id, request):
         payload = {"run_id": run_id, "session_id": session_id, "request": request.model_dump(),
@@ -359,7 +359,7 @@ class ExternalReviews:
             edition, _ = self._scope(db, run, segment_id)
             binding, binding_ref = self._binding(db, edition, segment_id)
             if binding_ref != request.expected_binding:
-                fail("REVIEW_STALE", "The exact draft/source/policy binding changed; inspect it explicitly before starting a new context.", 409)
+                fail("REVIEW_STALE", "The draft, source, or instructions changed. Inspect them before opening a new review context.", 409)
             record, _ = self._existing(db, run_id, segment_id)
             if request.purpose == "verification":
                 if not record or request.expected_subject_ref != self._subject(record):
@@ -483,7 +483,7 @@ class ExternalReviews:
     def _checked_context(self, db, run, segment_id, context_id, citations):
         context, _ = self.r.entity(db, context_id, kind="external_review_context")
         if (context["run_id"], context["segment_id"]) != (run["run_id"], segment_id):
-            fail("REVIEW_SCOPE", "This context belongs to another run or segment.", 409)
+            fail("REVIEW_SCOPE", "This context belongs to another run or passage.")
         if not context["reading_ref"] or context["delivered"]["reveal"] != list(range(len(self._parts(db, context, "reveal")))):
             fail("REVIEW_CONTEXT_INCOMPLETE", "Retain the source reading and retrieve every revealed context page before a final decision.", 409)
         supplied = {item["reference_id"] for item in self._parts(db, context, "reveal")}
@@ -492,7 +492,7 @@ class ExternalReviews:
         edition, _ = self._scope(db, run, segment_id)
         current, binding_ref = self._binding(db, edition, segment_id)
         if binding_ref != context["binding_ref"] or not self.contexts.is_current_in(db, edition, segment_id, context["context_ref"]):
-            fail("REVIEW_STALE", "Text, source, alignment, relevant evidence or policy changed after this context was captured.", 409)
+            fail("REVIEW_STALE", "The text, source, alignment, relevant evidence, or instructions changed after this context was captured.", 409)
         return context, self._session(db, run, context["session_id"]), edition, current
 
     def _shared(self, db, run, segment_id, request):
@@ -500,7 +500,7 @@ class ExternalReviews:
         if request.shared_analysis:
             shared = request.shared_analysis
             if segment_id not in shared.segment_ids or len(shared.segment_ids) != len(set(shared.segment_ids)):
-                fail("REVIEW_SCOPE", "A shared construction must include this segment exactly once.")
+                fail("REVIEW_SCOPE", "A shared construction must include this passage exactly once.")
             captured, _ = self.r.entity(db, request.context_id, kind="external_review_context")
             captured_scope = self.r.document(db, captured["context_ref"])["scope"]
             if not set(shared.segment_ids) <= set(captured_scope["segment_ids"]):
@@ -520,7 +520,7 @@ class ExternalReviews:
         for ident in ids:
             shared = self.r.load(db, ident, kind="review_shared_analysis")
             if shared["run_id"] != run["run_id"] or segment_id not in shared["segment_ids"]:
-                fail("REVIEW_SCOPE", "Shared analysis is restricted to its declared run and participating segments.")
+                fail("REVIEW_SCOPE", "Shared analysis is restricted to its declared run and participating passages.")
         return ids
 
     def submit(self, run_id, segment_id, request: SegmentReviewSubmit):
@@ -536,14 +536,14 @@ class ExternalReviews:
                 fail("REVIEW_AUTHORITY", "The lead or designated adjudicator records the authoritative disposition.", 403)
             old, version = self._existing(db, run_id, segment_id)
             if version != request.expected_version:
-                fail("REVISION_CONFLICT", "The authoritative segment review changed.", 409)
+                fail("REVISION_CONFLICT", "The authoritative review for this passage changed.", 409)
             unresolved = self._detail(db, old, version)["unresolved_verification_ids"] if old else []
             if unresolved and (session["role"] != "adjudicator" or not request.adjudication_reason or set(request.resolves_verification_ids) != set(unresolved)):
                 fail("REVIEW_ADJUDICATION_REQUIRED", "A designated adjudicator must explain resolution of each current disagreement.", 409)
             if session["role"] == "adjudicator" and not request.adjudication_reason:
-                fail("REVIEW_AUTHORITY", "Adjudication requires a specific reason.")
+                fail("REVIEW_REASON_REQUIRED", "Adjudication requires a specific reason.")
             if request.resolves_verification_ids and (session["role"] != "adjudicator" or not set(request.resolves_verification_ids) <= set(old["verification_ids"] if old else [])):
-                fail("REVIEW_REFERENCE", "Adjudication must reference checks of this segment.")
+                fail("REVIEW_REFERENCE", "Adjudication must reference checks of this passage.")
             if request.exact_edit:
                 draft, head = self.w.draft(db, edition.translation_edition_id, segment_id), self.w.head(db, edition.translation_edition_id, segment_id)
                 text = draft["text"] if draft else head["target_text"] if head else ""

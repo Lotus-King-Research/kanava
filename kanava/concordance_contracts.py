@@ -80,7 +80,7 @@ class ConcordanceQuery(Model):
     @model_validator(mode="after")
     def valid_query(self):
         if (self.segment is None) == (self.text is None):
-            raise ValueError("Provide one fixed segment reference or exact Tibetan text.")
+            raise ValueError("Provide one fixed passage reference or exact Tibetan text.")
         if (self.focus_occurrence is not None or self.focus_start is not None) and self.focus is None:
             raise ValueError("A focus locator needs an exact quoted focus.")
         if self.focus_occurrence is not None and self.focus_start is not None:

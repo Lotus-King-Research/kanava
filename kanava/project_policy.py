@@ -70,8 +70,8 @@ class ProjectPolicy:
                 if value == wanted:
                     continue
                 if self._receipt(db, operation_id, step) is not None:
-                    fail('POLICY_SELECTION_CHANGED', 'Project policy selection changed after this operation prepared it. '
-                         'Use a new operation ID to begin a workflow with the supplied policy.', 409)
+                    fail('POLICY_SELECTION_CHANGED', 'The project’s selected collections changed after this operation prepared them. '
+                         'Use a new operation ID to start with the supplied glossary and guidelines.', 409)
             key = operation_key(operation_id, step)
             if setting == 'glossary_selection':
                 choose(self.s, project_id, GlossarySelection(collection_id=policy_id, expected_version=version), key, db=db)
@@ -135,7 +135,7 @@ class ProjectPolicy:
             if prior is None:
                 if job_id := context['active_job_id']:
                     fail('PROJECT_PROCESSING', f'Pause the active job with `kanava agent control {job_id} pause`, '
-                         'then retry start to install the policy before processing.', 409)
+                         'then retry start to install the glossary and guidelines before processing.', 409)
                 if (body.job_guard != context['job_guard'] or request.source_edition_id != context['source_edition_id']
                         or request.edition_ids != context['edition_ids']):
                     fail('REVISION_CONFLICT', 'The source or its processing jobs changed during setup. Retry start.', 409)
