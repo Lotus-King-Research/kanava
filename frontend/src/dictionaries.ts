@@ -97,7 +97,9 @@ export class DictionaryPane {
         const heading = el('div', 'panel-actions'); heading.append(label, el('span', 'spacer'), only); row.append(heading,
           el('small', 'muted', `${source.state === 'missing' ? 'not installed' : source.state} · ${source.resource ? source.resource.entry_count.toLocaleString()+' entries' : bytes(source.download_bytes)}`));
         if (source.error) row.append(el('p', 'finding', source.error.message));
-        if (source.identical_catalog_sources.length) row.append(el('p', 'finding', 'Upstream file is identical to '+source.identical_catalog_sources.join(', ')+'.'));
+        // Other dictionaries by the titles their rows show, never their catalogue labels (#428).
+        const twins = source.identical_catalog_sources.map(label => overview.sources.find(other => other.label === label)?.title ?? label.replaceAll('_', ' '));
+        if (twins.length) row.append(el('p', 'finding', `Upstream file is identical to ${twins.length < 2 ? twins[0] : `${twins.slice(0, -1).join(', ')} and ${twins.at(-1)}`}.`));
         const details = el('details'); details.dataset.resourceLabel = source.label; details.open = openRows.has(source.label); details.append(el('summary', '', 'Versions and import'));
         const file = input(); file.type = 'file'; file.accept = '.csv,.tsv,.zip'; file.setAttribute('aria-label', 'Import '+source.title);
         file.onchange = () => void (async () => {

@@ -1,7 +1,7 @@
 import {actionBar, api, button, el, report} from './client';
 import {timestamp} from './dates';
 import {importedEditions, importedPanel} from './imported_acceptance';
-import {passageLabel} from './labels';
+import {passageLabel, runState} from './labels';
 import {reason} from './processing_status';
 import type {Job, ProcessingAttempt, RunDetail} from './types';
 interface JobPage {items: Job[]; total: number; next_before: number | null}
@@ -13,10 +13,9 @@ interface Usage {totals: UsageTotals; by_operation: Record<string, UsageTotals>}
 /** Run history, one line per run (H1): what ran, how it ended, and when. A run's steps open on demand.
  * The bar's status shows what is happening now; this is the record. */
 const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction', final_edit: 'Final edit', signoff: 'Sign-off preparation', backfill: 'Passage check'};
-const states: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled', completed: 'Done'};
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',
-  policy_checks: 'checking terms', ai_review: 'reviewing', awaiting_human_review: 'ready for review', ai_review_retained: 'review kept',
+  policy_checks: 'checking terms', ai_review: 'reviewing', awaiting_human_review: 'waiting for you', ai_review_retained: 'review kept',
   review_retry_wait: 'waiting to retry review automatically',
   stage_failures: 'some passages failed', alignment: 'aligning', alignment_proposed: 'alignment suggested', alignment_superseded: 'alignment replaced', word_matching_off: 'word matching off',
   acceptance: 'accepting passages',
@@ -25,7 +24,7 @@ const stages: Record<string, string> = {
   fix_unchanged: 'no correction applied', fix_stopped: 'stopped before overwriting a change',
   research: 'researching', research_complete: 'research ready', annotation: 'answering', annotation_complete: 'answered',
   translation_complete: 'translated', imported_accepted: 'imported English accepted', imported_drafts_remain: 'some passages left as drafts',
-  imported_english_kept: 'imported English kept, nothing to translate', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions ready for review',
+  imported_english_kept: 'imported English kept, nothing to translate', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions waiting for you',
   final_edit_unchanged: 'no changes suggested', final_edit_held: 'complete · review notes retained', final_edit_superseded: 'reviewed text changed',
   signoff_preparation: 'preparing sign-off', signoff_prepared: 'findings assessed', signoff_superseded: 'reviewed text changed',
 };
@@ -86,7 +85,10 @@ function attemptDetail(attempt: ProcessingAttempt) {
   return node;
 }
 
-export async function processingHistory(root: HTMLElement, projectId: string, sourceId: string, editionIds: string[], refresh: () => Promise<void>) {
+/** `processingOn` is whether the library's workers run (the bar's Processing off): a run waiting while they do not
+ * says it will not start (#429). */
+export async function processingHistory(root: HTMLElement, projectId: string, sourceId: string, editionIds: string[], refresh: () => Promise<void>,
+  processingOn: () => boolean = () => true) {
   root.append(el('p', 'muted', 'Editing remains available during processing.'));
   // Token accounting lives here, beside the runs, not in the Library (E5). A usage read that fails leaves the runs.
   const usage = el('div', 'processing-usage-slot'); root.append(usage);
@@ -107,13 +109,16 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
     importedDrawn = ticket;
     for (const status of statuses) root.querySelector<HTMLElement>(`.imported-english[data-edition="${status.edition_id}"]`)?.replaceWith(importedPanel(status, refresh));
   })().catch(report));
-  const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();
+  const rows = new Map<string, {updated: string; detail: RunDetail; render: (detail: RunDetail) => void}>();
+  let on = processingOn();
   const list = el('section', 'processing-history'), footer = el('div', 'panel-actions'); list.setAttribute('aria-label', 'Runs');
   root.append(list, footer);
   let before = 0, loading = false, total = 0;
   const more = button('Show earlier', () => load(), 'quiet');
   // The bar's status changed: rows whose run changed are read again in place, and the pages you opened stay.
   root.addEventListener('kanava:processing-updated', () => void (async () => {
+    // Processing turned on or off: waiting runs say again whether they will start.
+    if (on !== processingOn()) { on = processingOn(); for (const row of rows.values()) row.render(row.detail); }
     const page = await api<JobPage>(`/projects/${projectId}/jobs-page?limit=${Math.min(100, Math.max(20, rows.size))}`);
     for (const job of page.items) {
       const row = rows.get(job.id); if (!row || row.updated === job.updated_at) continue;
@@ -165,8 +170,9 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
         const line = el('div', 'run-line'), note = el('div', 'run-note'), toggle = steps(card, job);
         const render = (detail: RunDetail) => {
           const job = detail.job, run = detail.run, error = run?.error ?? null; card.dataset.state = job.state;
+          const entry = rows.get(job.id); if (entry) entry.detail = detail; // Drawn again as it stands when processing turns on or off.
           const stage = run && job.state !== 'completed' ? label(run.current_stage, stages) : run?.current_stage === 'awaiting_human_review' ? stages.awaiting_human_review : '';
-          const state = `${label(job.state, states)}${error ? ` · ${reason(error.code)}` : stage ? ` · ${stage}` : ''}`;
+          const state = `${runState(job.state)}${error ? ` · ${reason(error.code)}` : stage ? ` · ${stage}` : ''}`;
           // What ran, on which edition, how it ended, how many passages, how long, and when (coherence review W5).
           line.replaceChildren(el('span', 'run-kind', label(job.kind, kinds)));
           if (detail.editions?.length) line.append(el('span', 'run-edition muted', detail.editions.join(' · ')));
@@ -183,7 +189,8 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
             }, 'quiet'));
           }
           line.append(actions, toggle);
-          note.replaceChildren(); if (error) note.append(el('p', 'finding', error.message)); if (detail.worker_error) note.append(el('p', 'muted', detail.worker_error));
+          note.replaceChildren(); if (error) note.append(el('p', 'finding', error.message));
+          if (job.state === 'queued' && !processingOn()) note.append(el('p', 'muted', 'Will not start until processing is on.')); if (detail.worker_error) note.append(el('p', 'muted', detail.worker_error));
           if (detail.alert) {
             const {state, error: deliveryError} = detail.alert;
             const message = state === 'sent' ? 'Failure email accepted by Resend.'
@@ -196,7 +203,7 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
           }
           note.hidden = !note.childElementCount;
         };
-        render(detail); rows.set(job.id, {updated: job.updated_at, render});
+        render(detail); rows.set(job.id, {updated: job.updated_at, detail, render});
         card.prepend(line, note); list.append(card);
       }
       before = page.next_before ?? 0; footer.replaceChildren();

@@ -60,27 +60,27 @@ async function removeWithHeldRefresh(access: Awaited<ReturnType<typeof hostedAcc
 
 test('a superseded roster refresh does not report its removal over a newer grant', async ({page}) => {
   const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
-  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  await expect(access.getByText('xeditor · Collaborator', {exact: true})).toBeVisible();
   // The refresh after the removal reads the roster without the editor, then arrives last.
   const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
-  await username.fill('xeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
-  await expect(status).toHaveText('Granted editor access to xeditor.');
+  await username.fill('xeditor'); await access.getByRole('button', {name: 'Add collaborator', exact: true}).click();
+  await expect(status).toHaveText('Granted access to xeditor.');
   removal.release(); await removal.finished();
-  await expect(status).toHaveText('Granted editor access to xeditor.');
-  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  await expect(status).toHaveText('Granted access to xeditor.');
+  await expect(access.getByText('xeditor · Collaborator', {exact: true})).toBeVisible();
 });
 
 test('a superseded roster refresh that fails is not reported over a newer one', async ({page}) => {
   const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
-  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  await expect(access.getByText('xeditor · Collaborator', {exact: true})).toBeVisible();
   roster.failRead = true;
   const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
   roster.failRead = false;
-  await username.fill('yeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
-  await expect(status).toHaveText('Granted editor access to yeditor.');
+  await username.fill('yeditor'); await access.getByRole('button', {name: 'Add collaborator', exact: true}).click();
+  await expect(status).toHaveText('Granted access to yeditor.');
   removal.release(); await removal.finished();
   await expect(page.locator('#notifications .notice.error')).toHaveCount(0);
-  await expect(status).toHaveText('Granted editor access to yeditor.');
+  await expect(status).toHaveText('Granted access to yeditor.');
 });
 
 test('usernames up to 100 characters are accepted however the browser counts them', async ({page}) => {
@@ -89,11 +89,11 @@ test('usernames up to 100 characters are accepted however the browser counts the
   const longest = '𝔞'.repeat(100);
   await username.fill(longest);
   await expect(username).toHaveValue(longest);
-  await access.getByRole('button', {name: 'Add editor', exact: true}).click();
-  await expect(status).toHaveText(`Granted editor access to ${longest}.`);
+  await access.getByRole('button', {name: 'Add collaborator', exact: true}).click();
+  await expect(status).toHaveText(`Granted access to ${longest}.`);
   expect(roster.grants).toEqual([longest]);
   await username.fill('a'.repeat(101));
-  await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await access.getByRole('button', {name: 'Add collaborator', exact: true}).click();
   await expect.poll(() => username.evaluate((input: HTMLInputElement) => input.validationMessage)).toBe('Use a username of up to 100 characters.');
   expect(roster.grants).toEqual([longest]);
 });
@@ -101,11 +101,11 @@ test('usernames up to 100 characters are accepted however the browser counts the
 test('a username typed while a grant is pending stays for the next grant', async ({page}) => {
   const {access, roster, username, status} = await hostedAccess(page, []);
   const pending = gate(); roster.holdGrant = pending.held;
-  await username.fill('firsteditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await username.fill('firsteditor'); await access.getByRole('button', {name: 'Add collaborator', exact: true}).click();
   await expect.poll(() => roster.grants).toEqual(['firsteditor']);
   await username.fill('secondeditor');
   pending.release();
-  await expect(status).toHaveText('Granted editor access to firsteditor.');
+  await expect(status).toHaveText('Granted access to firsteditor.');
   await expect(username).toHaveValue('secondeditor');
 });
 
@@ -150,23 +150,23 @@ async function watchOffline(page: Page) {
 
 test('a superseded roster refresh that loses its connection never says the library is offline', async ({page}) => {
   const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
-  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  await expect(access.getByText('xeditor · Collaborator', {exact: true})).toBeVisible();
   // Watched from before the older refresh starts: its cancellation must not say Offline even for a moment.
   const offline = await watchOffline(page);
   roster.dropRead = true;
   const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
   roster.dropRead = false;
-  await username.fill('yeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
-  await expect(status).toHaveText('Granted editor access to yeditor.');
+  await username.fill('yeditor'); await access.getByRole('button', {name: 'Add collaborator', exact: true}).click();
+  await expect(status).toHaveText('Granted access to yeditor.');
   // The newer refresh answered; the older one, cut off afterwards, says nothing about the library.
   removal.release(); await removal.finished();
   expect(await offline()).toBe(false);
-  await expect(status).toHaveText('Granted editor access to yeditor.');
+  await expect(status).toHaveText('Granted access to yeditor.');
 });
 
 test('a roster read still pending when its Access section is replaced never says the library is offline', async ({page}) => {
   const {access, roster} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
-  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  await expect(access.getByText('xeditor · Collaborator', {exact: true})).toBeVisible();
   const offline = await watchOffline(page);
   roster.dropRead = true;
   const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
