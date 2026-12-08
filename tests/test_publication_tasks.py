@@ -4,9 +4,10 @@ import sys
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 from test_backups import completed, upload
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.backups import audit_database
 from kanava.completion_contracts import PublicationTaskControl, PublicationTaskCreate
 from kanava.contracts import PublicationRender, PublicationRequest
@@ -62,10 +63,6 @@ def test_preview_rolls_back_every_artifact_and_pages_exact_units(publication):
 
 @pytest.mark.parametrize('mode', ['draft', 'final'])
 def test_preview_respects_status_without_publishing_or_weakening_final_checks(publication, mode):
-    from fastapi.testclient import TestClient
-
-    from kanava.api import create_app
-
     s, pid, request = publication
     request = request.model_copy(update={'mode': mode})
     app = create_app(s.workspace.repo.directory, enable_workers=False)
@@ -87,6 +84,22 @@ def test_preview_respects_status_without_publishing_or_weakening_final_checks(pu
     assert error.value.code == 'PUBLICATION_NOT_READY'
     assert len(error.value.diagnostics) == 4
     assert authority_counts(s) == before
+
+
+def test_publication_control_route_cancels_the_current_task_version(publication):
+    s, pid, request = publication
+    task = task_for(s, pid, request)
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        path = f"/api/publication-tasks/{task['task_id']}"
+        body = {'operation_id': 'cancel-publication', 'action': 'cancel', 'expected_version': task['entity_version']}
+        refused = client.post(path + '/control', json={**body, 'expected_version': task['entity_version'] + 1})
+        assert (refused.status_code, refused.json()['code']) == (409, 'REVISION_CONFLICT')
+
+        cancelled = client.post(path + '/control', json=body).raise_for_status().json()
+        assert cancelled['state'] == 'cancelled'
+        assert client.get(path).raise_for_status().json() == cancelled
+        assert not s.publication_tasks.run_next()
 
 
 def test_real_renderer_commits_task_and_complete_batch_once(publication):
