@@ -99,7 +99,7 @@ python -m kanava.server_cli --root /var/lib/kanava list-agents USER
 python -m kanava.server_cli --root /var/lib/kanava revoke-agent USER CREDENTIAL_ID
 ```
 
-`agent-credential-list` uses `GET /auth/agents` to list public metadata for the authenticated account, including unexpired legacy tokens. `agent-credential-revoke` uses `DELETE /auth/agents/CREDENTIAL_ID` to revoke a credential in that account. The inventory includes the revocation time for revoked named grants. Revoking a legacy token removes it from the inventory.
+`agent-credential-list` uses `GET /auth/agents` to list public metadata for the authenticated account, including unexpired legacy tokens. `agent-credential-revoke` uses `DELETE /auth/agents/CREDENTIAL_ID` to revoke a credential in that account. The inventory includes the revocation time for revoked named grants. Revoking a legacy token removes it from the inventory. A person signed in to the hosted app sees the same inventory in Settings → Agent access, with when each was added and last used, and revokes it there.
 
 The server checks account enablement and revocation on authenticated requests. Password reset invalidates the account's persistent grants and existing credentials. Revocation is deliberate and must not be undone by automatically issuing a new credential with operator privileges.
 

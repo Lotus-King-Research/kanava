@@ -1,6 +1,6 @@
 import {dictionaryEntry} from './dictionaries';
-import {stamped} from './dates';
-import {runState} from './labels';
+import {stamped, timestamp} from './dates';
+import {passageLabel, runState} from './labels';
 import {ApiError, api, button, el, field, input, notify, report, select} from './client';
 import type {CorpusEntry, DictionaryEntry, MemoryEntry, ResearchAction, ResearchDetail, ResearchHistory} from './types';
 
@@ -27,6 +27,12 @@ interface ConcordanceHit {
 }
 interface ConcordanceResult {
   tests: {id: string; hits: ConcordanceHit[]; truncated: boolean}[];
+}
+/** One retained search (GET /concordance/history): what was asked and the answer as it was given. */
+interface ConcordanceSearch {
+  created_at: string; actor: string; status: number; format: string;
+  request: {segment?: {segment_id: number}; focus?: string} | null;
+  response: {tests?: {hits: ConcordanceHit[]}[]; message?: string} | null;
 }
 const commands: {value: ResearchAction; label: string}[] = [
   {value: 'keyword', label: 'Research keyword'}, {value: 'suggest_translation', label: 'Suggest translation'},
@@ -145,11 +151,41 @@ export class ResearchPane {
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
         results.replaceChildren(el('p', 'muted', error.message));
-      } finally { search.disabled = false; }
+      } finally { search.disabled = false; if (earlier.open) void searches(0).catch(report); }
     };
     const search = button('Find parallels', run, 'primary');
     focus.onkeydown = event => { if (event.key === 'Enter' && !search.disabled) void run().catch(report); };
-    container.append(field('Tibetan focus', focus), search, results);
+    // The project's earlier searches, an agent's too, each with the answer it got (#412). Show puts that answer back.
+    const earlier = el('details', 'concordance-history'), list = el('div'), more = el('div', 'panel-actions');
+    earlier.append(el('summary', '', 'Earlier searches'), list, more);
+    const shown = (item: ConcordanceSearch) => {
+      const tests = item.response?.tests ?? [], hits = item.format === 'full' ? tests.flatMap(test => test.hits) : [];
+      results.replaceChildren(...hits.map(hit => this.concordanceCard(hit)));
+      if (item.status !== 200) results.append(el('p', 'muted', item.response?.message ?? 'This search did not complete.'));
+      else if (!hits.length) results.append(el('p', 'muted', tests.some(test => test.hits.length) ? 'This search kept a shortened answer.' : 'No matching Tibetan passages found.'));
+    };
+    let reading = 0;
+    const searches = async (before: number) => {
+      const own = ++reading, params = new URLSearchParams({project_id: origin.projectId, limit: '20'});
+      if (before) params.set('before', String(before));
+      const page = await api<{items: ConcordanceSearch[]; next_before: number | null}>(`/concordance/history?${params}`);
+      if (own !== reading || !earlier.isConnected) return;
+      if (!before) list.replaceChildren();
+      for (const item of page.items) {
+        const found = (item.response?.tests ?? []).reduce((sum, test) => sum + test.hits.length, 0);
+        const card = el('article', 'reference-entry'), about = el('small', 'muted');
+        about.append(timestamp(item.created_at), item.actor === 'agent' ? ' · Agent' : '',
+          item.status === 200 ? ` · ${found} ${found === 1 ? 'parallel' : 'parallels'}` : ' · did not complete');
+        card.append(el('h4', '', item.request?.segment ? passageLabel(item.request.segment.segment_id) : 'Without a passage'), about,
+          item.request?.focus ? el('div', 'tibetan reference-source', item.request.focus) : el('p', 'muted', 'Whole passage'),
+          button('Show results', () => shown(item), 'quiet'));
+        list.append(card);
+      }
+      if (!list.childElementCount) list.append(el('p', 'muted', 'No searches yet.'));
+      more.replaceChildren(...page.next_before ? [button('More searches', () => searches(page.next_before!), 'quiet')] : []);
+    };
+    earlier.addEventListener('toggle', () => {if (earlier.open) void searches(0).catch(report);});
+    container.append(field('Tibetan focus', focus), search, results, earlier);
   }
   private concordanceCard(hit: ConcordanceHit) {
     const {locator} = hit;
