@@ -12,7 +12,7 @@ from .contracts import DraftSave, MemoryReuse
 from .errors import fail
 from .integrity import digest, json_bytes
 from .policy_matching import PolicyMatcher
-from .storage import identity
+from .storage import SHARED_PROJECT, identity
 
 
 class Memory:
@@ -121,8 +121,10 @@ class Memory:
         row = db.execute('SELECT * FROM memory_index WHERE record_id=?', (record_id,)).fetchone()
         if not row:
             fail('NOT_FOUND', 'This retained record is not a translation memory entry.', 404)
-        value = self.r.load(db, record_id)
         edition = self.w.edition(db, row['edition_id'])
+        if SHARED_PROJECT.get() and edition.project_id != SHARED_PROJECT.get():
+            fail('NOT_FOUND', 'This retained record is not a translation memory entry.', 404)
+        value = self.r.load(db, record_id)
         project, _ = self.r.entity(db, edition.project_id, kind='project')
         head = self.w.head(db, edition.translation_edition_id, row['segment_id'])
         draft = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (row['edition_id'], row['segment_id'])).fetchone()
@@ -191,6 +193,9 @@ class Memory:
         if edition_id:
             clauses.append('m.edition_id=?')
             args.append(edition_id)
+        if project := SHARED_PROJECT.get():
+            clauses.append('e.project_id=?')
+            args.append(project)
         if language:
             clauses.append("json_extract(e.data,'$.target_language')=?")
             args.append(language)
@@ -294,7 +299,7 @@ class Memory:
         # Retain every historical source version, including intermediate
         # ancestors. Page the returned hits without retaining the complete hit set.
         hits, matched = [], 0
-        for source in self.r.entities(db, 'source_edition'):
+        for source in self.r.entities(db, 'source_edition', SHARED_PROJECT.get()):
             project, _ = self.r.entity(db, source['project_id'], kind='project')
             pending = list(dict.fromkeys([source['base_text_version_id'], source['active_text_version_id']]))
             seen = set()
