@@ -1,7 +1,8 @@
 """Thread scope, automatic AI assignment, freshness, and shared annotation history."""
 import pytest
+from fastapi.testclient import TestClient
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.contracts import DraftSave, ExecutionRecord
 from kanava.errors import KanavaError
 from kanava.note_contracts import AnnotationResponse, ThreadPost, ThreadUpdate
@@ -177,7 +178,7 @@ def test_needs_review_stays_open_and_ai_comments_do_not_schedule_themselves(note
     assert s.note_threads.comments(pid, note['annotation_id'])['thread']['task']['state'] == 'queued'
 
 
-def test_blocked_translator_is_retryable_without_claiming_completion(notes):
+def test_thread_retry_route_requeues_blocked_work_without_claiming_completion(notes):
     s, pid, eid, _ = notes
     note = post(s, pid, eid, segment_id=1, assigned_to='translator')
     cli = NoteCli(s)
@@ -187,10 +188,15 @@ def test_blocked_translator_is_retryable_without_claiming_completion(notes):
     assert Pipeline(s, cli).run_next()
     thread = s.note_threads.comments(pid, note['annotation_id'])['thread']
     assert thread['state'] == 'open' and thread['task']['state'] == 'blocked'
-    from kanava.note_contracts import ThreadRetry
-    request = ThreadRetry(operation_id=identity(), edition_id=eid, expected_revision=1)
-    job = s.note_threads.retry(pid, note['annotation_id'], request)
-    assert s.note_threads.retry(pid, note['annotation_id'], request) == job
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        path = f"/api/projects/{pid}/threads/{note['annotation_id']}/retry"
+        body = {'operation_id': 'retry-translator', 'edition_id': eid, 'expected_revision': note['entity_version']}
+        job = client.post(path, json=body).raise_for_status().json()
+        assert job['job_id'] != thread['task']['id']
+        assert client.post(path, json=body).raise_for_status().json() == job
+        refused = client.post(path, json={**body, 'operation_id': 'retry-already-queued'})
+        assert (refused.status_code, refused.json()['code']) == (409, 'REVISION_CONFLICT')
     assert Pipeline(s, NoteCli(s, edit=False)).run_next()
     assert s.note_threads.comments(pid, note['annotation_id'])['thread']['state'] == 'completed'
 

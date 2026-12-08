@@ -1,8 +1,9 @@
 """Answerable points (Q13), merged doubts (T5) and honest Ready (Q14): one decision record per point, attributed and
 bound to the revision and evidence it answered. See docs/history/WEAK-SPOTS-20261207.md."""
 import pytest
+from fastapi.testclient import TestClient
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.contracts import PointDecision, ReadyInput
 from kanava.errors import KanavaError
 from kanava.note_contracts import ThreadPost, ThreadUpdate
@@ -181,6 +182,24 @@ def test_a_decision_belongs_to_its_review_and_never_carries_to_a_newer_one(passa
     with pytest.raises(KanavaError) as error:
         decide(s, eid, point['point_id'], 'keep')
     assert error.value.code == 'POINT_SUPERSEDED'
+
+
+def test_point_route_records_the_answer_and_refuses_a_superseded_point(passage):
+    s, _, eid = passage
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        passage_path = f'/api/editions/{eid}/segments/1'
+        point = client.get(passage_path).raise_for_status().json()['points'][0]
+        path = f"{passage_path}/points/{point['point_id']}"
+        body = {'operation_id': 'keep-point', 'outcome': 'keep', 'reason': 'The established rendering.'}
+        decision = client.post(path, json=body).raise_for_status().json()['decision']
+        assert decision['actor'] == 'local-user' and decision['reason'] == body['reason']
+        assert client.get(passage_path).json()['points'][0]['decision'] == decision
+
+        review_fixture(s, eid, 1, findings=FINDINGS)
+        refused = client.post(path, json={**body, 'operation_id': 'keep-stale-point'})
+        assert (refused.status_code, refused.json()['code']) == (409, 'POINT_SUPERSEDED')
+        assert all(point['decision'] is None for point in client.get(passage_path).json()['points'])
 
 
 def test_asking_the_translator_records_the_question_and_a_reply_links_without_deciding(passage):
