@@ -21,6 +21,20 @@ from .concordance_output import compact_concordance
 from .contracts import DraftSave, PublicationRequest
 from .project_policy import operation_key as _key
 
+_EDITORIAL_WRITES = {
+    "thread-post": ("POST", "/api/projects/{project_id}/threads", ("project_id",),
+                    "ThreadPost", "Post a note or reply to a thread."),
+    "thread-update": ("PATCH", "/api/projects/{project_id}/threads/{note_id}", ("project_id", "note_id"),
+                      "ThreadUpdate", "Edit a note or change its assignment or state."),
+    "thread-retry": ("POST", "/api/projects/{project_id}/threads/{note_id}/retry", ("project_id", "note_id"),
+                     "ThreadRetry", "Retry Translator work on a thread."),
+    "point-answer": ("POST", "/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}",
+                     ("edition_id", "segment_id", "point_id"), "PointDecision", "Keep or reopen a passage point."),
+    "translation-issues-resolve": ("POST", "/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve",
+                                   ("edition_id", "segment_id"), "TranslationIssueResolution",
+                                   "Resolve translator questions using completed investigations."),
+}
+
 
 class AgentError(Exception):
     def __init__(self, code, message, **details):
@@ -138,6 +152,17 @@ def _parser():
     control.add_argument("job_id")
     control.add_argument("action", choices=("pause", "cancel", "resume", "retry"))
     control.add_argument("--expected-state", help="Apply only if the job still has this state.")
+    resume = commands.add_parser("processing-resume", help="Resume stopped processing for a project.")
+    resume.add_argument("project_id")
+    review_again = commands.add_parser("review-again", help="Review an edition under its current instructions.")
+    review_again.add_argument("edition_id")
+    review_again.add_argument("--operation-id", required=True)
+    for name, (_, _, arguments, model, help_text) in _EDITORIAL_WRITES.items():
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--base-url", default=argparse.SUPPRESS)
+        for argument in arguments:
+            command.add_argument(argument, type=int if argument == "segment_id" else str)
+        command.add_argument("--input", type=Path, required=True, help=f"Native {model} JSON (see schema {model}).")
     wait = commands.add_parser("wait", help="Wait a bounded time for a project to be ready for human review.")
     wait.add_argument("project_id")
     wait.add_argument("--timeout", type=_timeout, default=60)
@@ -191,8 +216,8 @@ def _parser():
     reader.add_argument("publication_id")
     reader.add_argument("--operation-id", required=True)
     reader.add_argument("--restricted", action="store_true", help="Ask readers to acknowledge authorization before opening the public files.")
-    for command in (translate, prepare, start, status, control, wait, passage, alignments, proposals, alignment,
-                    commit, save_draft, fix, phonetics, export, reader, carry, carry_run, suggestion):
+    for command in (translate, prepare, start, status, control, resume, review_again, wait, passage, alignments,
+                    proposals, alignment, commit, save_draft, fix, phonetics, export, reader, carry, carry_run, suggestion):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     return parser
 
@@ -457,6 +482,14 @@ def _execute(client, args):
         return agent_review.collect(client, args, _request, AgentError, _key, _write_output)
     if args.command in agent_review.COMMANDS:
         return agent_review.execute(client, args, _request, AgentError)
+    if args.command in _EDITORIAL_WRITES:
+        method, route, arguments, _, _ = _EDITORIAL_WRITES[args.command]
+        path = route.format(**{argument: _id(str(getattr(args, argument))) for argument in arguments})
+        return _request(client, method, path, json=json.loads(args.input.read_text(encoding="utf-8")))
+    if args.command == "processing-resume":
+        return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/processing/resume")
+    if args.command == "review-again":
+        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/review-again", operation_id=args.operation_id)
     if args.command == "api-get":
         if args.output is None:
             return _request(client, "GET", args.path)

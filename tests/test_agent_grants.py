@@ -8,12 +8,15 @@ import time
 import pytest
 import test_hosted as protocol
 from fastapi.testclient import TestClient
+from test_pipeline import FixtureCli
 
-from kanava import server_cli
+from kanava import agent_cli, server_cli
 from kanava.accounts import Accounts
 from kanava.api import create_app
+from kanava.contracts import TranslationIssue
 from kanava.errors import KanavaError
 from kanava.hosted import create_hosted_app
+from scripts.annotation_fixture import NoteCli
 
 hosted = protocol.hosted
 
@@ -24,6 +27,123 @@ def grant(app, account_id, label="Synthetic workstation"):
 
 def headers(issued, **extra):
     return {"Authorization": "Bearer " + issued["token"], "X-Kanava-Client": "agent-cli", **extra}
+
+
+def test_saved_connection_runs_native_editorial_writes(hosted, tmp_path, capsys, monkeypatch):
+    app, client, first, _ = hosted
+    protocol.login(client)
+    issued = grant(app, first)
+    token_file = tmp_path / 'transfer.token'
+    token_file.write_text(issued['token'], encoding='ascii')
+    token_file.chmod(0o600)
+    monkeypatch.setattr(agent_cli.httpx, 'Client', lambda **kwargs: TestClient(
+        app, base_url=kwargs['base_url'], headers=kwargs['headers'], follow_redirects=kwargs['follow_redirects']))
+    request_file = tmp_path / 'request.json'
+
+    def call(*args, body=None, exit_code=0):
+        argv = list(args)
+        if body is not None:
+            request_file.write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
+            argv.extend(['--input', str(request_file)])
+        code = agent_cli.main(argv)
+        output = capsys.readouterr()
+        assert issued['token'] not in output.out + output.err
+        assert code == exit_code, output.out
+        return json.loads(output.out)
+
+    call('connection-add', 'editorial', '--default', '--base-url', protocol.ORIGIN, '--token-file', str(token_file))
+    token_file.unlink()
+    created = client.post('/api/projects', headers={'Origin': protocol.ORIGIN, 'X-Kanava-Client': 'browser',
+                                                    'X-Operation-Id': 'import-editorial'},
+                          json={'text': 'བོད་ ཡིག།', 'include_word_translation': False})
+    assert created.status_code == 200, created.text
+    project = created.json()
+    pid = project['project']['project_id']
+    eid = project['editions'][0]['translation_edition_id']
+    services = app.state.libraries[(first, 'library')].state.services
+    pipeline = services.pipeline
+    fixture = FixtureCli(services)
+    fixture.review_outcome = 'pass'
+
+    def with_question(operation, result):
+        if operation == 'translation':
+            for output in result.outputs:
+                output.translation_issues = [TranslationIssue(code='ambiguous_reading', source_token_ids=[1],
+                                                              note='Which reading is attested?')]
+        elif operation == 'review':
+            result.findings = []
+        return result
+
+    fixture.transform_result = with_question
+    pipeline.cli = fixture
+    assert pipeline.run_next()
+    passage_path = f'/api/editions/{eid}/segments/1'
+    initial = client.get(passage_path).json()
+    point_id = initial['points'][0]['point_id']
+    answer = call('point-answer', eid, '1', point_id,
+                  body={'operation_id': 'answer', 'outcome': 'keep', 'reason': 'Keep the attested wording.'})
+    assert answer['decision']['actor'] == 'agent' and answer['decision']['ready_event_id'] is None
+    assert client.get(passage_path).json()['points'][0]['decision'] == answer['decision']
+
+    note = call('thread-post', pid, body={'operation_id': 'post', 'note_id': 'reading', 'edition_id': eid,
+                                         'segment_id': 1, 'body': 'Investigate the Tibetan reading.',
+                                         'assigned_to': 'reviewer'})
+    reply = {'operation_id': 'reply', 'note_id': 'context', 'parent_id': 'reading', 'edition_id': eid,
+             'body': 'Look for a witness to the reading བོད་.'}
+    posted_reply = call('thread-post', pid, body=reply)
+    assert call('thread-post', pid, body=reply) == posted_reply
+    assert note['actor'] == posted_reply['actor'] == 'agent'
+    update = {'operation_id': 'assign', 'edition_id': eid, 'expected_revision': note['entity_version'],
+              'assigned_to': 'translator'}
+    stale = call('thread-update', pid, 'reading', exit_code=1,
+                 body={**update, 'expected_revision': note['entity_version'] + 1})
+    assert stale['error']['code'] == 'REVISION_CONFLICT'
+    assigned = call('thread-update', pid, 'reading', body=update)
+    assert assigned['actor'] == 'agent' and assigned['assigned_to'] == 'translator'
+
+    def unavailable(_profile):
+        raise KanavaError('RATE_LIMITED', 'Fixture account unavailable.')
+
+    blocked = NoteCli(services)
+    blocked.preflight = unavailable
+    pipeline.cli = blocked
+    assert pipeline.run_next()
+    comments_path = f'/api/projects/{pid}/threads/reading/comments'
+    thread = client.get(comments_path).json()['thread']
+    assert thread['task']['state'] == 'blocked'
+    assert call('processing-resume', pid) == {'resumed': 1}
+    assert call('processing-resume', pid) == {'resumed': 0}
+    assert pipeline.run_next()
+    retry = {'operation_id': 'retry', 'edition_id': eid, 'expected_revision': assigned['entity_version']}
+    retried = call('thread-retry', pid, 'reading', body=retry)
+    assert retried['job_id'] != thread['task']['id']
+    assert call('thread-retry', pid, 'reading', body=retry) == retried
+    pipeline.cli = NoteCli(services, edit=False)
+    assert pipeline.run_next()
+    comments = client.get(comments_path).json()
+    assert comments['thread']['state'] == 'completed'
+    assert [entry['actor'] for entry in comments['entries']] == ['agent', 'translator-ai']
+
+    pipeline.cli = fixture
+    again = ('review-again', eid, '--operation-id', 'review-investigation')
+    queued = call(*again)
+    assert queued['job_id'] and call(*again) == queued
+    assert pipeline.run_next()
+    latest = client.get(passage_path).json()
+    assert latest['reviews'][-1]['review_event_id'] != initial['reviews'][-1]['review_event_id']
+    resolution = {'operation_id': 'resolve-reading', 'expected_revision': latest['head']['revision'],
+                  'expected_draft_sequence': latest['draft']['sequence'] if latest['draft'] else 0,
+                  'review_event_id': latest['reviews'][-1]['review_event_id'], 'issue_indexes': [0],
+                  'evidence_annotation_ids': [comments['entries'][-1]['annotation_id']],
+                  'reason': 'The completed investigation supports the current wording.'}
+    resolved = call('translation-issues-resolve', eid, '1', body=resolution)
+    assert call('translation-issues-resolve', eid, '1', body=resolution) == resolved
+    note_id = resolved['resolution_annotation_id']
+    assert client.get(f'/api/projects/{pid}/editorial/notes/{note_id}').json()['actor'] == 'agent'
+    after = client.get(passage_path).json()
+    assert after['head']['translation_issues'] == []
+    assert after['head']['target_text'] == initial['head']['target_text']
+    assert not after['ready'] and all(review['reviewer_kind'] == 'ai' for review in after['reviews'])
 
 
 def test_persistent_grant_restart_metadata_and_legacy_lifetimes(hosted, monkeypatch):
