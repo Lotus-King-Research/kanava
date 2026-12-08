@@ -48,6 +48,16 @@ def isolated_agent_connections(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def person_actor():
+    """Direct service calls that stand in for an editor's authenticated request."""
+    token = storage.AUDIT_ACTOR.set('local-user')
+    try:
+        yield
+    finally:
+        storage.AUDIT_ACTOR.reset(token)
+
+
+@pytest.fixture
 def work(tmp_path):
     w = Workspace(Repository(tmp_path))
     p = Projects(w)

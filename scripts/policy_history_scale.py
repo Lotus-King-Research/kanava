@@ -10,10 +10,12 @@ import json
 import platform
 import sqlite3
 import time
+from contextvars import copy_context
 from pathlib import Path
 
 from kanava.api import Services
 from kanava.contracts import DraftCommit, DraftSave, PolicyInput, ReadyInput, ReviewResponse
+from kanava.storage import AUDIT_ACTOR
 from scripts.serve_test import seed
 
 
@@ -48,17 +50,19 @@ def seed_reviewed(s, revisions):
     sequence, revision = 0, 1
     group = {'source_token_ids': [1, 3, 4], 'target_token_ids': [1, 3, 5, 6], 'kind': 'lexical',
              'reason': None, 'transliteration_tag': None, 'transliteration_profile_ref': None}
+    person = copy_context()
+    person.run(AUDIT_ACTOR.set, 'local-user')
     for number in range(1, revisions + 1):
-        draft = s.editor.save(eid, 1, DraftSave(operation_id=f'reviewed-draft-{number}', client_id='synthetic-scale',
+        draft = person.run(s.editor.save, eid, 1, DraftSave(operation_id=f'reviewed-draft-{number}', client_id='synthetic-scale',
             expected_sequence=sequence, expected_parent_revision=revision, text=f'Reviewed scale {number:05d}.',
             source_token_snapshot_id=pair['source_token_snapshot_id'], alignment=[group]))
-        accepted = s.editor.commit(eid, 1, DraftCommit(operation_id=f'reviewed-commit-{number}',
+        accepted = person.run(s.editor.commit, eid, 1, DraftCommit(operation_id=f'reviewed-commit-{number}',
             expected_sequence=draft['sequence'], expected_parent_revision=revision, reason='Explicit synthetic scale revision'))
         pair, sequence = accepted['revision'], accepted['draft']['sequence']
         revision = pair['revision']
-        s.editor.review(pair['pair_revision_id'], ReviewResponse(outcome='pass', findings=[]), 'human',
+        person.run(s.editor.review, pair['pair_revision_id'], ReviewResponse(outcome='pass', findings=[]), 'human',
                         operation_id=f'synthetic-review-{number}')
-        s.editor.ready(eid, 1, ReadyInput(revision=revision, acknowledge_findings=True), f'synthetic-ready-{number}')
+        person.run(s.editor.ready, eid, 1, ReadyInput(revision=revision, acknowledge_findings=True), f'synthetic-ready-{number}')
         if number % 100 == 0:
             print('Synthetic reviewed revisions:', number, flush=True)
     return p, eid

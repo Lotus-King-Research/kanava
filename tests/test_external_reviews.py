@@ -551,7 +551,7 @@ def test_api_ui_coverage_and_frozen_draft_qc_inventory(review_work):
         assert all(item["findings"][0]["code"] == "ALIGNMENT_INCOMPLETE" for item in qc["items"])
 
 
-def test_review_status_uses_native_current_human_ready_not_historical_row(accepted_work):
+def test_review_status_uses_native_current_human_ready_not_historical_row(accepted_work, person_actor):
     services, project, eid, _ = accepted_work
     services.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), key())
     run = services.external_reviews.start(project["project"]["project_id"], ReviewRunStart(operation_id=key(),

@@ -5,13 +5,42 @@ import pytest
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
-from kanava.api import create_app
+from kanava.api import Services, create_app
+from kanava.contracts import AnnotationInput, AnnotationSave, DraftCommit, DraftSave, ReadyInput
+from kanava.errors import KanavaError
+from kanava.translation_versions import TranslationVersions
+from scripts.serve_test import seed
 
 
 def events(repo, entity_id, kind):
     with repo.connection() as db:
         return [repo.document(db, row[0]) for row in db.execute(
             "SELECT artifact_ref FROM events WHERE entity_id=? AND kind=? ORDER BY sequence", (entity_id, kind))]
+
+
+def test_writes_without_an_explicit_editor_keep_system_attribution(tmp_path):
+    services = Services(tmp_path)
+    project = seed(services)
+    eid = project['editions'][0]['translation_edition_id']
+    head = services.editor.state(eid, 1)['head']
+    draft = services.editor.save(eid, 1, DraftSave(operation_id='system-draft', client_id='worker',
+        expected_sequence=0, expected_parent_revision=1, text='Tibetan book.', alignment=head['alignment']))
+    committed = services.editor.commit(eid, 1, DraftCommit(operation_id='system-commit', expected_parent_revision=1,
+        expected_sequence=draft['sequence'], reason='Retained another rendering.'))['revision']
+    note = services.annotations.save(project['project']['project_id'], 'system-note', AnnotationSave(
+        operation_id='note', expected_revision=0, annotation=AnnotationInput(type='editorial', body='Worker note.')))
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        assert repo.document(db, draft['provenance_ref'])['actor'] == 'system'
+        assert repo.document(db, committed['change_record_ref'])['actor'] == 'system'
+    assert note['actor'] == note['last_actor'] == 'system'
+    assert services.editor.history(eid, 1)[0]['by'] == 'system'
+    latest = TranslationVersions(services).page(eid, 1)['items'][0]
+    assert latest['author'] == latest['saved_by'] == 'unknown'
+    with pytest.raises(KanavaError) as error:
+        services.editor.ready(eid, 1, ReadyInput(revision=2, acknowledge_findings=True), 'system-ready')
+    assert error.value.code == 'HUMAN_REVIEW_REQUIRED'
+    assert not events(repo, eid, 'ready.changed')
 
 
 def test_agent_and_gui_setup_events_keep_their_request_actors(tmp_path):
@@ -155,7 +184,7 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(tm
         committed = response.json()['revision']
         assert committed['revision'] == 2 and committed['origin'] == origin
         history = client.get(f'/api/editions/{eid}/segments/1/history').json()
-        assert [(item['revision'], item['by']) for item in history] == [(2, taker), (1, 'human')]
+        assert [(item['revision'], item['by']) for item in history] == [(2, taker), (1, 'ai')]
         if actor == 'agent':
             taken = client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
             assert next(p for p in taken if p['proposal_id'] == proposal['proposal_id'])['decided_by'] == 'agent'

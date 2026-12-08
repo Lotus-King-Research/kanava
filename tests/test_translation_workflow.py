@@ -1,8 +1,10 @@
 """Readiness is machine completion with visible findings, never human approval."""
 import pytest
+from fastapi.testclient import TestClient
 
-from kanava.api import Services
-from kanava.contracts import DraftSave, EditionCreate, PolicyInput, ProjectCreate
+from kanava import translation_workflow
+from kanava.api import Services, create_app
+from kanava.contracts import DraftSave, EditionCreate, PolicyInput, ProjectCreate, SegmentProposal
 from kanava.pipeline import Pipeline
 from kanava.translation_workflow import status
 from tests.test_pipeline import FixtureCli
@@ -16,6 +18,46 @@ def workflow(tmp_path):
     pipeline = Pipeline(services, fixture)
     project = services.projects.create(ProjectCreate(title='Workflow fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།'), 'import')
     return services, pipeline, fixture, project
+
+
+def test_large_workflow_status_reuses_the_report_until_another_client_writes(tmp_path, monkeypatch):
+    app = create_app(tmp_path, enable_workers=False)
+    services = app.state.services
+    count, passage = 20_000, 'ཆོས།'
+    project = services.projects.create(ProjectCreate(title='Long workflow', text='\n\n'.join([passage] * count),
+                                                     auto_process=False), 'import-long')
+    pid = project['project']['project_id']
+    eid = project['editions'][0]['translation_edition_id']
+    version_id = project['source_edition']['active_text_version_id']
+    proposal = SegmentProposal(text=passage, type='prose', formatting='body', list_item_id=None,
+                               boundary_uncertain=False, boundary_reason=None)
+    services.projects.segment(version_id, [proposal] * count, services.workspace.segmentation_ref)
+    scans = 0
+
+    def counted(*args, **kwargs):
+        nonlocal scans
+        scans += 1
+        return status(*args, **kwargs)
+
+    monkeypatch.setattr(translation_workflow, 'status', counted)
+    path = f'/api/projects/{pid}/translation-workflow'
+    with TestClient(app, base_url='http://localhost') as reader:
+        initial = reader.get(path).raise_for_status()
+        assert initial.json() == status(services, pid)
+        assert initial.json()['total_segments'] == count
+        assert any(b.get('segment_ids') == list(range(1, count + 1)) for b in initial.json()['blockers'])
+        for _ in range(3):
+            assert reader.get(path).raise_for_status().content == initial.content
+        assert scans == 1
+
+        with TestClient(create_app(tmp_path, enable_workers=False), base_url='http://localhost',
+                        headers={'x-kanava-client': 'browser-client'}) as writer:
+            writer.put(f'/api/editions/{eid}/segments/1/draft', json={
+                'operation_id': 'draft-long', 'client_id': 'browser-client', 'expected_sequence': 0,
+                'expected_parent_revision': 0, 'text': 'A working translation.'}).raise_for_status()
+        updated = reader.get(path).raise_for_status().json()
+        assert updated == status(services, pid)
+        assert updated['editions'][0]['uncommitted_drafts'] == 1 and scans == 2
 
 
 @pytest.mark.parametrize('outcome', ['pass', 'uncertain'])

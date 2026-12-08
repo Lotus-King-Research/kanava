@@ -201,7 +201,7 @@ def test_thread_retry_route_requeues_blocked_work_without_claiming_completion(no
     assert s.note_threads.comments(pid, note['annotation_id'])['thread']['state'] == 'completed'
 
 
-def test_auto_edit_clears_ready_but_never_adds_a_human_review(notes):
+def test_auto_edit_clears_ready_but_never_adds_a_human_review(notes, person_actor):
     from kanava.contracts import ReadyInput
     s, pid, eid, _ = notes
     s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), 'human-ready')

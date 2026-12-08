@@ -270,7 +270,7 @@ def test_research_request_retries_keep_pinned_draft_and_policy(library):
     assert pipeline.detail(prepared['job_id'])['job']['state']=='completed'
 
 
-def test_generated_alternatives_and_historical_readiness_are_in_memory(library):
+def test_generated_alternatives_and_historical_readiness_are_in_memory(library, person_actor):
     s,_,eid,pair=library
     s.editor.review(pair['pair_revision_id'],ReviewResponse(outcome='pass',findings=[]),'human')
     s.editor.ready(eid,1,ReadyInput(revision=1),'ready1')

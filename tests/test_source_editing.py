@@ -186,7 +186,7 @@ def test_delayed_direct_phonetic_correction_is_bound_to_the_source_version(edits
         assert client.put(path, params=current, json=fresh).raise_for_status().json() == accepted
 
 
-def test_source_checkpoint_copies_edition_policy_but_not_ready_or_heads(edits, work):
+def test_source_checkpoint_copies_edition_policy_but_not_ready_or_heads(edits, work, person_actor):
     editor, draft, w, original = edits
     _, _, policies, translations = work
     editions = [e['translation_edition_id'] for e in original['editions']]

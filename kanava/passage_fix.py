@@ -39,7 +39,7 @@ from .contracts import (
 )
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, strict_text
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import automated_editor, editor_actor, identity, now
 
 MEMBER_STOP_ERRORS = {'FIX_SUPERSEDED', 'FIX_FORMATTING', 'EXECUTION_CANCELLED'}
 SPLIT_BATCH_ERRORS = MEMBER_VALIDATION_ERRORS | REVIEW_FORMAT_ERRORS | {'CONTEXT_TOO_LARGE', 'REVIEW_INPUT_TRUNCATED'}
@@ -209,7 +209,7 @@ class PassageFixes:
             remaining = [issue for index, issue in enumerate(pair.translation_issues) if index not in indexes]
             old_ref = self.r.reference(db, pair.pair_revision_id)
             annotation_id = 'annotation_issue_resolution_' + digest(request.operation_id)[:32]
-            actor = 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user'
+            actor = editor_actor()
             self.s.annotations.save_in(db, pair.project_id, annotation_id, AnnotationSave(
                 operation_id=annotation_id, expected_revision=0, annotation=AnnotationInput(
                     type='editorial', body=request.reason, anchor_side='source', text_version_id=pair.text_version_id,
@@ -308,7 +308,7 @@ class PassageFixes:
         return eid, sid, draft, head
 
     def _apply(self, run, pair, review, sequence, value, execution, automatic, *, db=None):
-        with (nullcontext(db) if db is not None else self.r.transaction()) as db:
+        with automated_editor(), (nullcontext(db) if db is not None else self.r.transaction()) as db:
             request = self.r.load(db, execution.request_id, kind='translation_request')
             target = request['edition_targets'][0]
             eid, sid, draft, head = self._check(db, run, pair, review, sequence, policy_ref=target['edition_policy_ref'], automatic=automatic)
@@ -338,7 +338,8 @@ class PassageFixes:
                     'alignment': revised['alignment'], 'marks': marks, 'origin': 'agent',
                     'diagnostics': validation['diagnostics'],
                     'client_id': 'translation-agent', 'policy_snapshot_ref': target['edition_policy_ref'],
-                    'provenance_ref': self.r.reference(db, execution.attempt_id), 'updated_at': now()})
+                    'provenance_ref': self.r.artifact(db, {'kind': 'review_correction', 'actor': editor_actor(),
+                        'execution_ref': self.r.reference(db, execution.attempt_id)}), 'updated_at': now()})
                 self.s.editor._write_draft(db, updated)
             self.p._policy_check(db, PairRevision.model_validate(revised), self.w.segment(db, pair.text_version_id, sid),
                                  self.r.document(db, target['edition_policy_ref']), target['edition_policy_ref'])

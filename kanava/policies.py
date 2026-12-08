@@ -11,7 +11,7 @@ from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes
 from .policy_prose import semantic_entry
-from .storage import AUDIT_ACTOR, SHARED_PROJECT, now
+from .storage import SHARED_PROJECT, editor_actor, now
 
 BASELINE = "Preserve the source's meaning, qualifications, negation and uncertainty. Use modern, readable language. User style is otherwise unspecified."
 
@@ -151,7 +151,7 @@ class Policies:
                                                 | {"expected_revision": expected_revision})
             result = self._save(db, policy_id, request, source_ref=policy.get('source_ref'))
             self.r.event(db, policy_id, "policy.restored", {"restored_record_id": record_id,
-                "restored_revision": revision, "new_revision": result['policy']['revision'], "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"})
+                "restored_revision": revision, "new_revision": result['policy']['revision'], "actor": editor_actor()})
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 

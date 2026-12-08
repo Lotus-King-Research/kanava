@@ -47,7 +47,7 @@ def test_opening_index_uses_the_same_position_and_passages(library, view):
         assert first == s.reading.window(eid, ReadingWindow(segment_ids=ids), editable=view == 'editor')
 
 
-def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(library, monkeypatch):
+def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(library, monkeypatch, person_actor):
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
@@ -92,7 +92,7 @@ def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
     assert summary['english_title'] is None
 
 
-def test_ready_counts_follow_the_current_accepted_version(library):
+def test_ready_counts_follow_the_current_accepted_version(library, person_actor):
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
@@ -107,7 +107,7 @@ def test_ready_counts_follow_the_current_accepted_version(library):
     assert after['last_edited_at'] >= edition(desk.status(s, pid), 'close')['last_edited_at']
 
 
-def test_every_progress_surface_withholds_ready_after_a_guideline_change(library):
+def test_every_progress_surface_withholds_ready_after_a_guideline_change(library, person_actor):
     """The bar, the Library and the Continue card count Ready as the editor does (#119)."""
     s, project = library
     pid = project['project']['project_id']
@@ -125,7 +125,7 @@ def test_every_progress_surface_withholds_ready_after_a_guideline_change(library
     assert edition(desk.desk(s, [pid], overview=True)['projects'][pid], 'readable')['ready'] == 0
 
 
-def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path):
+def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path, person_actor):
     s = Services(tmp_path / 'library')
     project = rhythm(s)
     pid = project['project']['project_id']
@@ -142,7 +142,7 @@ def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path):
     assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 1
 
 
-def test_ready_progress_follows_a_shared_collection_selection_both_ways(library):
+def test_ready_progress_follows_a_shared_collection_selection_both_ways(library, person_actor):
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
@@ -191,7 +191,7 @@ def test_policy_inputs_change_with_every_stored_input_of_the_effective_policy(li
     assert inputs() == seen[-1]
 
 
-def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(tmp_path, monkeypatch):
+def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(tmp_path, monkeypatch, person_actor):
     """After a glossary loses many terms, only the first poll compares them with the approved passages."""
     from kanava import passages
     s = Services(tmp_path / 'library')
@@ -223,7 +223,7 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     assert len(passages.CURRENT_POLICY) == 1 and len(verdicts) == 6
 
 
-def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatch):
+def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatch, person_actor):
     """A reading-index scan fills the verdict cache with every draft and accepted passage; the Ready marks keep their
     own, so status polls compare nothing again. Even a verdict that does not fit never reloads the policies (#226)."""
     from kanava import passages
@@ -256,7 +256,7 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
     assert (len(calls), len(verdicts)) == (1, 6)
 
 
-def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_path, monkeypatch):
+def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_path, monkeypatch, person_actor):
     """More retained snapshots than the shared cache holds, interleaved passage by passage: a cold poll still reads
     and compares each snapshot's change once, not once per passage (#256)."""
     from kanava import passages
@@ -357,7 +357,7 @@ def test_desk_routes(tmp_path):
         assert (overview['with_text'], overview['accepted'], overview['ready'], overview['total']) == (8, 8, 0, 8)
 
 
-def test_overview_uses_editor_counts_for_blank_drafts_and_human_ready(library):
+def test_overview_uses_editor_counts_for_blank_drafts_and_human_ready(library, person_actor):
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
@@ -460,7 +460,7 @@ def test_attention_phrases_agree_with_their_numbers():
     assert desk.attention_counts({'ai_findings': 27}, 2) == ['27 passages with findings across 2 editions']
 
 
-def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path):
+def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path, person_actor):
     # Coherence review W4: the Library's "Waiting for you" is what each passage's inspector calls Waiting for you:
     # findings that are yours, and not Ready. Passage 9 of the rhythm fixture has a translator's question in each edition.
     services = Services(tmp_path / 'library')
@@ -499,7 +499,7 @@ def test_waiting_agrees_with_what_the_index_marks_as_findings_and_not_ready(tmp_
             assert passages.waiting(eid, db) == {'count': len(expected), 'first': expected[0] if expected else None}
 
 
-def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_path):
+def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_path, person_actor):
     # The Library's Waiting for you (one view, 5 Dec 2026): the strip's totals, the Show choice and each row's column
     # all count what a passage's inspector calls Waiting for you.
     from kanava.contracts import ProjectCreate

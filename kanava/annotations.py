@@ -7,7 +7,7 @@ from .contracts import AnnotationSave, Project
 from .domain import Workspace
 from .errors import KanavaError, fail
 from .integrity import digest
-from .storage import AUDIT_ACTOR, now
+from .storage import SYSTEM_ACTOR, editor_actor, now
 
 ANCHOR_FIELDS = ('anchor_side', 'draft_sequence', 'text_version_id', 'segment_id',
                  'translation_edition_id', 'revision', 'start', 'end', 'anchor_text')
@@ -64,10 +64,10 @@ class Annotations:
 
     def save(self, project_id: str, annotation_id: str, request: AnnotationSave):
         with self.r.transaction() as db:
-            return self.save_in(db, project_id, annotation_id, request,
-                                actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user")
+            return self.save_in(db, project_id, annotation_id, request)
 
-    def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None, source_cache=None):
+    def save_in(self, db, project_id, annotation_id, request, *, actor=None, notify=True, extra=None, source_cache=None):
+        actor = editor_actor() if actor is None else actor
         payload = attachment_fingerprint({'project_id': project_id, 'annotation_id': annotation_id,
                                           'request': request.model_dump()}, request.annotation)
         previous = previous_operation(self.r, db, request.operation_id, payload)
@@ -176,7 +176,7 @@ class Annotations:
                   **a.model_dump(), 'annotation_revision': request.expected_revision + 1,
                   'anchor_ref': anchor_ref, 'anchor_text_sha256': text_hash,
                   'previous_anchor_ref': old_anchor_ref, 'reference_refs': reference_refs,
-                  'witness_refs': witness_refs, 'actor': old.get('actor', 'local-user') if old else actor,
+                  'witness_refs': witness_refs, 'actor': old.get('actor', SYSTEM_ACTOR) if old else actor,
                   'created_at': old.get('created_at', old['updated_at']) if old else now(),
                   'last_actor': actor, 'updated_at': now(), **(extra or {})}
         revision = self.r.put_entity(db, annotation_id, 'annotation', record, request.expected_revision, project_id)
