@@ -16,9 +16,14 @@ from tests.test_project_access import USER, create, editor_client, segment, shar
 from tests.test_project_access import hosted as hosted
 
 
-def test_project_bound_routes_use_the_hosted_project_boundary(tmp_path):
-    native = create_app(tmp_path / 'local', enable_workers=False)
-    outer = create_hosted_app(tmp_path / 'hosted', ORIGIN, enable_workers=False)
+@pytest.fixture
+def route_apps(tmp_path):
+    return (create_app(tmp_path / 'local', enable_workers=False),
+            create_hosted_app(tmp_path / 'hosted', ORIGIN, enable_workers=False))
+
+
+def test_project_bound_routes_use_the_hosted_project_boundary(route_apps):
+    native, outer = route_apps
     project_keys = {
         'project_id', 'edition_id', 'source_id', 'version_id', 'draft_id', 'note_id', 'annotation_id',
         'request_id', 'job_id', 'document_id', 'publication_id', 'policy_id', 'preparation_id', 'run_id',

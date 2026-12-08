@@ -190,6 +190,54 @@ def test_saved_connection_refreshes_and_saves_library_models(hosted, saved_agent
     assert saved_agent('models-save', body=assignments, exit_code=1)['error']['code'] == 'REVISION_CONFLICT'
 
 
+def test_saved_connection_creates_updates_and_deletes_through_native_routes(hosted, saved_agent):
+    app, browser, account_id, _ = hosted
+    protocol.login(browser)
+    credential = saved_agent('connection-status')['account']['credential']['id']
+    create = ('project-create', '--operation-id', 'native-create')
+    source = {'title': 'Source checkpoint', 'text': 'ཆོས།', 'auto_process': False, 'auto_translate': False}
+    project = saved_agent(*create, body=source)
+    assert saved_agent(*create, body=source) == project
+    project_id = project['project']['project_id']
+    url = f'/api/projects/{project_id}'
+    current = browser.get(url).json()
+    update = {'operation_id': 'native-update', 'expected_version': current['project']['entity_version'],
+              'title': 'A revised title'}
+    assert saved_agent('project-manage', project_id, body=update)['title'] == update['title']
+    assert browser.get(url).json()['project']['title'] == update['title']
+    stale = saved_agent('project-manage', project_id, body={**update, 'operation_id': 'stale-update'}, exit_code=1)
+    assert stale['error']['code'] == 'REVISION_CONFLICT'
+
+    original = current['source_editions'][0]
+    derived = saved_agent('source-edition-derive', original['source_edition_id'], body={
+        'operation_id': 'native-derive', 'expected_version': original['entity_version'],
+        'name': 'New source', 'reason': 'Retain the supplied passage boundary.', 'text': source['text'],
+        'proposals': [{'text': source['text'], 'type': 'prose', 'formatting': 'body',
+                       'list_item_id': None, 'boundary_uncertain': False, 'boundary_reason': None}],
+    })
+    source_id = derived['source_edition']['source_edition_id']
+    assert browser.get(url).json()['project']['selected_source_edition_id'] == source_id
+    document = saved_agent('publication-capture', project_id, '--operation-id', 'native-capture',
+                           body={'source_edition_id': source_id, 'layout': 'source'})
+    publication = saved_agent('publication-render', project_id, '--operation-id', 'native-render',
+                              body={'document_id': document['document_id'], 'formats': ['text']})
+    publication_id = publication['publication_id']
+    assert browser.get(url + '/publications').json() == [publication]
+    delete = ('publication-delete', publication_id, '--operation-id', 'native-delete')
+    receipt = saved_agent(*delete)
+    assert receipt['deleted'] and saved_agent(*delete) == receipt
+    assert browser.get(url + '/publications').json() == []
+
+    repo = app.state.libraries[account_id, 'library'].state.services.workspace.repo
+    with repo.connection() as db:
+        rows = db.execute("SELECT kind,artifact_ref FROM events WHERE entity_id IN (?,?) AND kind IN "
+                          "('pipeline.paused','source.derived','publication.deleted')", (project_id, source_id))
+        events = {kind: repo.document(db, ref) for kind, ref in rows}
+        assert events.keys() == {'pipeline.paused', 'source.derived', 'publication.deleted'}
+        for event in events.values():
+            assert (event['actor'], event['account_id'], event['credential_id']) == ('agent', account_id, credential)
+
+
 def test_persistent_grant_restart_metadata_and_legacy_lifetimes(hosted, monkeypatch):
     app, client, first, _ = hosted
     accounts = app.state.accounts
