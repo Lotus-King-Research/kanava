@@ -10,7 +10,7 @@ import test_hosted as protocol
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
-from kanava import agent_cli, server_cli
+from kanava import agent_cli, model_catalog, server_cli
 from kanava.accounts import Accounts
 from kanava.api import create_app
 from kanava.contracts import TranslationIssue
@@ -29,9 +29,9 @@ def headers(issued, **extra):
     return {"Authorization": "Bearer " + issued["token"], "X-Kanava-Client": "agent-cli", **extra}
 
 
-def test_saved_connection_runs_native_editorial_writes(hosted, tmp_path, capsys, monkeypatch):
-    app, client, first, _ = hosted
-    protocol.login(client)
+@pytest.fixture
+def saved_agent(hosted, tmp_path, capsys, monkeypatch):
+    app, _, first, _ = hosted
     issued = grant(app, first)
     token_file = tmp_path / 'transfer.token'
     token_file.write_text(issued['token'], encoding='ascii')
@@ -53,6 +53,13 @@ def test_saved_connection_runs_native_editorial_writes(hosted, tmp_path, capsys,
 
     call('connection-add', 'editorial', '--default', '--base-url', protocol.ORIGIN, '--token-file', str(token_file))
     token_file.unlink()
+    return call
+
+
+def test_saved_connection_runs_native_editorial_writes(hosted, saved_agent):
+    app, client, first, _ = hosted
+    protocol.login(client)
+    call = saved_agent
     created = client.post('/api/projects', headers={'Origin': protocol.ORIGIN, 'X-Kanava-Client': 'browser',
                                                     'X-Operation-Id': 'import-editorial'},
                           json={'text': 'བོད་ ཡིག།', 'include_word_translation': False})
@@ -144,6 +151,42 @@ def test_saved_connection_runs_native_editorial_writes(hosted, tmp_path, capsys,
     assert after['head']['translation_issues'] == []
     assert after['head']['target_text'] == initial['head']['target_text']
     assert not after['ready'] and all(review['reviewer_kind'] == 'ai' for review in after['reviews'])
+
+    publication = {'source_edition_id': project['source_edition']['source_edition_id'],
+                   'translation_edition_id': eid, 'mode': 'final'}
+    problems = call('publication-problems', pid, body=publication)
+    browser = client.post(f'/api/projects/{pid}/publication-problems', json=publication,
+                          headers={'Origin': protocol.ORIGIN, 'X-Kanava-Client': 'browser'})
+    assert browser.status_code == 200 and problems == browser.json()
+    assert problems['total_units'] == 1
+    assert any(d['code'] == 'NOT_READY' and d['path'] == 'segments.1' for d in problems['diagnostics'])
+
+
+def test_saved_connection_refreshes_and_saves_library_models(hosted, saved_agent, monkeypatch):
+    _, client, _, _ = hosted
+    protocol.login(client)
+    monkeypatch.setattr('kanava.claude.connected', lambda _: False)
+    path = '/api/settings/models'
+    before = client.get(path).json()
+    discovered = model_catalog.Choice(provider='codex', model='gpt-9-sol', reasoning='max')
+    gemini = [model_catalog.Choice.model_validate(choice) for choice in before['available']
+              if choice['provider'] == 'gemini']
+    monkeypatch.setattr(model_catalog, 'codex_choices', lambda _: [discovered])
+    monkeypatch.setattr(model_catalog, 'gemini_choices', lambda _: gemini)
+
+    refresh = {'expected_version': before['version']}
+    refreshed = saved_agent('models-refresh', body=refresh)
+    assert refreshed['version'] == before['version'] + 1 and not refreshed['warnings']
+    assert discovered.model_dump() in refreshed['available']
+    assert client.get(path).json() == refreshed
+    assert saved_agent('models-refresh', body=refresh, exit_code=1)['error']['code'] == 'REVISION_CONFLICT'
+
+    assignments = {'expected_version': refreshed['version'], 'slots': {**refreshed['slots'], 'primary': discovered.key},
+                   'roles': refreshed['roles'], 'custom': refreshed['custom']}
+    saved = saved_agent('models-save', body=assignments)
+    assert saved['version'] == refreshed['version'] + 1 and saved['slots']['primary'] == discovered.key
+    assert client.get(path).json() == saved
+    assert saved_agent('models-save', body=assignments, exit_code=1)['error']['code'] == 'REVISION_CONFLICT'
 
 
 def test_persistent_grant_restart_metadata_and_legacy_lifetimes(hosted, monkeypatch):

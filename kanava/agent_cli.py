@@ -21,7 +21,7 @@ from .concordance_output import compact_concordance
 from .contracts import DraftSave, PublicationRequest
 from .project_policy import operation_key as _key
 
-_EDITORIAL_WRITES = {
+_JSON_COMMANDS = {
     "thread-post": ("POST", "/api/projects/{project_id}/threads", ("project_id",),
                     "ThreadPost", "Post a note or reply to a thread."),
     "thread-update": ("PATCH", "/api/projects/{project_id}/threads/{note_id}", ("project_id", "note_id"),
@@ -33,6 +33,10 @@ _EDITORIAL_WRITES = {
     "translation-issues-resolve": ("POST", "/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve",
                                    ("edition_id", "segment_id"), "TranslationIssueResolution",
                                    "Resolve translator questions using completed investigations."),
+    "publication-problems": ("POST", "/api/projects/{project_id}/publication-problems", ("project_id",),
+                             "PublicationRequest", "Check for publication problems without saving a publication."),
+    "models-save": ("PUT", "/api/settings/models", (), "SaveModels", "Save the library's model assignments."),
+    "models-refresh": ("POST", "/api/settings/models/refresh", (), "RefreshModels", "Refresh the library's model catalogue."),
 }
 
 
@@ -157,7 +161,7 @@ def _parser():
     review_again = commands.add_parser("review-again", help="Review an edition under its current instructions.")
     review_again.add_argument("edition_id")
     review_again.add_argument("--operation-id", required=True)
-    for name, (_, _, arguments, model, help_text) in _EDITORIAL_WRITES.items():
+    for name, (_, _, arguments, model, help_text) in _JSON_COMMANDS.items():
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--base-url", default=argparse.SUPPRESS)
         for argument in arguments:
@@ -482,10 +486,13 @@ def _execute(client, args):
         return agent_review.collect(client, args, _request, AgentError, _key, _write_output)
     if args.command in agent_review.COMMANDS:
         return agent_review.execute(client, args, _request, AgentError)
-    if args.command in _EDITORIAL_WRITES:
-        method, route, arguments, _, _ = _EDITORIAL_WRITES[args.command]
+    if args.command in _JSON_COMMANDS:
+        method, route, arguments, _, _ = _JSON_COMMANDS[args.command]
         path = route.format(**{argument: _id(str(getattr(args, argument))) for argument in arguments})
-        return _request(client, method, path, json=json.loads(args.input.read_text(encoding="utf-8")))
+        body = json.loads(args.input.read_text(encoding="utf-8"))
+        # Model refresh discovers providers in sequence, each with its own timeout.
+        timeout = 120 if args.command == "models-refresh" else None
+        return _request(client, method, path, json=body, timeout=timeout)
     if args.command == "processing-resume":
         return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/processing/resume")
     if args.command == "review-again":

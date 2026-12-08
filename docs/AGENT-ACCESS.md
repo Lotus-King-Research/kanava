@@ -148,13 +148,14 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Resolve translator questions | `translation-issues-resolve EDITION SEGMENT --input FILE` (`TranslationIssueResolution`) |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
 | Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE` |
+| Check publication problems | `publication-problems PROJECT --input FILE` (`PublicationRequest`) |
 | Review of existing drafts | `review-start`, `review-runs`, `review-status`, `review-session`, `review-context`, `review-page`, `review-collect`, `review-reading`, `review-submit`, `review-correct`, `review-verify`, `review-record`, `review-terminology`, `review-usage` ([EXTERNAL-REVIEW.md](EXTERNAL-REVIEW.md)) |
 | Concordance | `concordance --input query.json [--compact]`, `concordance-register-records` ([CONCORDANCE.md](CONCORDANCE.md)) |
 | Library settings | `review-key-set --key-file FILE` (the Gemini API key for AI review) |
+| Save model assignments | `models-save --input FILE` (`SaveModels`) |
+| Refresh the model catalogue | `models-refresh --input FILE` (`RefreshModels`) |
 
-Publication problems are browser-only in **Publish**.
-
-Model selection and model catalogue refresh are browser-only in **Settings › Library › Models**.
+Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
 
 `kanava agent COMMAND --help` gives each command's arguments. The common setup options:
 
