@@ -34,6 +34,13 @@ def save_note(s, pid, aid, note, revision=0, op=None):
         expected_revision=revision, annotation=note))
 
 
+@pytest.fixture
+def editorial_client(project):
+    app = create_app(project[0].workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        yield client
+
+
 def test_duplicate_is_independent_unready_and_replay_safe(project):
     s, p, pid, eid = project
     summary = s.management.edition_summary(eid)
@@ -195,6 +202,55 @@ def test_witness_bibliography_and_variant_draft_retain_source(project):
     assert s.editor.state(eid, 1)['segment']['source_text'] == 'བོད་ ཡིག།'
     assert s.editor.state(eid, 1)['head']['revision'] == 1
     audit_database(s.workspace.repo.path)
+
+
+def test_witness_route_rejects_duplicate_sigla(project, editorial_client):
+    _, _, pid, _ = project
+    root = f'/api/projects/{pid}'
+    body = {'operation_id': 'save-witness', 'expected_version': 0, 'siglum': 'D', 'description': 'Derge edition.'}
+    saved = editorial_client.put(root + '/witnesses/derge', json=body).raise_for_status().json()
+    assert (saved['witness_id'], saved['siglum'], saved['entity_version']) == ('derge', 'D', 1)
+
+    refused = editorial_client.put(root + '/witnesses/duplicate', json={**body, 'operation_id': 'duplicate-siglum', 'siglum': 'd'})
+    assert (refused.status_code, refused.json()['code']) == (409, 'WITNESS_CONFLICT')
+    witnesses = editorial_client.get(root + '/editorial/resources/witness').raise_for_status().json()['entries']
+    assert [witness['witness_id'] for witness in witnesses] == ['derge']
+
+
+def test_note_reattachment_route_rejects_a_stale_note_revision(project, editorial_client):
+    s, p, pid, _ = project
+    note = AnnotationInput(type='editorial', body='Check this term.', text_version_id=p['source_edition']['active_text_version_id'],
+                           segment_id=1, start=0, end=4, anchor_text='བོད་')
+    first = save_note(s, pid, 'source-note', note)
+    path = f'/api/projects/{pid}/annotations/source-note/reattach'
+    anchor = note.model_copy(update={'start': 5, 'end': 8, 'anchor_text': 'ཡིག'})
+    body = {'operation_id': 'reattach-source-note', 'expected_revision': first['entity_version'],
+            'anchor': anchor.model_dump(), 'reason': 'Attach to the second word.'}
+    refused = editorial_client.post(path, json={**body, 'expected_revision': first['entity_version'] + 1})
+    assert (refused.status_code, refused.json()['code']) == (409, 'REVISION_CONFLICT')
+
+    saved = editorial_client.post(path, json=body).raise_for_status().json()
+    assert saved['anchor_text'] == 'ཡིག' and saved['body'] == note.body
+    previous = editorial_client.get(f"/api/artifacts/{saved['previous_anchor_ref']}").raise_for_status().json()
+    assert previous['anchor_ref'] == first['anchor_ref']
+
+
+def test_variant_draft_route_requires_the_current_apparatus(project, editorial_client):
+    s, p, pid, eid = project
+    source = p['source_edition']
+    note = AnnotationInput(type='pedurma', body='Alternate reading', text_version_id=source['active_text_version_id'], segment_id=1,
+        start=0, end=4, anchor_text='བོད་', variants=[Variant(witness='D', reading='ཆོས་', locator='12a')])
+    saved = save_note(s, pid, 'variant-note', note)
+    path = f'/api/projects/{pid}/annotations/variant-note/variant-draft'
+    body = {'operation_id': 'apply-variant', 'client_id': 'test', 'expected_annotation_revision': saved['entity_version'],
+            'source_edition_id': source['source_edition_id'], 'variant_index': 0}
+    refused = editorial_client.post(path, json={**body, 'expected_annotation_revision': saved['entity_version'] + 1})
+    assert (refused.status_code, refused.json()['code']) == (409, 'REVISION_CONFLICT')
+
+    draft = editorial_client.post(path, json=body).raise_for_status().json()
+    assert draft['passages'][0]['text'] == 'ཆོས་ ཡིག།'
+    passage = editorial_client.get(f'/api/editions/{eid}/segments/1').raise_for_status().json()
+    assert passage['segment']['source_text'] == 'བོད་ ཡིག།'
 
 
 def test_project_level_notes_and_resource_pages_are_bounded(project):

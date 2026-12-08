@@ -73,6 +73,16 @@ def fixture(tmp_path):
     return s, catalog, data, requests
 
 
+@pytest.fixture
+def dictionary_http(fixture):
+    s, catalog, _, _ = fixture
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    services = app.state.services
+    services.dictionaries.transport = s.dictionaries.transport
+    with TestClient(app, base_url="http://localhost", headers={"X-Kanava-Client": "test"}) as client:
+        yield client, services, catalog
+
+
 def test_builtin_catalog_is_pinned_offline_and_preserves_duplicate_upstream_sources(tmp_path):
     d = Services(tmp_path).dictionaries
     overview = d.overview()
@@ -382,6 +392,76 @@ def test_http_import_and_download_do_not_block_source_editing(tmp_path, monkeypa
         assert not thread.is_alive()
         assert s.resource_worker.list()[0]["task_id"] == task["task_id"]
         monkeypatch.setattr(s.dictionaries, "fetch", original)
+
+
+def test_install_route_queues_only_sources_from_the_catalog(dictionary_http):
+    client, _, catalog = dictionary_http
+    path = "/api/dictionaries/install"
+    headers = {"X-Operation-Id": "dictionary-install"}
+    body = {"catalog_id": catalog.catalog_id, "labels": ["first"]}
+    refused = client.post(path, headers=headers, json={**body, "labels": ["unknown-source"]})
+    assert (refused.status_code, refused.json()["code"]) == (422, "SCHEMA_INVALID")
+
+    task = client.post(path, headers=headers, json=body).raise_for_status().json()
+    assert (task["action"], task["state"], task["labels"]) == ("install", "queued", ["first"])
+    queued, = client.get("/api/dictionaries").raise_for_status().json()["tasks"]
+    assert (queued["task_id"], queued["state"]) == (task["task_id"], "queued")
+
+
+def test_catalog_selection_route_refuses_to_replace_a_newer_selection(dictionary_http):
+    client, _, catalog = dictionary_http
+    overview = client.get("/api/dictionaries").raise_for_status().json()
+    alternate = next(item["catalog_id"] for item in overview["catalogs"] if item["catalog_id"] != catalog.catalog_id)
+    body = {"expected_version": overview["catalog_version"]}
+    selected = client.post(f"/api/dictionaries/catalogs/{alternate}/select", json=body).raise_for_status().json()
+    assert selected == {"catalog_id": alternate}
+    refused = client.post(f"/api/dictionaries/catalogs/{catalog.catalog_id}/select", json=body)
+    assert (refused.status_code, refused.json()["code"]) == (409, "REVISION_CONFLICT")
+    assert client.get("/api/dictionaries").json()["catalog"]["catalog_id"] == alternate
+
+
+def test_catalog_refresh_route_queues_once_and_refuses_a_reused_operation_id(dictionary_http):
+    client, s, catalog = dictionary_http
+    existing = s.resource_worker.enqueue("install", catalog.catalog_id, ["first"], "install-first")
+    path = "/api/dictionaries/refresh"
+    refused = client.post(path, headers={"X-Operation-Id": "install-first"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
+
+    headers = {"X-Operation-Id": "refresh-catalog"}
+    task = client.post(path, headers=headers).raise_for_status().json()
+    assert (task["action"], task["state"], task["catalog_id"]) == ("refresh_catalog", "queued", catalog.catalog_id)
+    assert client.post(path, headers=headers).raise_for_status().json() == task
+    tasks = client.get("/api/dictionaries").json()["tasks"]
+    assert {item["task_id"] for item in tasks} == {existing["task_id"], task["task_id"]}
+
+
+def test_dictionary_task_control_route_keeps_completed_installations(dictionary_http):
+    client, s, catalog = dictionary_http
+    task = s.resource_worker.enqueue("install", catalog.catalog_id, ["first"], "install-first")
+    path = f"/api/dictionaries/tasks/{task['task_id']}/control"
+    assert client.post(path, json={"action": "cancel"}).raise_for_status().json()["state"] == "cancelled"
+    assert client.post(path, json={"action": "retry"}).raise_for_status().json()["state"] == "queued"
+    assert s.resource_worker.run_next()
+    refused = client.post(path, json={"action": "cancel"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "REVISION_CONFLICT")
+    assert client.get("/api/dictionaries").json()["tasks"][0]["state"] == "completed"
+
+
+def test_dictionary_version_route_selects_only_a_version_of_that_source(dictionary_http):
+    client, s, catalog = dictionary_http
+    original = s.dictionaries.install(catalog.catalog_id, "first", 0)
+    imported = s.dictionaries.files.temporary()
+    imported.write_bytes(tsv([("ཆོས་", "Locally supplied version.")]))
+    sha, _ = s.dictionaries.files.put(imported)
+    s.dictionaries.install(catalog.catalog_id, "first", 1, raw_import_sha=sha)
+    body = {"catalog_id": catalog.catalog_id, "resource_id": original.resource_id, "expected_version": 2}
+    refused = client.post("/api/dictionaries/second/select", json=body)
+    assert (refused.status_code, refused.json()["code"]) == (422, "TARGET_MISMATCH")
+
+    selected = client.post("/api/dictionaries/first/select", json=body).raise_for_status().json()
+    assert selected == {"resource_id": original.resource_id}
+    result = client.get("/api/dictionaries/lookup", params={"q": "chos", "sources": "first"}).json()
+    assert result["entries"][0]["description"] == "Dharma, meaning one."
 
 
 def test_catalog_updates_preserve_obsolete_preferences_and_allow_historical_selection(fixture):

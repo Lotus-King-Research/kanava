@@ -80,7 +80,7 @@ def test_acceptance_is_atomic_replay_safe_and_never_marks_translation_ready(phon
     audit_database(s.workspace.repo.path)
 
 
-def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(phonetic_work):
+def test_phonetic_draft_recovery_route_requires_the_compared_revision(phonetic_work):
     s, p, source_id, version_id, initial = phonetic_work
     s.phonetic_editing.save(source_id, 1, save_request(version_id, initial.revision))
     current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision,
@@ -88,8 +88,15 @@ def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(pho
     newer = s.phonetic_editing.save(source_id, 1, save_request(version_id, initial.revision, text='Retained later typing.', expected=1, op='later'))
     with pytest.raises(KanavaError, match='Compare'):
         s.phonetic_editing.commit(source_id, 1, PhoneticDraftCommit(operation_id='stale-accept', client_id='one', text_version_id=version_id, expected_version=2))
-    recovered = s.phonetic_editing.recover(source_id, 1, PhoneticDraftRecover(operation_id='recover', client_id='two', text_version_id=version_id,
-        expected_version=0, expected_head_revision=current['revision'], recovery_draft_id=newer['draft_id'], expected_recovery_version=2))
+    recover = PhoneticDraftRecover(operation_id='recover', client_id='two', text_version_id=version_id,
+        expected_version=0, expected_head_revision=current['revision'], recovery_draft_id=newer['draft_id'], expected_recovery_version=2)
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    path = f'/api/source-editions/{source_id}/phonetics/1/draft/recover'
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        body = recover.model_dump()
+        refused = client.post(path, json={**body, 'expected_head_revision': initial.revision})
+        assert (refused.status_code, refused.json()['code']) == (409, 'REVISION_CONFLICT')
+        recovered = client.post(path, json=body).raise_for_status().json()
     assert recovered['text'] == 'Retained later typing.' and recovered['base_revision'] == current['revision']
     assert recovered['recovered_from_ref']
     assert s.phonetic_editing.state(source_id, 1, version_id, 'one')['draft']['base_revision'] == initial.revision
@@ -98,13 +105,22 @@ def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(pho
     audit_database(s.workspace.repo.path)
 
 
-def test_exceptions_require_unique_sources_and_engine_candidates_need_explicit_adoption(phonetic_work):
+def test_phonetic_exceptions_route_and_explicit_engine_candidate_adoption(phonetic_work):
     s, p, source_id, version_id, initial = phonetic_work
     current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision,
         text='Protected human rendering.', reason='Protected.', operation_id='human'), text_version_id=version_id)
     save = PhoneticExceptionsSave(operation_id='exceptions', text_version_id=version_id, expected_version=0,
         entries=[PhoneticException(entry_id='name', source='བོད་', phonetic='special')])
-    assert s.phonetic_editing.exceptions(source_id, version_id, save)['version'] == 1
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    path = f'/api/source-editions/{source_id}/phonetic-exceptions'
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        body = save.model_dump()
+        stored = client.put(path, json=body).raise_for_status().json()
+        assert stored == {'version': 1, 'entries': body['entries']}
+        refused = client.put(path, json={**body, 'operation_id': 'duplicate', 'expected_version': 1,
+            'entries': [body['entries'][0], {**body['entries'][0], 'entry_id': 'duplicate'}]})
+        assert (refused.status_code, refused.json()['code']) == (422, 'SCHEMA_INVALID')
+        assert client.get(path, params={'text_version_id': version_id}).raise_for_status().json() == stored
     candidate = s.phonetics.generate(source_id, 1)
     state = s.phonetic_editing.state(source_id, 1, version_id, 'one')
     assert state['current']['output_text'] == current['output_text']
@@ -113,9 +129,6 @@ def test_exceptions_require_unique_sources_and_engine_candidates_need_explicit_a
     accepted = s.phonetic_editing.accept_candidate(source_id, 1, PhoneticCandidateAccept(operation_id='adopt', text_version_id=version_id,
         expected_revision=current['revision'], candidate_id=proposed['candidate_id'], reason='Reviewed the exact proposed rendering.'))
     assert accepted['output_text'] == candidate.output_text and accepted['origin'] == 'human'
-    with pytest.raises(KanavaError):
-        s.phonetic_editing.exceptions(source_id, version_id, save.model_copy(update={'operation_id': 'duplicate', 'expected_version': 1,
-            'entries': [PhoneticException(entry_id='one', source='བོད་', phonetic='a'), PhoneticException(entry_id='two', source='བོད་', phonetic='b')]}))
     audit_database(s.workspace.repo.path)
 
 

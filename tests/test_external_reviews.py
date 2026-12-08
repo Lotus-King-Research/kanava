@@ -164,6 +164,94 @@ def correct(work, sid):
         session_id=work[4]["lead"], expected_version=item["entity_version"], expected_binding=item["current_binding"]))
 
 
+@pytest.fixture
+def review_client(review_work):
+    app = create_app(review_work[0].workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url="http://localhost", headers={"X-Kanava-Client": "agent-cli"}) as client:
+        yield client
+
+
+def test_review_session_route_keeps_one_reviewer_per_execution(review_work, review_client):
+    _, _, _, run, _ = review_work
+    path = f"/api/review-runs/{run}/sessions"
+    body = {"operation_id": key(), "reviewer_id": "fixture-lead", "external_session_id": "fixture-new-session",
+            "tool": "pytest", "execution_evidence": "Deterministic software fixture."}
+    saved = review_client.post(path, json=body).raise_for_status().json()
+    assert (saved["external_session_id"], saved["role"], saved["reviewer_kind"]) == (
+        "fixture-new-session", "lead", "external_agent")
+    refused = review_client.post(path, json={**body, "operation_id": key(), "reviewer_id": "fixture-checker"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "REVIEW_IDENTITY")
+
+
+def test_review_context_route_binds_to_the_current_passage(review_work, review_client):
+    _, _, _, run, sessions = review_work
+    path = f"/api/review-runs/{run}/segments/2/contexts"
+    body = {"operation_id": key(), "session_id": sessions["lead"],
+            "expected_binding": scope(review_work, 2)["current_binding"], "neighbor_radius": 0}
+    refused = review_client.post(path, json={**body, "expected_binding": "0" * 64})
+    assert (refused.status_code, refused.json()["code"]) == (409, "REVIEW_STALE")
+
+    opened = review_client.post(path, json=body).raise_for_status().json()
+    assert opened["binding_ref"] == body["expected_binding"] and opened["source_total"] > 0
+
+
+def test_initial_reading_route_requires_the_source_pages(review_work, review_client):
+    opened = open_only(review_work)
+    path = f"/api/review-contexts/{opened['context_id']}/reading"
+    body = {"operation_id": key(), "initial_analysis": "Synthetic source inspection.", "prior_exposure": "both"}
+    refused = review_client.post(path, json=body)
+    assert (refused.status_code, refused.json()["code"]) == (409, "REVIEW_CONTEXT_INCOMPLETE")
+
+    pages(review_work, opened, "source")
+    reading = review_client.post(path, json=body).raise_for_status().json()
+    assert reading["context_ref"] == opened["context_ref"]
+    assert reading["reading_ref"] and reading["initial_analysis"] == body["initial_analysis"]
+
+
+def test_review_submit_route_rejects_an_invented_citation(review_work, review_client):
+    _, _, _, run, _ = review_work
+    opened = context(review_work)
+    path = f"/api/review-runs/{run}/segments/1/review"
+    body = {"operation_id": key(), "context_id": opened["context_id"], "expected_version": 0,
+            "outcome": "keep", "severity": "none", "confidence": 0.7, "cited_reference_ids": ["source_1"], **prose(1)}
+    refused = review_client.put(path, json={**body, "cited_reference_ids": ["invented-witness"]})
+    assert (refused.status_code, refused.json()["code"]) == (422, "REVIEW_REFERENCE")
+
+    saved = review_client.put(path, json=body).raise_for_status().json()
+    assert saved["outcome"] == "keep" and saved["reviewer"]["reviewer_id"] == "fixture-lead"
+    assert saved["reading"]["context_id"] == opened["context_id"]
+
+
+def test_review_correction_route_requires_edit_authority(review_work, review_client):
+    _, _, _, run, sessions = review_work
+    record = submit(review_work, 2, "correct",
+                    exact_edit={"start": 6, "end": 11, "old_text": "error", "new_text": "correction"})
+    path = f"/api/review-runs/{run}/segments/2/corrections"
+    body = {"operation_id": key(), "session_id": sessions["lead"], "expected_version": 1,
+            "expected_binding": record["currentness"]["current_binding"]}
+    refused = review_client.post(path, json={**body, "session_id": sessions["checker"]})
+    assert (refused.status_code, refused.json()["code"]) == (403, "REVIEW_AUTHORITY")
+
+    applied = review_client.post(path, json=body).raise_for_status().json()
+    assert applied["draft"]["text"] == "Draft correction." and applied["draft"]["sequence"] == 2
+    assert applied["record"]["correction"]["editor_id"] == "fixture-lead"
+
+
+def test_review_verification_route_requires_the_current_review(review_work, review_client):
+    _, _, _, run, _ = review_work
+    submit(review_work)
+    opened = context(review_work, who="checker", purpose="verification")
+    path = f"/api/review-runs/{run}/segments/1/verifications"
+    body = {"operation_id": key(), "context_id": opened["context_id"], "expected_version": 1,
+            "outcome": "verified", "severity": "none", "confidence": 0.7, "cited_reference_ids": ["source_1"], **prose(1)}
+    refused = review_client.post(path, json={**body, "expected_version": 2})
+    assert (refused.status_code, refused.json()["code"]) == (409, "REVIEW_STALE")
+
+    checked = review_client.post(path, json=body).raise_for_status().json()
+    assert checked["verification"]["reviewer_id"] == "fixture-checker"
+    assert checked["record"]["independently_verified"]
+
+
 def test_clear_draft_review_does_not_fabricate_acceptance_or_coverage(review_work):
     services, _, eid, run, _ = review_work
     record = submit(review_work)

@@ -2,12 +2,12 @@
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 from test_backups import completed, upload
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.backups import audit_database
 from kanava.completion_contracts import (
-    GuidelinePresetImport,
     GuidelinePresetSave,
     PolicyCheckpointRecover,
     PresetDraftUse,
@@ -64,19 +64,22 @@ def test_preset_use_requires_exact_saved_draft_and_revision(policy_work):
     audit_database(s.workspace.repo.path)
 
 
-def test_preset_import_retains_exact_original_utf8_and_rejects_unknown_fields(policy_work):
-    s, pid, eid, request, draft = policy_work
+def test_preset_import_route_retains_exact_original_utf8_and_rejects_unknown_fields(policy_work):
+    s, *_ = policy_work
     raw = '\ufeff' + json.dumps({'schema_version': 1, 'name': 'Imported',
         'guidelines': {'translation': 'བོད་\r\n é 😀', 'style': '', 'terminology': '', 'context': ''}}, ensure_ascii=False)
-    imported = s.policy_extras.import_preset(GuidelinePresetImport(operation_id='import', text=raw, filename='../preset.json'))
-    with s.workspace.repo.connection() as db:
-        assert s.workspace.repo.content(db, imported['import_ref']) == raw.encode('utf-8')
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    body = {'operation_id': 'import', 'text': raw, 'filename': '../preset.json'}
+    path = '/api/guideline-presets/import'
+    with TestClient(app, base_url='http://localhost', headers={'X-Kanava-Client': 'test'}) as client:
+        imported = client.post(path, json=body).raise_for_status().json()
+        assert client.get(f"/api/artifacts/{imported['import_ref']}").raise_for_status().content == raw.encode('utf-8')
+        assert client.post(path, json=body).raise_for_status().json() == imported
+        bad = json.dumps({'name': 'Bad', 'guidelines': {}, 'hidden': 'ignored?'})
+        refused = client.post(path, json={**body, 'operation_id': 'bad', 'text': bad})
+        assert (refused.status_code, refused.json()['code']) == (422, 'SCHEMA_INVALID')
     assert imported['import_filename'] == 'preset.json'
     assert imported['guidelines']['translation'] == 'བོད་\r\n é 😀'
-    assert s.policy_extras.import_preset(GuidelinePresetImport(operation_id='import', text=raw, filename='../preset.json')) == imported
-    bad = json.dumps({'name': 'Bad', 'guidelines': {}, 'hidden': 'ignored?'})
-    with pytest.raises(KanavaError):
-        s.policy_extras.import_preset(GuidelinePresetImport(operation_id='bad', text=bad))
     audit_database(s.workspace.repo.path)
 
 
