@@ -106,6 +106,13 @@ class People:
                                                           (pair_id, review.get('review_event_id'))))
         return reviews
 
+    def ready_events(self, events):
+        """Who marked a revision Ready or reopened it, where a person did; an agent's reopening stays the agent's."""
+        for event in events:
+            if event.get('by') == 'human':
+                self.mark(event, 'by', self._event('e.event_id=?', (event['event_id'],)))
+        return events
+
 
 @contextmanager
 def people(services, project_id=None, edition_id=None):
@@ -155,11 +162,12 @@ def name_state(services, edition_id, state):
 
 
 def name_history(services, edition_id, revisions):
-    """Name who made each person's review among a passage's accepted revisions."""
+    """Name who made each person's review and Ready decision among a passage's accepted revisions."""
     with people(services, edition_id=edition_id) as found:
         if found:
             for revision in revisions:
                 found.reviews(revision.get('reviews', []), revision['pair_revision_id'])
+                found.ready_events(revision.get('ready_events', []))
     return revisions
 
 

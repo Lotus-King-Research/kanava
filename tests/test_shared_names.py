@@ -58,7 +58,7 @@ def views(client, project, edition):
     """What a person reads of the passage, each answer once, with its text for checking what it says."""
     passage = f'/api/editions/{edition}/segments/1'
     answers = {'state': client.get(passage), 'versions': client.get(passage + '/versions'),
-               'history': client.get(passage + '/history'),
+               'history': client.get(passage + '/history'), 'page': client.get(passage + '/history-page'),
                'threads': client.get(f'/api/projects/{project}/threads', params={'edition_id': edition}),
                'comments': client.get(f'/api/projects/{project}/threads/editor-note/comments')}
     assert all(answer.status_code == 200 for answer in answers.values()), {k: v.text for k, v in answers.items()}
@@ -67,7 +67,10 @@ def views(client, project, edition):
     versions = {(v['kind'], v['activity'], v['text']): v for v in answers['versions']['items']}
     notes = {n['annotation_id']: n for n in [*answers['threads']['entries'], *answers['comments']['entries']]}
     reviews = [r for revision in answers['history'] for r in revision['reviews'] if r['reviewer_kind'] == 'human']
-    return answers['state'], versions, notes, reviews, text
+    # Ready decisions on the accepted revision, as the full and the paged history each give them.
+    accepted = [next(r for r in revisions if r['revision'] == 2) for revisions in (answers['history'], answers['page']['items'])]
+    ready = [[(event['ready'], event['by'], names(event, 'by')) for event in revision['ready_events']] for revision in accepted]
+    return answers['state'], versions, notes, reviews, ready, text
 
 
 def names(item, *roles):
@@ -94,7 +97,7 @@ def test_shared_work_names_the_other_person_and_keeps_you_for_the_asker(hosted):
     own = [('draft', 'Saved draft', 'Tibetan script.'), ('accepted', 'Accepted revision', 'Tibetan script.'),
            ('draft', 'Accepted checkpoint', 'Tibetan script.')]
     for client, other, theirs, mine in [(owner, 'second', edits, own), (editor, 'first', own, edits)]:
-        state, versions, notes, reviews, text = views(client, project, edition)
+        state, versions, notes, reviews, ready, text = views(client, project, edition)
         # Nothing about an account but a username: never an account id.
         assert first not in text and second not in text
         assert len(versions) == 6
@@ -107,16 +110,26 @@ def test_shared_work_names_the_other_person_and_keeps_you_for_the_asker(hosted):
         assert notes['agent-note']['actor'] == 'agent' and names(notes['agent-note'], 'author') == {}
         assert names(state, 'ready_by') == ({'ready_by': 'second'} if client is owner else {})
         assert [names(review, 'reviewer') for review in reviews] == [{'reviewer': 'second'} if client is owner else {}]
+        assert ready == [[(True, 'human', {'by': 'second'} if client is owner else {})]] * 2
 
     # Someone who can no longer open the project keeps their work, unnamed but never You.
     assert owner.delete(f'/api/projects/{project}/access/{second}', headers=USER).status_code == 200
-    state, versions, notes, reviews, text = views(owner, project, edition)
+    state, versions, notes, reviews, ready, text = views(owner, project, edition)
     assert second not in text and 'second' not in text
     assert names(state, 'ready_by') == {'ready_by': None}
     assert names(versions[edits[0]], 'author', 'saved_by') == {'author': None, 'saved_by': None}
     assert names(notes['editor-note'], 'author') == {'author': None}
     assert [names(review, 'reviewer') for review in reviews] == [{'reviewer': None}]
     assert names(versions[own[0]], 'author', 'saved_by') == {}
+    assert ready == [[(True, 'human', {'by': None})]] * 2
+
+    # An agent may reopen a person's Ready (#399): that is the agent's, never a person's.
+    reopened = owner.post(passage + '/ready', json={'revision': 2, 'ready': False}, headers={
+        'Authorization': f"Bearer {issued['token']}", 'X-Kanava-Client': 'agent-cli', 'X-Operation-Id': 'agent-reopen'})
+    assert reopened.status_code == 200, reopened.text
+    state, versions, notes, reviews, ready, text = views(owner, project, edition)
+    assert state['ready'] is False and 'ready_by_username' not in state
+    assert ready == [[(True, 'human', {'by': None}), (False, 'agent', {})]] * 2
 
 
 def test_local_kanava_names_no_one(tmp_path):
