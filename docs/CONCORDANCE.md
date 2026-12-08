@@ -78,7 +78,7 @@ When several corpora contribute, each compact document's `corpus` indexes the re
 
 Tests with excerpts retain their `truncated` flag. `tests_without_displayed_hits` groups the remaining test IDs by `match_found` or `no_match`. A `_truncated` suffix marks an incomplete scan. An omitted hit `relation` means `corpus_parallel`.
 
-`GET /api/concordance/history` returns the submitted query, the exact full or compact API response, the actor, status, and elapsed time. Use `project_id`, `limit`, and the returned `next_before` cursor to inspect a project's requests. Calls using `--compact` request that representation from the server.
+`GET /api/concordance/history` returns the submitted query, the exact full or compact API response, the actor, status, and elapsed time. Use `project_id`, `limit`, and the returned `next_before` cursor to inspect a project's requests. Calls using `--compact` request that representation from the server. In the app, Research → Tibetan concordance → Earlier searches lists the same history for the open project, an agent's searches too; Show results puts a full answer's parallels, or why the search did not complete, back in the results.
 
 ## Cite a result in external review
 
