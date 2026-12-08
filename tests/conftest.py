@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -55,6 +56,27 @@ def person_actor():
         yield
     finally:
         storage.AUDIT_ACTOR.reset(token)
+
+
+@pytest.fixture
+def failed_attempt_cleanup(monkeypatch):
+    def fail_for(repo):
+        removed = []
+        rmdir = os.rmdir
+
+        def fail_rmdir(path, *args, **kwargs):
+            folder = Path(path)
+            if folder.parent == repo.directory / "runtime":
+                with repo.connection() as db:
+                    repo.load(db, folder.name, kind="execution")
+                removed.append(folder.name)
+                raise PermissionError("test attempt directory could not be removed")
+            return rmdir(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "rmdir", fail_rmdir)
+        return removed
+
+    return fail_for
 
 
 @pytest.fixture

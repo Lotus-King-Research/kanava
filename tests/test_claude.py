@@ -19,9 +19,10 @@ def test_blocked_profiles_cannot_launch_even_with_cached_preflight(work):
             cli.execute('blocked', 'tokenization', {}, TokenizationResponse, profile, preflight={'cached': True})
 
 
-def test_claude_subscription_catalog_and_verified_execution(work, tmp_path, monkeypatch):
+def test_claude_subscription_catalog_and_verified_execution(work, tmp_path, monkeypatch, failed_attempt_cleanup):
     cli = Cli(work[0])
     repo = cli.r
+    failed = failed_attempt_cleanup(repo)
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path))
     monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
     binary = tmp_path / 'claude'
@@ -58,6 +59,7 @@ print(json.dumps(dict(type='result',subtype='success',result=json.dumps(dict(tok
     monkeypatch.setenv('TEST_MODEL', 'claude-fable-5')
     rejected = cli.execute('wrong', 'tokenization', {'source':'test'}, TokenizationResponse, profile)
     assert rejected.error['code'] == 'CONTEXT_UNVERIFIED' and rejected.value is None
+    assert failed == [result.execution.attempt_id, rejected.execution.attempt_id]
     monkeypatch.setattr(claude, 'connected', lambda _: False)
     with pytest.raises(KanavaError, match='Sign in'):
         cli.preflight(profile)

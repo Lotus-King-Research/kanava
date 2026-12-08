@@ -11,7 +11,6 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
@@ -27,8 +26,10 @@ from .cli_diagnostics import (
 from .contracts import ExecutionProfile, ExecutionRecord, GeminiReviewProfile, require_model
 from .domain import Workspace
 from .errors import KanavaError, fail
+from .execution import ExecutionAttempt, clean_scratch
+from .execution import Result as Result
 from .integrity import digest, json_bytes
-from .storage import identity, now
+from .storage import now
 from .token_usage import completed_turn_usage
 
 HARNESS_RESERVE_TOKENS = 16384
@@ -52,13 +53,6 @@ _TRANSPORT_FALLBACK = re.compile(
     r"Falling back from WebSockets to HTTPS transport\. (?:stream disconnected before completion: [^\r\n]+|request timed out)"
 )
 _ALLOWED_ITEMS = {"agent_message", "reasoning", "todo_list"}
-
-
-@dataclass
-class Result:
-    execution: ExecutionRecord
-    value: BaseModel | None
-    error: dict | None
 
 
 class Cli:
@@ -333,9 +327,8 @@ class Cli:
                     from .antigravity_review import AntigravityReview
                     return AntigravityReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
                 return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
-        started = now()
-        attempt_id = identity("attempt_")
-        root = self.r.directory / "runtime" / attempt_id
+        attempt = ExecutionAttempt(self.w, request_id, operation, profile, transport="cli")
+        attempt_id, root = attempt.id, attempt.directory
         waiting_since = capacity_ms = process_ms = None
         recovery_seconds = 0
         model_capacity_wait = 0
@@ -343,13 +336,9 @@ class Cli:
         schema_bytes = json_bytes(output_model.model_json_schema())
         # Execution artifacts survive every path, including timeout, malformed output and cancellation.
         with self.r.transaction() as db:
-            profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json", share=True)
-            schema_ref = self.r.artifact(db, schema_bytes, "application/schema+json")
-            self.w.audit(db, request_id, "execution.started", {"attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
-                "response_schema_ref": schema_ref, "operation": operation, "started_at": started})
+            attempt.start(db, prompt_bytes, schema_bytes, schema_media_type="application/schema+json")
         stdout, stderr, raw_response = b"", b"", None
-        value, error, response_ref, command = None, None, None, []
+        value, error, command = None, None, []
         status, exit_code, verified, evidence = "failed", None, False, "Whole-context execution was not verified."
         process_started = False
         try:
@@ -492,24 +481,10 @@ class Cli:
                        **trace_metadata(root / TRACE_DIRECTORY)}
         if verified and events["inference_usage"]:
             diagnostics["inference_usage"] = events["inference_usage"]
-        with self.r.transaction() as db:
-            if value is not None:
-                response_ref = self.r.artifact(db, value)
-            elif raw_response is not None:
-                response_ref = self.r.artifact(db, raw_response)
-            record = ExecutionRecord(attempt_id=attempt_id, request_id=request_id, operation=operation, transport="cli",
-                                     token_usage=completed_turn_usage(stdout), process_started=process_started,
-                                     execution_profile_ref=profile_ref, prompt_ref=prompt_ref, response_schema_ref=schema_ref,
-                                     stdout_ref=self.r.artifact(db, stdout, "application/x-ndjson"), stderr_ref=self.r.artifact(db, stderr, "text/plain"),
-                                     response_ref=response_ref, command=command, requested_model=profile.model, requested_reasoning=profile.reasoning,
-                                     effective_model=None, effective_reasoning=None, context_verified=verified, context_evidence=evidence,
-                                     exit_code=exit_code, status=status, started_at=started, completed_at=now())
-            self.r.record(db, attempt_id, "execution", record)
-            self.w.audit(db, request_id, "execution.finished", {"attempt_id": attempt_id, "status": status,
-                                                               "error": error, "cli_diagnostics": diagnostics})
-        if root.is_dir():
-            shutil.rmtree(root)
-        return Result(record, value, error)
+        return attempt.finish(value, error, status=status, stdout=stdout, stderr=stderr, raw_response=raw_response,
+                              token_usage=completed_turn_usage(stdout), process_started=process_started,
+                              context_evidence=evidence, exit_code=exit_code, command=command,
+                              audit={"cli_diagnostics": diagnostics}, scratch=root)
 
     def recover_interrupted(self) -> bool:
         """Call only while holding the library worker lock; never duplicate a live process."""
@@ -561,6 +536,5 @@ class Cli:
                         **trace_metadata(root / TRACE_DIRECTORY),
                     }
                 self.w.audit(db, row[0], "execution.recovered", recovery)
-            if root.is_dir():
-                shutil.rmtree(root)
+            clean_scratch(root)
         return True

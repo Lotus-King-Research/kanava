@@ -16,11 +16,10 @@ import httpx
 from pydantic import Field, ValidationError, model_validator
 
 from .batch_processing import BatchResponse, ReviewBatchResponse
-from .cli import Result
-from .contracts import ExecutionRecord, Positive, ReviewFinding, ReviewResponse, require_model
+from .contracts import Positive, ReviewFinding, ReviewResponse, require_model
 from .errors import KanavaError, fail
+from .execution import ExecutionAttempt
 from .integrity import digest, json_bytes
-from .storage import identity, now
 from .token_usage import reported_usage
 
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
@@ -185,19 +184,12 @@ class GeminiReview:
 
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
         require_model("gemini", profile.model)
-        started, attempt_id = now(), identity("attempt_")
+        attempt = ExecutionAttempt(self.w, request_id, "review", profile, transport="gemini")
         prompt_bytes, request_ids = wire_prompt(prompt)
         wire_model = BatchResponse[GeminiItem] if request_ids else GeminiResponse
         schema = wire_model.model_json_schema()
         with self.r.transaction() as db:
-            profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json", share=True)
-            schema_ref = self.r.artifact(db, schema)
-            self.w.audit(db, request_id, "execution.started", {
-                "attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
-                "response_schema_ref": schema_ref, "operation": "review", "started_at": started,
-                "max_output_tokens": MAX_OUTPUT_TOKENS,
-            })
+            attempt.start(db, prompt_bytes, schema, max_output_tokens=MAX_OUTPUT_TOKENS)
         status, value, error, evidence = "failed", None, None, {}
         request_started = False
         try:
@@ -236,24 +228,12 @@ class GeminiReview:
             "cached_input_tokens": usage.get("total_cached_tokens"),
             "reasoning_output_tokens": thought,
         })
-        with self.r.transaction() as db:
-            record = ExecutionRecord(
-                token_usage=tokens, process_started=request_started,
-                attempt_id=attempt_id, request_id=request_id, operation="review", transport="gemini",
-                execution_profile_ref=profile_ref, prompt_ref=prompt_ref, response_schema_ref=schema_ref,
-                stdout_ref=self.r.artifact(db, evidence), stderr_ref=self.r.artifact(db, b""),
-                response_ref=self.r.artifact(db, value) if value is not None else None, command=[],
-                requested_model=profile.model, requested_reasoning=profile.reasoning,
-                effective_model=evidence.get("model"), effective_reasoning=None, context_verified=value is not None,
-                context_evidence=("Complete request sent directly to Gemini, with attributed completion and validated JSON."
-                                  if value is not None else "Gemini review completion was not verified."),
-                exit_code=None, status=status, started_at=started, completed_at=now(),
-            )
-            self.r.record(db, attempt_id, "execution", record)
-            self.w.audit(db, request_id, "execution.finished", {
-                "attempt_id": attempt_id, "status": status, "error": error,
-            })
-        return Result(record, value, error)
+        return attempt.finish(
+            value, error, status=status, stdout=evidence, stderr=b"", stdout_media_type=None, stderr_media_type=None,
+            token_usage=tokens, process_started=request_started, effective_model=evidence.get("model"),
+            context_evidence=("Complete request sent directly to Gemini, with attributed completion and validated JSON."
+                              if value is not None else "Gemini review completion was not verified."),
+        )
 
     async def _review(self, key, prompt, schema, profile, evidence, cancel):
         async with asyncio.timeout(profile.timeout_seconds):

@@ -323,7 +323,7 @@ class SharedProjects:
                     template.startswith(('/api/projects/{project_id}/bibliography/', '/api/projects/{project_id}/witnesses/'))
                     or template.startswith('/api/source-editions/{source_id}/phonetics') and not template.endswith('/generate')
                 ):
-                    fail('HUMAN_EDITOR_REQUIRED', 'Sign in as an editor to make this change.', 403)
+                    fail('HUMAN_EDITOR_REQUIRED', 'Sign in as a collaborator to make this change.', 403)
                 return app, project, projects[project]
         if hint is not None:
             # Access to the named project ended: never answer from an owned policy that reuses the ID.

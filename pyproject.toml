@@ -37,6 +37,13 @@ packages = ["kanava"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+filterwarnings = [
+    'error:::^kanava(\.|$)',
+    # FastAPI imports Starlette's HTTPX compatibility path for the test client.
+    'ignore:^Using `httpx` with `starlette\.testclient` is deprecated; install `httpx2` instead\.$:starlette.exceptions.StarletteDeprecationWarning:^fastapi\.testclient$',
+    # Starlette's test client still uses AnyIO's deprecated BlockingPortal alias.
+    'ignore:^The anyio\.abc\.BlockingPortal alias is deprecated, use anyio\.from_thread\.BlockingPortal instead\.$:DeprecationWarning:^starlette\.testclient$',
+]
 
 [tool.ruff]
 extend-exclude = ["kanava/vendor"]

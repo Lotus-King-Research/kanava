@@ -245,7 +245,8 @@ def test_saved_connection_creates_updates_and_deletes_through_native_routes(host
             assert (event['actor'], event['account_id'], event['credential_id']) == ('agent', account_id, credential)
 
 
-def test_saved_owner_connection_manages_project_editors(hosted, saved_agent, tmp_path):
+@pytest.mark.parametrize('command_prefix', ['project-collaborator', 'project-editor'])
+def test_saved_owner_connection_manages_project_collaborators(hosted, saved_agent, tmp_path, command_prefix):
     app, browser, owner, editor = hosted
     protocol.login(browser)
     owner_credential = saved_agent('connection-status')['account']['credential']['id']
@@ -257,21 +258,24 @@ def test_saved_owner_connection_manages_project_editors(hosted, saved_agent, tmp
     project_id = project['project']['project_id']
     path = f'/api/projects/{project_id}'
     editor_input = {'username': 'second'}
+    list_command = command_prefix + '-list'
+    add_command = command_prefix + '-add'
+    remove_command = command_prefix + '-remove'
 
-    assert saved_agent('project-editor-list', project_id) == {'owner': 'first', 'editors': []}
-    assert saved_agent('project-editor-add', project_id, body=editor_input) == {'granted': True}
+    assert saved_agent(list_command, project_id) == {'owner': 'first', 'editors': []}
+    assert saved_agent(add_command, project_id, body=editor_input) == {'granted': True}
     added = {'owner': 'first', 'editors': [{'id': editor, 'username': 'second', 'enabled': 1}]}
-    assert saved_agent('project-editor-list', project_id) == added
+    assert saved_agent(list_command, project_id) == added
     assert browser.get(path + '/access').json() == added
     assert saved_agent(*editor_profile, 'api-get', path)['shared_by'] == 'first'
-    for command, args, body in [('project-editor-list', (), None), ('project-editor-add', (), {'username': 'first'}),
-                                ('project-editor-remove', (editor,), None)]:
+    for command, args, body in [(list_command, (), None), (add_command, (), {'username': 'first'}),
+                                (remove_command, (editor,), None)]:
         refused = saved_agent(*editor_profile, command, project_id, *args, body=body, exit_code=1)
         assert refused['error']['code'] == 'PROJECT_OWNER_REQUIRED'
     refused = saved_agent(*editor_profile, 'agent-credential-revoke', owner_credential, exit_code=1)
     assert refused['error']['code'] == 'AGENT_CREDENTIAL_MISSING'
-    assert saved_agent('project-editor-remove', project_id, editor) == {'removed': True}
-    assert saved_agent('project-editor-list', project_id) == {'owner': 'first', 'editors': []}
+    assert saved_agent(remove_command, project_id, editor) == {'removed': True}
+    assert saved_agent(list_command, project_id) == {'owner': 'first', 'editors': []}
     assert saved_agent(*editor_profile, 'api-get', path, exit_code=1)['error']['http_status'] == 404
 
     with app.state.accounts.connection() as db:

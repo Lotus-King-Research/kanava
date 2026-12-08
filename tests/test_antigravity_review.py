@@ -93,15 +93,18 @@ def quota_cli(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("remaining", [0, .5])
-def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(tmp_path, quota_cli, remaining):
+def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(
+        tmp_path, quota_cli, remaining, failed_attempt_cleanup):
     marker, reset = quota_cli
     data = json.loads(marker.read_text())
     data["buckets"][0]["remaining_fraction"] = remaining
     marker.write_text(json.dumps(data))
     services = Services(tmp_path / "library")
+    failed = failed_attempt_cleanup(services.workspace.repo)
     review = AntigravityReview(services.workspace)
     profile = GeminiReviewProfile.from_execution(ExecutionProfile())
     result = review.execute("request-quota", {}, ReviewResponse, profile)
+    assert result.execution.transport == "antigravity"
     assert result.error["code"] == ("RATE_LIMITED" if remaining == 0 else "EXECUTION_FAILED")
     if remaining == 0:
         assert result.error["retry_at"] == reset
@@ -109,6 +112,7 @@ def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(tmp_pat
         assert again.error == {key: value for key, value in result.error.items() if key != "diagnostics"}
         assert not again.execution.process_started
     calls = json.loads(marker.read_text())
+    assert failed == [result.execution.attempt_id]
     assert (calls["review_calls"], calls["usage_calls"]) == (1, 1)
     with services.workspace.repo.connection() as db:
         status, _ = services.workspace.repo.setting(db, "global", "antigravity_usage", {})

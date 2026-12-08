@@ -61,10 +61,15 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'cached_in
             'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6.2-sol'}}
 
 
-def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process, failed_attempt_cleanup, cleanup_fails):
     w, *_ = work
+    failed = failed_attempt_cleanup(w.repo) if cleanup_fails else []
     result = Cli(w).execute('req', 'tokenization', {'source': 'བོད་ ཡིག།'}, TokenizationResponse,
                             ExecutionProfile(), preflight=cli_process)
+    scratch = w.repo.directory / "runtime" / result.execution.attempt_id
+    assert scratch.exists() == cleanup_fails
+    assert failed == ([result.execution.attempt_id] if cleanup_fails else [])
     assert result.value.tokens == ['བོད་', 'ཡིག', '།']
     assert result.execution.context_verified and result.execution.status == 'completed'
     assert result.execution.token_usage.cached_input_tokens == 25
