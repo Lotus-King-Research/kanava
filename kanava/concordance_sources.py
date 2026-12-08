@@ -13,7 +13,7 @@ from .concordance_index import INDEX_NAME, REPOSITORY
 from .concordance_repository import sync_index
 from .errors import KanavaError, fail
 from .integrity import digest
-from .storage import now
+from .storage import SHARED_PROJECT, now
 
 KIND = "concordance_source"
 CHECK_INTERVAL = 24 * 60 * 60
@@ -77,11 +77,11 @@ class ConcordanceSources:
             if not version or updated != value:
                 self.repo.put_entity(db, source_id, KIND, updated, version)
         self.wake.set()
+        if project := SHARED_PROJECT.get():
+            return {**updated, "projects": [project]}
         return updated
 
     def list(self, project_id):
-        from .storage import SHARED_PROJECT
-
         with self.repo.connection() as db:
             if project_id is not None:
                 self.repo.entity(db, project_id, kind="project")

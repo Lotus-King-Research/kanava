@@ -110,6 +110,8 @@ class Management:
                 fail('REVISION_CONFLICT', 'The edition changed in another window.', 409)
             if not request.name.strip():
                 fail('SCHEMA_INVALID', 'The edition needs a name.')
+            if SHARED_PROJECT.get() and request.archived != edition.get('archived', False):
+                fail('PROJECT_OWNER_REQUIRED', 'Only the owner can archive or restore the edition.', 403)
             restored = edition.get('archived') and not request.archived
             edition.update(name=request.name.strip(), archived=request.archived)
             saved = self.r.put_entity(db, edition_id, 'translation_edition', edition, version, edition['project_id'])

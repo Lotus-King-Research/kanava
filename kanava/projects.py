@@ -179,7 +179,7 @@ class Projects:
                       "job_id": None if golden_preparation_id else self._enqueue(
                           db, project_id, source_id, [e.translation_edition_id for e in editions],
                           auto_process=request.auto_process, max_parallel_segments=request.max_parallel_segments)}
-            self.r.finish_operation(db, operation_id, payload, result)
+            self.r.finish_operation(db, operation_id, payload, result, project_id=project_id)
             return finish_setup(db, result) if finish_setup else result
 
     def add_edition(self, project_id: str, request: EditionCreate, operation_id: str):
