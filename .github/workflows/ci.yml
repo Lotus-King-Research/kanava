@@ -77,17 +77,42 @@ jobs:
         timeout-minutes: 8
         run: npm run test:e2e -- --config=playwright.policy-scale.config.ts
 
+  deploy-image:
+    name: Deploy image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for deploy image changes
+        id: changes
+        run: |
+          paths=$(git diff --name-only HEAD^1 HEAD -- deploy/ .github/workflows/ci.yml)
+          if [[ -n "$paths" ]]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.changes.outputs.deploy == 'true'
+        name: Build the deploy image
+        run: docker build --file deploy/Dockerfile --tag kanava-ci .
+      - if: steps.changes.outputs.deploy == 'true'
+        name: Check the hosted CLI
+        timeout-minutes: 1
+        run: docker run --rm kanava-ci python -m kanava serve --help
+
   required:
     name: Kanava tests
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: test
+    needs: [test, deploy-image]
     if: ${{ always() }}
     steps:
-      - name: Check that every test job passed
+      - name: Check that the tests and deploy image job passed
         env:
           TEST_RESULT: ${{ needs.test.result }}
-        run: test "$TEST_RESULT" = success
+          IMAGE_RESULT: ${{ needs.deploy-image.result }}
+        run: test "$TEST_RESULT" = success && test "$IMAGE_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
