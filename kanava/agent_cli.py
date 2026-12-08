@@ -36,6 +36,7 @@ class _Write:
     upload: bool = False
     filename_header: bool = False
     timeout: int | None = None
+    input_help: str | None = None
 
     @property
     def arguments(self):
@@ -53,10 +54,11 @@ _WRITES = {
                               "Queue processing for the selected source and editions.", operation_id="required"),
     "workspace-save": _Write("PUT", "/api/projects/{project_id}/workspace", "WorkspaceSave",
                              "Save project workspace preferences."),
-    "project-editor-add": _Write("PUT", "/api/projects/{project_id}/access", "ProjectEditorInput",
-                                 "Give an editor access to an owned hosted project."),
-    "project-editor-remove": _Write("DELETE", "/api/projects/{project_id}/access/{member_id}", None,
-                                    "Remove an editor from an owned hosted project."),
+    "project-collaborator-add": _Write("PUT", "/api/projects/{project_id}/access", "ProjectEditorInput",
+                                       "Give a collaborator access to an owned hosted project.",
+                                       input_help="JSON with the collaborator's username."),
+    "project-collaborator-remove": _Write("DELETE", "/api/projects/{project_id}/access/{member_id}", None,
+                                          "Remove a collaborator from an owned hosted project."),
     "library-select": _Write("PUT", "/api/account/library", "library selection",
                              "Select a restored account library with a legacy credential."),
     "agent-credential-revoke": _Write("DELETE", "/auth/agents/{credential_id}", None,
@@ -246,7 +248,10 @@ _WRITES = {
     "research-pin": _Write("POST", "/api/research/{result_id}/pin", None, "Pin a research result as a note."),
 }
 
-_NOTE_ALIASES = {"thread-post": "note-post", "thread-update": "note-update", "thread-retry": "note-retry"}
+_WRITE_ALIASES = {
+    "thread-post": "note-post", "thread-update": "note-update", "thread-retry": "note-retry",
+    "project-editor-add": "project-collaborator-add", "project-editor-remove": "project-collaborator-remove",
+}
 _AGENT_HEADER = {"X-Kanava-Client": "agent-cli"}
 
 
@@ -277,7 +282,8 @@ def _register_write(parser, operation):
         parser.add_argument(argument, type=int if argument in {"segment_id", "revision"} else str,
                             metavar="passage" if argument == "segment_id" else None)
     if operation.model:
-        parser.add_argument("--input", type=Path, required=True, help=f"Native {operation.model} JSON.")
+        parser.add_argument("--input", type=Path, required=True,
+                            help=operation.input_help or f"Native {operation.model} JSON.")
     if operation.operation_id:
         parser.add_argument("--operation-id", required=operation.operation_id == "required",
                             help="Stable operation ID to send in X-Operation-Id.")
@@ -299,10 +305,13 @@ def _parser():
     api_get.add_argument("path")
     api_get.add_argument("--output", type=Path, help="Save the response body to a file. Artifact downloads are verified by SHA-256.")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
-    editors = commands.add_parser("project-editor-list", help="List editors of an owned hosted project.")
-    editors.add_argument("project_id")
+    collaborators = commands.add_parser("project-collaborator-list", help="List collaborators on an owned hosted project.")
+    list_alias = commands.add_parser("project-editor-list", prog=f"{parser.prog} project-collaborator-list")
+    list_alias.set_defaults(command="project-collaborator-list")
+    for command in (collaborators, list_alias):
+        command.add_argument("project_id")
     credentials = commands.add_parser("agent-credential-list", help="List public agent credential metadata for the connected account.")
-    for command in (editors, credentials):
+    for command in (collaborators, list_alias, credentials):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     decisions = commands.add_parser("signoff-decisions", help="Record editorial decisions for the project's current sign-off findings.")
     decisions.add_argument("project_id")
@@ -394,7 +403,7 @@ def _parser():
     review_again.add_argument("--operation-id", required=True)
     for name, operation in _WRITES.items():
         _register_write(commands.add_parser(name, help=operation.help), operation)
-    for alias, name in _NOTE_ALIASES.items():
+    for alias, name in _WRITE_ALIASES.items():
         command = commands.add_parser(alias, prog=f"{parser.prog} {name}")
         _register_write(command, _WRITES[name])
         command.set_defaults(command=name)
@@ -483,8 +492,8 @@ def api_request(client, method, path, *, operation_id=None, timeout=None, raw=Fa
         headers["X-Operation-Id"] = operation_id
     if timeout is not None:
         kwargs["timeout"] = timeout
-    response = client.request(method, path, headers=headers, **kwargs)
-    return _response(client, path, response, raw=raw)
+    request = client.build_request(method, path, headers=headers, **kwargs)
+    return _response(client, path, client.send(request), raw=raw)
 
 
 def _response(client, path, response, *, raw=False):
@@ -753,7 +762,7 @@ def _execute(client, args):
         return agent_review.execute(client, args, api_request, AgentError)
     if args.command in _WRITES:
         return _native_write(client, args, _WRITES[args.command])
-    if args.command == "project-editor-list":
+    if args.command == "project-collaborator-list":
         return api_request(client, "GET", f"/api/projects/{_id(args.project_id)}/access")
     if args.command == "agent-credential-list":
         return api_request(client, "GET", "/auth/agents")

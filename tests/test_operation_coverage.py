@@ -345,7 +345,7 @@ AGENT_OPERATIONS = {
     ('GET', '/api/artifacts/{ref}'): 'api-get --output',
     ('GET', '/api/backups/{task_id}/download'): 'api-get --output',
     ('GET', '/api/completed-packages/{package_id}/files/{path:path}'): 'api-get --output',
-    ('GET', '/api/projects/{project_id}/access'): 'project-editor-list',
+    ('GET', '/api/projects/{project_id}/access'): 'project-collaborator-list',
     ('GET', '/api/publications/{publication_id}/outputs/{format_}'): 'api-get --output',
     ('GET', '/api/publications/{publication_id}/preview'): 'api-get --output',
     ('POST', '/api/completed-packages/import'): 'completed-import',

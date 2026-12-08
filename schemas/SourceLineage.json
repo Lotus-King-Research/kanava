@@ -75,9 +75,11 @@
       "type": "array"
     },
     "actor": {
-      "enum": [
+      "examples": [
         "local-user",
-        "agent"
+        "agent",
+        "system",
+        "kanava-automation"
       ],
       "title": "Actor",
       "type": "string"

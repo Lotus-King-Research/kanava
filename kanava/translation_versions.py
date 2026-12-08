@@ -53,6 +53,10 @@ class TranslationVersions:
         if ref and ref not in seen:
             seen.add(ref)
             provenance = self.r.document(db, ref)
+            imported = provenance.get('extracted_payload')
+            if (value.get('client_id') == 'completed-package-import' and isinstance(imported, dict)
+                    and imported.get('text') == self.text(value)):
+                return 'imported'
             source = provenance.get('memory_record_id') or provenance.get('pair_revision_id')
             if source:
                 indexed = db.execute('SELECT author FROM memory_versions WHERE record_id=?', (source,)).fetchone()
@@ -63,10 +67,17 @@ class TranslationVersions:
                     return 'translator'
             if provenance.get('actor') == 'translator-ai':
                 return 'translator'
+        if origin == 'accepted_suggestion':
+            return 'accepted_suggestion'
         return self.saved_by(db, value) if origin in {'human', 'agent'} else 'unknown'
 
     def sync(self, db):
-        marker = db.execute("SELECT value FROM metadata WHERE key='memory_versions_cursor'").fetchone()
+        marker = db.execute("SELECT value FROM metadata WHERE key='memory_versions_cursor' AND EXISTS "
+                            "(SELECT 1 FROM metadata WHERE key='memory_versions_authors_v2')").fetchone()
+        if marker is None:
+            # Rebuild earlier authorship projections from the retained drafts and accepted revisions.
+            db.execute("DELETE FROM memory_versions")
+            db.execute("INSERT OR IGNORE INTO metadata VALUES('memory_versions_authors_v2','1')")
         after = int(marker[0]) if marker else 0
         through = db.execute('SELECT coalesce(max(rowid),0) FROM records').fetchone()[0]
         if after == through:

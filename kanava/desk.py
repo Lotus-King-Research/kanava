@@ -174,19 +174,20 @@ def place(services, project_id):
 
 
 # What the Library table lists under Activity & attention, each with its singular and plural reading.
-ATTENTION = (('alignment', 'passage needs alignment', 'passages need alignment'),
+ATTENTION = (('alignment', '{unit} needs alignment', '{unit}s need alignment'),
              ('draft', 'unaccepted draft', 'unaccepted drafts'),
-             ('untranslated', 'untranslated passage', 'untranslated passages'),
-             ('ai_findings', 'passage with findings', 'passages with findings'),
+             ('untranslated', 'untranslated {unit}', 'untranslated {unit}s'),
+             ('ai_findings', '{unit} with findings', '{unit}s with findings'),
              # Translated or approved before its glossary, guidelines or dictionaries changed (weak spots T6).
-             ('policy_updates', 'passage whose instructions changed', 'passages whose instructions changed'))
+             ('policy_updates', '{unit} whose instructions changed', '{unit}s whose instructions changed'))
 
 
 def attention_counts(totals, editions=1):
-    """Each nonzero count as a phrase that agrees with its number: "1 passage needs alignment", "3 unaccepted drafts".
-    The totals add up every current edition, so with more than one the phrase says so (coherence review V4)."""
+    """Count translations when each source passage contributes once per edition."""
+    unit = 'translation' if editions > 1 else 'passage'
     across = f' across {editions} editions' if editions > 1 else ''
-    return [f'{totals[key]} {one if totals[key] == 1 else many}{across}' for key, one, many in ATTENTION if totals.get(key)]
+    return [f'{totals[key]} {(one if totals[key] == 1 else many).format(unit=unit)}{across}'
+            for key, one, many in ATTENTION if totals.get(key)]
 
 
 def _current_source(db, project, editions):

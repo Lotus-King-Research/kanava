@@ -157,6 +157,9 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(tm
         assert response.status_code == 200, response.text
         corrected = response.json()['draft']
         assert corrected['origin'] == 'accepted_suggestion' and not corrected['alignment_valid']
+        versions = client.get(f'/api/editions/{eid}/segments/1/versions').raise_for_status().json()['items']
+        assert versions[0]['author'] == 'translator'
+        assert versions[0]['saved_by'] == ('agent' if actor == 'agent' else 'reviewer')
         # The conversation names whoever took the suggestion (#328).
         taker = 'agent' if actor == 'agent' else 'human'
         taken = client.get(f'/api/editions/{eid}/segments/1').json()['proposals']

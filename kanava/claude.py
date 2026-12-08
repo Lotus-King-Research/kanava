@@ -2,19 +2,19 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import get_args
 
-from .cli import TEXT_ONLY_INSTRUCTIONS, Result
-from .contracts import ExecutionRecord, Reasoning, model_allowed, require_model
+from .cli import TEXT_ONLY_INSTRUCTIONS
+from .contracts import Reasoning, model_allowed, require_model
 from .errors import KanavaError, fail
+from .execution import ExecutionAttempt
 from .integrity import digest, json_bytes
 from .model_catalog import Choice
-from .storage import identity, now
+from .storage import now
 from .token_usage import reported_usage
 
 
@@ -172,26 +172,12 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
         TEXT_ONLY_INSTRUCTIONS
         + "Return only the JSON object matching response_schema. No Markdown or tools.",
     ]
-    attempt, started = identity("attempt_"), now()
-    root = (repo.directory / "runtime" / attempt).resolve()
+    attempt = ExecutionAttempt(cli.w, request_id, operation, profile, transport="claude")
+    root = attempt.directory.resolve()
+    stdout_path, stderr_path = root / "stdout.jsonl", root / "stderr.txt"
     with repo.transaction() as db:
-        refs = {
-            "profile_ref": repo.artifact(db, profile),
-            "prompt_ref": repo.artifact(db, wire, "application/json", share=True),
-            "response_schema_ref": repo.artifact(db, json_bytes(schema), "application/schema+json"),
-        }
-        cli.w.audit(
-            db,
-            request_id,
-            "execution.started",
-            {
-                **refs,
-                "attempt_id": attempt,
-                "operation": operation,
-                "started_at": started,
-                "preflight_ref": repo.artifact(db, checked),
-            },
-        )
+        attempt.start(db, wire, json_bytes(schema), schema_media_type="application/schema+json",
+                      preflight_ref=repo.artifact(db, checked))
     value = error = code = None
     receipt = {}
     launched = False
@@ -202,8 +188,8 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
         (root / "prompt.json").write_bytes(wire)
         with (
             (root / "prompt.json").open("rb") as inp,
-            (root / "stdout.jsonl").open("wb") as out,
-            (root / "stderr.txt").open("wb") as err,
+            stdout_path.open("wb") as out,
+            stderr_path.open("wb") as err,
         ):
             process = subprocess.Popen(
                 [sys.executable, str(Path(__file__).with_name("cli_host.py")), str(spec)],
@@ -228,7 +214,7 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
                 cli.stop(process)
         if code:
             fail("EXECUTION_FAILED", "Claude Code did not complete the request. Check the retained attempt.")
-        value, receipt = response((root / "stdout.jsonl").read_bytes(), profile, output_model)
+        value, receipt = response(stdout_path.read_bytes(), profile, output_model)
     except KanavaError as exc:
         error = exc.payload()
     except OSError:
@@ -241,42 +227,11 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
         if error["code"] == "EXECUTION_CANCELLED"
         else "failed"
     )
-    with repo.transaction() as db:
-
-        def retain(name, media):
-            path = root / name
-            return repo.artifact(db, path.read_bytes() if path.exists() else b"", media)
-
-        record = ExecutionRecord(
-            attempt_id=attempt,
-            request_id=request_id,
-            operation=operation,
-            transport="claude",
-            execution_profile_ref=refs["profile_ref"],
-            prompt_ref=refs["prompt_ref"],
-            response_schema_ref=refs["response_schema_ref"],
-            stdout_ref=retain("stdout.jsonl", "application/x-ndjson"),
-            stderr_ref=retain("stderr.txt", "text/plain"),
-            response_ref=repo.artifact(db, value) if value is not None else None,
-            command=command,
-            requested_model=profile.model,
-            requested_reasoning=profile.reasoning,
-            effective_model=profile.model if value is not None else None,
-            effective_reasoning=None,
-            context_verified=value is not None,
-            context_evidence="Claude confirmed the requested model without tools or compaction."
-            if value is not None
-            else "Claude completion was not verified.",
-            token_usage=usage(receipt),
-            process_started=launched,
-            exit_code=code,
-            status=status,
-            started_at=started,
-            completed_at=now(),
-        )
-        repo.record(db, attempt, "execution", record)
-        cli.w.audit(
-            db, request_id, "execution.finished", {"attempt_id": attempt, "status": status, "error": error}
-        )
-    shutil.rmtree(root, ignore_errors=True)
-    return Result(record, value, error)
+    return attempt.finish(
+        value, error, status=status, stdout=stdout_path.read_bytes() if stdout_path.exists() else b"",
+        stderr=stderr_path.read_bytes() if stderr_path.exists() else b"", command=command,
+        effective_model=profile.model if value is not None else None,
+        context_evidence=("Claude confirmed the requested model without tools or compaction."
+                          if value is not None else "Claude completion was not verified."),
+        token_usage=usage(receipt), process_started=launched, exit_code=code, scratch=root,
+    )
