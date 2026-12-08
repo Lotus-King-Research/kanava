@@ -189,6 +189,8 @@ def test_hosted_sign_in_throttles_the_address_and_keeps_failures_indistinguishab
     malformed = client.post('/auth/login', headers=headers, json=['first'])
     assert (malformed.status_code, malformed.json()['code']) == (400, 'LOGIN_REQUEST_INVALID')
     wrong = {'username': 'first', 'password': 'wrong-test-password'}
+    bearer_login = client.post('/auth/login', headers={**headers, 'Authorization': 'Bearer fixture'}, json=wrong)
+    assert (bearer_login.status_code, bearer_login.json()['code']) == (401, 'KANAVA_AUTHENTICATION_REQUIRED')
     missing = {**wrong, 'username': 'missing'}
     for _ in range(10):
         failure = client.post('/auth/login', headers=headers, json=wrong)

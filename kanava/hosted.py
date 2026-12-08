@@ -218,7 +218,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     @app.post('/auth/login')
     async def login(request: Request):
         if request.headers.get('authorization') is not None:
-            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
+            fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         body = await request.body()
         if len(body) > 8192:
             fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
