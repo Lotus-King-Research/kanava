@@ -8,6 +8,7 @@ import os
 import re
 import threading
 from contextlib import AsyncExitStack, asynccontextmanager
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -28,6 +29,36 @@ from .project_access import SharedProjects, needs_routing_body
 COOKIE = '__Host-kanava-session'
 DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
 ACCOUNT_ID = re.compile(r'^account_[0-9a-f]{32}$')
+# The Padma edge receives traffic from these Cloudflare origin-facing networks.
+# https://www.cloudflare.com/ips/
+_CLOUDFLARE_NETWORKS = tuple(ip_network(cidr) for cidr in (
+    '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '104.16.0.0/13', '104.24.0.0/14',
+    '108.162.192.0/18', '131.0.72.0/22', '141.101.64.0/18', '162.158.0.0/15', '172.64.0.0/13',
+    '173.245.48.0/20', '188.114.96.0/20', '190.93.240.0/20', '197.234.240.0/22', '198.41.128.0/17',
+    '2400:cb00::/32', '2405:8100::/32', '2405:b500::/32', '2606:4700::/32', '2803:f800::/32',
+    '2a06:98c0::/29', '2c0f:f248::/32',
+))
+
+
+def _login_address(request: Request) -> str:
+    client = request.client
+    if client is None:
+        return 'unknown'
+    forwarded = request.headers.getlist('x-forwarded-for')
+    # Uvicorn sets port 0 when it accepts a forwarded address. Nginx appends its peer at the end.
+    if client.port != 0 or not forwarded:
+        return client.host
+    try:
+        peer = ip_address(forwarded[-1].rpartition(',')[2].strip())
+    except ValueError:
+        return 'unknown'
+    visitor = request.headers.getlist('cf-connecting-ip')
+    if len(visitor) == 1 and any(peer in network for network in _CLOUDFLARE_NETWORKS):
+        try:
+            return str(ip_address(visitor[0].strip()))
+        except ValueError:
+            pass
+    return str(peer)
 
 
 class RecoveryStore(BaseModel):
@@ -191,7 +222,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             fail('LOGIN_FAILED', 'Invalid login request.', 400)
         try:
             token = await asyncio.to_thread(accounts.login, str(data.get('username', '')), str(data.get('password', '')),
-                                            request.client.host if request.client else 'unknown')
+                                            _login_address(request))
         except KanavaError as exc:
             if not is_json and exc.status == 401:
                 return RedirectResponse('/login?error=true', status_code=303)

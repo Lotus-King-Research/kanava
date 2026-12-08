@@ -128,4 +128,5 @@ class HistoryPages:
             for item in items:
                 if imported := imported_revision(self.r, db, item):
                     item['imported'] = imported
+            self.s.editor.attach_ready_history(db, edition_id, segment_id, items)
             return {'items': items, 'next_before': rows[limit - 1]['revision'] if len(rows) > limit else None}

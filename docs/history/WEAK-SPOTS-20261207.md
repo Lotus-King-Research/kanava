@@ -8,7 +8,7 @@ The review [Kanava Weak Spots](https://claude.ai/artifact/VhYspDqihEYaMkKaJDJpUn
 - **Q16** Review shows what is open and your conversations; earlier rounds, revisions and versions become one History timeline.
 - **Q17** The passage panel and the Notes place use one thread and one composer, with the same default recipient (no one).
 
-Branch `claude/weak-spots` (from origin/main a69b0ba), one commit per stage. Throughout, the agent workflows are unchanged: no new step stands between an agent and Ready for review, agent work is never attributed to a person, and Ready stays the person's decision.
+Branch `claude/weak-spots` (from origin/main a69b0ba), one commit per stage. The agent workflows and attribution were preserved. Only a person grants Ready. Under the [current Ready rules](../TRANSLATION-WORKFLOW.md#ready-for-review-and-ready), an agent may reopen a passage and History credits Agent.
 
 ## Stage A · one notes component (Q16, Q17)
 
@@ -36,7 +36,7 @@ Counts in the gutter, the filters and the foot follow the answers, so a kept poi
 
 | ID | Change | Check |
 | --- | --- | --- |
-| Q15, E1 | The person is You; Reviewer, Translator and Editor name only the AI roles. A reviewed passage reads Reviewed, never "Ready for review"; Ready is only the person's decision. `labels.ts` writes the names. | `passage-conversation.spec`, PRODUCT.md's naming table |
+| Q15, E1 | The person is You, and Reviewer, Translator and Editor name the AI roles. An AI-reviewed passage reads Reviewed. Only a person grants Ready. `labels.ts` writes the names. | `passage-conversation.spec`, PRODUCT.md's naming table |
 | T6 | A change for every passage (guidelines, dictionaries, a new default) is said once for the edition in Contents ("N passages reviewed under earlier instructions") with **Review again**, which starts the same check a save does, follows Auto-review and is idempotent (`POST /api/editions/{id}/review-again`). A passage says it only when its own glossary terms changed. Contents reads the count again after a change (`reading-index?items=false`). | `tests/test_policy_notice.py`, `policy-imports.spec` |
 | T9 | Kanava's own checks say what is wrong and what to do in plain words, with the check's name in a detail line (`plain_checks.ts`); model inputs and retained records are unchanged. | `passage-conversation.spec` |
 | E2 | Publish counts the whole text's problems for a final publication once per setup, without saving or taking the write lock (`POST /api/projects/{id}/publication-problems`), grouped by kind with links to each passage; the draft banner names the count and the passages the preview page holds. One word, "problems", throughout. | `tests/test_publications.py`, `publications.spec` |
