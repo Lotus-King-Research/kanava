@@ -80,6 +80,28 @@ def test_title_ending_and_invocation_are_independent_sites():
     assert edition_text(base, variants, {"2": {"reading": 1}})[0] == title + "་སོ། །\n\n ༀ་སྭ་སྟི་" + tail
 
 
+def test_witness_list_route_replaces_the_sources_and_rejects_an_older_list(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    with TestClient(app, base_url="http://localhost", headers={"X-Kanava-Client": "test-editor"}) as client:
+        initial = payload([])
+        view = api(client, "POST", "/golden-editions", initial)
+        route = f"/golden-editions/{view['preparation_id']}"
+        body = {
+            "expected_version": view["entity_version"],
+            "witnesses": [initial["witnesses"][0], {**initial["witnesses"][1], "locator": "Verified folio"}],
+            "base_witness_id": "beijing",
+        }
+        updated = api(client, "PUT", route + "/sources", body)
+        assert updated["base_witness_id"] == "beijing" and updated["stage"] == "verify"
+        assert updated["inputs"][1]["locator"] == "Verified folio"
+        refused = client.put(
+            "/api" + route + "/sources", json={**body, "base_witness_id": "shechen"},
+            headers={"X-Operation-Id": "stale-witness-list"},
+        )
+        assert (refused.status_code, refused.json()["code"]) == (409, "REVISION_CONFLICT")
+        assert api(client, "GET", route)["base_witness_id"] == "beijing"
+
+
 def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
     app = create_app(tmp_path, enable_workers=False)
     client = TestClient(app, base_url="http://localhost")
