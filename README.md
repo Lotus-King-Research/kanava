@@ -2,7 +2,7 @@
 
 A local Tibetan translation workbench. A project holds one source text, its derived source editions, and independently editable translations. The product lineage is BuddhistCat → LopenLing → Pairs → Kanava.
 
-**Implementation is in progress.** [SPEC.md](SPEC.md) defines the full scope; [docs/](docs/README.md) describes Kanava as it is on `main`, and open work is tracked in the GitHub issues. The complete product has not yet passed all acceptance gates.
+For Kanava as it is on `main`, see the [living documentation](docs/README.md).
 
 ## Documentation
 
