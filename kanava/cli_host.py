@@ -41,7 +41,8 @@ def main() -> int:
         if deadline is not None and time.monotonic() >= deadline:
             os.killpg(os.getpgrp(), signal.SIGKILL)
         time.sleep(.05)
-    status.update(state="finished", exit_code=process.returncode, interrupted=stopping, completed_at=time.time())
+    status.update(state="finished", exit_code=process.returncode, interrupted=stopping,
+                  completed_monotonic=time.monotonic(), completed_at=time.time())
     temporary.write_text(json.dumps(status))
     temporary.replace(status_path)
     return process.returncode if process.returncode >= 0 else 128 - process.returncode

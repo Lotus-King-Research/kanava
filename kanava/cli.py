@@ -376,54 +376,71 @@ class Cli:
                     host_specification = root / "command.json"
                     host_specification.write_text(json.dumps({"command": command, "parent_pid": os.getpid()}))
                     environment = self.environment()
-                    environment["CODEX_ROLLOUT_TRACE_ROOT"] = str(root / TRACE_DIRECTORY)
+                    trace_dir = root / TRACE_DIRECTORY
+                    environment["CODEX_ROLLOUT_TRACE_ROOT"] = str(trace_dir)
                     # This targeted Codex logger reports item types and IDs, without their text.
                     log_filter = environment.get("RUST_LOG") or "error,opentelemetry_sdk=off,opentelemetry_otlp=off"
                     environment["RUST_LOG"] = log_filter + ",codex_core::stream_events_utils=debug"
+                    process_since = time.monotonic()
                     process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("cli_host.py")), str(host_specification)],
                                                stdin=stdin, stdout=out, stderr=err, env=environment, start_new_session=True)
                     process_started = True
-                    process_since = time.monotonic()
-                    deadline = process_since + profile.timeout_seconds
+                    timeout = profile.timeout_seconds
                     next_trace_check, observed_failures = 0, set()
                     inference_events = []
                     try:
-                        while process.poll() is None:
-                            if cancel and cancel.is_set():
+                        while True:
+                            completion = None
+                            if process.poll() is not None:
+                                if process.returncode != 0:
+                                    break
+                                inference_events = trace_metadata(trace_dir, event_limit=None).get("inference_events", [])
+                                if not any(event.get("failure") == "model_capacity" for event in inference_events):
+                                    break
+                                # A capacity retry may finish between polls even after its deadline.
+                                try:
+                                    timing = json.loads((root / "process.json").read_text())
+                                    completion = timing["completed_monotonic"], timing["completed_at"]
+                                except (OSError, ValueError, KeyError, TypeError):
+                                    break
+                            elif cancel and cancel.is_set():
                                 status = "cancelled"
                                 break
-                            checked_at = time.monotonic()
-                            if checked_at >= next_trace_check or checked_at > deadline:
+                            elif time.monotonic() >= next_trace_check:
                                 inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
-                                                                                  root / TRACE_DIRECTORY, observed_failures)
+                                                                                  trace_dir, observed_failures)
                                 next_trace_check = time.monotonic() + 1
-                            waited = model_capacity_wait_seconds(inference_events, time.time())
-                            if (waited >= profile.timeout_seconds and inference_events
-                                    and inference_events[-1].get('failure') == 'model_capacity'):
-                                # Recheck admission at the boundary before ending an active capacity wait.
-                                inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
-                                                                                  root / TRACE_DIRECTORY, observed_failures)
-                                waited = model_capacity_wait_seconds(inference_events, time.time())
-                                if (waited >= profile.timeout_seconds and inference_events
-                                        and inference_events[-1].get('failure') == 'model_capacity'):
-                                    error = {'code': 'EXECUTION_TIMEOUT',
-                                             'message': 'Model capacity waiting exceeded its configured time limit.'}
-                                    model_capacity_wait = waited
+                            for recheck in (True, False):
+                                checked_at, observed_at = completion or (time.monotonic(), time.time())
+                                model_capacity_wait = model_capacity_wait_seconds(inference_events, observed_at)
+                                # A retry's start timestamp replaces the estimate from the last open wait.
+                                deadline = process_since + timeout + min(model_capacity_wait, timeout) + recovery_seconds
+                                capacity_expired = (model_capacity_wait >= timeout and inference_events
+                                                    and inference_events[-1].get("failure") == "model_capacity")
+                                if completion or not recheck or (checked_at <= deadline and not capacity_expired):
                                     break
-                            extension = max(model_capacity_wait, waited)
-                            deadline += (min(extension, profile.timeout_seconds)
-                                         - min(model_capacity_wait, profile.timeout_seconds))
-                            model_capacity_wait = extension
-                            if time.monotonic() > deadline:
-                                if operation == "translation" and not recovery_seconds and transport_recovery_started(root / TRACE_DIRECTORY):
+                                # A trace read can straddle the deadline or the next admission.
+                                inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
+                                                                                  trace_dir, observed_failures)
+                                next_trace_check = time.monotonic() + 1
+                            if ((capacity_expired or checked_at > deadline) and not completion
+                                    and model_capacity_wait and process.poll() == 0):
+                                continue  # Recompute from the recorded finish if the retry exited during observation.
+                            if capacity_expired:
+                                error = {"code": "EXECUTION_TIMEOUT",
+                                         "message": "Model capacity waiting exceeded its configured time limit."}
+                                break
+                            if checked_at > deadline:
+                                if operation == "translation" and not recovery_seconds and transport_recovery_started(trace_dir):
                                     # Preserve Codex's in-flight retry instead of paying for another fresh turn.
-                                    recovery_seconds = min(profile.timeout_seconds, MAX_TRANSPORT_RECOVERY_SECONDS)
-                                    deadline += recovery_seconds
-                                    if time.monotonic() <= deadline:
+                                    recovery_seconds = min(timeout, MAX_TRANSPORT_RECOVERY_SECONDS)
+                                    if (checked_at if completion else time.monotonic()) <= deadline + recovery_seconds:
                                         continue
                                 message = ("Codex exceeded its time limit after one transport recovery window."
                                            if recovery_seconds else "The CLI exceeded its configured time limit.")
                                 error = {"code": "EXECUTION_TIMEOUT", "message": message}
+                                break
+                            if completion:
                                 break
                             if (root / "stdout.jsonl").stat().st_size + (root / "stderr.txt").stat().st_size > 64 * 1024 * 1024:
                                 error = {"code": "EXECUTION_FAILED", "message": "CLI logs exceeded the retained-output limit."}
