@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import human_ready, response_for, retain_execution
+from conftest import response_for, retain_execution
 from fastapi.testclient import TestClient
 
 from kanava.api import create_app
@@ -35,7 +35,7 @@ def test_restoration_retains_history_and_does_not_rewrite_translation(work, segm
     response = response_for(request)
     translations.commit(request.request_id, retain_execution(w, request, response), response)
     editor = Editor(w, policies, translations)
-    human_ready(editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
+    editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     before = editor.state(eid, 1)["head"]
     second = save(policies, revision=1, style="Revised style.")
     assert editor.state(eid, 1)["needs_policy_review"]

@@ -79,6 +79,7 @@ def test_background_ai_attribution_and_genuine_human_ready_are_preserved(tmp_pat
                                json={"revision": 1, "ready": True, "acknowledge_findings": True},
                                headers={"X-Kanava-Client": "browser-client", "X-Operation-Id": "human-ready"})
         assert response.status_code == 200, response.text
+        approval = response.json()["event_id"]
         assert events(repo, eid, "ready.changed")[-1]["actor"] == "local-user"
         with repo.connection() as db:
             reviews = services.editor._reviews(db, head["pair_revision_id"])
@@ -89,12 +90,22 @@ def test_background_ai_attribution_and_genuine_human_ready_are_preserved(tmp_pat
                                json={"revision": 1, "ready": True, "acknowledge_findings": True},
                                headers={"X-Kanava-Client": "agent-cli", "X-Operation-Id": "human-ready"})
         assert response.status_code == 403 and response.json()["code"] == "HUMAN_REVIEW_REQUIRED"
+
         passage = f"/api/editions/{eid}/segments/1"
-        response = client.post(passage + "/ready", json={"revision": 1, "ready": False},
-                               headers={"X-Kanava-Client": "agent-cli", "X-Operation-Id": "agent-withdraw"})
-        assert response.status_code == 403 and response.json()["code"] == "HUMAN_REVIEW_REQUIRED"
-        assert client.get(passage).json()["ready"]
-        assert len(events(repo, eid, "ready.changed")) == 1
+        request = {"revision": 1, "ready": False}
+        headers = {"X-Kanava-Client": "agent-cli", "X-Operation-Id": "agent-reopen"}
+        response = client.post(passage + "/ready", json=request, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["ready"] is False
+        assert client.post(passage + "/ready", json=request, headers=headers).json() == response.json()
+        assert client.get(passage).json()["ready"] is False
+        assert [event["actor"] for event in events(repo, eid, "ready.changed")] == ["local-user", "agent"]
+
+        expected = [(approval, True, "human"), (response.json()["event_id"], False, "agent")]
+        history = client.get(passage + "/history").json()
+        page = client.get(passage + "/history-page?limit=1").json()
+        for revision in (history[0], page["items"][0]):
+            assert [(event["event_id"], event["ready"], event["by"]) for event in revision["ready_events"]] == expected
 
 
 @pytest.mark.parametrize('client_id,actor,origin', [('agent-cli', 'agent', 'accepted_suggestion'), ('browser-client', 'local-user', 'human')])

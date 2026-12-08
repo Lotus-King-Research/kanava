@@ -1,5 +1,5 @@
 import pytest
-from conftest import human_ready, response_for, retain_execution
+from conftest import response_for, retain_execution
 
 from kanava.contracts import DraftCommit, DraftSave, ReadyInput, SourceTokenCorrection
 from kanava.editing import Editor
@@ -27,7 +27,7 @@ def correction(state,**kw):
 
 def test_human_word_boundaries_preserve_source_and_historical_alignment(tokens):
     e,w,ids,state=tokens
-    human_ready(e, ids[0],1,ReadyInput(revision=1,acknowledge_findings=True),'ready')
+    e.ready(ids[0],1,ReadyInput(revision=1,acknowledge_findings=True),'ready')
     before_other=e.state(ids[1],1)
     request=correction(state)
     result=e.correct_source_tokens(ids[0],1,request)

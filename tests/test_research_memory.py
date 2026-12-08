@@ -1,5 +1,5 @@
 import pytest
-from conftest import human_ready, response_for, retain_execution
+from conftest import response_for, retain_execution
 
 from kanava.api import Services
 from kanava.cli import Result
@@ -255,7 +255,7 @@ def test_research_request_retries_keep_pinned_draft_and_policy(library):
 def test_generated_alternatives_and_historical_readiness_are_in_memory(library):
     s,_,eid,pair=library
     s.editor.review(pair['pair_revision_id'],ReviewResponse(outcome='pass',findings=[]),'human')
-    human_ready(s.editor, eid,1,ReadyInput(revision=1),'ready1')
+    s.editor.ready(eid,1,ReadyInput(revision=1),'ready1')
     entry=s.memory.search('Tibetan')['entries'][0]
     assert entry['ready'] and entry['was_ready'] and entry['reviewed']
     request=s.translations.prepare([eid],1,'new-alternative')

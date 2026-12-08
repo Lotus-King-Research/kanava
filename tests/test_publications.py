@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import human_ready, response_for, retain_execution
+from conftest import response_for, retain_execution
 from fastapi.testclient import TestClient
 
 from kanava.api import Services, create_app
@@ -51,7 +51,7 @@ def capture(published, operation='capture', **changes):
 def ready(published):
     services, _, request = published
     for segment_id in [1, 2]:
-        human_ready(services.editor, request.translation_edition_id, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'ready-{segment_id}')
+        services.editor.ready(request.translation_edition_id, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'ready-{segment_id}')
 
 
 def test_draft_pins_complete_ordered_source_editions_policies_and_fonts(published):
@@ -174,7 +174,7 @@ def test_human_acknowledgement_of_new_policy_is_authority_for_final(published):
     with pytest.raises(KanavaError) as exc:
         capture(published, mode='final')
     assert 'POLICY_OUTDATED' in {d.code for d in exc.value.diagnostics}
-    human_ready(services.editor, request.translation_edition_id, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-new-policy')
+    services.editor.ready(request.translation_edition_id, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-new-policy')
     assert not capture(published, mode='final').diagnostics
 
 
@@ -452,7 +452,7 @@ def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(publish
     services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='replace', expected_sequence=0,
                          expected_parent_revision=1, text='Different text.', alignment=services.editor._head_alignment(head)))
     services.editor.commit(request.translation_edition_id, 1, DraftCommit(operation_id='commit-replace', expected_sequence=1, expected_parent_revision=1, reason='Revised wording'))
-    human_ready(services.editor, request.translation_edition_id, 1, ReadyInput(revision=2, acknowledge_findings=True), 'ready-new-text')
+    services.editor.ready(request.translation_edition_id, 1, ReadyInput(revision=2, acknowledge_findings=True), 'ready-new-text')
     with pytest.raises(KanavaError) as exc:
         capture(published, mode='final', annotation_types=['editorial'])
     assert 'ANNOTATION_ANCHOR_UNRESOLVED' in {d.code for d in exc.value.diagnostics}

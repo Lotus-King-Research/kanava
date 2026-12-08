@@ -1,5 +1,5 @@
 import pytest
-from conftest import human_ready, response_for, retain_execution
+from conftest import response_for, retain_execution
 
 from kanava.contracts import GlossaryEntry, Guidelines, PolicyInput, ReadyInput
 from kanava.editing import Editor
@@ -38,7 +38,7 @@ def test_unrelated_entry_update_keeps_ready_relevant_update_flags(work, segmente
     request = translations.prepare([eid], 1, "req")
     response = response_for(request)
     translations.commit(request.request_id, retain_execution(w, request, response), response)
-    human_ready(editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready1")
+    editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready1")
     policies.save("global", PolicyInput(name="Glossary", scope="global", expected_revision=1,
                                         entries=[entry(), entry("ཆོས", "Dharma", "e2")]), "p2")
     assert editor.state(eid, 1)["ready"]
@@ -48,7 +48,7 @@ def test_unrelated_entry_update_keeps_ready_relevant_update_flags(work, segmente
     assert state["needs_policy_review"] and not state["ready"]
     assert state["head"]["target_text"] == "Tibetan text."
     assert len(policies.impact("global")["affected"]) == 1
-    human_ready(editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready2")
+    editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready2")
     assert editor.state(eid, 1)["ready"]
 
 

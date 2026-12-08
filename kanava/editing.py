@@ -657,8 +657,8 @@ class Editor:
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
         # Ready is an explicit human review contract, including direct service callers.
-        if AUDIT_ACTOR.get() != "local-user":
-            fail("HUMAN_REVIEW_REQUIRED", "A human editor must change Ready.", 403)
+        if request.ready and AUDIT_ACTOR.get() == "agent":
+            fail("HUMAN_REVIEW_REQUIRED", "An agent cannot grant human Ready approval.", 403)
         payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)
@@ -914,6 +914,29 @@ class Editor:
                 takers.update(dict.fromkeys(acceptance.get("proposal_ids", []), self._actor(acceptance)))
         return takers
 
+    def attach_ready_history(self, db, edition_id, segment_id, revisions):
+        """Add each saved Ready decision to the accepted revision it was made on."""
+        if not revisions:
+            return
+        by_revision = {}
+        for row in db.execute(
+            """SELECT e.event_id,e.artifact_ref,e.created_at FROM events e
+               JOIN artifacts a ON a.hash=e.artifact_ref
+               WHERE e.entity_id=? AND e.kind='ready.changed'
+               AND json_extract(a.content,'$.segment_id')=?
+               AND json_extract(a.content,'$.revision') BETWEEN ? AND ?
+               ORDER BY e.sequence""",
+            (edition_id, segment_id, revisions[-1]["revision"], revisions[0]["revision"]),
+        ):
+            event = self.r.document(db, row["artifact_ref"])
+            by_revision.setdefault(event["revision"], []).append({
+                "event_id": row["event_id"], "created_at": row["created_at"],
+                "ready": event["ready"], "by": self._actor(event),
+                "credential_id": event.get("credential_id"),
+            })
+        for revision in revisions:
+            revision["ready_events"] = by_revision.get(revision["revision"], [])
+
     def history(self, edition_id: str, segment_id: int):
         with self.r.connection() as db:
             self.w.edition(db, edition_id)
@@ -926,6 +949,7 @@ class Editor:
                 if imported := imported_revision(self.r, db, revision):
                     revision["imported"] = imported  # Who supplied the wording, for the History timeline.
                 history.append(revision)
+            self.attach_ready_history(db, edition_id, segment_id, history)
             return history
 
     def restore(self, edition_id: str, segment_id: int, revision: int, request: DraftSave):

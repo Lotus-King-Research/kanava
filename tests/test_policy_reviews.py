@@ -1,7 +1,6 @@
 import json
 
 import pytest
-from conftest import human_ready
 from test_pipeline import FixtureCli
 from test_research_memory import library as library
 
@@ -22,7 +21,7 @@ def test_dictionary_permission_changes_queue_current_review_and_preserve_accepte
     from kanava.dictionary_access import NO_DICTIONARIES, save
 
     s, project, eid, pair = library
-    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-permissions')
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-permissions')
     save(s, 'global', SettingSave(expected_version=0, data={'sources': ['lotus_king']}))
     assert not jobs(s)  # An organization option alone grants nothing to this project.
     save(s, project['project']['project_id'], SettingSave(expected_version=0, data={'sources': ['lotus_king']}))
@@ -54,7 +53,7 @@ def policy(s, project, revision=0, style="Use concise English.", entries=None):
 
 def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(library):
     s, project, eid, pair = library
-    human_ready(s.editor, eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     policy(s, project)
     assert len(jobs(s)) == 1 and jobs(s)[0]["state"] == "queued"
     payload = json.loads(jobs(s)[0]["payload"])

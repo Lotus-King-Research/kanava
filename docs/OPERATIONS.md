@@ -10,7 +10,7 @@ The library is one SQLite database with its content-addressed artifacts. Origina
 
 ## Hosted mode
 
-Hosted mode adds invite-only accounts around the same library application. Each account owns native library folders; humans use secure cookies and agents use revocable bearer credentials. The legacy tokens expire after 30 days. For recurring unattended work, named persistent grants and automatically discovered CLI profiles provide an explicit account and library connection across projects; see [AGENT-ACCESS.md](AGENT-ACCESS.md). Authentication covers every work endpoint, download and publication. Local mode keeps its API and storage keys. Account identity is retained alongside the existing human/agent attribution. Only a human editor can explicitly set or withdraw Ready.
+Hosted mode adds invite-only accounts around the same library application. Each account owns native library folders; humans use secure cookies and agents use revocable bearer credentials. The legacy tokens expire after 30 days. For recurring unattended work, named persistent grants and automatically discovered CLI profiles provide an explicit account and library connection across projects; see [AGENT-ACCESS.md](AGENT-ACCESS.md). Authentication covers every work endpoint, download and publication. Local mode keeps its API and storage keys. Only a person grants Ready. An agent may reopen a passage and its History record retains the agent attribution and credential ID when available.
 
 `python -m kanava serve --root /var/lib/kanava --origin https://translate.padma.io` starts hosted mode. The operator CLI is `python -m kanava.server_cli` (`--root`, default `KANAVA_SERVER_ROOT` or `/var/lib/kanava`):
 
@@ -36,9 +36,11 @@ The private server checkpoint preserves project access alongside account identit
 
 ## Deployment
 
-Hosted sign-in allows ten failed password checks per client address in a rolling fifteen-minute window. A successful sign-in clears the shared address count and the count for the signed-in account on that address. Other accounts' counts on that address expire on their own. Keep port 8743 unpublished and restrict connections to trusted infrastructure on the private network. Standalone and Padma route public traffic through their edge proxies. `FORWARDED_ALLOW_IPS` defaults to `*` for those private listeners. For a custom deployment, set it to the addresses or CIDRs of the proxies allowed to forward headers.
+Hosted sign-in allows ten failed password checks per client address and ten per username at that address in a rolling fifteen-minute window. A successful sign-in clears the shared address count and the count for the signed-in account on that address. Other usernames' counts on that address expire on their own.
 
-The edge must set `X-Forwarded-Proto` from the connection and put its verified client address last in `X-Forwarded-For`. Standalone Caddy sets the address itself. Padma's Nginx appends its peer address. When that peer is in Cloudflare's published networks, Kanava uses the visitor address from `CF-Connecting-IP`. Keep that header enabled at Cloudflare and preserve it through Nginx. Update the network list in `kanava/hosted.py` when Cloudflare changes it. [Cloudflare IP ranges](https://www.cloudflare.com/ips/)
+Keep port 8743 unpublished and reachable only from trusted infrastructure on the private network. Standalone and Padma route public traffic through their edge proxies. `FORWARDED_ALLOW_IPS` defaults to `*` for private listeners. For a custom deployment, set it to the addresses or CIDRs of the proxies allowed to supply forwarding headers.
+
+The edge must set `X-Forwarded-Proto` from the connection and put its verified client address last in `X-Forwarded-For`. Standalone Caddy sets the address itself. Padma's Nginx must append its actual peer address or replace the header with that address. When that peer is in Cloudflare's published networks, Kanava uses the visitor address from `CF-Connecting-IP`. Cloudflare must set this header from the visitor connection and Nginx must preserve it. Update the network list in `kanava/hosted.py` when Cloudflare changes it. [Cloudflare IP ranges](https://www.cloudflare.com/ips/)
 
 ### Deploy a fork
 

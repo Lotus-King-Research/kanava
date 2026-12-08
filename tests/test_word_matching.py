@@ -7,7 +7,7 @@ every existing project keeps it.
 import json
 
 import pytest
-from conftest import human_ready, retain_execution
+from conftest import retain_execution
 from fastapi.testclient import TestClient
 from test_carry_forward import PASSAGES, child_of, correct, translate
 from test_imported_acceptance import build_package, imported, start
@@ -148,7 +148,7 @@ def test_off_a_passage_is_accepted_and_marked_ready_without_word_links(tmp_path)
     finally:
         AUDIT_ACTOR.reset(token)
     assert refused.value.code == 'HUMAN_REVIEW_REQUIRED'
-    assert human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True), identity('ready_'))['ready'] is True
+    assert s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True), identity('ready_'))['ready'] is True
     assert s.editor.state(eid, 1)['ready'] is True
 
     # Switched back on, links are required again from the next edit.
@@ -306,7 +306,7 @@ def test_off_revisions_publish_and_survive_a_backup_restore(tmp_path):
     for segment_id, text in ((1, 'Tibetan script.'), (2, 'Dharma.')):
         edit(s, eid, segment_id, text)
         accept(s, eid, segment_id)
-        human_ready(s.editor, eid, segment_id, ReadyInput(revision=1, ready=True), identity('ready_'))
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, ready=True), identity('ready_'))
     switch(s, pid, True)
     preview = s.publications.preview(pid, PublicationRequest(source_edition_id=created['source_edition']['source_edition_id'],
                                                             translation_edition_id=eid, mode='final'))
@@ -419,7 +419,7 @@ def test_off_imported_english_is_accepted_unchanged_without_any_model_call(clien
     history = s.editor.history(eid, 1)
     assert history[0]['imported']['alignment_model'] is None and history[0]['imported']['source_pair_id'] == 'WORK-1'
     # Ready is now possible, for a human only.
-    assert human_ready(s.editor, eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity('ready_'))['ready']
+    assert s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity('ready_'))['ready']
 
 
 @pytest.mark.parametrize('switch_after', [0, 1])

@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from conftest import human_ready, retain_execution
+from conftest import retain_execution
 from fastapi.testclient import TestClient
 
 from kanava import agent_cli
@@ -126,7 +126,7 @@ def counts(s):
 def test_localized_correction_carries_unchanged_english_and_queues_only_changed_context(book):
     s, project, editions = book
     close, readable = editions['close'], editions['readable']
-    human_ready(s.editor, close, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-close-1')
+    s.editor.ready(close, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-close-1')
     with s.workspace.repo.connection() as db:
         head = s.workspace.head(db, close, 5)
     s.editor.save(close, 5, DraftSave(operation_id='marks', client_id='test', expected_sequence=0, expected_parent_revision=1,

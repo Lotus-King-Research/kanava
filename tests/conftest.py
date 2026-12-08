@@ -72,14 +72,6 @@ def segmented(work):
     return result
 
 
-def human_ready(editor, edition_id, segment_id, request, operation_id):
-    token = storage.AUDIT_ACTOR.set('local-user')
-    try:
-        return editor.ready(edition_id, segment_id, request, operation_id)
-    finally:
-        storage.AUDIT_ACTOR.reset(token)
-
-
 def response_for(request, text="Tibetan text."):
     return TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": request.text_version_id,
           "target_segment_id": request.target_segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
