@@ -4,6 +4,16 @@ import {saveState} from './save_state';
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public diagnostics: unknown[] = []) { super(message); }
 }
+/** Where a window was when its hosted sign-in ended, for the first page after signing in again (#401): the server opens
+ * Kanava at its start, and this window goes back to its place, unless someone else has signed in on it. */
+const returnKey = 'kanava-return';
+const rememberPlace = () => { try { sessionStorage.setItem(returnKey, JSON.stringify({account: hostedAccount, place: location.pathname + location.search + location.hash})); } catch { /* The window then opens at the start. */ } };
+export const forgetPlace = () => { try { sessionStorage.removeItem(returnKey); } catch { /* Nothing was kept. */ } };
+if (hostedAccount) try {
+  const kept = JSON.parse(sessionStorage.getItem(returnKey) ?? 'null') as {account?: unknown; place?: unknown} | null; forgetPlace();
+  if (kept?.account === hostedAccount && typeof kept.place === 'string' && kept.place.startsWith('/') && !kept.place.startsWith('//')
+      && location.pathname === '/' && !location.search) history.replaceState(history.state, '', kept.place);
+} catch { /* An unreadable place is passed over. */ }
 /** This window's client identity, which names its journals and drafts. Each open window holds its own for as long as it is
  * open: a reload keeps it, and a window duplicated or opened from another, which copies its session, takes a different one,
  * so two windows never write one journal. A window opened later, after a restart for one, takes an identity no open window
@@ -80,9 +90,27 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, op: s
   saveState.reach(true);
   if (!response.ok) {
     const data = await response.json().catch(() => ({code: 'CONNECTION_ERROR', message: 'The local service could not complete this operation.'}));
+    if (response.status === 401) sessionEnded();
     throw new ApiError(data.code, data.message, response.status, data.diagnostics);
   }
   return response.json() as Promise<T>;
+}
+let signedOut: 'no' | 'asking' | 'told' = 'no';
+/** A hosted request was refused because the sign-in ended (it lasts seven days; signing out elsewhere ends it too). Asks
+ * once to sign in again, then keeps a notice with the same action. Text not saved yet stays in this browser's recovery
+ * store, which offers it back after signing in, at the same place (#401). */
+export function sessionEnded() {
+  if (!hostedAccount || signedOut !== 'no') return;
+  signedOut = 'asking'; rememberPlace();
+  const again = (className: string) => button('Sign in again', () => { rememberPlace(); location.assign('/login'); }, className);
+  const modal = dialog('Signed out');
+  modal.append(el('p', '', 'Your sign-in has ended, so Kanava can’t save. Sign in again to carry on here: what is not saved yet stays in this browser, and Kanava offers it back when you return.'),
+    dialogActions(again('primary')));
+  modal.addEventListener('close', () => {
+    signedOut = 'told';
+    const box = el('div', 'notice error notice-undo'); box.append(el('span', 'notice-text', 'Signed out: nothing is saved until you sign in again.'), again('quiet'));
+    document.querySelector('#notifications')?.append(box);
+  });
 }
 export async function retryRead<T>(path: string): Promise<T> {
   const read = () => api<T>(path, 'GET', undefined, undefined, AbortSignal.timeout(15_000));

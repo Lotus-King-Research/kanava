@@ -1,4 +1,4 @@
-import {actionBar, api, button, details, clientId, el, field, input, notify, operation, report, select} from './client';
+import {actionBar, api, button, details, clientId, el, field, input, notify, operation, report, select, sessionEnded} from './client';
 import {when} from './dates';
 import type {DictionaryEntry, DictionaryOverview} from './types';
 import {mountDictionaryAccess} from './dictionary_access';
@@ -105,6 +105,7 @@ export class DictionaryPane {
           try {
             const response = await fetch(`/api/dictionaries/${source.label}/import?catalog_id=${overview.catalog.catalog_id}`, {method: 'POST',
               headers: {'Content-Type': 'application/octet-stream', 'X-Kanava-Client': clientId, 'X-Operation-Id': operation(), 'X-Kanava-Filename': encodeURIComponent(picked.name)}, body: picked});
+            if (response.status === 401) sessionEnded();
             if (!response.ok) throw new Error((await response.json()).message);
             notify('Dictionary import queued.'); await poll(true);
           } finally { file.disabled = false; }

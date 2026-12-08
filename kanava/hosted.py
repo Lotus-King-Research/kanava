@@ -117,6 +117,8 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 repo.account_id = aid
                 repo.hosted_root = account_root
                 repo.hosted_server_root = root
+                # Usernames of the people who can open one of its projects, to name their work there (people.py).
+                repo.project_people = lambda project_id, aid=aid, name=name: accounts.project_people(aid, name, project_id)
                 inner.state.services.pipeline.cli.slots = slots
                 inner.state.services.pipeline.cli.review_slots = review_slots
                 await stack.enter_async_context(inner.router.lifespan_context(inner))

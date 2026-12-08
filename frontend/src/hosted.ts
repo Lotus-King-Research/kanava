@@ -1,6 +1,6 @@
 import {saveState} from './save_state';
 import {accountDatabase, hostedAccount} from './account';
-import {ApiError, retryRead} from './client';
+import {ApiError, forgetPlace, retryRead, sessionEnded} from './client';
 
 const nativeStorage = window.localStorage;
 const prefix = `kanava-account:${hostedAccount}:`;
@@ -26,7 +26,7 @@ async function capture():Promise<Snapshot>{
 }
 export async function flushRecovery():Promise<void>{
   if(!hostedAccount||!active)return;if(flight){await flight;return flushRecovery();}
-  flight=(async()=>{const snapshot=await capture(),serialized=JSON.stringify(snapshot);if(serialized===acknowledged)return;const response=await fetch('/api/account/recovery',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:recoveryKey,value:snapshot})});if(!response.ok)throw new Error('Workspace edits are stored on this device only.');acknowledged=serialized;failed=false;saveState.check();})().catch(error=>{failed=true;saveState.check();throw error;}).finally(()=>{flight=null;});await flight;
+  flight=(async()=>{const snapshot=await capture(),serialized=JSON.stringify(snapshot);if(serialized===acknowledged)return;const response=await fetch('/api/account/recovery',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:recoveryKey,value:snapshot})});if(response.status===401)sessionEnded();if(!response.ok)throw new Error('Workspace edits are stored on this device only.');acknowledged=serialized;failed=false;saveState.check();})().catch(error=>{failed=true;saveState.check();throw error;}).finally(()=>{flight=null;});await flight;
 }
 export async function startHosted():Promise<void>{
   if(!hostedAccount)return;
@@ -42,5 +42,5 @@ export async function startHosted():Promise<void>{
   void flushRecovery().catch(()=>{});setInterval(()=>void flushRecovery().catch(()=>{}),2000);
 }
 export async function signOut():Promise<void>{
-  await flushRecovery();const response=await fetch('/auth/logout',{method:'POST'});if(!response.ok)throw new Error('Sign out did not complete.');active=false;location.assign('/login');
+  await flushRecovery();const response=await fetch('/auth/logout',{method:'POST'});if(!response.ok)throw new Error('Sign out did not complete.');active=false;forgetPlace();location.assign('/login');
 }
