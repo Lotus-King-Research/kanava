@@ -17,7 +17,10 @@ export interface NoteInput {
   lemma: string; original_marker: string; raw_apparatus: string; variants: Reading[];
   parent_annotation_id: string | null; state: 'open' | 'resolved' | 'completed' | 'closed'; assigned_to?: 'reviewer' | 'translator' | 'unassigned'; closure_reason?: string; reattachment_reason: string;
 }
-export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string; imported_note_id?: string; package_id?: string; assets?: {path:string;media_type:string}[]}
+export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string;
+  /** Who wrote it, when that was another person of a shared project: their username, or null once they can no longer
+   * open the project (#400). Absent for your own notes and in local Kanava. */ author_username?: string | null;
+  imported_note_id?: string; package_id?: string; assets?: {path:string;media_type:string}[]}
 interface Resource {reference_id?: string; witness_id?: string; reference?: Citation; siglum?: string; description?: string; active: boolean; entity_version: number}
 interface Page<T> {entries: T[]; next_before: number | null; total?: number}
 export interface NoteHost {

@@ -257,6 +257,16 @@ class Accounts:
                 WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? ORDER BY a.username
             ''', (owner_id, library, project_id))]
 
+    def project_people(self, owner_id, library, project_id):
+        """Who can open a project, by account: its owner and its editors, each while their account is enabled. Only
+        their usernames are ever shown, to name another person's work in the project (people.py)."""
+        with self.connection() as db:
+            return {row['id']: row['username'] for row in db.execute('''
+                SELECT id,username FROM accounts WHERE id=? AND enabled=1
+                UNION SELECT a.id,a.username FROM project_editors e JOIN accounts a ON a.id=e.member_id
+                WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? AND a.enabled=1
+            ''', (owner_id, owner_id, library, project_id))}
+
     @staticmethod
     def _project_member(db, owner_id, username):
         member = db.execute('SELECT id,library FROM accounts WHERE username=? AND enabled=1',
