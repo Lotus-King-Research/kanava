@@ -11,18 +11,22 @@ const empty: Snapshot = {local: {}, databases: []};
 /** The server keeps JSON with its keys sorted (kanava/integrity.py json_bytes). */
 const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([key, item]) => [key, sorted(item)])) : value;
 
-/** Serves the app as a hosted account, with the recovery copy kept as the server keeps it. */
-async function hosted(page: Page, server: Map<string, Snapshot>, sent: Sent[]) {
+const present = (value: Snapshot | undefined) => !!value && (Object.keys(value.local).length > 0 || value.databases.length > 0);
+
+/** Serves the app as a hosted account, with the recovery copy kept as the server keeps it. Saves under `refused` fail. */
+async function hosted(page: Page, server: Map<string, Snapshot>, sent: Sent[], refused = new Set<string>()) {
   await page.route(url => url.pathname === '/', async route => {
     const response = await route.fetch();
     await route.fulfill({response, body: (await response.text()).replace('<head>', `<head><meta name="kanava-account" content="${account}">`)});
   });
   await page.route('**/api/account/recovery', async route => {
     if (route.request().method() === 'GET') {
-      const entries = [...server].filter(([, value]) => Object.keys(value.local).length || value.databases.length).map(([key, value]) => ({key, value}));
+      // As kanava/routes/hosted_account.py answers: what holds something, and removals while the whole copy from before does.
+      const entries = [...server].filter(([key, value]) => present(value) || present(server.get(key.slice(0, key.lastIndexOf(':'))))).map(([key, value]) => ({key, value}));
       return route.fulfill({json: {entries}});
     }
     const body = route.request().postDataJSON() as Sent;
+    if (refused.has(body.key)) return route.fulfill({status: 503, json: {message: 'Unavailable.'}});
     sent.push(body); server.set(body.key, sorted(body.value) as Snapshot);
     await route.fulfill({json: {saved: true}});
   });
@@ -101,5 +105,27 @@ test('a browser that lost its stores gets its records back, and a whole copy fro
   expect(await stored(other)).toEqual([row('a'), row('b')]);
   await other.waitForTimeout(2_500);
   expect(rows(sent)).toEqual([]);
+  await context.close();
+});
+
+test('a removal sent while the whole copy from before is still there stays removed', async ({page, browser}) => {
+  const id = crypto.randomUUID(), whole = `kanava-browser:${id}`, server = new Map<string, Snapshot>(), sent: Sent[] = [];
+  const row = (key: string) => ({key, text: `Unsaved ${key}`});
+  server.set(whole, {local: {}, databases: [{name: journals, version: 1, stores: {journals: {keyPath: 'key', autoIncrement: false, rows: [row('a'), row('b')]}}}]});
+  // The records go up, but emptying the whole copy does not: the flush stops there each time (#468).
+  await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [browserKey, id]);
+  await hosted(page, server, sent, new Set([whole]));
+  await expect.poll(() => rows(sent).length).toBe(2);
+  const removed = [...server.keys()].find(key => key.startsWith(`${whole}:`) && rows([{key, value: server.get(key)!}]).some(item => item.key === 'b'))!;
+  await change(page, [], ['b']);
+  await expect.poll(() => server.get(removed)).toEqual(empty);
+  expect(present(server.get(whole))).toBe(true);
+
+  // A browser that lost its stores gets a back, and not b.
+  const {baseURL, viewport} = test.info().project.use;
+  const context = await browser.newContext({baseURL, viewport, serviceWorkers: 'block'}), other = await context.newPage();
+  await other.addInitScript(([key, value]) => localStorage.setItem(key, value), [browserKey, id]);
+  await hosted(other, server, [], new Set([whole]));
+  expect(await stored(other)).toEqual([row('a')]);
   await context.close();
 });
