@@ -219,7 +219,10 @@ def compressed_static(directory, *, bundled_fonts=None):
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
+    from .translation_workflow import StatusCache
+
     services = Services(directory)
+    workflow_status = StatusCache(services)
 
     @asynccontextmanager
     async def lifecycle(_app):
@@ -232,6 +235,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         try:
             yield
         finally:
+            workflow_status.close()
             if enable_workers:
                 await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop),
                                      asyncio.to_thread(services.concordance.sources.stop), asyncio.to_thread(services.backups.stop),
@@ -372,8 +376,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/projects/{project_id}/translation-workflow")
     def translation_workflow(project_id: str):
-        from .translation_workflow import status
-        return status(services, project_id)
+        return Response(workflow_status.read(project_id), media_type="application/json")
 
     @app.get("/api/projects/{project_id}/ready")
     def project_readiness(project_id: str):

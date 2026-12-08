@@ -120,7 +120,7 @@ body{margin:0;font-family:var(--target-family),"Noto Serif Tibetan",serif;font-w
 a{color:inherit;text-decoration:underline}a:focus-visible{outline:var(--focus-ring) solid currentColor;outline-offset:3px}
 article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) var(--margin-right) var(--margin-bottom) var(--margin-left)}
 .title{font-family:var(--heading-family),"Noto Serif Tibetan",serif;font-weight:var(--heading-weight);font-size:calc(var(--target-size) * var(--heading-scale) * var(--h1-ratio));line-height:var(--heading-leading);margin:0 0 var(--heading-after);overflow-wrap:anywhere}
-.meta,.draft-status{font-size:var(--note-size);margin:0 0 var(--target-spacing);white-space:pre-wrap}
+.meta,.draft-status,.preview-note{font-size:var(--note-size);margin:0 0 var(--target-spacing);white-space:pre-wrap}
 .draft-status{border:1px solid currentColor;padding:var(--pair-spacing)}
 .unit{margin:0 0 var(--publication-unit-spacing);break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere}
 .unit p,.unit h1,.unit h2,.unit h3,.unit h4,.unit h5{margin:0;white-space:pre-wrap;hyphens:none;orphans:2;widows:2}
@@ -235,6 +235,9 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
         + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf)
         + "</style></head><body><article>",
     ]
+    if scope is not None:
+        parts.append('<p class="preview-note">This preview uses the publication colors. '
+                     'Print-friendly PDF uses white pages with dark text.</p>')
     if document.include_metadata:
         parts.extend([
             '<h1 class="title">' + escape(document.title) + "</h1>",

@@ -36,7 +36,7 @@ def preview(s, project, document, **kwargs):
     )
 
 
-def test_csv_mapping_retains_exact_input_multiline_references_and_unicode(library):
+def test_csv_mapping_retains_exact_input_multiline_references_and_unicode(library, person_actor):
     s, project = library
     text = '\ufeffTibetan,English,Quote,Alias,Required,Ignored\r\nབོད་,Tibetan,"First line\r\nSecond é 😀",bod; tibet,no,untouched\r\n'
     document = source(s, text)

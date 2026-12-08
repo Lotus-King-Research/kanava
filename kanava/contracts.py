@@ -1481,7 +1481,7 @@ class SourceLineage(ArtifactModel):
     child_text_version_id: Identity
     source_draft_ref: Hash
     entries: list[SourceLineageEntry]
-    actor: Literal['local-user', 'agent']
+    actor: str
     created_at: str
 
 

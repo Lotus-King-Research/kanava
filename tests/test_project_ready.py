@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from kanava.api import create_app
 from kanava.contracts import ReviewResponse
+from kanava.storage import KANAVA_AUTOMATION
 from tests.test_pipeline import FixtureCli
 
 EDITOR = {'X-Kanava-Client': 'test-editor'}
@@ -172,7 +173,8 @@ def test_agent_preparation_makes_every_passage_eligible_with_zero_human_marks(li
     prepared = client.get(path).json()
     assert (prepared['state'], prepared['ready'], prepared['total']) == ('eligible', 0, 4)
     assert len(prepared['findings']) == 4
-    assert all(item['decision']['actor'] == 'agent' and item['decision']['execution_ref'] for item in prepared['findings'])
+    assert all(item['decision']['actor'] == KANAVA_AUTOMATION and item['decision']['execution_ref']
+               for item in prepared['findings'])
     assert approval(client, path, prepared['snapshot_ref'], **AGENT).status_code == 403
     receipt = approval(client, path, prepared['snapshot_ref']).json()
     assert (receipt['state'], receipt['ready'], receipt['total']) == ('ready', 4, 4)
@@ -197,6 +199,7 @@ def test_signoff_decisions_can_be_resolved_by_an_agent_and_are_bound_to_approval
     request = {'operation_id': 'initial-editorial-decisions', 'decisions': decisions}
     written = client.put(root + '/ready-decisions', headers=AGENT, json=request)
     assert written.status_code == 200, written.text
+    assert all(decision['actor'] == 'agent' for decision in written.json()['decisions'])
     assert client.put(root + '/ready-decisions', headers=AGENT, json=request).json() == written.json()
     blocked = client.get(path).json()
     assert {b['code'] for b in blocked['blockers']} == {'SIGNOFF_NEEDS_WORK'}

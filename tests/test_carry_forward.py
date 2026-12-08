@@ -123,7 +123,7 @@ def counts(s):
         return {table: db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('revisions', 'drafts', 'token_index')}
 
 
-def test_localized_correction_carries_unchanged_english_and_queues_only_changed_context(book):
+def test_localized_correction_carries_unchanged_english_and_queues_only_changed_context(book, person_actor):
     s, project, editions = book
     close, readable = editions['close'], editions['readable']
     s.editor.ready(close, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-close-1')

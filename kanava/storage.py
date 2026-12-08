@@ -23,8 +23,10 @@ T = TypeVar("T", bound=BaseModel)
 # artifacts keep their bytes (see artifact_nodes.py); libraries move to it only by rebuild.
 SCHEMA_VERSION = 1
 SCHEMA_VERSIONS = (1, 2)
-# HTTP request context is copied into FastAPI worker threads; native workers use system.
-AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
+# HTTP request context is copied into FastAPI worker threads; unattributed workers use system.
+SYSTEM_ACTOR = "system"
+KANAVA_AUTOMATION = "kanava-automation"
+AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default=SYSTEM_ACTOR)
 AUDIT_CREDENTIAL = ContextVar[str | None]("kanava_audit_credential", default=None)
 AUDIT_ACCOUNT = ContextVar[str | None]("kanava_audit_account", default=None)
 SHARED_PROJECT = ContextVar[str | None]("kanava_shared_project", default=None)
@@ -34,8 +36,17 @@ _AFTER_COMMIT: dict[int, list] = {}
 
 
 def editor_actor() -> str:
-    """Who an editorial write belongs to: the agent client that made it, otherwise the person using Kanava."""
-    return "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"
+    """Retain the request or worker's identity, including the system default."""
+    return AUDIT_ACTOR.get()
+
+
+@contextmanager
+def automated_editor():
+    token = AUDIT_ACTOR.set(KANAVA_AUTOMATION)
+    try:
+        yield
+    finally:
+        AUDIT_ACTOR.reset(token)
 
 
 def identity(prefix: str = "") -> str:
@@ -337,7 +348,7 @@ class Repository:
 
     def event(self, db: sqlite3.Connection, entity_id: str, kind: str, data: dict) -> str:
         event_id = identity("evt_")
-        data = {"schema_version": 1, "actor": AUDIT_ACTOR.get(), **data}
+        data = {"schema_version": 1, "actor": editor_actor(), **data}
         account = AUDIT_ACCOUNT.get() or getattr(self, "account_id", None)
         if account:
             data["account_id"] = account

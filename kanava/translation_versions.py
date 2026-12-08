@@ -8,6 +8,10 @@ from __future__ import annotations
 from .errors import fail
 from .integrity import digest
 from .people import name_versions
+from .storage import KANAVA_AUTOMATION
+
+_ROLES = {'local-user': 'reviewer', 'agent': 'agent', 'ai': 'translator', 'translator-ai': 'translator',
+          KANAVA_AUTOMATION: KANAVA_AUTOMATION}
 
 
 def install_schema(db):
@@ -31,15 +35,20 @@ class TranslationVersions:
     def text(value):
         return value['text'] if 'text' in value else value['target_text']
 
+    def saved_by(self, db, value):
+        ref = value.get('change_record_ref') or value.get('provenance_ref')
+        actor = self.r.document(db, ref).get('actor') if ref else None
+        if actor is not None:
+            return _ROLES.get(actor, 'unknown')
+        return {'ai': 'translator', 'ai_annotation': 'translator', 'agent': 'agent'}.get(value.get('origin'), 'unknown')
+
     def provenance_author(self, db, value, seen=None):
         seen = set() if seen is None else seen
         origin = value.get('origin')
         if value.get('proposal_id') and value.get('request_id'):
             return 'translator'
-        if origin == 'agent':
-            return 'agent'
         if origin in {'ai', 'ai_annotation'}:
-            return 'translator'
+            return KANAVA_AUTOMATION if self.saved_by(db, value) == KANAVA_AUTOMATION else 'translator'
         ref = value.get('provenance_ref')
         if ref and ref not in seen:
             seen.add(ref)
@@ -54,7 +63,7 @@ class TranslationVersions:
                     return 'translator'
             if provenance.get('actor') == 'translator-ai':
                 return 'translator'
-        return 'reviewer' if origin == 'human' else 'unknown'
+        return self.saved_by(db, value) if origin in {'human', 'agent'} else 'unknown'
 
     def sync(self, db):
         marker = db.execute("SELECT value FROM metadata WHERE key='memory_versions_cursor'").fetchone()
@@ -76,13 +85,7 @@ class TranslationVersions:
             changed = previous is None or previous['text_sha256'] != text_hash
             author = self.provenance_author(db, value) if changed else previous['author']
             kind, origin = row['kind'], value.get('origin', '')
-            saved_by = 'translator' if origin == 'ai' or kind == 'draft' and origin == 'ai_annotation' else 'reviewer'
-            if origin not in {'ai', 'ai_annotation', 'human', 'agent', 'accepted_suggestion', 'memory_reuse'}:
-                saved_by = 'unknown'
-            actor_ref = value.get('change_record_ref') or value.get('provenance_ref')
-            agent_saved = origin == 'agent' or actor_ref and self.r.document(db, actor_ref).get('actor') == 'agent'
-            if agent_saved:
-                saved_by = 'agent'
+            saved_by = self.saved_by(db, value)
             activity = 'AI translation' if origin == 'ai' else 'Accepted revision' if kind == 'pair_revision' else 'Saved draft'
             if kind == 'draft' and value.get('provenance_ref'):
                 provenance = self.r.document(db, value['provenance_ref'])
@@ -90,7 +93,7 @@ class TranslationVersions:
                 activity = {'ai_annotation': 'AI annotation', 'accepted_suggestion': 'Applied suggestion',
                             'memory_reuse': 'Reused translation'}.get(origin, activity)
             if kind == 'draft' and not changed and previous['activity'] == 'Accepted revision':
-                saved_by, activity = 'agent' if agent_saved else 'reviewer', 'Accepted checkpoint'
+                activity = 'Accepted checkpoint'
             ordinal = previous['ordinal'] + 1 if previous else 1
             latest[key] = {'ordinal': ordinal, 'text_sha256': text_hash, 'author': author, 'activity': activity}
             db.execute('INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -111,14 +114,11 @@ class TranslationVersions:
                 row['edition_id'], row['segment_id'], row['version_id'], row['text_sha256']):
             fail('INTEGRITY_CHECK_FAILED', 'The history index differs from its retained translation.', 500)
         pair = 'target_text' in value
-        actor_ref = value.get('change_record_ref') or value.get('provenance_ref')
-        # Older rebuildable index rows may predate agent attribution support.
-        saved_by = 'agent' if value.get('origin') == 'agent' or actor_ref and self.r.document(db, actor_ref).get('actor') == 'agent' else row['saved_by']
         return {'record_id': row['record_id'], 'cursor': row['cursor'], 'version': row['ordinal'],
                 'kind': 'accepted' if pair else 'draft', 'text': text, 'text_sha256': digest(text),
                 'record_sha256': self.r.reference(db, row['record_id']),
                 'timestamp': value['created_at'] if pair else value['updated_at'],
-                'author': row['author'], 'saved_by': saved_by,
+                'author': row['author'], 'saved_by': self.saved_by(db, value),
                 'activity': 'Edited in response to a note' if row['activity'] == 'AI annotation' else row['activity'],
                 'text_changed': bool(row['text_changed']), 'current': row['record_id'] == current_id,
                 'accepted_revision': value.get('revision'), 'draft_sequence': value.get('sequence'),

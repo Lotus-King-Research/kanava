@@ -22,7 +22,8 @@ from .contracts import (
 )
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text, validate_manifest
-from .storage import AUDIT_ACTOR, identity, now
+from .passage_points import answered
+from .storage import automated_editor, identity, now
 
 INSTRUCTIONS = """You are editing the reviewed English of a Tibetan practice text for a serious modern practitioner. Give it the ease of a teacher speaking plainly to one person. Let it carry the authority of faithful instruction and the warmth of direct attention. Use English that will age well. Let the author's questions, images, rhythm, and shifts of register supply the character.
 
@@ -187,6 +188,7 @@ class FinalEdits:
         validate_manifest(self.w.version(db, version_id), manifest)
         policy = self.s.policies.effective(db, edition)
         policy_ref = self.r.artifact(db, policy)
+        point_answers = answered(db, eid)
         notes_cache, passages, notes_by_id = {}, [], {}
         external_refs = []
         for row in db.execute("""SELECT id,record_id,version FROM entities WHERE project_id=? AND kind='segment_review'
@@ -230,7 +232,8 @@ class FinalEdits:
                 'review_outcome': review['outcome'] if review else None,
                 'policy_conflicts': [c for c in policy['conflicts'] if c['headword'] in segment.source_text],
                 'review_findings': review['findings'] if review else [],
-                'translation_issues': [issue.model_dump() for issue in pair.translation_issues],
+                'translation_issues': self.s.editor.unanswered_translation_issues(db, edition, segment, head,
+                                                                               point_answers, policy),
                 'locked_forms': _term_counts(forms, english),
                 'term_forms': forms, 'formatting_revision': formatting_revision,
                 'pair_ref': self.r.reference(db, pair.pair_revision_id), 'draft_sequence': draft['sequence'] if draft else 0,
@@ -315,16 +318,12 @@ class FinalEdits:
         self.p._update(run, state='completed', current_stage=result['stage'], completed_segments=total)
 
     def _accept(self, run, payload, response, execution):
-        actor = AUDIT_ACTOR.set('agent')
-        try:
-            with self.r.transaction() as db:
-                context = self._current(db, run, payload)
-                request = {'input_ref': payload['input_ref'], 'response': response.model_dump()}
-                result = self._retain(db, run, context, response, execution)
-                self.r.finish_operation(db, execution.request_id, request, result)
-                return result
-        finally:
-            AUDIT_ACTOR.reset(actor)
+        with automated_editor(), self.r.transaction() as db:
+            context = self._current(db, run, payload)
+            request = {'input_ref': payload['input_ref'], 'response': response.model_dump()}
+            result = self._retain(db, run, context, response, execution)
+            self.r.finish_operation(db, execution.request_id, request, result)
+            return result
 
     def _retain(self, db, run, context, response, execution):
         passages = {item['segment_id']: item for item in context['passages']}
@@ -357,7 +356,7 @@ class FinalEdits:
                     annotation=AnnotationInput(type='editorial', body=f'“{query.affected_text}”\n\n{query.question}',
                         tags=['Final edit'], text_version_id=run.text_version_id,
                         translation_edition_id=eid, segment_id=query.segment_id)),
-                    actor='agent', notify=False, extra={'execution_ref': execution_ref})
+                    notify=False, extra={'execution_ref': execution_ref})
                 notes.append(note_id)
             for sid in queries:
                 pair = PairRevision.model_validate(self.w.head(db, eid, sid))

@@ -20,7 +20,7 @@ from .contracts import (
 from .errors import fail
 from .imports import pasted
 from .integrity import digest, is_separator, strict_text, validate_manifest
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import editor_actor, identity, now
 
 
 def _nontext(content):
@@ -270,13 +270,13 @@ class SourceEditing:
             source.active_text_version_id, source.name = version.text_version_id, draft.name
             self.r.put_entity(db, source.source_edition_id, 'source_edition', source, source_revision, draft.project_id)
             draft_ref = self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0])
-            provenance = self.r.artifact(db, {'schema_version': 1, 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user', 'source_draft_ref': draft_ref, 'reason': draft.reason})
+            provenance = self.r.artifact(db, {'schema_version': 1, 'actor': editor_actor(), 'source_draft_ref': draft_ref, 'reason': draft.reason})
             segments, parts = _partition(version, pieces)
             if draft.base_manifest_ref is not None or any(p.split_offsets for p in draft.passages):
                 self.w.freeze(db, Manifest(text_version_id=version.text_version_id, source_sha256=version.source_sha256,
                     segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance, segments=segments, source_parts=parts, created_at=now()))
             lineage = {'schema_version': 1, 'parent_text_version_id': draft.base_text_version_id, 'child_text_version_id': version.text_version_id,
-                       'source_draft_ref': draft_ref, 'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [], 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user', 'created_at': now()}
+                       'source_draft_ref': draft_ref, 'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [], 'actor': editor_actor(), 'created_at': now()}
             lineage_ref = self.r.artifact(db, SourceLineage.model_validate(lineage))
             self.r.save_setting(db, version.text_version_id, 'source_lineage', {'lineage_ref': lineage_ref}, 0)
             editions, carried = [], []

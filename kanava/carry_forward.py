@@ -43,7 +43,7 @@ from .contracts import (
 from .errors import KanavaError, fail
 from .golden_collation import passage_variants
 from .integrity import digest, target_tokens, validate_alignment
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import editor_actor, identity, now
 from .word_matching import validate_accepted_alignment
 
 SETTING = 'carry_forward'
@@ -383,7 +383,7 @@ class CarryForward:
         after, manifest_ref = self.w.manifest(db, child.text_version_id)
         ctx = {'child': child, 'lineage_ref': lineage_ref, 'operation_id': operation_id, 'manifest_ref': manifest_ref,
                'policy_ref': self.s.policies.pin(db, child), 'tokens': {},
-               'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user'}
+               'actor': editor_actor()}
         entries, counts = [], Counter()
         for plan, segment in zip(self._plan(db, parent, child, lineage), after.segments, strict=True):
             sid = segment.segment_id

@@ -28,7 +28,7 @@ from .integrity import (
     validate_tokens,
 )
 from .policies import Policies
-from .storage import identity, now
+from .storage import editor_actor, identity, now
 
 TRANSLATION_INSTRUCTIONS = """Translate only the identified source segment, using the full source exclusively as context.
 Produce exactly one output for each requested translation edition. Preserve all source meaning, qualifiers, negation,
@@ -326,7 +326,8 @@ class Translations:
                                                         profile_ref=self.w.target_profile(db, output.target_language),
                                                         character_profile_ref=self.w.character_ref, provenance_ref=candidate_ref, tokens=tokens, created_at=now())
                         self.w.snapshot(db, target_snapshot, output.target_text)
-                        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.idempotency_key, actor="ai",
+                        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.idempotency_key,
+                                              actor=editor_actor() if repair else "ai",
                                               kind="review_correction" if repair else "generation",
                                               before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
                                               after_ref=after_ref, lineage_ref=self.r.reference(db, request_id),

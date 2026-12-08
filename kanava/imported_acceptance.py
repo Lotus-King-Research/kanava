@@ -23,7 +23,7 @@ from .completed_contracts import ImportedAcceptanceStart
 from .contracts import AlignmentResponse, DraftCommit, DraftSave, ExecutionProfile, Mark, SourceEdition
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
-from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
+from .storage import SHARED_PROJECT, automated_editor, editor_actor, identity, now
 
 CLIENT = 'imported-acceptance'
 ACTIVE = ('queued', 'running', 'paused', 'blocked', 'failed')
@@ -184,7 +184,7 @@ class ImportedAcceptance:
                    'available_at': now(), 'automatic': False,
                    'imported_acceptance': {'package_id': package_id, 'operation_id': request.operation_id,
                                            'batch_size': request.batch_size, 'parallel': request.parallel,
-                                           'started_by': AUDIT_ACTOR.get()}}
+                                           'started_by': editor_actor()}}
             db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', (job_id, edition.project_id, identity('run_'),
                        'alignment', json_bytes(job).decode(), 'queued', None, None, now(), now()))
             self.w.audit(db, edition_id, 'imported_acceptance.queued', {'job_id': job_id, 'package_id': package_id,
@@ -520,8 +520,7 @@ class ImportedAcceptance:
     def _accept_unlinked(self, context, segment_id):
         """Settle an unchanged import locally. Return False if it still needs model alignment."""
         edition, mapping, run = context['edition'], context['mappings'][segment_id], context['run']
-        token = AUDIT_ACTOR.set('agent')  # Automated work for the owner who started the run; never a human's.
-        try:
+        with automated_editor():
             with self.r.transaction() as db:
                 context['pipeline'].guard(run.job_id)(db)
                 state, draft, _ = self._passage(db, edition, mapping)
@@ -547,14 +546,11 @@ class ImportedAcceptance:
                     'segment_id': segment_id, 'pair_revision_id': pair.pair_revision_id,
                     'operation_id': context['settings']['operation_id'], 'word_matching': False})
                 return True
-        finally:
-            AUDIT_ACTOR.reset(token)
 
     def _accept(self, db, context, response, execution):
         """Keep the mapping, then commit the unchanged imported English with it, in one transaction."""
         request_id = response.request_id
-        token = AUDIT_ACTOR.set('agent')  # Automated work for the owner who started the run; never a human's.
-        try:
+        with automated_editor():
             result = self.s.realignment.retain(db, request_id, response, execution)
             item, version = self.r.entity(db, request_id, kind='alignment_request')
             if item['state'] != 'pending':
@@ -594,8 +590,6 @@ class ImportedAcceptance:
             self.r.finish_operation(db, request_id, {'request_id': request_id, 'attempt_id': execution.attempt_id,
                                                      'response': response.model_dump()}, result)
             return result
-        finally:
-            AUDIT_ACTOR.reset(token)
 
 
 def imported_revision(repo, db, revision):

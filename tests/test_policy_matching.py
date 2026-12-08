@@ -49,7 +49,7 @@ def test_compiled_snapshot_is_independent_of_later_mutations_and_cache_keys(libr
     assert not compiled.equivalent(later, 'ababa')
 
 
-def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(library):
+def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(library, person_actor):
     s, p, eid, pair = library
     policy = s.policies.context(eid)['effective']
     before = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]

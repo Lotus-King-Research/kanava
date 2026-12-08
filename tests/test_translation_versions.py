@@ -25,7 +25,7 @@ def save(s, eid, text, **extra):
         expected_parent_revision=state['head']['revision'], text=text, **extra))
 
 
-def test_original_and_every_autosave_have_exact_hash_and_stable_versions(versions):
+def test_original_and_every_autosave_have_exact_hash_and_stable_versions(versions, person_actor):
     s, _, history, eid = versions
     original = history.page(eid, 1)['items'][0]
     assert original['author'] == original['saved_by'] == 'translator'
@@ -43,7 +43,7 @@ def test_original_and_every_autosave_have_exact_hash_and_stable_versions(version
     assert page['items'][0]['author'] == 'reviewer'
 
 
-def test_checkpoints_and_acceptance_do_not_relabel_ai_written_text(versions):
+def test_checkpoints_and_acceptance_do_not_relabel_ai_written_text(versions, person_actor):
     s, _, history, eid = versions
     state = s.editor.state(eid, 1)
     draft = save(s, eid, 'Tibetan text.', alignment=s.editor._head_alignment(state['head']))
@@ -163,7 +163,7 @@ def test_an_index_mismatch_is_not_presented_as_valid_history(versions):
     assert (error.value.code, error.value.status) == ('INTEGRITY_CHECK_FAILED', 500)
 
 
-def test_reused_ai_text_keeps_its_author_after_human_acceptance(versions):
+def test_reused_ai_text_keeps_its_author_after_human_acceptance(versions, person_actor):
     s, p, history, eid = versions
     state = s.editor.state(eid, 1)
     draft = save(s, eid, 'Tibetan text.', alignment=s.editor._head_alignment(state['head']))

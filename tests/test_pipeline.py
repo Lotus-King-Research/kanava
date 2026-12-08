@@ -357,6 +357,36 @@ def test_job_control_rejects_a_changed_observed_state(queued):
     assert pipeline.detail(job_id)['job']['state'] == 'queued'
 
 
+@pytest.mark.parametrize(('failure_code', 'state'), [('RATE_LIMITED', 'blocked'), ('EXECUTION_FAILED', 'failed')])
+def test_pause_keeps_a_failed_run_error_and_resume_resets_its_retry_budget(queued, failure_code, state):
+    services, pipeline, fixture, project = queued
+    job_id = project['job_id']
+    fixture.fail_operation, fixture.fail_code = 'translation', failure_code
+    assert pipeline.run_next()
+    stopped = pipeline.detail(job_id)
+    assert stopped['job']['state'] == state
+    assert stopped['job']['error'] and stopped['run']['error']
+
+    pipeline.control(job_id, 'pause', expected_state=state)
+    paused = pipeline.detail(job_id)
+    for key in ('job', 'run'):
+        assert paused[key]['state'] == 'paused'
+        assert paused[key]['error'] == stopped[key]['error']
+
+    pipeline.control(job_id, 'resume', expected_state='paused')
+    resumed = pipeline.detail(job_id)
+    for key in ('job', 'run'):
+        assert resumed[key]['state'] == 'queued'
+        assert resumed[key]['error'] is None
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT 1 FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'",
+                          (job_id,)).fetchone()
+
+    fixture.fail_operation = None
+    assert pipeline.run_next()
+    assert pipeline.detail(job_id)['job']['state'] == 'completed'
+
+
 @pytest.mark.parametrize("failure_code", ["RATE_LIMITED", "NETWORK_UNAVAILABLE"])
 def test_blocked_run_retries_with_valid_prerequisites_and_no_duplicate_revisions(queued, failure_code):
     s, pipeline, fixture, project = queued

@@ -116,7 +116,7 @@ def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects
     assert json.loads(capsys.readouterr().out)['word_matching'] is False
 
 
-def test_off_a_passage_is_accepted_and_marked_ready_without_word_links(tmp_path):
+def test_off_a_passage_is_accepted_and_marked_ready_without_word_links(tmp_path, person_actor):
     s = Services(tmp_path)
     result = project(s, word_matching=False, tokenized={1})
     eid, pid = result['editions'][0]['translation_edition_id'], result['project']['project_id']
@@ -295,7 +295,7 @@ def test_off_revisions_without_links_carry_across_a_source_checkpoint(tmp_path):
     audit_database(s.workspace.repo.path)
 
 
-def test_off_revisions_publish_and_survive_a_backup_restore(tmp_path):
+def test_off_revisions_publish_and_survive_a_backup_restore(tmp_path, person_actor):
     from pathlib import Path
 
     from kanava.backups import Backups
@@ -381,7 +381,7 @@ def client(tmp_path):
         yield client
 
 
-def test_off_imported_english_is_accepted_unchanged_without_any_model_call(client):
+def test_off_imported_english_is_accepted_unchanged_without_any_model_call(client, person_actor):
     s = client.app.state.services
     response = client.post('/api/completed-packages/import',
                            json={'operation_id': identity('import_'), 'package': build_package(5)})
