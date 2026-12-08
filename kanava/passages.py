@@ -6,6 +6,7 @@ import threading
 from collections import Counter, OrderedDict
 from contextlib import nullcontext
 
+from .case_folding import matcher
 from .errors import fail
 from .integrity import digest, json_bytes
 from .passage_points import answered as answered_points
@@ -169,6 +170,8 @@ class Passages:
             edition = self.w.edition(db, edition_id)
             outdated = self._outdated(db, edition)
             answered = answered_points(db, edition_id)
+            # English matches in any case, Tibetan exactly (#404): each text is read for the needle as `read` gives it.
+            needle, read = matcher(query)
 
             note_matches = set()
             if scope == 'annotations' or query and scope == 'all':
@@ -178,7 +181,7 @@ class Passages:
                     fields = [note['body'], note['raw_apparatus'], note['lemma'], note['original_marker'], *note['tags']]
                     fields += [str(v) for variant in note['variants'] for v in variant.values()]
                     fields += [str(v) for v in (note['reference'] or {}).values() if v is not None]
-                    if not query or any(query in field for field in fields):
+                    if not query or any(needle in read(field) for field in fields):
                         note_matches.add(note['segment_id'])
                         note_matches.update(note.get('additional_segments', []))
 
@@ -216,9 +219,11 @@ class Passages:
             items, reviewed_before = [], 0
             for row in rows:
                 source, target = row['source_text'], row['target_text']
+                read_source = read(source) if query and scope in {'all', 'source'} else source
+                read_target = read(target) if query and scope in {'all', 'target'} else target
                 if query:
-                    matched = ((scope in {'all', 'source'} and query in source)
-                               or (scope in {'all', 'target'} and query in target)
+                    matched = ((scope in {'all', 'source'} and needle in read_source)
+                               or (scope in {'all', 'target'} and needle in read_target)
                                or (scope in {'all', 'annotations'} and row['segment_id'] in note_matches))
                     if not matched:
                         continue
@@ -245,8 +250,8 @@ class Passages:
                 content = json.loads(row['source_content']) if row['source_content'] else None
                 # Where Find's words occur in the passage, for its marks and its "n of N" (coherence review W2): the
                 # Tibetan's occurrences first, then the translation's, as the editor marks them.
-                matches = ((source.count(query) if scope in {'all', 'source'} else 0)
-                           + (target.count(query) if scope in {'all', 'target'} else 0)) if query else 0
+                matches = ((read_source.count(needle) if scope in {'all', 'source'} else 0)
+                           + (read_target.count(needle) if scope in {'all', 'target'} else 0)) if query else 0
                 items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
                     **({'matches': matches} if query else {}),
                     'type': row['type'], 'formatting': row['formatting'], 'list_item_id': row['list_item_id'],

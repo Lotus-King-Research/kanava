@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from .case_folding import fold, matcher
+from .case_folding import install as install_folding
 from .errors import fail
 from .integrity import digest, json_bytes
 
@@ -159,7 +161,12 @@ class ProjectSearch:
             current = int(stored[0]) if stored else 0
             if generation is not None and generation != current:
                 fail('SEARCH_STALE', 'Project text changed after this search page. Refresh before continuing.', 409)
-            clauses, args = ['d.project_id=?', 'instr(d.text,?)>0'], [project_id, query]
+            # English matches in any case, Tibetan exactly (case_folding.py, #404). The trigram index below already
+            # ignores case, so it narrows the documents for either.
+            needle, read = matcher(query)
+            if read is fold:
+                install_folding(db)
+            clauses, args = ['d.project_id=?', 'instr(kanava_fold(d.text),?)>0' if read is fold else 'instr(d.text,?)>0'], [project_id, needle]
             if scope != 'all':
                 clauses.append('d.kind=?')
                 args.append(scope)
@@ -180,13 +187,15 @@ class ProjectSearch:
             size, matches = max(1, min(limit, 100)), []
             for row in rows:
                 at = after_start if row['doc_key'] == after_key else 0
-                while (at := row['text'].find(query, at)) >= 0:
+                # Folding keeps every character in place, so a match in the folded text is the same span of the text.
+                text = read(row['text'])
+                while (at := text.find(needle, at)) >= 0:
                     binding = json.loads(row['binding'])
-                    start, end = at, at + len(query)
+                    start, end = at, at + len(needle)
                     preview_start = max(0, start - 80)
                     match = {**binding, 'project_id': project_id, 'kind': row['kind'], 'doc_key': row['doc_key'],
                         'record_id': row['record_id'], 'record_ref': self.r.reference(db, row['record_id']),
-                        'text_sha256': row['text_hash'], 'start': start, 'end': end, 'matched_text': query,
+                        'text_sha256': row['text_hash'], 'start': start, 'end': end, 'matched_text': row['text'][start:end],
                         'preview': row['text'][preview_start:end + 80], 'preview_start': preview_start,
                         'text_length': len(row['text'])}
                     if binding.get('translation_edition_id'):

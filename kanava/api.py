@@ -21,6 +21,8 @@ from . import __version__, appearance, model_catalog
 from .annotations import Annotations
 from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
+from .case_folding import fold, matcher
+from .case_folding import install as install_folding
 from .concordance import Concordance
 from .concordance_contracts import ConcordanceQuery, ConcordanceSourceConnect, ConcordanceSourceRecords
 from .contracts import (
@@ -466,8 +468,15 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             sql = "SELECT segment_id,data FROM segments WHERE text_version_id=? AND segment_id>?"
             args = [edition.text_version_id, after]
             if query:
-                sql += " AND (instr(source_text,?)>0 OR segment_id IN (SELECT segment_id FROM heads JOIN revisions ON heads.record_id=revisions.id WHERE heads.edition_id=? AND instr(revisions.target_text,?)>0))"
-                args += [query, edition_id, query]
+                # English matches in any case, Tibetan exactly (case_folding.py, #404).
+                needle, read = matcher(query)
+                source, target = 'source_text', 'revisions.target_text'
+                if read is fold:
+                    install_folding(db)
+                    source, target = f'kanava_fold({source})', f'kanava_fold({target})'
+                sql += (f" AND (instr({source},?)>0 OR segment_id IN (SELECT heads.segment_id FROM heads JOIN revisions ON heads.record_id=revisions.id"
+                        f" WHERE heads.edition_id=? AND instr({target},?)>0))")
+                args += [needle, edition_id, needle]
             sql += " ORDER BY segment_id LIMIT ?"
             args.append(limit)
             rows = db.execute(sql, args).fetchall()

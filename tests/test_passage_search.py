@@ -183,6 +183,25 @@ def test_annotation_search_is_literal_and_bound_to_source_and_edition(published)
     assert ids(s, eid, query='translation_edition_id', scope='annotations') == []
 
 
+def test_find_ignores_case_in_english_and_keeps_tibetan_exact(published):
+    """Find's index (#404): an English word is found in any case, at the start of a sentence too, and counted where it
+    occurs; a Tibetan query matches only the same characters, tsheg included."""
+    s, _, request = published
+    eid = request.translation_edition_id
+    s.editor.save(eid, 1, DraftSave(operation_id='case', client_id='fixture', expected_sequence=0, expected_parent_revision=1,
+        text='Primordial wisdom is present. It is primordial.'))
+
+    def found(query, scope='all'):
+        return {item['segment_id']: item['matches'] for item in s.reading.index(eid, query, scope, 'all')['items']}
+    assert found('primordial') == found('PRIMORDIAL') == found('Primordial') == {1: 2}
+    # Passage 2's accepted translation opens with the word: "Tibetan text."
+    assert found('tibetan', 'target') == found('TIBETAN', 'target') == {2: 1}
+    assert found('primordial', 'source') == {}
+    assert found('བོད་', 'source') == {1: 1} and found('ཆོས', 'source') == {2: 1}
+    # The non-breaking tsheg is another character, and nothing joins the syllables across the space.
+    assert found('བོད༌', 'source') == {} and found('བོད་ཡིག', 'source') == {}
+
+
 def test_unresolved_navigation_uses_source_order_filters_and_current_edition(published):
     s, project, request = published
     eid = request.translation_edition_id

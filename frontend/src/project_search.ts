@@ -40,8 +40,9 @@ export function matchExcerpt(match: ProjectMatch, className: string) {
   return excerpt;
 }
 
-/** Search the whole project (⌘⇧F): a place over the text that searches every edition, retained Tibetan text and note
- * for exact text, with the same scopes as find in the text. Results answer as you type; choosing one goes to it. */
+/** Search the whole project (⌘⇧F): a place over the text that searches every edition, retained Tibetan text and note,
+ * English in any case and Tibetan exactly (#404), with the same scopes as find in the text. Results answer as you type;
+ * choosing one goes to it. */
 export class ProjectSearch {
   readonly field = input('', 'Tibetan, translation or note text…');
   private readonly results = el('div', 'project-search-results'); private readonly navigation = el('div', 'panel-actions'); private readonly status = el('p', 'muted project-search-status');
@@ -56,7 +57,7 @@ export class ProjectSearch {
     this.field.setAttribute('aria-label', 'Search the whole project');
     this.results.setAttribute('role', 'list'); this.results.setAttribute('aria-label', 'Matches'); this.status.setAttribute('role', 'status');
     row.append(this.field, this.choice.group);
-    form.append(row, el('p', 'muted project-search-hint', 'Matches exact text, including case and tsheg, in every edition, earlier Tibetan text and note.'), this.status, this.results, this.navigation);
+    form.append(row, el('p', 'muted project-search-hint', 'Matches English in any case and Tibetan exactly, tsheg included, in every edition, earlier Tibetan text and note.'), this.status, this.results, this.navigation);
     root.append(form);
     const typed = () => {clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.search().catch(() => {}), 350);};
     this.field.addEventListener('input', event => {if (!(event as InputEvent).isComposing) typed();});
@@ -108,7 +109,7 @@ export class ProjectSearch {
         const which = (nth.get(match.doc_key) ?? 0) + 1; nth.set(match.doc_key, which);
         card.setAttribute('aria-label', `${matchPlace(match)}${repeated.get(match.doc_key)! > 1 ? ` · match ${which}` : ''}: ${excerptLine(match)}`); item.append(card); this.results.append(item);
       }
-      if (!page.entries.length) this.results.append(el('p', 'muted project-search-empty', `No matches for “${query}”. Check spelling and tsheg.`));
+      if (!page.entries.length) this.results.append(el('p', 'muted project-search-empty', `No matches for “${query}”. English is matched in any case and Tibetan exactly, tsheg included.`));
       if (cursor) this.navigation.append(button('First search page', () => this.search(), 'quiet'));
       if (page.next) this.navigation.append(button('More search matches', () => this.search(page.next, page.generation), 'quiet'));
     } catch (error) {if (ticket === this.flight) this.status.textContent = error instanceof Error ? error.message : 'Search did not complete.'; throw error;}
