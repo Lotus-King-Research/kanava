@@ -43,7 +43,7 @@ export function importPolicies(projectId: string, edition: Edition, policies: Pi
       results.replaceChildren(el('p', 'muted', 'Generating import preview…'));
       const preview = await api<Preview>('/policy-imports/previews', 'POST', config);
       if (!modal.isConnected || currentSource !== source || version !== generation || JSON.stringify(config) !== JSON.stringify(configuration())) return;
-      optional.open = false;results.replaceChildren();results.append(el('h3', '', '3 · Accept the reviewed import'), el('p', '', `${preview.name}: ${preview.import_count} entries to import, ${preview.skipped_count} identical entries skipped. ${preview.errors_count} invalid rows, ${preview.duplicates_count} duplicate terms, ${preview.conflicts_count} policy conflicts.`));
+      optional.open = false;results.replaceChildren();results.append(el('h3', '', '3 · Accept the reviewed import'), el('p', '', `${preview.name}: ${preview.import_count} entries to import, ${preview.skipped_count} identical entries skipped. ${preview.errors_count} invalid rows, ${preview.duplicates_count} duplicate terms, ${preview.conflicts_count} glossary conflicts.`));
       if (preview.unmapped_columns.length) results.append(el('p', 'muted', `Unmapped columns: ${preview.unmapped_columns.join(', ')}`));
       for (const error of preview.errors) results.append(el('p', 'finding', `Row ${error.row}: ${error.message}`));
       for (const duplicate of preview.duplicates) results.append(el('p', 'finding', `Row ${duplicate.row}: ${duplicate.headword} · ${duplicate.identical ? 'identical entry' : 'same term, language and context'}`));

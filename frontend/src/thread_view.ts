@@ -1,6 +1,6 @@
 import {api, button, dialog, el} from './client';
 import {timestamp} from './dates';
-import {assignmentLabel} from './labels';
+import {FORMER_COLLABORATOR, assignmentLabel, personName} from './labels';
 import {renderNoteBody} from './note_body';
 import {ThreadComposer, type NoteAnchor, type SourceNoteAnchor} from './thread_composer';
 import {noteTypes, type Note, type NoteTools} from './editorial';
@@ -15,16 +15,19 @@ export interface ThreadNote extends Note {reply_count: number; task: Task | null
   translator_result?: {applied: boolean; stale: boolean; before: string; after: string; captured_before?: string; proposed_after?: string; draft_sequence: number | null; outcome: string}}
 
 export type Who = 'you' | 'person' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import' | 'unattributed';
-export const names: Record<Who, string> = {you: 'You', person: 'Former editor', translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
+export const names: Record<Who, string> = {you: 'You', person: FORMER_COLLABORATOR, translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
   checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence', import: 'Import', unattributed: 'Unattributed'};
 export const agents = new Set<Who>(['translator', 'reviewer', 'editor', 'agent']);
 /** Another person of a shared project, by the username the server gives; one who can no longer open the project is a
- * former editor. */
-export const personName = (username: string | null | undefined) => username ?? names.person;
+ * former collaborator (labels.ts). */
+export {personName};
 /** Who acted, as a sentence names them (`start`: at its start): the server names another person (`*_username`),
  * otherwise it was you. A username is written as it is, never capitalised. */
 export const actorInSentence = (username: string | null | undefined, start = false) =>
-  username === undefined ? (start ? 'You' : 'you') : username ?? (start ? 'A former editor' : 'a former editor');
+  username === undefined ? (start ? 'You' : 'you') : username ?? (start ? 'A former collaborator' : 'a former collaborator');
+
+/** A point's Keep the wording, marked as the decline of a suggestion inside the point, which ⌘⌥N presses (main.ts). */
+const declines = (control: HTMLButtonElement) => {control.dataset.decision = 'decline'; return control;};
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 export const spell = (n: number) => NUMBERS[n] ?? String(n);
@@ -99,7 +102,7 @@ export function closeReasonDialog(close: (reason: string) => Promise<boolean>) {
 /** Words a thread is about, in the passage's Tibetan or its translation, in Unicode scalar offsets. */
 export interface AnchorSpan {side: 'source' | 'target'; start: number; end: number; text: string}
 export interface Anchor {en?: string; bo?: string; whole?: boolean; label?: string; from?: string}
-export interface Message {key: string; who: Who; /** Another person's username, or Former editor. */ name?: string; what?: string; meta?: string[]; time?: string; body: () => Node[]; replyTo?: Note}
+export interface Message {key: string; who: Who; /** Another person's username, or Former collaborator. */ name?: string; what?: string; meta?: string[]; time?: string; body: () => Node[]; replyTo?: Note}
 export interface Place {label: string; title?: string; open: () => void | Promise<void>}
 export interface Thread {
   key: string; open: boolean; created: string; order: number; anchor: Anchor;
@@ -297,7 +300,7 @@ export class ThreadView {
       this.placeReply([this.composer.root]);
     } else {this.dropComposer(); this.placeReply([]);}
     const actions = el('div', 'conv-actions');
-    if (thread.open) actions.append(this.act(actions, 'Keep the wording', () => this.keep(point)),
+    if (thread.open) actions.append(declines(this.act(actions, 'Keep the wording', () => this.keep(point))),
       this.act(actions, 'Ask the translator', () => this.composer!.submitTo('translator')),
       this.act(actions, 'Reply', () => this.composer!.submitTo('reviewer')));
     else if (point.kept) actions.append(this.act(actions, 'Reopen', () => point.reopen()));
@@ -339,7 +342,7 @@ export class ThreadView {
         actions.append(ask);
       }
       // A note about a point ends with the point: keeping the wording resolves it.
-      actions.append(point ? act('Keep the wording', () => this.keep(point)) : act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
+      actions.append(point ? declines(act('Keep the wording', () => this.keep(point))) : act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
       if (!golden) {
         if (task && ['queued', 'running'].includes(task.state)) actions.append(act('Pause the translator', () => this.owner.pauseTask(task.id)));
         else if (task && assigned === 'translator' && ['paused', 'failed', 'blocked', 'cancelled'].includes(task.state)) actions.append(act('Try again', () => this.owner.retryNote(note)));

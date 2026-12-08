@@ -103,3 +103,23 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   await kept.locator('.conv-thread-line').click();
   await expect(kept.locator('.conv-proposal')).toContainText('You kept the current wording instead.');
 });
+
+test('the suggestion commands are named like their buttons and find them whatever they say (#424)', async ({page}) => {
+  const p = await fixture(page); await open(page, p);
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
+  // Keyboard shortcuts lists them by the names the buttons carry.
+  await page.keyboard.press('ControlOrMeta+Slash');
+  const help = page.getByRole('region', {name: 'Settings', exact: true}).getByRole('region', {name: 'Keyboard shortcuts', exact: true});
+  for (const name of ['Use this wording', 'Keep the current one']) await expect(help).toContainText(name);
+  await expect(help).not.toContainText('focused suggestion');
+  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+Alt+m'); await page.getByRole('tab', {name: /^Review/}).click();
+  const card = page.locator('#passage-inspector .conv-proposal'), use = card.getByRole('button', {name: 'Use this wording', exact: true});
+  await expect(use).toBeVisible(); await expect(use).toHaveAttribute('data-decision', 'accept');
+  // Whatever its label says, the shortcut presses the button that takes the wording.
+  await use.evaluate(button => {button.textContent = 'Take it';});
+  await card.focus(); await page.keyboard.press('ControlOrMeta+Alt+y');
+  await expect.poll(async () => (await state(page, eid)).proposals[0].state).toBe('accepted');
+});

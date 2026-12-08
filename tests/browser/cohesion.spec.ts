@@ -57,7 +57,7 @@ test('C20: project search counts passages and notes and cuts its excerpts at wor
   await page.keyboard.press('ControlOrMeta+Shift+f');
   const search = page.getByRole('region', {name: 'Project search', exact: true});
   await search.getByRole('searchbox', {name: 'Search the whole project', exact: true}).fill(middle);
-  await expect(search.locator('.project-search-status')).toHaveText('1 passage or note matches');
+  await expect(search.locator('.project-search-status')).toHaveText('1 passage matches');
   const hit = search.getByRole('listitem').getByRole('button');
   await expect(hit.locator('small')).toHaveText(/^Translation · .+ · Passage 1$/);
   const excerpt = (await hit.locator('.completion-prose').textContent())!;

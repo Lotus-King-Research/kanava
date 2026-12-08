@@ -4,7 +4,7 @@ import {PairDisclosure} from './surface_motion';
 import {renderText} from './text';
 import {timestamp} from './dates';
 import {eventNode, type HistoryEvent} from './passage_history';
-import {personName} from './thread_view';
+import {revisionAuthor} from './labels';
 import type {Mark} from './types';
 
 interface Version {record_id:string;cursor:number;version:number;kind:'draft'|'accepted';text:string;text_sha256:string;
@@ -12,9 +12,6 @@ interface Version {record_id:string;cursor:number;version:number;kind:'draft'|'a
   /** Another person who wrote or saved it, in a shared project: their username, or null once they can no longer open the project (#400). */
   author_username?:string|null;saved_by_username?:string|null;activity:string;text_changed:boolean;current:boolean;marks:Mark[];accepted_revision?:number|null}
 interface Page {items:Version[];total:number;current_id:string|null;edition_name:string;next_before:number|null}
-/** Who made a version: the person using Kanava is You, another person of a shared project their username; the AI roles
- * keep their names. */
-const role=(value:string,username?:string|null)=>value==='reviewer'&&username!==undefined?personName(username):value==='translator'?'Translator · AI':value==='reviewer'?'You':value==='agent'?'Agent · AI':'Authorship not recorded';
 /** What the History tab can do beyond reading: restore an accepted revision as a new draft (main.ts). */
 export interface HistoryHost {restore?:(revision:number)=>Promise<void>}
 
@@ -66,7 +63,7 @@ export class TranslationVersionsPane {
     const heading=el('div','version-entry-heading'),name=el('h3','',`Version ${value.version}`),badge=el('span','version-current','Current');
     badge.hidden=!value.current;heading.append(name,badge);
     const time=timestamp(value.timestamp,'version-time');
-    const author=role(value.author,value.author_username),saver=role(value.saved_by,value.saved_by_username);
+    const author=revisionAuthor(value.author,value.author_username),saver=revisionAuthor(value.saved_by,value.saved_by_username);
     const attribution=el('p','version-author',author);attribution.dataset.role=value.author;
     // An accepted revision says its number, as the review events among the versions do.
     const named=value.kind==='accepted'&&value.accepted_revision&&value.activity==='Accepted revision'?`Accepted revision ${value.accepted_revision}`:value.activity;

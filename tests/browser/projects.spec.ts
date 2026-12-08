@@ -66,7 +66,7 @@ test('the Library sums a project, opens its details, and returns to the exact wo
   await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
   // Runs and the tokens they used are Processing's, inside the text, not the Library's (weak spots E5).
   await expect(detail).not.toContainText('tokens'); await expect(view.locator('.ledger-caption')).toHaveCount(0);
-  await expect(view.locator('th.col-text')).toHaveAttribute('data-tooltip', /^Passages with a translation/);
+  await expect(view.locator('th.col-text')).toHaveAttribute('data-tooltip', /^Translations written/);
   await page.screenshot({path: 'test-results/projects-wide.png'});
   // Settings opened from the Library is its child: Close returns to the Library, and the Library's Close to the text. The
   // row's settings icon opens them; the details do not repeat it (cohesion C3).
@@ -269,11 +269,11 @@ test('Waiting for you: the strip, the Show choice and each row\'s column open wh
   const line = row(view, r.project.project_id);
   await expect(line.locator('.col-waiting')).toHaveText('2'); await expect(row(view, quiet.project_id).locator('.col-waiting')).toHaveText('0');
   const band = view.getByRole('region', {name: 'Waiting for you', exact: true});
-  await expect(band.getByRole('button', {name: /^Waiting for you: \d+ passages? in \d+ projects?/})).toBeVisible();
+  await expect(band.getByRole('button', {name: /^Waiting for you: \d+ translations? in \d+ projects?/})).toBeVisible();
   const show = view.getByRole('group', {name: 'Show', exact: true});
   await show.getByRole('button', {name: /^Waiting for you/}).click(); await loaded(view);
   await expect(line).toBeVisible(); await expect(row(view, quiet.project_id)).toHaveCount(0);
-  await line.getByRole('button', {name: `${r.project.title}: 2 passages wait for you`, exact: true}).click();
+  await line.getByRole('button', {name: `${r.project.title}: 2 translations wait for you`, exact: true}).click();
   await expect(page.locator('#app')).toHaveAttribute('data-project', r.project.project_id);
   await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
 });

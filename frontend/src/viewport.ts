@@ -154,7 +154,7 @@ export class TextViewport {
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
     layout.onchange = () => this.setLayout(layout.value as Layout);
     const outline = select([{value: '', label: 'Contents'}, ...index.items.filter(item => item.heading).map(item => ({value: String(item.segment_id), label: `${'· '.repeat(Math.max(0, Number(item.formatting[1]) - 1))}${item.heading}`}))], '');
-    outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) void this.navigate(Number(outline.value)).catch(report); };
+    outline.setAttribute('aria-label', this.editor ? 'Translate contents' : 'Read contents'); outline.onchange = () => { if (outline.value) void this.navigate(Number(outline.value)).catch(report); };
     const passage = input('1'); passage.type = 'number'; passage.min = '1'; passage.max = String(index.total); passage.setAttribute('aria-label', 'Go to passage');
     const go = async () => {if(!Number.isInteger(passage.valueAsNumber)||!this.contains(passage.valueAsNumber)){notify('That passage is outside the current reading results.');return;}await this.navigate(passage.valueAsNumber);}; passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
     const jump = el('div', 'reading-jump'); jump.append(passage, button('Go', go, 'quiet'));

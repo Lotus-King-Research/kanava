@@ -34,7 +34,7 @@ export interface FoundText {annotation_id: string; field: string; start: number;
 export class ThreadPane implements ThreadOwner {
   readonly seenAt = ''; readonly openedAt = new Date().toISOString();
   private list = el('div', 'thread-list conv-threads'); private summary = el('span', 'thread-summary muted'); private paging = el('div', 'thread-paging');
-  private search = input('', 'Search posts and comments…'); private status = select(['all', 'open', 'completed', 'closed'].map(value => ({value, label: value === 'all' ? 'All states' : stateNames[value]})), 'all');
+  private search = input('', 'Search notes and replies…'); private status = select(['all', 'open', 'completed', 'closed'].map(value => ({value, label: value === 'all' ? 'All states' : stateNames[value]})), 'all');
   private scope = select([{value: 'all', label: 'All project notes'}, {value: 'project', label: 'Project-wide only'}], 'all');
   private kind = select([{value: 'all', label: 'Every kind'}, ...(['editorial', 'research', 'pedurma'] as const).map(value => ({value, label: noteTypes[value]}))], 'all');
   private views = new Map<string, ThreadView>(); private notes = new Map<string, ThreadNote>();
@@ -65,8 +65,8 @@ export class ThreadPane implements ThreadOwner {
     actions.append(filter, info); top.append(context, actions);
     this.search.type = 'search'; this.search.setAttribute('aria-label', 'Search notes'); this.status.setAttribute('aria-label', 'Note status filter'); this.scope.setAttribute('aria-label', 'Show notes for'); this.kind.setAttribute('aria-label', 'Note kind filter');
     this.filters.content.append(this.search, this.status, this.kind); if (this.host.segmentId === null) this.filters.content.append(this.scope);
-    this.help.content.append(el('p', '', 'Notes lists the project\'s notes on every passage and on the whole project: editorial comments, research references and Pedurma apparatus. A note on a passage is the same thread its Review tab shows.'),
-      el('p', '', 'A new note is for no one until you send it to the translator, which replies in the thread and saves any change as a draft.'),
+    this.help.content.append(el('p', '', 'Notes lists the project\'s notes on every passage and on the whole project: editorial comments, research references and Pedurma apparatus. A note on a passage is the same note its Review tab shows.'),
+      el('p', '', 'A new note is for no one until you send it to the translator, which replies to the note and saves any change as a draft.'),
       el('p', '', 'Resolve a note when it is settled, or close it with a reason. Reopen it to take it up again.'));
     this.summary.role = 'status'; this.root.replaceChildren(top, this.help.node, this.filters.node, this.composer.root, this.summary, this.list, this.paging);
     this.pressed = () => filter.setAttribute('aria-pressed', String(this.filtered()));

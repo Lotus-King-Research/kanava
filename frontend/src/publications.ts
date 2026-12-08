@@ -290,7 +290,10 @@ export class Publications {
       }
       list.append(row);
     }
-    const details = el('details'); details.append(el('summary', '', `${count(diagnostics.length, 'problem')} for a final publication`), list);
+    // Each passage once, however many problems it has (#421), and the notes problems name apart from passages.
+    const passages = new Set([...kinds.values()].flatMap(kind => kind.passages)).size, notes = [...kinds.values()].reduce((sum, kind) => sum + kind.others, 0);
+    const where = [passages && count(passages, 'passage'), notes && count(notes, 'note')].filter(Boolean).join(' and ');
+    const details = el('details'); details.append(el('summary', '', `${count(diagnostics.length, 'problem')}${where ? ` in ${where}` : ''} for a final publication`), list);
     container.append(details);
   }
 
