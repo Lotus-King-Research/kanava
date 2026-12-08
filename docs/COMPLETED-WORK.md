@@ -1,6 +1,6 @@
 # Imported and completed work
 
-A **completed work** is a translation finished outside Kanava, delivered as a package from its Git repository. Kanava imports it as a native project whose English stays exactly as delivered, then can take that English to accepted text without changing a character. Nothing here translates, reviews or marks anything Ready. Status of the owner's four books (Blazing Lamp, Tashi, Pearls and Dra Thal Gyur) is tracked in [#24](https://github.com/Lotus-King-Research/kanava/issues/24).
+A **completed work** is a translation finished outside Kanava, delivered as a package from its Git repository. Kanava imports it as a native project whose English stays exactly as delivered, then can take that English to accepted text without changing a character. Nothing here translates, reviews or marks anything Ready.
 
 ## Import a package
 

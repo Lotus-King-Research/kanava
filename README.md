@@ -16,7 +16,7 @@ One living document per area:
 | Imported and completed work | [docs/COMPLETED-WORK.md](docs/COMPLETED-WORK.md) |
 | Operations: local and hosted running, deployment, backups, recovery, storage | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 
-References: the [external review protocol](docs/EXTERNAL-REVIEW.md), the [API-first catalogue](docs/API-FIRST-CATALOGUE.md), [Tibetan concordance](docs/CONCORDANCE.md) and [imported English acceptance](docs/IMPORTED-ACCEPTANCE.md). Dated change and verification records are indexed in [docs/history](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/README.md).
+References: the [external review protocol](docs/EXTERNAL-REVIEW.md), the [API-first catalogue](docs/API-FIRST-CATALOGUE.md), [Tibetan concordance](docs/CONCORDANCE.md) and [imported English acceptance](docs/IMPORTED-ACCEPTANCE.md). Dated review records are in [docs/history](docs/history/).
 
 To host your own Kanava, [deploy a fork](docs/OPERATIONS.md#deploy-a-fork).
 
@@ -68,6 +68,6 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-PR CI runs Python and browser shards alongside both scale tests. Each test job has a six-minute execution budget. New tests enter the shards through normal discovery. Use the job timings to rebalance the suite as a shard approaches the budget.
+PR CI gives the Python and browser shards and the Reader scale test six minutes each. The glossary scale test has eight minutes. New tests enter the shards through normal discovery. Use the job timings to rebalance the suite as a shard approaches the budget.
 
 Browser tests run an isolated temporary library containing explicitly labeled fixtures. They do not add fixture translations to the user's library. Generated JSON schemas are under `schemas/`; regenerate them and initial CSS with `uv run python scripts/export_contracts.py`.
