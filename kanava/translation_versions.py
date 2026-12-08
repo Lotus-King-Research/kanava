@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from .errors import fail
 from .integrity import digest
+from .people import name_versions
 
 
 def install_schema(db):
@@ -164,8 +165,12 @@ def register_routes(app, services):
 
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/versions')
     def history(edition_id: str, segment_id: int, before: int = 0, limit: int = 20):
-        return versions.page(edition_id, segment_id, before, limit)
+        page = versions.page(edition_id, segment_id, before, limit)
+        name_versions(services, edition_id, segment_id, page['items'])
+        return page
 
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison')
     def compare(edition_id: str, segment_id: int, record_id: str):
-        return versions.comparison(edition_id, segment_id, record_id)
+        pair = versions.comparison(edition_id, segment_id, record_id)
+        name_versions(services, edition_id, segment_id, [v for v in pair.values() if v])
+        return pair

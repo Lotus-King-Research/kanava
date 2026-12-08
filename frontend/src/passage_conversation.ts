@@ -4,9 +4,9 @@ import {motion} from './motion';
 import {plainCheck} from './plain_checks';
 import {ExternalReviewPane} from './external_reviews';
 import {ThreadComposer, type NoteAnchor, type SourceNoteAnchor} from './thread_composer';
-import {ACKNOWLEDGED, ThreadView, cap, counted, hash, list, noteThread, noteWho, prose, spell, wordingChange,
+import {ACKNOWLEDGED, ThreadView, cap, counted, hash, list, noteThread, noteWho, personName, prose, spell, wordingChange,
   type Anchor, type AnchorSpan, type Message, type PointHandle, type Thread, type ThreadNote, type ThreadOwner} from './thread_view';
-import {finalEdit, reasonOf, rounds, roundOffers, spanText, takerOf, scalars, type Review, type Revision} from './passage_history';
+import {finalEdit, keeperOf, reasonOf, rounds, roundOffers, spanText, takerOf, scalars, type Review, type Revision} from './passage_history';
 import type {Note, NoteTools} from './editorial';
 import type {MemorySuggestion, PassageMemory, Point, PointVoice, Proposal, SegmentState} from './types';
 
@@ -371,7 +371,9 @@ export class PassageConversation implements ThreadOwner {
     const messages: Message[] = point.voices.map((voice, index) => this.voiceMessage(point, voice, index, proposals[index], context));
     // Only the open note takes replies to one of its messages; earlier ones are told as they were.
     for (const thread of conversation) messages.push(...thread === bound ? thread.messages : thread.messages.map(message => ({...message, replyTo: undefined})));
-    if (decision && kept) messages.push({key: `point:${point.point_id}:kept:${decision.created_at}:${hash(decision.reason)}`, who: decision.actor === 'agent' ? 'agent' : 'you',
+    const keeper = decision?.actor === 'agent' ? 'agent' : decision?.actor_username !== undefined ? 'person' : 'you';
+    if (decision && kept) messages.push({key: `point:${point.point_id}:kept:${decision.created_at}:${hash(decision.reason)}`, who: keeper,
+      name: keeper === 'person' ? personName(decision.actor_username) : undefined,
       what: decision.ready_event_id ? 'marked it Ready, keeping the wording' : 'kept the wording', time: decision.created_at,
       body: () => decision.reason ? [prose(decision.reason)] : []});
     // Where it stands: answered, with the translator, or yours.
@@ -535,7 +537,7 @@ export class PassageConversation implements ThreadOwner {
     box.dataset.proposal = proposal.proposal_id; box.dataset.state = proposal.state;
     // An undecided suggestion takes focus, so ⌘⌥Y and ⌘⌥N can decide it (main.ts focusedDecision).
     if (!settled) {box.tabIndex = 0; box.setAttribute('aria-label', editor ? 'The editor’s suggested wording' : 'Suggested wording');}
-    box.append(el('p', 'conv-proposal-label', settled ? (proposal.state === 'accepted' ? (takerOf(proposal) ? `${cap(takerOf(proposal)!)} took this wording.` : 'This wording was taken; who took it was not recorded.') : 'You kept the current wording instead.') : editor ? 'The editor’s wording' : 'Another wording'));
+    box.append(el('p', 'conv-proposal-label', settled ? (proposal.state === 'accepted' ? (takerOf(proposal) ? `${takerOf(proposal, true)} took this wording.` : 'This wording was taken; who took it was not recorded.') : `${keeperOf(proposal, true)} kept the current wording instead.`) : editor ? 'The editor’s wording' : 'Another wording'));
     const wording = el('p', 'conv-proposal-wording'), after = applied(current, proposal);
     if (settled) wording.textContent = proposal.new_text || 'The words were removed.';
     else wording.append(after !== null ? wordingChange(current, after) : wordingChange(proposal.old_text, proposal.new_text));
@@ -580,7 +582,8 @@ export class PassageConversation implements ThreadOwner {
     // What Ready acknowledged, in the place's own words (cohesion C19): open points and open notes, never threads.
     const points = acknowledged.filter(thread => thread.point).length, notes = acknowledged.length - points;
     const open = [points ? counted(points, 'open point', 'open points') : '', notes ? counted(notes, 'open note', 'open notes') : ''].filter(Boolean);
-    return [el('span', 'conv-mark'), el('p', 'conv-colophon-head', 'You marked it Ready.'),
+    const marker = this.state?.ready_by_username !== undefined ? personName(this.state?.ready_by_username) : 'You';
+    return [el('span', 'conv-mark'), el('p', 'conv-colophon-head', `${marker} marked it Ready.`),
       el('p', '', cap(list(parts)) + '.' + (kept ? ` Ready kept the wording on ${counted(kept, 'point', 'points')}.` : '')
         + (open.length ? ` ${cap(list(open))} acknowledged.` : ''))];
   }

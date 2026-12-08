@@ -72,6 +72,29 @@ def review_fixture(services, edition_id, segment_id, outcome='changes_requested'
         proposals=services.pipeline.review_proposals(pair, value, execution))
 
 
+PEOPLE = {'person-first': 'first', 'person-second': 'second'}
+
+
+def as_person(app):
+    """Hosted routing names the account behind each request (hosted.py); here the cookie kanava-test-person does."""
+    from http.cookies import CookieError, SimpleCookie
+
+    async def routed(scope, receive, send):
+        if scope['type'] == 'http':
+            cookies = SimpleCookie()
+            for key, value in scope.get('headers', []):
+                if key == b'cookie':
+                    try:
+                        cookies.load(value.decode('latin-1'))
+                    except CookieError:
+                        pass
+            person = cookies.get('kanava-test-person')
+            if person and person.value in PEOPLE:
+                scope = {**scope, 'kanava.account': person.value}
+        await app(scope, receive, send)
+    return routed
+
+
 def seed(services, title="Typography and editing fixture", operation_id="fixture-import", uncertainty=False):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
@@ -376,10 +399,13 @@ if __name__ == '__main__':
                                 {'key': f'fixture-step-{step}', 'operation': 'fixture', 'state': 'completed', 'request_id': None, 'error': None, 'attempt_ids': []}, 0, run_id)
             return project
 
+        # Two people on one shared project, as hosted Kanava names them (#400): a request with the cookie
+        # kanava-test-person acts as that account, and both can open every project here. Without it, nothing changes.
+        app.state.services.workspace.repo.project_people = lambda project_id: PEOPLE
         # Only publication work is enabled in this temporary fixture library.
         # Keep the server and its renderer inside the TemporaryDirectory lifetime.
         app.state.services.publication_tasks.start()
         try:
-            uvicorn.run(app, host='127.0.0.1', port=8754, log_level='warning')
+            uvicorn.run(as_person(app), host='127.0.0.1', port=8754, log_level='warning')
         finally:
             app.state.services.publication_tasks.stop()

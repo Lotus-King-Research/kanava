@@ -27,6 +27,7 @@ from .completion_contracts import (
 )
 from .contracts import PublicationRequest
 from .glossary_tables import TableSave
+from .people import name_history
 from .storage import SHARED_PROJECT
 
 
@@ -288,4 +289,6 @@ def register_completion_routes(app, services):
 
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/history-page')
     def translation_history_page(edition_id: str, segment_id: int, before: int = 0, limit: int = 30):
-        return histories.revisions(edition_id, segment_id, before, limit)
+        page = histories.revisions(edition_id, segment_id, before, limit)
+        name_history(services, edition_id, page['items'])
+        return page

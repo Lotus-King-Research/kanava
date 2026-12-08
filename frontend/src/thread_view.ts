@@ -7,16 +7,24 @@ import {noteTypes, type Note, type NoteTools} from './editorial';
 
 /** One thread, wherever it shows: a passage's Review tab (passage_conversation.ts) and the project's Notes
  * (note_threads.ts) draw a note the same way, with the same words, the same actions and the same composer. Who wrote
- * each message is named once, here: the person using Kanava is You; Translator, Reviewer and Editor are the AI roles. */
+ * each message is named once, here: the person using Kanava is You; another person of a shared project goes by their
+ * username (#400); Translator, Reviewer and Editor are the AI roles. */
 
 interface Task {id: string; state: string; error: {code: string; message: string} | null; updated_at: string}
 export interface ThreadNote extends Note {reply_count: number; task: Task | null; activity?: string; created_at?: string; edition_name?: string; depth?: number; cursor?: number;
   translator_result?: {applied: boolean; stale: boolean; before: string; after: string; captured_before?: string; proposed_after?: string; draft_sequence: number | null; outcome: string}}
 
-export type Who = 'you' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import' | 'unattributed';
-export const names: Record<Who, string> = {you: 'You', translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
+export type Who = 'you' | 'person' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import' | 'unattributed';
+export const names: Record<Who, string> = {you: 'You', person: 'Former editor', translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
   checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence', import: 'Import', unattributed: 'Unattributed'};
 export const agents = new Set<Who>(['translator', 'reviewer', 'editor', 'agent']);
+/** Another person of a shared project, by the username the server gives; one who can no longer open the project is a
+ * former editor. */
+export const personName = (username: string | null | undefined) => username ?? names.person;
+/** Who acted, as a sentence names them (`start`: at its start): the server names another person (`*_username`),
+ * otherwise it was you. A username is written as it is, never capitalised. */
+export const actorInSentence = (username: string | null | undefined, start = false) =>
+  username === undefined ? (start ? 'You' : 'you') : username ?? (start ? 'A former editor' : 'a former editor');
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 export const spell = (n: number) => NUMBERS[n] ?? String(n);
@@ -28,13 +36,15 @@ export const noteState = (note: Note) => note.state === 'resolved' ? 'completed'
 export const prose = (text: string, className = 'conv-body') => el('div', className, text);
 export const ACKNOWLEDGED = 'Acknowledged at Ready';
 
-/** Who wrote a note: the translator, the editor's final pass, another agent, an import, or you. */
+/** Who wrote a note: the translator, the editor's final pass, another agent, an import, another person, or you. */
 export function noteWho(note: Note): Who {
   if (note.actor === 'translator-ai') return 'translator';
   if (note.actor === 'completed-package-import') return 'imported';
   if (note.actor === 'agent') return note.tags?.includes('Final edit') ? 'editor' : 'agent';
-  return 'you';
+  return note.author_username !== undefined ? 'person' : 'you';
 }
+/** A note's writer as its header names them. */
+export const noteName = (note: Note) => noteWho(note) === 'person' ? personName(note.author_username) : names[noteWho(note)];
 /** Whom a note is with, as the history of its assignments names it. */
 const withWhom = (note: Note) => assignmentLabel(note.assigned_to);
 const stateNames: Record<string, string> = {open: 'Open', completed: 'Resolved', closed: 'Closed'};
@@ -89,7 +99,7 @@ export function closeReasonDialog(close: (reason: string) => Promise<boolean>) {
 /** Words a thread is about, in the passage's Tibetan or its translation, in Unicode scalar offsets. */
 export interface AnchorSpan {side: 'source' | 'target'; start: number; end: number; text: string}
 export interface Anchor {en?: string; bo?: string; whole?: boolean; label?: string; from?: string}
-export interface Message {key: string; who: Who; what?: string; meta?: string[]; time?: string; body: () => Node[]; replyTo?: Note}
+export interface Message {key: string; who: Who; /** Another person's username, or Former editor. */ name?: string; what?: string; meta?: string[]; time?: string; body: () => Node[]; replyTo?: Note}
 export interface Place {label: string; title?: string; open: () => void | Promise<void>}
 export interface Thread {
   key: string; open: boolean; created: string; order: number; anchor: Anchor;
@@ -231,7 +241,7 @@ export class ThreadView {
   private messageNode(message: Message) {
     const node = el('div', 'conv-message'), head = el('p', 'conv-message-head');
     node.dataset.who = message.who; node.dataset.message = message.key;
-    head.append(el('span', 'conv-who', names[message.who]));
+    head.append(el('span', 'conv-who', message.name ?? names[message.who]));
     if (agents.has(message.who)) head.append(el('span', 'conv-ai', 'ai'));
     const parts = [message.what ? el('span', 'conv-what', message.what) : null, ...(message.meta ?? []).map(meta => el('span', 'conv-meta', meta))].filter(Boolean) as HTMLElement[];
     parts.forEach((part, index) => {head.append(index ? el('span', 'conv-sep', '·') : ' ', part);});
@@ -239,7 +249,7 @@ export class ThreadView {
     const note = message.replyTo, time = message.time ? timestamp(message.time, 'conv-time') : null;
     if (note && this.thread.open && this.thread.note) {
       const reply = button('Reply', () => this.replyTo(note), 'conv-reply');
-      reply.setAttribute('aria-label', `Reply to ${names[noteWho(note)]}`); head.append(reply);
+      reply.setAttribute('aria-label', `Reply to ${noteName(note)}`); head.append(reply);
     }
     if (time) head.append(time);
     node.append(head, ...message.body());
@@ -313,7 +323,7 @@ export class ThreadView {
           posted: async () => {if (this.replyParent) {this.replyParent = null; this.update(this.thread, true);} await this.owner.refreshNotes();}}, parent);
       }
       if (parent !== note) {
-        this.replying.replaceChildren(`Replying to ${names[noteWho(parent)]} `, button('Cancel', () => {this.replyParent = null; this.update(this.thread, true); this.composer?.focus();}, 'conv-link'));
+        this.replying.replaceChildren(`Replying to ${noteName(parent)} `, button('Cancel', () => {this.replyParent = null; this.update(this.thread, true); this.composer?.focus();}, 'conv-link'));
         reply.push(this.replying);
       }
       reply.push(this.composer.root);
@@ -414,8 +424,9 @@ export function noteThread(note: ThreadNote, options: NoteThreadOptions): Thread
   const spans: AnchorSpan[] = !quoted && note.anchor_text && note.start !== null && note.end !== null && note.anchor_status !== 'unresolved' && !options.sourceAnchor
     ? [{side: note.anchor_side, start: note.start, end: note.end, text: note.anchor_text}] : [];
   const rootMessage: Message = {key: `note:${note.annotation_id}:${note.entity_version}:${hash(JSON.stringify([note.body, note.body_marks, note.state, note.closure_reason, note.assigned_to, note.anchor_status]))}`, who, time: note.created_at ?? note.updated_at,
+    name: who === 'person' ? personName(note.author_username) : undefined,
     what: who === 'editor' ? 'asks before the final pass' : undefined,
-    meta: [...note.type !== 'editorial' ? [noteTypes[note.type]] : [], ...who === 'you' && assigned === 'translator' ? ['to the translator'] : [],
+    meta: [...note.type !== 'editorial' ? [noteTypes[note.type]] : [], ...(who === 'you' || who === 'person') && assigned === 'translator' ? ['to the translator'] : [],
       ...note.anchor_status === 'unresolved' ? ['on an earlier wording'] : []],
     body: () => {
       const nodes: Node[] = [renderNoteBody({...note, body}, 'conv-body')];
@@ -437,8 +448,9 @@ export function noteThread(note: ThreadNote, options: NoteThreadOptions): Thread
     const by = noteWho(comment), result = comment.translator_result, offer = options.wordOffer?.(comment) ?? null;
     const parent = comment.parent_annotation_id && comment.parent_annotation_id !== note.annotation_id ? comments.find(c => c.annotation_id === comment.parent_annotation_id) : undefined;
     return {key: `note:${comment.annotation_id}:${comment.entity_version}${offer ? ':word' : ''}`, who: by, time: comment.created_at ?? comment.updated_at, replyTo: comment,
+      name: by === 'person' ? personName(comment.author_username) : undefined,
       what: result ? (result.applied ? 'revised the working draft' : result.stale ? 'replied, without changing the draft' : 'replied') : undefined,
-      meta: parent ? [`to ${names[noteWho(parent)]}`] : [],
+      meta: parent ? [`to ${noteName(parent)}`] : [],
       body: () => {
         const nodes: Node[] = [renderNoteBody(comment, 'conv-body')];
         if (result && (result.applied || result.proposed_after !== undefined && result.proposed_after !== result.captured_before)) {

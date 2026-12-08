@@ -1,0 +1,211 @@
+"""Who did something in a project other people can open too, named for the person asking (#400).
+
+Hosted Kanava keeps the account every event was made under (storage.Repository.event). A shared project's screens name
+another person by username and keep "You" for the person asking, so an answer gains a `<role>_username` field only
+where some other person acted: their username, or null once that person can no longer open the project. Local Kanava,
+the asker's own work and the work of an agent, the AI or an import gain nothing. No account id, and nothing about an
+account but the username of someone who can open the project, leaves this module.
+"""
+from __future__ import annotations
+
+import json
+import threading
+from collections import OrderedDict
+from contextlib import contextmanager
+
+from .storage import AUDIT_ACCOUNT
+
+PERSON = 'local-user'  # The actor of a person's own request; agents, workers and imports act under other names.
+_EDITION_KINDS = ('draft.saved', 'translation.accepted', 'points.decided', 'proposal.accepted', 'proposal.declined')
+_EDITIONS = 64  # Editions whose people one library keeps in memory at a time.
+_lock = threading.Lock()
+_EVENT = 'SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref WHERE '
+
+
+def _subjects(kind, data):
+    """What an event saved or decided, each with whether it was decided (a withdrawn point decision was not)."""
+    if kind == 'draft.saved':
+        return [(('draft', data.get('segment_id'), data.get('sequence')), True)]
+    if kind == 'translation.accepted':
+        return [(('pair', data.get('pair_revision_id')), True)]
+    if kind == 'points.decided':
+        return [(('point', data.get('segment_id'), change.get('point_id')), change.get('decision') is not None)
+                for change in data.get('changes', [])]
+    return [(('proposal', data.get('proposal_id')), True)]
+
+
+class People:
+    """The people one request may see named in one project, read through one connection."""
+
+    def __init__(self, repo, db, project_id):
+        self.repo, self.db = repo, db
+        # An event with no account is the library owner's; a library without one (local Kanava) names nobody by it.
+        self.asker, self.owner = AUDIT_ACCOUNT.get(), getattr(repo, 'account_id', None)
+        self.members = repo.project_people(project_id)
+
+    def name(self, item, role, account):
+        """Name the person of `account` in item[role + '_username'], unless that is the asker, who stays You."""
+        if account and account != self.asker:
+            item[role + '_username'] = self.members.get(account)
+        return item
+
+    def mark(self, item, role, event):
+        """Name whoever made `event`, when a person made it."""
+        if event and event.get('actor') == PERSON:
+            self.name(item, role, event.get('account_id') or self.owner)
+        return item
+
+    def _event(self, sql, args):
+        row = self.db.execute(_EVENT + sql, args).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def edition(self, edition_id):
+        """Whose each draft save, accepted revision, point decision and suggestion decision of an edition is. Saves and
+        revisions are kept only where someone other than the library's owner made them; decisions keep their account,
+        or None where no person made them. Read once, then only what was added since; a library replaced since (a
+        restore) is read anew."""
+        cache = self.repo.__dict__.setdefault('_edition_people', OrderedDict())
+        with _lock:
+            last, last_id, marks = cache.pop(edition_id, None) or (0, None, {})
+            if last:
+                row = self.db.execute('SELECT event_id FROM events WHERE sequence=?', (last,)).fetchone()
+                if row is None or row[0] != last_id:
+                    last, last_id, marks = 0, None, {}
+            rows = self.db.execute(f'''SELECT e.sequence,e.event_id,e.kind,a.content FROM events e
+                JOIN artifacts a ON a.hash=e.artifact_ref WHERE e.entity_id=? AND e.sequence>?
+                AND e.kind IN ({','.join('?' * len(_EDITION_KINDS))}) ORDER BY e.sequence''',
+                                   (edition_id, last, *_EDITION_KINDS))
+            for sequence, event_id, kind, content in rows:
+                last, last_id, data = sequence, event_id, json.loads(content)
+                person = data.get('account_id') or self.owner if data.get('actor') == PERSON else None
+                for key, decided in _subjects(kind, data):
+                    if key[0] in ('point', 'proposal'):
+                        marks[key] = person if decided else None
+                    elif person and person != self.owner:
+                        marks[key] = person
+                    else:
+                        marks.pop(key, None)
+            cache[edition_id] = (last, last_id, marks)
+            while len(cache) > _EDITIONS:
+                cache.popitem(last=False)
+            return marks
+
+    def note(self, note):
+        """Who wrote a note or reply: the person whose request first saved it."""
+        if note.get('actor') == PERSON:
+            self.mark(note, 'author', self._event("e.entity_id=? AND e.kind='annotation.saved' ORDER BY e.sequence LIMIT 1",
+                                                  (note['annotation_id'],)))
+        return note
+
+    def reviews(self, reviews, pair_id):
+        """Who made each person's review of a revision (Ready records one)."""
+        for review in reviews:
+            if review.get('reviewer_kind') == 'human':
+                self.mark(review, 'reviewer', self._event("e.entity_id=? AND e.kind='review.created' "
+                                                          "AND json_extract(a.content,'$.review_event_id')=?",
+                                                          (pair_id, review.get('review_event_id'))))
+        return reviews
+
+    def ready_events(self, events):
+        """Who marked a revision Ready or reopened it, where a person did; an agent's reopening stays the agent's."""
+        for event in events:
+            if event.get('by') == 'human':
+                self.mark(event, 'by', self._event('e.event_id=?', (event['event_id'],)))
+        return events
+
+
+@contextmanager
+def people(services, project_id=None, edition_id=None):
+    """The project's people as this request may see them named, or None where Kanava names no one: local Kanava, whose
+    library has no people, and a request no signed-in account made."""
+    repo = services.workspace.repo
+    if not (AUDIT_ACCOUNT.get() and getattr(repo, 'project_people', None)):
+        yield None
+        return
+    with repo.connection() as db:
+        if project_id is None:
+            project_id = services.workspace.edition(db, edition_id).project_id
+        yield People(repo, db, project_id)
+
+
+def name_notes(services, project_id, notes):
+    """Name who wrote each note of a thread list or a thread's replies."""
+    with people(services, project_id=project_id) as found:
+        if found:
+            for note in notes:
+                found.note(note)
+    return notes
+
+
+def name_state(services, edition_id, state):
+    """Name who marked a passage Ready, kept the wording on its points and settled its suggestions."""
+    with people(services, edition_id=edition_id) as found:
+        if not found:
+            return state
+        segment_id = state['segment']['segment_id']
+        if state.get('ready_at'):
+            row = found.db.execute('SELECT event_id FROM ready WHERE edition_id=? AND segment_id=?',
+                                   (edition_id, segment_id)).fetchone()
+            found.mark(state, 'ready_by', found._event('e.event_id=?', (row[0],)) if row else None)
+        settled = [p for p in state.get('proposals', []) if p.get('state') == 'declined'
+                   or p.get('state') == 'accepted' and p.get('decided_by') == 'human']
+        decided = [p for p in state.get('points') or [] if (p.get('decision') or {}).get('actor') == PERSON]
+        if settled or decided:
+            marks = found.edition(edition_id)
+            for proposal in settled:
+                found.name(proposal, 'decided_by', marks.get(('proposal', proposal['proposal_id']), found.owner))
+            for point in decided:
+                # A copy: the decision is the points record's own (passage_points.py).
+                point['decision'] = found.name({**point['decision']}, 'actor',
+                                               marks.get(('point', segment_id, point['point_id']), found.owner))
+    return state
+
+
+def name_history(services, edition_id, revisions):
+    """Name who made each person's review and Ready decision among a passage's accepted revisions."""
+    with people(services, edition_id=edition_id) as found:
+        if found:
+            for revision in revisions:
+                found.reviews(revision.get('reviews', []), revision['pair_revision_id'])
+                found.ready_events(revision.get('ready_events', []))
+    return revisions
+
+
+def name_versions(services, edition_id, segment_id, versions):
+    """Name who wrote and who saved each version a person wrote or saved. A version that kept its text keeps the
+    author of the version that wrote it; an accepted checkpoint was saved by whoever accepted the revision."""
+    with people(services, edition_id=edition_id) as found:
+        if not found or not any('reviewer' in (v['author'], v['saved_by']) for v in versions):
+            return versions
+        marks, db = found.edition(edition_id), found.db
+
+        def saver(record_id, kind, sequence, activity):
+            if kind == 'accepted':
+                return marks.get(('pair', record_id), found.owner)
+            account = marks.get(('draft', segment_id, sequence))
+            if account is None and activity == 'Accepted checkpoint':
+                base = found.repo.load(db, record_id).get('base_revision')
+                pair = db.execute('SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',
+                                  (edition_id, segment_id, base)).fetchone()
+                account = marks.get(('pair', pair[0])) if pair else None
+            return account or found.owner
+
+        for version in versions:
+            if version['saved_by'] == 'reviewer':
+                found.name(version, 'saved_by', saver(version['record_id'], version['kind'], version['draft_sequence'],
+                                                      version['activity']))
+            if version['author'] != 'reviewer':
+                continue
+            if version['text_changed'] and version['saved_by'] == 'reviewer':
+                if 'saved_by_username' in version:
+                    version['author_username'] = version['saved_by_username']
+                continue
+            row = db.execute('SELECT record_id,activity FROM memory_versions WHERE edition_id=? AND segment_id=? '
+                             'AND cursor<=? AND text_changed=1 ORDER BY cursor DESC LIMIT 1',
+                             (edition_id, segment_id, version['cursor'])).fetchone()
+            if row is None:
+                continue
+            record = found.repo.load(db, row['record_id'])
+            found.name(version, 'author', saver(row['record_id'], 'accepted' if 'target_text' in record else 'draft',
+                                                record.get('sequence'), row['activity']))
+    return versions

@@ -1,5 +1,5 @@
 import {hostedAccount} from './account';
-import {actionBar, api, button, clientId, el, field, input, notify, operation, report} from './client';
+import {actionBar, api, button, clientId, el, field, input, notify, operation, report, sessionEnded} from './client';
 import {autosave, formSave} from './autosave';
 import {exactly, stamped, timestamp} from './dates';
 
@@ -37,6 +37,7 @@ export class BackupPane {
       start.disabled = true; result.textContent = 'Uploading archive…';
       try {
         const response = await fetch('/api/backups/import', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Kanava-Client': clientId, 'X-Operation-Id': operation()}, body: archive});
+        if (response.status === 401) sessionEnded();
         const data = await response.json(); if (!response.ok) throw new Error(data.message);
         await api('/backups/restore', 'POST', {upload_id: data.upload_id, destination: destination.value});
         result.textContent = 'Restore queued. Current library stays open.'; await this.refresh();
