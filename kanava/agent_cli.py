@@ -10,8 +10,10 @@ import re
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from typing import Literal
+from urllib.parse import quote, unquote, urlencode
 
 import httpx
 from pydantic import ValidationError
@@ -21,23 +23,229 @@ from .concordance_output import compact_concordance
 from .contracts import DraftSave, PublicationRequest
 from .project_policy import operation_key as _key
 
-_JSON_COMMANDS = {
-    "thread-post": ("POST", "/api/projects/{project_id}/threads", ("project_id",),
-                    "ThreadPost", "Post a note or reply to a thread."),
-    "thread-update": ("PATCH", "/api/projects/{project_id}/threads/{note_id}", ("project_id", "note_id"),
-                      "ThreadUpdate", "Edit a note or change its assignment or state."),
-    "thread-retry": ("POST", "/api/projects/{project_id}/threads/{note_id}/retry", ("project_id", "note_id"),
-                     "ThreadRetry", "Retry Translator work on a thread."),
-    "point-answer": ("POST", "/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}",
-                     ("edition_id", "segment_id", "point_id"), "PointDecision", "Keep or reopen a passage point."),
-    "translation-issues-resolve": ("POST", "/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve",
-                                   ("edition_id", "segment_id"), "TranslationIssueResolution",
-                                   "Resolve translator questions using completed investigations."),
-    "publication-problems": ("POST", "/api/projects/{project_id}/publication-problems", ("project_id",),
-                             "PublicationRequest", "Check for publication problems without saving a publication."),
-    "models-save": ("PUT", "/api/settings/models", (), "SaveModels", "Save the library's model assignments."),
-    "models-refresh": ("POST", "/api/settings/models/refresh", (), "RefreshModels", "Refresh the library's model catalogue."),
+
+@dataclass(frozen=True)
+class _Write:
+    method: str
+    path: str
+    model: str | None
+    help: str
+    operation_id: Literal["required", "optional"] | None = None
+    query: tuple[str, ...] = ()
+    required_query: tuple[str, ...] = ()
+    upload: bool = False
+    filename_header: bool = False
+    timeout: int | None = None
+
+    @property
+    def arguments(self):
+        return re.findall(r"\{(\w+)\}", self.path)
+
+
+_WRITES = {
+    "project-create": _Write("POST", "/api/projects", "ProjectCreate",
+                             "Create a project with a source edition.", operation_id="required"),
+    "project-update": _Write("PATCH", "/api/projects/{project_id}", "ProjectUpdate",
+                             "Edit project details or select a source edition."),
+    "project-manage": _Write("PATCH", "/api/projects/{project_id}/management", "ProjectManage",
+                             "Change a project's name or archive state."),
+    "project-process": _Write("POST", "/api/projects/{project_id}/process", "ProcessInput",
+                              "Queue processing for the selected source and editions.", operation_id="required"),
+    "workspace-save": _Write("PUT", "/api/projects/{project_id}/workspace", "WorkspaceSave",
+                             "Save project workspace preferences."),
+    "project-editor-add": _Write("PUT", "/api/projects/{project_id}/access", "ProjectEditorInput",
+                                 "Request editor access for a user on a hosted project."),
+    "project-editor-remove": _Write("DELETE", "/api/projects/{project_id}/access/{member_id}", None,
+                                    "Request removal of editor access on a hosted project."),
+    "library-select": _Write("PUT", "/api/account/library", "library selection",
+                             "Select a restored account library with a legacy credential."),
+    "agent-credential-revoke": _Write("DELETE", "/auth/agents/{credential_id}", None,
+                                      "Request revocation of a named hosted credential."),
+    "source-edition-derive": _Write("POST", "/api/source-editions/{source_id}/derive", "SourceDerive",
+                                    "Derive a source edition."),
+    "source-edition-rename": _Write("PATCH", "/api/source-editions/{source_id}", "SourceEditionRename",
+                                    "Rename a source edition."),
+    "source-draft-open": _Write("POST", "/api/source-editions/{source_id}/drafts/open", "SourceDraftOpen",
+                                 "Open a source draft."),
+    "source-draft-save": _Write("PUT", "/api/source-drafts/{draft_id}", "SourceDraftSave",
+                                 "Save edits to a source draft."),
+    "source-draft-window": _Write("POST", "/api/source-drafts/{draft_id}/window", "ReadingWindow",
+                                   "Read a window of a source draft."),
+    "source-draft-position-save": _Write("PUT", "/api/source-drafts/{draft_id}/position", "ReadingPositionSave",
+                                          "Save the current source draft position."),
+    "source-draft-finish": _Write("POST", "/api/source-drafts/{draft_id}/finish", "SourceDraftAction",
+                                   "Finish a source draft and save its source edition."),
+    "source-draft-abandon": _Write("POST", "/api/source-drafts/{draft_id}/abandon", "SourceDraftAction",
+                                    "Abandon a source draft."),
+    "edition-create": _Write("POST", "/api/projects/{project_id}/editions", "EditionCreate",
+                             "Create a translation edition.", operation_id="required"),
+    "edition-update": _Write("PATCH", "/api/editions/{edition_id}", "EditionUpdate",
+                              "Edit a translation edition's name or archive state."),
+    "edition-duplicate": _Write("POST", "/api/editions/{edition_id}/duplicate", "EditionDuplicate",
+                                 "Duplicate a translation edition."),
+    "language-add": _Write("POST", "/api/projects/{project_id}/languages", "LanguageCreate",
+                            "Add a translation language to a project."),
+    "reading-window": _Write("POST", "/api/editions/{edition_id}/reading-window", "ReadingWindow",
+                              "Read a window of a paired edition."),
+    "editing-window": _Write("POST", "/api/editions/{edition_id}/editing-window", "ReadingWindow",
+                              "Read a window of an edition for editing."),
+    "reading-position-save": _Write("PUT", "/api/editions/{edition_id}/reading-position", "ReadingPositionSave",
+                                     "Save a position in Read."),
+    "editing-position-save": _Write("PUT", "/api/editions/{edition_id}/editing-position", "ReadingPositionSave",
+                                     "Save a position in Translate."),
+    "passage-tokenize": _Write("POST", "/api/sources/{version_id}/segments/{segment_id}/tokenize", None,
+                               "Generate word boundaries for a source passage."),
+    "word-boundaries-correct": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/source-tokens",
+                                      "SourceTokenCorrection", "Correct a passage's word boundaries."),
+    "word-boundaries-adopt": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt",
+                                    "SourceTokenAdoption", "Adopt updated word boundaries for a passage."),
+    "word-draft-save": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/word-draft", "WordDraftSave",
+                               "Save a Word translation draft."),
+    "passage-restore": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}",
+                              "DraftSave", "Restore prior wording to a passage draft."),
+    "passage-style-save": _Write("PUT", "/api/sources/{version_id}/segments/{segment_id}/formatting",
+                                 "FormattingInput", "Save passage style."),
+    "suggestions-decide": _Write("POST", "/api/proposals/decide", "ProposalDecision",
+                                 "Accept or dismiss selected suggestions."),
+    "alignment-prepare": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals",
+                                 "AlignmentRepairInput", "Prepare an alignment for a passage draft."),
+    "alignment-decide": _Write("POST", "/api/alignment-proposals/{request_id}/decide", "AlignmentDecision",
+                                "Accept or dismiss a proposed alignment."),
+    "point-answer": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}",
+                           "PointDecision", "Keep or reopen a passage point."),
+    "translation-issues-resolve": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve",
+                                          "TranslationIssueResolution", "Resolve translator questions using completed investigations."),
+    "note-post": _Write("POST", "/api/projects/{project_id}/threads", "ThreadPost", "Add a note or reply."),
+    "note-update": _Write("PATCH", "/api/projects/{project_id}/threads/{note_id}", "ThreadUpdate",
+                           "Edit a note or change its assignment or state."),
+    "note-retry": _Write("POST", "/api/projects/{project_id}/threads/{note_id}/retry", "ThreadRetry",
+                          "Retry Translator work on a note."),
+    "note-save": _Write("PUT", "/api/projects/{project_id}/annotations/{annotation_id}", "AnnotationSave",
+                         "Save an anchored editorial note."),
+    "note-reattach": _Write("POST", "/api/projects/{project_id}/annotations/{annotation_id}/reattach",
+                             "AnnotationReattach", "Reattach an editorial note to its source."),
+    "note-variant-draft": _Write("POST", "/api/projects/{project_id}/annotations/{annotation_id}/variant-draft",
+                                 "VariantDraft", "Open a source draft from a variant in a note."),
+    "bibliography-save": _Write("PUT", "/api/projects/{project_id}/bibliography/{reference_id}", "BibliographySave",
+                                 "Save a bibliography entry."),
+    "witness-save": _Write("PUT", "/api/projects/{project_id}/witnesses/{witness_id}", "WitnessSave",
+                            "Save a source witness."),
+    "collection-import-inspect": _Write("POST", "/api/policy-imports/sources", "PolicyImportInput",
+                                         "Inspect a glossary or guidelines import.", operation_id="required"),
+    "collection-import-preview": _Write("POST", "/api/policy-imports/previews", "PolicyImportMapping",
+                                         "Preview a collection import with the supplied column choices.", operation_id="required"),
+    "collection-import-accept": _Write("POST", "/api/policy-imports/previews/{preview_id}/accept", "PolicyImportAccept",
+                                        "Accept a collection import preview.", operation_id="required"),
+    "collection-draft-save": _Write("PUT", "/api/policy-drafts/{draft_id}", "PolicyDraftSave",
+                                     "Save a collection draft.", operation_id="required"),
+    "collection-draft-apply": _Write("POST", "/api/policy-drafts/{draft_id}/apply", "PolicyDraftAction",
+                                      "Apply a collection draft.", operation_id="required"),
+    "collection-draft-discard": _Write("POST", "/api/policy-drafts/{draft_id}/discard", "PolicyDraftAction",
+                                        "Discard a collection draft.", operation_id="required"),
+    "collection-draft-copy": _Write("POST", "/api/policy-drafts/{draft_id}/copy", "PolicyDraftRecover",
+                                     "Recover a collection draft as a copy.", operation_id="required"),
+    "collection-draft-compare": _Write("POST", "/api/policy-drafts/{draft_id}/compare", "PolicyDraftAction",
+                                        "Compare a collection draft with its saved revision.", operation_id="required"),
+    "collection-draft-merge": _Write("POST", "/api/policy-drafts/{draft_id}/merge", "PolicyDraftMerge",
+                                      "Merge retained changes into a collection draft.", operation_id="required"),
+    "collection-save": _Write("PUT", "/api/policies/{policy_id}", "PolicyInput",
+                               "Save a glossary or guidelines collection.", operation_id="required"),
+    "collection-restore": _Write("POST", "/api/policies/{policy_id}/restore", "PolicyRestore",
+                                  "Restore a collection revision.", operation_id="required"),
+    "shared-collections-select": _Write("PUT", "/api/projects/{project_id}/shared-policies", "SharedPolicySelection",
+                                         "Choose shared collections for a project.", operation_id="required"),
+    "glossary-select": _Write("PUT", "/api/projects/{project_id}/glossary", "GlossarySelection",
+                               "Choose glossary collections for a project.", operation_id="required"),
+    "glossary-collection-create": _Write("POST", "/api/projects/{project_id}/glossary/collections", "GlossaryCreate",
+                                          "Create a glossary collection.", operation_id="required"),
+    "glossary-table-save": _Write("PATCH", "/api/policies/{policy_id}/table", "TableSave",
+                                   "Save edits to a glossary table."),
+    "guideline-preset-save": _Write("PUT", "/api/guideline-presets/{preset_id}", "GuidelinePresetSave",
+                                    "Save a guidelines preset."),
+    "guideline-preset-use": _Write("POST", "/api/policy-drafts/{draft_id}/preset-use", "PresetDraftUse",
+                                   "Apply a guidelines preset to a collection draft."),
+    "guideline-preset-import": _Write("POST", "/api/guideline-presets/import", "GuidelinePresetImport",
+                                      "Import a guidelines preset."),
+    "collection-checkpoint-recover": _Write("POST", "/api/policy-drafts/{draft_id}/recover-checkpoint",
+                                             "PolicyCheckpointRecover", "Recover a collection draft checkpoint."),
+    "appearance-save": _Write("PUT", "/api/appearance/preferences", "AppearanceSave", "Save appearance preferences."),
+    "appearance-preset-create": _Write("POST", "/api/appearance/presets", "AppearancePresetSave",
+                                        "Create an appearance preset.", operation_id="required"),
+    "appearance-preset-import": _Write("POST", "/api/appearance/presets/import", "AppearancePresetImport",
+                                        "Import an appearance preset.", operation_id="required"),
+    "appearance-preset-update": _Write("PUT", "/api/appearance/presets/{preset_id}", "AppearancePresetSave",
+                                        "Update an appearance preset.", operation_id="required"),
+    "appearance-preset-apply": _Write("POST", "/api/appearance/presets/{preset_id}/apply", "AppearancePresetApply",
+                                       "Apply an appearance preset."),
+    "settings-save": _Write("PUT", "/api/settings/{scope}/{key}", "SettingSave", "Save a library or project setting."),
+    "models-save": _Write("PUT", "/api/settings/models", "SaveModels", "Save the library's model assignments."),
+    "models-refresh": _Write("POST", "/api/settings/models/refresh", "RefreshModels",
+                             "Refresh the library's model catalogue.", timeout=120),
+    "phonetics-edit": _Write("PUT", "/api/source-editions/{source_id}/phonetics/{segment_id}", "PhoneticEdit",
+                              "Edit a passage's phonetics.", required_query=("text_version_id",)),
+    "phonetics-draft-save": _Write("PUT", "/api/source-editions/{source_id}/phonetics/{segment_id}/draft",
+                                    "PhoneticDraftSave", "Save a phonetic draft."),
+    "phonetics-draft-accept": _Write("POST", "/api/source-editions/{source_id}/phonetics/{segment_id}/draft/accept",
+                                      "PhoneticDraftCommit", "Accept an exact phonetic draft."),
+    "phonetics-draft-recover": _Write("POST", "/api/source-editions/{source_id}/phonetics/{segment_id}/draft/recover",
+                                       "PhoneticDraftRecover", "Recover a phonetic draft."),
+    "phonetics-candidate-accept": _Write("POST", "/api/source-editions/{source_id}/phonetics/{segment_id}/candidates/accept",
+                                          "PhoneticCandidateAccept", "Accept a phonetic candidate."),
+    "phonetics-exceptions-save": _Write("PUT", "/api/source-editions/{source_id}/phonetic-exceptions",
+                                         "PhoneticExceptionsSave", "Save phonetic exceptions for a source edition."),
+    "golden-edition-create": _Write("POST", "/api/golden-editions", "GoldenStart",
+                                    "Start preparing a Golden Edition.", operation_id="required"),
+    "golden-edition-sources-save": _Write("PUT", "/api/golden-editions/{preparation_id}/sources", "GoldenSources",
+                                          "Save the witnesses for a Golden Edition.", operation_id="required"),
+    "golden-edition-control": _Write("POST", "/api/golden-editions/{preparation_id}/control", "GoldenControl",
+                                    "Run or steer Golden Edition preparation.", operation_id="required"),
+    "golden-reading-save": _Write("PUT", "/api/golden-editions/{preparation_id}/reading", "GoldenChoice",
+                                  "Record a Golden Edition reading decision.", operation_id="required"),
+    "golden-reading-clear": _Write("POST", "/api/golden-editions/{preparation_id}/reading/clear", "GoldenClear",
+                                   "Clear a Golden Edition reading decision.", operation_id="required"),
+    "dictionary-install": _Write("POST", "/api/dictionaries/install", "DictionaryInstall",
+                                  "Queue dictionary installation.", operation_id="required"),
+    "dictionary-catalog-select": _Write("POST", "/api/dictionaries/catalogs/{catalog_id}/select", "DictionaryCatalogSelection",
+                                         "Select a dictionary catalogue."),
+    "dictionary-refresh": _Write("POST", "/api/dictionaries/refresh", None,
+                                  "Refresh the dictionary catalogue.", operation_id="required"),
+    "dictionary-task-control": _Write("POST", "/api/dictionaries/tasks/{task_id}/control", "DictionaryTaskControl",
+                                       "Control a dictionary installation task."),
+    "dictionary-version-select": _Write("POST", "/api/dictionaries/{label}/select", "DictionarySelectVersion",
+                                          "Select an installed dictionary version."),
+    "dictionary-import": _Write("POST", "/api/dictionaries/{label}/import", None, "Upload a dictionary file for import.",
+                                 operation_id="required", required_query=("catalog_id",), upload=True, filename_header=True),
+    "publication-capture": _Write("POST", "/api/projects/{project_id}/publication-documents", "PublicationRequest",
+                                   "Capture a publication document.", operation_id="required"),
+    "publication-render": _Write("POST", "/api/projects/{project_id}/publications", "PublicationRender",
+                                  "Render and save a captured publication.", operation_id="required"),
+    "publication-delete": _Write("DELETE", "/api/publications/{publication_id}", None,
+                                  "Delete a saved publication.", operation_id="required"),
+    "publication-preview": _Write("POST", "/api/projects/{project_id}/publication-preview", "PublicationRequest",
+                                   "Preview a publication with the supplied layout.", query=("start", "limit", "workbench_fonts")),
+    "publication-problems": _Write("POST", "/api/projects/{project_id}/publication-problems", "PublicationRequest",
+                                    "Check for publication problems."),
+    "publication-task-create": _Write("POST", "/api/projects/{project_id}/publication-tasks", "PublicationTaskCreate",
+                                       "Queue rendering of a publication."),
+    "publication-task-control": _Write("POST", "/api/publication-tasks/{task_id}/control", "PublicationTaskControl",
+                                        "Control a publication task."),
+    "backup-preferences-save": _Write("PUT", "/api/backups/preferences", "SettingSave",
+                                       "Save backup preferences.", operation_id="optional"),
+    "backup-create": _Write("POST", "/api/backups", None, "Queue a backup of this library.", operation_id="required"),
+    "backup-retry": _Write("POST", "/api/backups/{task_id}/retry", None, "Retry a backup task."),
+    "backup-import": _Write("POST", "/api/backups/import", None, "Upload a backup archive.", upload=True),
+    "backup-restore": _Write("POST", "/api/backups/restore", "RestoreInput",
+                              "Restore a backup to a separate library.", operation_id="required"),
+    "concordance-source-connect": _Write("POST", "/api/concordance/sources", "ConcordanceSourceConnect",
+                                          "Connect a concordance source."),
+    "memory-reuse": _Write("POST", "/api/editions/{edition_id}/segments/{segment_id}/reuse", "MemoryReuse",
+                           "Reuse retained wording in a passage draft."),
+    "research-start": _Write("POST", "/api/projects/{project_id}/research", "ResearchInput", "Start passage research."),
+    "research-pin": _Write("POST", "/api/research/{result_id}/pin", None, "Pin a research result as a note."),
 }
+
+_NOTE_ALIASES = {"thread-post": "note-post", "thread-update": "note-update", "thread-retry": "note-retry"}
+_AGENT_HEADER = {"X-Kanava-Client": "agent-cli"}
 
 
 class AgentError(Exception):
@@ -61,17 +269,33 @@ def _timeout(value):
     return seconds
 
 
+def _register_write(parser, operation):
+    parser.add_argument("--base-url", default=argparse.SUPPRESS)
+    for argument in operation.arguments:
+        parser.add_argument(argument, type=int if argument in {"segment_id", "revision"} else str,
+                            metavar="passage" if argument == "segment_id" else None)
+    if operation.model:
+        parser.add_argument("--input", type=Path, required=True, help=f"Native {operation.model} JSON.")
+    if operation.operation_id:
+        parser.add_argument("--operation-id", required=operation.operation_id == "required",
+                            help="Stable operation ID to send in X-Operation-Id.")
+    for query in (*operation.query, *operation.required_query):
+        parser.add_argument("--" + query.replace("_", "-"), required=query in operation.required_query)
+    if operation.upload:
+        parser.add_argument("--file", type=Path, required=True, help="File to upload.")
+
+
 def _parser():
     parser = Parser(prog="kanava agent", description="Operate Kanava through its native API; output is JSON. Saved connections work across projects and sessions.")
     parser.add_argument("--base-url", help="Exact server origin; defaults to the selected profile, then loopback.")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--profile", help="Saved connection name (otherwise KANAVA_PROFILE or the saved default).")
     selection.add_argument("--no-profile", action="store_true", help="Ignore saved profiles for intentional local or explicit legacy-token use.")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     agent_connections.register(commands)
     api_get = commands.add_parser("api-get", help="GET one native /api/ path, with an optional query, using the selected connection.")
     api_get.add_argument("path")
-    api_get.add_argument("--output", type=Path, help="Save an /api/artifacts/SHA256 download after verifying its bytes.")
+    api_get.add_argument("--output", type=Path, help="Save the response body to a file. Artifact downloads are verified by SHA-256.")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
     decisions = commands.add_parser("signoff-decisions", help="Record editorial decisions for the project's current sign-off findings.")
     decisions.add_argument("project_id")
@@ -161,25 +385,28 @@ def _parser():
     review_again = commands.add_parser("review-again", help="Review an edition under its current instructions.")
     review_again.add_argument("edition_id")
     review_again.add_argument("--operation-id", required=True)
-    for name, (_, _, arguments, model, help_text) in _JSON_COMMANDS.items():
-        command = commands.add_parser(name, help=help_text)
-        command.add_argument("--base-url", default=argparse.SUPPRESS)
-        for argument in arguments:
-            command.add_argument(argument, type=int if argument == "segment_id" else str)
-        command.add_argument("--input", type=Path, required=True, help=f"Native {model} JSON (see schema {model}).")
+    for name, operation in _WRITES.items():
+        _register_write(commands.add_parser(name, help=operation.help), operation)
+    for alias, name in _NOTE_ALIASES.items():
+        command = commands.add_parser(alias, prog=f"{parser.prog} {name}")
+        _register_write(command, _WRITES[name])
+        command.set_defaults(command=name)
     wait = commands.add_parser("wait", help="Wait a bounded time for a project to be ready for human review.")
     wait.add_argument("project_id")
     wait.add_argument("--timeout", type=_timeout, default=60)
     passage = commands.add_parser("passage", help="Inspect exact passage text, findings and proposals.")
     alignments = commands.add_parser("alignments", help="Inspect retained alignment proposals for a passage.")
     commit = commands.add_parser("commit", help="Accept the current aligned draft and queue fresh AI review.")
+    reopen = commands.add_parser("reopen-passage", help="Reopen the inspected accepted passage revision.")
+    reopen.add_argument("--revision", type=int, required=True)
+    reopen.add_argument("--operation-id", required=True)
     save_draft = commands.add_parser("save-draft", help="Save native DraftSave JSON with its exact supplied revision guards.")
     save_draft.add_argument("--input", type=Path, required=True)
     fix = commands.add_parser("fix-passage", help="Queue one agent correction and a fresh AI review.")
     fix.add_argument("--review-event-id", required=True)
     fix.add_argument("--expected-revision", type=int, required=True)
     fix.add_argument("--expected-draft-sequence", type=int, required=True)
-    for command in (passage, alignments, commit, save_draft, fix):
+    for command in (passage, alignments, commit, reopen, save_draft, fix):
         command.add_argument("edition_id")
         command.add_argument("segment_id", type=int)
     proposals = commands.add_parser("accept-proposals", help="Apply explicitly selected suggestions to their draft.")
@@ -221,7 +448,7 @@ def _parser():
     reader.add_argument("--operation-id", required=True)
     reader.add_argument("--restricted", action="store_true", help="Ask readers to acknowledge authorization before opening the public files.")
     for command in (translate, prepare, start, status, control, resume, review_again, wait, passage, alignments,
-                    proposals, alignment, commit, save_draft, fix, phonetics, export, reader, carry, carry_run, suggestion):
+                    proposals, alignment, commit, reopen, save_draft, fix, phonetics, export, reader, carry, carry_run, suggestion):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     return parser
 
@@ -243,13 +470,17 @@ def _redact(value, token):
     return value
 
 
-def _request(client, method, path, *, operation_id=None, timeout=None, raw=False, **kwargs):
-    headers = {"X-Kanava-Client": "agent-cli"}
+def _request(client, method, path, *, operation_id=None, timeout=None, raw=False, headers=None, **kwargs):
+    headers = (headers or {}) | _AGENT_HEADER
     if operation_id:
         headers["X-Operation-Id"] = operation_id
     if timeout is not None:
         kwargs["timeout"] = timeout
     response = client.request(method, path, headers=headers, **kwargs)
+    return _response(client, path, response, raw=raw)
+
+
+def _response(client, path, response, *, raw=False):
     if response.is_redirect:
         raise AgentError("API_REDIRECT_REFUSED", "Kanava returned a redirect. Configure the final exact origin explicitly; no redirect was followed.",
                          http_status=response.status_code)
@@ -261,6 +492,7 @@ def _request(client, method, path, *, operation_id=None, timeout=None, raw=False
     authorization = client.headers.get("Authorization", "")
     token = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
     try:
+        response.read()
         value = response.json()
     except ValueError as exc:
         raise AgentError("API_RESPONSE_INVALID", "Kanava returned a non-JSON response.",
@@ -278,6 +510,24 @@ def _request(client, method, path, *, operation_id=None, timeout=None, raw=False
     # Identity metadata is validated before it can be stored or displayed; a
     # credential echo there must fail validation instead of becoming a label.
     return value if path == "/auth/session" else _redact(value, token)
+
+
+def _native_write(client, args, operation):
+    path = operation.path.format(**{name: _id(str(getattr(args, name))) for name in operation.arguments})
+    params = {name: getattr(args, name) for name in (*operation.query, *operation.required_query)
+              if getattr(args, name) is not None}
+    kwargs = {"operation_id": getattr(args, "operation_id", None), "timeout": operation.timeout}
+    if params:
+        kwargs["params"] = params
+    if operation.upload:
+        headers = {"Content-Type": "application/octet-stream"}
+        if operation.filename_header:
+            headers["X-Kanava-Filename"] = _id(args.file.name)
+        with args.file.open("rb") as source:
+            return _request(client, operation.method, path, content=source, headers=headers, **kwargs)
+    if operation.model:
+        kwargs["json"] = json.loads(args.input.read_text(encoding="utf-8"))
+    return _request(client, operation.method, path, **kwargs)
 
 
 def _load_policy(args):
@@ -470,15 +720,23 @@ def _export(client, args):
             "output": str(args.output), "sha256": checksum}
 
 
-def _write_output(path, content):
+def _write_output(path, content, *, expected=None):
+    checksum = hashlib.sha256()
     with tempfile.NamedTemporaryFile(dir=path.parent) as temporary:
-        temporary.write(content)
+        for chunk in (content,) if isinstance(content, bytes) else content:
+            temporary.write(chunk)
+            checksum.update(chunk)
+        digest = checksum.hexdigest()
+        if expected is not None and digest != expected:
+            raise AgentError("HASH_MISMATCH", "The downloaded artifact differs from the SHA-256 in its path.")
         temporary.flush()
         try:
             os.link(temporary.name, path)
         except FileExistsError:
-            if path.read_bytes() != content:
-                raise AgentError("OUTPUT_EXISTS", "Choose a different output path. The existing file differs.") from None
+            with path.open("rb") as existing:
+                if hashlib.file_digest(existing, "sha256").hexdigest() != digest:
+                    raise AgentError("OUTPUT_EXISTS", "Choose a different output path. The existing file differs.") from None
+    return digest
 
 
 def _execute(client, args):
@@ -486,13 +744,8 @@ def _execute(client, args):
         return agent_review.collect(client, args, _request, AgentError, _key, _write_output)
     if args.command in agent_review.COMMANDS:
         return agent_review.execute(client, args, _request, AgentError)
-    if args.command in _JSON_COMMANDS:
-        method, route, arguments, _, _ = _JSON_COMMANDS[args.command]
-        path = route.format(**{argument: _id(str(getattr(args, argument))) for argument in arguments})
-        body = json.loads(args.input.read_text(encoding="utf-8"))
-        # Model refresh discovers providers in sequence, each with its own timeout.
-        timeout = 120 if args.command == "models-refresh" else None
-        return _request(client, method, path, json=body, timeout=timeout)
+    if args.command in _WRITES:
+        return _native_write(client, args, _WRITES[args.command])
     if args.command == "processing-resume":
         return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/processing/resume")
     if args.command == "review-again":
@@ -500,14 +753,10 @@ def _execute(client, args):
     if args.command == "api-get":
         if args.output is None:
             return _request(client, "GET", args.path)
-        match = re.fullmatch(r"/api/artifacts/([0-9a-f]{64})", args.path.partition("?")[0])
-        if not match:
-            raise AgentError("ARGUMENT_ERROR", "Use --output with an /api/artifacts/SHA256 path.")
-        content = _request(client, "GET", args.path, raw=True).content
-        checksum = hashlib.sha256(content).hexdigest()
-        if checksum != match[1]:
-            raise AgentError("HASH_MISMATCH", "The downloaded artifact differs from the SHA-256 in its path.")
-        _write_output(args.output, content)
+        match = re.fullmatch(r"/api/artifacts/([0-9a-f]{64})", unquote(args.path.partition("?")[0]))
+        with client.stream("GET", args.path, headers=_AGENT_HEADER) as response:
+            _response(client, args.path, response, raw=True)
+            checksum = _write_output(args.output, response.iter_bytes(), expected=match[1] if match else None)
         return {"output": str(args.output), "sha256": checksum}
     if args.command == "concordance":
         path = "/api/concordance/query" + ("?format=compact" if args.compact else "")
@@ -616,6 +865,9 @@ def _execute(client, args):
         return _save_draft(client, args)
     if args.command == "commit":
         return _commit(client, args)
+    if args.command == "reopen-passage":
+        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/ready",
+                        operation_id=args.operation_id, json={"revision": args.revision, "ready": False})
     return _wait(client, args)
 
 
