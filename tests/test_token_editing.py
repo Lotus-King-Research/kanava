@@ -25,7 +25,7 @@ def correction(state,**kw):
     return SourceTokenCorrection(**values)
 
 
-def test_human_word_boundaries_preserve_source_and_historical_alignment(tokens):
+def test_human_word_boundaries_preserve_source_and_historical_alignment(tokens, person_actor):
     e,w,ids,state=tokens
     e.ready(ids[0],1,ReadyInput(revision=1,acknowledge_findings=True),'ready')
     before_other=e.state(ids[1],1)
@@ -93,7 +93,7 @@ def test_corrected_words_require_new_alignment_and_undo_retains_old_snapshot(tok
     assert restored['source_token_snapshot_id']==state['source_tokens']['token_snapshot_id'] and restored['alignment_valid']
 
 
-def test_word_edit_resolves_an_unbound_draft_after_source_tokenization_arrives(work):
+def test_word_edit_resolves_an_unbound_draft_after_source_tokenization_arrives(work, person_actor):
     from kanava.contracts import ProjectCreate, SegmentProposal
     w,projects,p,t=work
     project=projects.create(ProjectCreate(title='Token arrival',text='བོད་ ཡིག།'),'import-arrival')

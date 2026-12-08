@@ -23,7 +23,7 @@ def change_other(s, p, eid, cuts=None):
         operation_id=identity(), boundaries=cuts or [2, 4, 5, 8]))
 
 
-def test_adoption_keeps_text_marks_history_and_preference_and_queues_mapping(library):
+def test_adoption_keeps_text_marks_history_and_preference_and_queues_mapping(library, person_actor):
     s, p, eid, pair = library
     e, r = s.editor, s.workspace.repo
     e.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
