@@ -23,7 +23,7 @@ from .codex_updates import codex_updates
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .processing_alerts import hosted_alerts
-from .project_access import SharedProjects
+from .project_access import SharedProjects, needs_routing_body
 
 COOKIE = '__Host-kanava-session'
 DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
@@ -139,9 +139,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             if supplied != origin:
                 return JSONResponse({'code': 'ORIGIN_REQUIRED', 'message': 'A same-origin request is required.'}, status_code=403)
         try:
-            if (request.method, request.url.path) in {
-                ('POST', '/api/proposals/decide'), ('PUT', '/api/appearance/preferences'),
-            }:
+            if needs_routing_body(request.method, request.url.path):
                 authenticated(request)
                 # The outer middleware keeps the request body available to the native app.
                 request.scope['kanava.routing_body'] = await request.body()
@@ -272,7 +270,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     async def managing_account(project_id, request):
         account, services = await own_library(request, session_only=True)
-        await asyncio.to_thread(shared.require_owned, services, project_id)
+        await shared.require_owned(account, services, project_id)
         return account
 
     @app.get('/api/projects/{project_id}/access')
@@ -302,7 +300,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     async def appearance_context(request: Request, project_id: str | None = None, view: str = 'editor'):
         account, services = await own_library(request)
         if project_id:
-            target = await shared.resolve(account, request, services)
+            target = await shared.resolve(account, request, app.state.libraries[account['id'], account['library']])
             if target:
                 appearance = target[0].state.services.appearance
                 personal = await asyncio.to_thread(services.appearance.context)
@@ -388,7 +386,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                     f'<head><meta name="kanava-account" content="{html.escape(account["id"])}">')
                 return await HTMLResponse(content)(scope, receive, send)
             if request.url.path.startswith('/api/'):
-                target = await shared.resolve(account, request, inner.state.services)
+                target = await shared.resolve(account, request, inner)
                 if target:
                     inner, scope['kanava.shared_project'], scope['kanava.shared_owner'] = target
             await inner(scope, receive, send)

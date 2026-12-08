@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote
@@ -102,6 +103,7 @@ from .pipeline import Pipeline
 from .policies import Policies
 from .policy_drafts import PolicyDrafts
 from .policy_imports import PolicyImports
+from .project_access import api_routes, project_for_keys, request_keys
 from .project_policy import ProjectPolicy, ProjectPolicyImport, ProjectPolicyStart
 from .projects import Projects
 from .publications import Publications
@@ -110,7 +112,16 @@ from .realignment import Realignment
 from .research import Research
 from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
-from .storage import AUDIT_ACCOUNT, AUDIT_ACTOR, AUDIT_CREDENTIAL, SHARED_PROJECT, Repository, identity, now
+from .storage import (
+    AUDIT_ACCOUNT,
+    AUDIT_ACTOR,
+    AUDIT_CREDENTIAL,
+    OPERATION_PROJECT,
+    SHARED_PROJECT,
+    Repository,
+    identity,
+    now,
+)
 from .translation import Translations
 from .word_drafts import WordDrafts
 
@@ -248,6 +259,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return JSONResponse({"code": "ORIGIN_FORBIDDEN", "message": "This origin cannot access the local library."}, status_code=403)
         if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.headers.get("x-kanava-client"):
             return JSONResponse({"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."}, status_code=403)
+        keys = request.scope.get("kanava.project_keys")
+        if keys is None and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            _, keys = await request_keys(app, request)
+        operation_token = OPERATION_PROJECT.set(partial(project_for_keys, keys=keys) if keys else None)
         actor_token = AUDIT_ACTOR.set(request.scope.get("kanava.actor") or ("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user"))
         credential_token = AUDIT_CREDENTIAL.set(request.scope.get("kanava.credential_id"))
         account_token = AUDIT_ACCOUNT.set(request.scope.get("kanava.account"))
@@ -259,6 +274,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             AUDIT_CREDENTIAL.reset(credential_token)
             AUDIT_ACCOUNT.reset(account_token)
             SHARED_PROJECT.reset(project_token)
+            OPERATION_PROJECT.reset(operation_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -286,6 +302,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.get("/api/operations/{operation_id}")
     def operation_receipt(operation_id: str):
         with r.connection() as db:
+            project = SHARED_PROJECT.get()
+            if project and not project_for_keys(db, (('operations', operation_id),), {project: None}):
+                return {"found": False, "result": None}
             row = db.execute("SELECT payload_hash,result_ref,created_at FROM operations WHERE idempotency_key=?", (operation_id,)).fetchone()
             if row is None:
                 return {"found": False, "result": None}
@@ -1177,4 +1196,5 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return JSONResponse({"message": "Build the interface with npm run build, or run npm run dev on port 4173."}, status_code=503)
         return FileResponse(dist / "index.html")
 
+    app.state.api_routes = api_routes(app)
     return app

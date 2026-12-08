@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from .contracts import PolicyDraft
 from .errors import fail
-from .storage import editor_actor, identity, now
+from .policy_drafts import DRAFT_SCOPE
+from .storage import SHARED_PROJECT, editor_actor, identity, now
 
 
 class PolicyExtras:
@@ -168,10 +169,9 @@ class PolicyExtras:
                 json_extract(data,'$.policy.revision') base_revision,
                 json_array_length(json_extract(data,'$.policy.entries')) entry_count
                 FROM entities WHERE kind='policy_draft'
-                AND (json_extract(data,'$.policy.scope')='global' OR project_id=?
-                  AND (json_extract(data,'$.policy.scope')='project' OR json_extract(data,'$.policy.scope_id')=?))
+                AND """ + DRAFT_SCOPE + """
                 AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?""",
-                (edition.project_id, edition_id, before, before, limit + 1)).fetchall()
+                (not SHARED_PROJECT.get(), edition.project_id, edition_id, before, before, limit + 1)).fetchall()
             return {'items': [dict(row) for row in rows[:limit]],
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None}
 

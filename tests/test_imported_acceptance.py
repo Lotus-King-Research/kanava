@@ -399,7 +399,7 @@ def test_a_shared_editor_sees_the_status_but_only_the_owner_starts_a_run(hosted)
     shared = editor.get(f'/api/editions/{edition}/imported-acceptance')
     assert shared.status_code == 200 and shared.json()['pending'] == 2 and shared.json()['can_start'] is False
     refused = editor.post(f'/api/editions/{edition}/imported-acceptance', headers=user, json={'operation_id': identity()})
-    assert refused.status_code == 404
+    assert refused.status_code == 403 and refused.json()['code'] == 'PROJECT_OWNER_REQUIRED'
     assert owner.get(f'/api/editions/{edition}/imported-acceptance').json()['can_start'] is True
 
 
