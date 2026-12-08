@@ -93,9 +93,13 @@ These operations return public metadata only:
 kanava agent connection-list
 kanava agent connection-use padma
 kanava agent connection-status padma
+kanava agent agent-credential-list
+kanava agent agent-credential-revoke CREDENTIAL_ID
 python -m kanava.server_cli --root /var/lib/kanava list-agents USER
 python -m kanava.server_cli --root /var/lib/kanava revoke-agent USER CREDENTIAL_ID
 ```
+
+`agent-credential-list` uses `GET /auth/agents` to list public metadata for the authenticated account, including unexpired legacy tokens. `agent-credential-revoke` uses `DELETE /auth/agents/CREDENTIAL_ID` to revoke a credential in that account. The inventory includes the revocation time for revoked named grants. Revoking a legacy token removes it from the inventory.
 
 The server checks account enablement and revocation on authenticated requests. Password reset invalidates the account's persistent grants and existing credentials. Revocation is deliberate and must not be undone by automatically issuing a new credential with operator privileges.
 
@@ -107,13 +111,17 @@ kanava agent connection-remove padma --revoke
 
 Removal without `--revoke` removes local connection configuration only. It does not make other retained copies of the bearer invalid. With `--revoke`, a failed server request leaves the local connection available so revocation can be retried or completed through the operator interface.
 
+`agent-token-revoke` uses `DELETE /auth/tokens` to revoke the bearer in use. For a legacy token, use `KANAVA_TOKEN_FILE` with `--no-profile --base-url` at its original HTTPS origin.
+
 For planned replacement, provision a new named grant, import and verify it as a new profile, choose the new default, and then revoke the old public credential ID. This preserves a working connection until replacement succeeds and lets parallel agent processes finish or fail clearly. There is no shared, rotating refresh-token state to race between processes.
 
 An authentication rejection means the selected credential is no longer accepted; it may be revoked, expired if using a legacy token, or blocked by account controls. Status must not invent a more specific cause. General network failures and authentication failures never justify replaying arbitrary writes.
 
 ## Scope and operational limits
 
-The server binds a named grant to its account and native library directory name. Switching the account's selected library in the browser does not retarget that agent connection. A named agent grant cannot change the account's selected library or mint further grants. To access a deliberately restored or different library, establish an explicit connection for that library. This binding does not detect an operator deliberately replacing the contents of that same directory; normal empty-server recovery excludes credentials and requires new provisioning. A project another account shared with this one is reachable with the same IDs; see [OPERATIONS.md](OPERATIONS.md#shared-projects).
+The server binds a named grant to its account and native library directory name. Switching the account's selected library in the browser does not retarget that agent connection. A named agent grant cannot change the account's selected library. To access a deliberately restored or different library, establish an explicit connection for that library. This binding does not detect an operator deliberately replacing the contents of that same directory; normal empty-server recovery excludes credentials and requires new provisioning. A project another account shared with this one is reachable with the same IDs. [Shared projects](OPERATIONS.md#shared-projects)
+
+Hosted project owners and their agents can list, add, and remove editors of an owned project. Only a person can create agent credentials, sign in with a password, or recover the browser workspace. The hosted account database records editor and credential management with the authenticated actor, account ID, and the caller's public credential ID for agent requests.
 
 Audit events retain `actor=agent`, the account ID, and the public credential ID. A device label identifies an authorized integration; it does not cryptographically bind a bearer to one physical machine or prove which model performed a review. Separate reviewer sessions and retained execution evidence remain required by the [native review protocol](EXTERNAL-REVIEW.md).
 
@@ -140,7 +148,8 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Resume stopped project processing | `processing-resume PROJECT` |
 | Projects and editions | `project-create`, `project-update`, `project-manage`, `project-process`, `edition-create`, `edition-update`, `edition-duplicate`, `language-add`, `workspace-save` |
-| Hosted account | `library-select --input FILE` (`{"name":"RESTORED_LIBRARY"}`), `project-editor-add PROJECT --input FILE` (`{"username":"EDITOR"}`), `project-editor-remove PROJECT MEMBER`, `agent-credential-revoke CREDENTIAL` |
+| Hosted project access | `project-editor-list PROJECT`, `project-editor-add PROJECT --input FILE` (`{"username":"EDITOR"}`), `project-editor-remove PROJECT MEMBER` |
+| Hosted account | `library-select --input FILE` (`{"name":"RESTORED_LIBRARY"}`), `agent-credential-list`, `agent-credential-revoke CREDENTIAL`, `agent-token-revoke` |
 | Source editions | `source-edition-derive`, `source-edition-rename`, `source-draft-open`, `source-draft-save`, `source-draft-window`, `source-draft-position-save`, `source-draft-finish`, `source-draft-abandon` |
 | Read and Translate | `reading-window`, `reading-position-save`, `editing-window`, `editing-position-save` |
 | Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
@@ -177,7 +186,7 @@ Use the version returned by `api-get /api/settings/models` as `expected_version`
 
 `kanava agent COMMAND --help` gives each command's arguments. Commands with `--input FILE` take the native request JSON, including any revision guards and operation ID fields in the schema. Supply `--operation-id ID` when the command takes the operation ID as an HTTP header. Use the same ID and input when retrying.
 
-A saved connection uses its fixed library. `library-select` uses the native library switch for legacy credentials. The hosted server requires a human password session to manage project editors and revoke a credential by its ID. An agent can revoke its own saved credential with `connection-remove NAME --revoke`.
+A saved connection uses its fixed library. `library-select` uses the native library switch for legacy credentials. Use the member ID returned by `project-editor-list` for `project-editor-remove`.
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
 - Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
