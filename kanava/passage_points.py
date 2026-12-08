@@ -12,14 +12,10 @@ import re
 
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
-from .storage import AUDIT_ACTOR, now
+from .storage import editor_actor, now
 
 KEY = "points:{}"
 REASON_LIMIT = 2000
-
-
-def _actor():
-    return "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"
 
 
 def _suggestion(finding, revision, proposals, matched):
@@ -198,7 +194,7 @@ def _save(repo, workspace, db, edition_id, segment_id, pair_ref, current, change
     still = sum(1 for point in current if _open(decisions.get(point["point_id"])))
     repo.save_setting(db, edition_id, KEY.format(segment_id), {"pair_revision_ref": pair_ref, "decisions": decisions,
                                                                "open": still, "basis": basis}, version)
-    workspace.audit(db, edition_id, "points.decided", {"segment_id": segment_id, "pair_revision_ref": pair_ref, "actor": _actor(),
+    workspace.audit(db, edition_id, "points.decided", {"segment_id": segment_id, "pair_revision_ref": pair_ref, "actor": editor_actor(),
                                                       "changes": [{"point_id": point_id, "decision": record}
                                                                   for point_id, record in changes.items()]})
 
@@ -215,6 +211,14 @@ def suggestions(point):
     return [voice["proposal_id"] for voice in point["voices"] if voice.get("proposal_id")]
 
 
+def unanswered_issues(head, current):
+    """Explicit point answers settle the translator voices they cover on this revision."""
+    kept = {voice['index'] for point in current
+            if (decision := point['decision']) and decision['outcome'] == 'keep' and not decision['ready_event_id']
+            for voice in point['voices'] if voice['kind'] == 'doubt'}
+    return [issue for index, issue in enumerate(head['translation_issues']) if index not in kept]
+
+
 def decide(repo, workspace, db, edition_id, segment_id, pair_ref, current, point_id, outcome, reason="", *,
            note_id=None, declined=(), resolved=(), basis=None):
     """Record keep or ask on one current point, or withdraw its decision with reopen. Keeping the wording declines the
@@ -225,7 +229,7 @@ def decide(repo, workspace, db, edition_id, segment_id, pair_ref, current, point
         fail("SCHEMA_INVALID", f"Keep the reason under {REASON_LIMIT} characters.")
     prior = point["decision"] or {}
     record = None if outcome == "reopen" else {
-        "outcome": outcome, "reason": reason, "actor": _actor(), "created_at": now(),
+        "outcome": outcome, "reason": reason, "actor": editor_actor(), "created_at": now(),
         # A question to the translator stays linked when the wording is kept after all.
         "note_id": note_id or prior.get("note_id"), "ready_event_id": None,
         "declined": sorted({*prior.get("declined", []), *declined}),
@@ -237,7 +241,7 @@ def decide(repo, workspace, db, edition_id, segment_id, pair_ref, current, point
 def keep_open(repo, workspace, db, edition_id, segment_id, pair_ref, current, ready_event_id, basis=None):
     """Ready keeps the wording: every point still open is recorded as kept by that decision. A point the translator was
     asked about keeps its question, to come back if Ready is withdrawn."""
-    kept = {point["point_id"]: {"outcome": "keep", "reason": "", "actor": _actor(), "created_at": now(),
+    kept = {point["point_id"]: {"outcome": "keep", "reason": "", "actor": editor_actor(), "created_at": now(),
                                 "note_id": point["decision"]["note_id"] if point["decision"] else None,
                                 "ready_event_id": ready_event_id, "declined": [], "resolved": [], "replaced": point["decision"]}
             for point in current if not point["decision"] or point["decision"]["outcome"] != "keep"}

@@ -17,7 +17,7 @@ from kanava.contracts import DraftSave, ReadyInput
 from kanava.errors import KanavaError
 from kanava.integrity import digest
 from kanava.pipeline import Pipeline
-from kanava.storage import AUDIT_ACTOR, identity
+from kanava.storage import AUDIT_ACTOR, KANAVA_AUTOMATION, identity
 from kanava.translation_workflow import status as workflow_status
 from scripts.imported_fixture import AlignCli
 
@@ -139,12 +139,12 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
             assert head['target_text'] == imported_draft['text']
             assert digest(head['target_text']) == result['mappings'][sid - 1]['payload_sha256']
             assert s.editor._retained_marks(db, head) == imported_draft['marks']
-            # An agent's commit of imported English: never a native AI translation, never human.
+            # Kanava accepts the imported English in its own name.
             assert head['origin'] == 'agent' and head['request_id'] is None and head['attempt_id'] is None
             change = r.document(db, head['change_record_ref'])
-            assert change['actor'] == 'agent'
+            assert change['actor'] == KANAVA_AUTOMATION
             lineage = r.document(db, change['lineage_ref'])
-            assert lineage['kind'] == 'imported_english_alignment' and lineage['actor'] == 'agent'
+            assert lineage['kind'] == 'imported_english_alignment' and lineage['actor'] == KANAVA_AUTOMATION
             assert lineage['english'] == 'imported package text, unchanged'
             assert lineage['source_revision'] == 'pinned-test-commit'
             assert lineage['source_pair_id'] == f'WORK-{sid}' and lineage['package_id'] == result['package_id']
@@ -155,7 +155,9 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
             assert previous['client_id'] == 'completed-package-import' and previous['text'] == imported_draft['text']
             assert r.document(db, lineage['baseline_ref'])['source_pair_id'] == f'WORK-{sid}'
     history = client.get(f'/api/editions/{eid}/segments/1/history').json()
-    assert history[0]['imported']['source_pair_id'] == 'WORK-1'
+    assert history[0]['imported']['source_pair_id'] == 'WORK-1' and history[0]['by'] == KANAVA_AUTOMATION
+    versions = client.get(f'/api/editions/{eid}/segments/1/versions').raise_for_status().json()['items']
+    assert versions[0]['saved_by'] == KANAVA_AUTOMATION
     page = client.get(f'/api/editions/{eid}/segments/1/history-page').json()
     assert page['items'][0]['imported']['source_revision'] == 'pinned-test-commit'
     # The original package export is unchanged, file for file.

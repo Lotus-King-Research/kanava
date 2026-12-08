@@ -11,6 +11,7 @@ from kanava.cli import CODEX_SESSION_REJECTED
 from kanava.contracts import GlossaryEntry, PolicyInput
 from kanava.errors import fail
 from kanava.pipeline import Interrupted
+from kanava.storage import KANAVA_AUTOMATION
 from tests.test_pipeline import FixtureCli
 
 
@@ -214,7 +215,9 @@ def test_model_queries_are_retained_without_repeating_the_final_edit(app):
     assert not client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
     notes = pipeline.s.annotations.list(pid, eid, 1)
     note, = notes
-    assert note['actor'] == 'agent' and note['state'] == 'open' and note['execution_ref']
+    assert note['actor'] == KANAVA_AUTOMATION and note['state'] == 'open' and note['execution_ref']
+    thread, = client.get(f'/api/projects/{pid}/threads', params={'edition_id': eid}).raise_for_status().json()['entries']
+    assert thread['actor'] == 'agent' and thread['audit_actor'] == KANAVA_AUTOMATION
     assert not pipeline.run_next()
 
 

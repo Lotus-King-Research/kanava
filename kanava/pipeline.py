@@ -417,10 +417,15 @@ class Pipeline:
             return result
 
     def _move_job(self, db, row, state):
-        db.execute('UPDATE jobs SET state=?,error=NULL,updated_at=? WHERE id=?', (state, now(), row['id']))
+        keep_error = state == 'paused'
+        updated_at = now()
+        db.execute('UPDATE jobs SET state=?,error=CASE WHEN ? THEN error END,updated_at=? WHERE id=?',
+                   (state, keep_error, updated_at, row['id']))
         if db.execute('SELECT 1 FROM entities WHERE id=?', (row['run_id'],)).fetchone():
             run, version = self.r.entity(db, row['run_id'], PipelineRun, 'pipeline_run')
-            run.state, run.error, run.updated_at = state, None, now()
+            run.state, run.updated_at = state, updated_at
+            if not keep_error:
+                run.error = None
             self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
 
     def automation_changed(self, db, project: Project, stage, enabled):

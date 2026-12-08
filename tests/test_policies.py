@@ -30,7 +30,7 @@ def test_precedence_conflict_and_empty_default_style(work, segmented):
         assert len(policy["entries"]) == 1 and policy["entries"][0]["preferred"] == "Tibetan"
 
 
-def test_unrelated_entry_update_keeps_ready_relevant_update_flags(work, segmented):
+def test_unrelated_entry_update_keeps_ready_relevant_update_flags(work, segmented, person_actor):
     w, _, policies, translations = work
     editor = Editor(w, policies, translations)
     eid = segmented["editions"][0]["translation_edition_id"]

@@ -120,7 +120,7 @@ def test_editor_window_and_position_use_exact_rows_and_independent_view_preferen
     assert Services(services.workspace.repo.directory).reading.position(eid, 'editor')['position']['segment_id'] == 2
 
 
-def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(published):
+def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(published, person_actor):
     services, _, request = published
     eid = request.translation_edition_id
     ready(published)

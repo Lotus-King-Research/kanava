@@ -22,7 +22,7 @@ from .errors import fail
 from .imports import EXTRACTOR_PROFILE, Imported, fetch_lotsawa, pasted
 from .integrity import digest, json_bytes, materialize_segments, tokens_from_chunks
 from .source_tokenization import retain_profile, word_chunks
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import editor_actor, identity, now
 
 
 class Projects:
@@ -222,7 +222,7 @@ class Projects:
                          "parent_text_version_id": parent.active_text_version_id, "text_version_id": version.text_version_id,
                          "reason": reason, "import_id": record.import_id})
             if proposals is not None:
-                provenance = self.r.artifact(db, {"schema_version": 1, "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user", "reason": reason,
+                provenance = self.r.artifact(db, {"schema_version": 1, "actor": editor_actor(), "reason": reason,
                                                  "operation_id": operation_id, "proposals": [p.model_dump() for p in proposals]})
                 segments, parts = materialize_segments(version, proposals)
                 self.w.freeze(db, Manifest(text_version_id=version.text_version_id, source_sha256=version.source_sha256,

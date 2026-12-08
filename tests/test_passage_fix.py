@@ -10,7 +10,8 @@ from kanava.completion_contracts import ProjectManage
 from kanava.contracts import DraftSave, ProjectCreate, TranslationIssue
 from kanava.history_pages import HistoryPages
 from kanava.pipeline import Pipeline
-from kanava.storage import identity
+from kanava.storage import KANAVA_AUTOMATION, identity
+from kanava.translation_versions import TranslationVersions
 
 
 def configure(s, project, **auto_fix):
@@ -53,6 +54,8 @@ def test_auto_fix_runs_bounded_corrections_and_fresh_reviews(library, settings, 
     assert state['fix']['stage'] == stage and not state['ready']
     assert state['head']['revision'] == accepted['revision']['revision'] + count
     assert state['head']['origin'] == 'ai' and state['draft']['base_revision'] == state['head']['revision']
+    versions = TranslationVersions(s).page(eid, 1, limit=2)['items']
+    assert all(v['author'] == v['saved_by'] == KANAVA_AUTOMATION for v in versions)
     assert [op for op, _ in fixture.calls] == ['review'] + ['translation', 'review'] * count
     for (_, repair), (_, review) in zip(fixture.calls[1::2], fixture.calls[2::2], strict=True):
         assert repair['context']['repair']['findings']

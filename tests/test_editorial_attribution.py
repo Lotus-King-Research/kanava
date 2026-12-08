@@ -135,7 +135,7 @@ def test_witnesses_bibliography_and_guideline_presets_keep_the_request_actor(lib
 
 
 @pytest.mark.parametrize('request_actor,actor,origin', ACTORS)
-def test_annotation_reattachments_and_variant_drafts_keep_the_request_actor(library, request_actor, actor, origin):
+def test_annotation_reattachments_and_variant_drafts_keep_the_request_actor(library, request_actor, actor, origin, person_actor):
     s, p = library
     pid = p['project']['project_id']
     source = p['source_edition']

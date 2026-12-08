@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from .contracts import GlossaryEntry, Guidelines, PolicyInput, Project
 from .errors import fail
 from .integrity import digest, json_bytes
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import editor_actor, identity, now
 
 FIELDS = tuple(GlossaryEntry.model_fields) + ('reference_title', 'reference_author', 'reference_url', 'reference_locator', 'reference_passage')
 LISTS = {'aliases', 'allowed', 'discouraged'}
@@ -268,6 +268,6 @@ class PolicyImports:
             self.r.record(db, accepted_id, 'policy_import_acceptance', {'schema_version': 1,
                 'preview_ref': self.r.reference(db, preview_id), 'source_ref': preview['source_ref'], 'result': result,
                 'policy_record_id': db.execute('SELECT record_id FROM entities WHERE id=?', (preview['policy_id'],)).fetchone()[0],
-                'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user', 'acknowledge_findings': acknowledgement, 'created_at': now()})
+                'actor': editor_actor(), 'acknowledge_findings': acknowledgement, 'created_at': now()})
             self.r.finish_operation(db, operation_id, payload, result)
             return result

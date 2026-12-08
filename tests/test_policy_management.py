@@ -27,7 +27,7 @@ def save(policies, scope="global", scope_id=None, revision=0, name="Collection",
     )["policy"]
 
 
-def test_restoration_retains_history_and_does_not_rewrite_translation(work, segmented):
+def test_restoration_retains_history_and_does_not_rewrite_translation(work, segmented, person_actor):
     w, _, policies, translations = work
     eid = segmented["editions"][0]["translation_edition_id"]
     first = save(policies, style="Original style.")

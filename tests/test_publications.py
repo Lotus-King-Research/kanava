@@ -24,7 +24,7 @@ from kanava.errors import KanavaError
 
 
 @pytest.fixture
-def published(work, segmented):
+def published(work, segmented, person_actor):
     w, _, _, translations = work
     services = Services(w.repo.directory)
     source = segmented['source_edition']['source_edition_id']
@@ -335,6 +335,31 @@ def test_publication_keeps_editorial_replies_with_their_question(published):
                    'Editorial reply to note 2\nSecond answer', 'Editorial reply to note 3\nDetails on the first answer']
         positions = [text.index(entry) for entry in entries]
         assert positions == sorted(positions)
+
+
+def test_preview_explains_the_print_friendly_pdf_palette(published):
+    from bs4 import BeautifulSoup
+
+    from kanava.publication_render import render_html
+
+    services, project, request = published
+    pid = project['project']['project_id']
+    preview = services.publications.preview(pid, request)['html']
+    page = BeautifulSoup(preview, 'html.parser')
+    notice = 'Print-friendly PDF uses white pages with dark text.'
+    assert notice in page.select_one('.preview-note').get_text() and '--background:#262421' in preview
+    assert not page.select('.title,.meta')
+
+    doc = capture(published)
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        style = repo.document(db, doc.style_profile_ref)
+        fonts = {font.filename: repo.content(db, font.content_ref) for font in doc.fonts}
+    pdf_html = render_html(doc, style, fonts, for_pdf=True).decode()
+    assert '--background:#ffffff' in pdf_html and '--foreground:#000000' in pdf_html
+    assert notice not in pdf_html
+    html = render_html(doc, style, fonts).decode()
+    assert '--background:#262421' in html and notice not in html
 
 
 def test_paged_preview_keeps_publication_note_numbers_and_links(published):

@@ -132,7 +132,7 @@ def test_overlapping_batch_is_atomic(accepted):
     assert all(p["state"] == "pending" for p in state["proposals"])
 
 
-def test_ready_is_human_exact_revision_and_changes_clear_it(accepted):
+def test_ready_is_human_exact_revision_and_changes_clear_it(accepted, person_actor):
     editor, pair = accepted
     eid = pair["translation_edition_id"]
     assert not editor.state(eid, 1)["ready"]

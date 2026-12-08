@@ -49,6 +49,36 @@ def resolve(client, eid, request):
     return client.post(f'/api/editions/{eid}/segments/1/translation-issues/resolve', json=request)
 
 
+def test_keeping_a_translator_point_settles_the_question_until_reopened(investigated):
+    _, _, client, project, eid, before, _ = investigated
+    passage = f'/api/editions/{eid}/segments/1'
+    workflow = f"/api/projects/{project['project']['project_id']}/translation-workflow"
+    browser = {'X-Kanava-Client': 'browser-client'}
+    first, second = [p for p in before['points'] if any(v['kind'] == 'doubt' for v in p['voices'])]
+
+    def decide(point, outcome, operation_id):
+        return client.post(f"{passage}/points/{point['point_id']}", headers=browser, json={
+            'operation_id': operation_id, 'outcome': outcome}).raise_for_status().json()
+
+    def unresolved():
+        report = client.get(workflow).raise_for_status().json()
+        return next(e['translation_issues'] for e in report['editions'] if e['translation_edition_id'] == eid)
+
+    initial = unresolved()
+    assert initial == 4
+    assert decide(first, 'keep', 'keep-first')['decision']['actor'] == 'local-user'
+    assert unresolved() == initial - 1
+    assert decide(first, 'reopen', 'reopen-first')['decision'] is None
+    assert unresolved() == initial
+    decide(first, 'keep', 'keep-first-again')
+    decide(second, 'keep', 'keep-second')
+    assert unresolved() == initial - 2
+    assert client.get(passage).raise_for_status().json()['head'] == before['head']
+    ready = client.post(passage + '/ready', headers={**browser, 'X-Operation-Id': 'approve-answered'}, json={
+        'revision': before['head']['revision'], 'ready': True}).raise_for_status().json()
+    assert ready['ready'] and ready['kept'] == 0
+
+
 def test_resolution_preserves_translation_history_and_requires_fresh_review(investigated):
     services, fixture, client, project, eid, before, request = investigated
     response = resolve(client, eid, request)
@@ -60,6 +90,7 @@ def test_resolution_preserves_translation_history_and_requires_fresh_review(inve
     for field in ('target_text', 'alignment', 'source_token_snapshot_id', 'source_sha256'):
         assert head[field] == before['head'][field]
     assert head['translation_issues'] == before['head']['translation_issues'][1:]
+    assert [v['note'] for p in after['points'] for v in p['voices'] if v['kind'] == 'doubt'] == ['Second reading?']
     assert not after['ready']
     assert resolve(client, eid, request).json() == result  # Lost response retry is safe.
     with services.workspace.repo.connection() as db:
