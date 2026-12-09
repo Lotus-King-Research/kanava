@@ -1,4 +1,5 @@
 """Lossless individual-file checkpoints and empty-datastore recovery for Git transport."""
+
 from __future__ import annotations
 
 import json
@@ -48,7 +49,14 @@ def export_library(directory: Path, destination: Path):
         db.execute('BEGIN')
         audit = audit_snapshot(db)
         version = audit['schema_version']
-        for table in sorted({name for (kind, name) in expected_schema(version) if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
+        for table in sorted(
+            {
+                name
+                for (kind, name) in expected_schema(version)
+                if kind == 'table' and not name.startswith('memory_')
+            }
+            - {'sqlite_sequence'}
+        ):
             info = db.execute(f'PRAGMA table_info("{table}")').fetchall()
             if not info:
                 continue
@@ -60,12 +68,21 @@ def export_library(directory: Path, destination: Path):
                 if table == 'metadata' and data['key'].startswith(('memory_', 'project_search_')):
                     continue
                 key = [data[k] for k in keys] or [data['_rowid_']]
-                row_name = str(key[0]) if len(key) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,120}', str(key[0])) else digest(json_bytes(key))
+                row_name = (
+                    str(key[0])
+                    if len(key) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,120}', str(key[0]))
+                    else digest(json_bytes(key))
+                )
                 name = f'rows/{table}/{row_name}.json'
                 if table == 'artifacts':
                     media = data['media_type'].split(';')[0]
-                    extension = {'application/json': 'json', 'application/schema+json': 'json',
-                                 'text/plain': 'txt', 'text/html': 'html', 'application/x-ndjson': 'jsonl'}.get(media, 'bin')
+                    extension = {
+                        'application/json': 'json',
+                        'application/schema+json': 'json',
+                        'text/plain': 'txt',
+                        'text/html': 'html',
+                        'application/x-ndjson': 'jsonl',
+                    }.get(media, 'bin')
                     content = bytes(data.pop('content'))
                     if content or version == 1:
                         artifact_name = f'artifacts/{data["hash"][:2]}/{data["hash"]}.{extension}'
@@ -99,10 +116,16 @@ def export_library(directory: Path, destination: Path):
             for filename in ['stdout.jsonl', 'stderr.txt', 'response.json']:
                 source = directory / 'runtime' / attempt / filename
                 if source.is_file():
-                    retain(f'runtime/{attempt}/{filename}', source.read_bytes()[:64 * 1024**2])
+                    retain(f'runtime/{attempt}/{filename}', source.read_bytes()[: 64 * 1024**2])
         # Manifest is published last. Git commits only after every account has been exported successfully.
-        manifest = {'format': FORMATS[version], 'schema_version': version, 'library_id': audit['library_id'],
-                    'counts': audit['counts'], 'tables': tables, 'files': files}
+        manifest = {
+            'format': FORMATS[version],
+            'schema_version': version,
+            'library_id': audit['library_id'],
+            'counts': audit['counts'],
+            'tables': tables,
+            'files': files,
+        }
         retained = set(files)
         for name, data in manifest_files(json_bytes(manifest)):
             write_changed(destination / name, data)
@@ -124,7 +147,9 @@ def restore_library(source: Path, destination: Path):
     if type(version) is not int or version not in FORMATS or manifest.get('format') != FORMATS[version]:
         fail('BACKUP_SCHEMA', 'Unsupported individual-file backup format.')
     schemas = expected_schema(version)
-    trusted_tables = {name for kind, name in schemas if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}
+    trusted_tables = {
+        name for kind, name in schemas if kind == 'table' and not name.startswith('memory_')
+    } - {'sqlite_sequence'}
     if not set(manifest['tables']) <= trusted_tables:
         fail('BACKUP_SCHEMA', 'Backup contains unsupported tables.')
     for name, info in manifest['files'].items():
@@ -164,7 +189,10 @@ def restore_library(source: Path, destination: Path):
                     elif table == 'artifact_nodes':
                         body_name = value.pop('body_file', None)
                         if not isinstance(body_name, str) or body_name not in manifest['files']:
-                            fail('BACKUP_INTEGRITY', 'A shared artifact piece is not included in the checkpoint.')
+                            fail(
+                                'BACKUP_INTEGRITY',
+                                'A shared artifact piece is not included in the checkpoint.',
+                            )
                         value['body'] = (source / body_name).read_bytes()
                     values = [value.pop('_rowid_'), *[value[column] for column in actual]]
                     db.execute(f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})', values)
@@ -186,7 +214,9 @@ def restore_library(source: Path, destination: Path):
                     if entry.get('state') in {'running', 'queued'}:
                         eid = entry.get('pipeline_run_id') or entry.get('task_id')
                         value, version = repository.entity(db, eid, kind=kind)
-                        value['state'] = 'paused' if kind in {'pipeline_run', 'publication_task'} else 'cancelled'
+                        value['state'] = (
+                            'paused' if kind in {'pipeline_run', 'publication_task'} else 'cancelled'
+                        )
                         if kind == 'publication_task':
                             value['attempt_id'] = None
                         repository.put_entity(db, eid, kind, value, version, value.get('project_id'))

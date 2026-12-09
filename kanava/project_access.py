@@ -1,4 +1,5 @@
 """Route shared project requests to the native application that owns their data."""
+
 from __future__ import annotations
 
 import asyncio
@@ -25,14 +26,28 @@ from .errors import KanavaError, fail
 from .storage import operation_scope_id
 
 _ENTITY_KINDS = {
-    'projects': 'project', 'editions': 'translation_edition', 'source-editions': 'source_edition',
-    'source-drafts': 'source_draft', 'alignment-proposals': 'alignment_request',
-    'phonetic-drafts': 'phonetic_draft', 'publication-tasks': 'publication_task',
-    'review-runs': 'review_run', 'review-records': 'segment_review', 'review-contexts': 'external_review_context',
-    'policies': 'policy', 'policy-drafts': 'policy_draft', 'appearance-presets': 'appearance_preset',
+    'projects': 'project',
+    'editions': 'translation_edition',
+    'source-editions': 'source_edition',
+    'source-drafts': 'source_draft',
+    'alignment-proposals': 'alignment_request',
+    'phonetic-drafts': 'phonetic_draft',
+    'publication-tasks': 'publication_task',
+    'review-runs': 'review_run',
+    'review-records': 'segment_review',
+    'review-contexts': 'external_review_context',
+    'policies': 'policy',
+    'policy-drafts': 'policy_draft',
+    'appearance-presets': 'appearance_preset',
 }
-_RECORD_KINDS = {'publication-documents': 'publication_document', 'publications': 'publication', 'research': 'research_result'}
-_PATH_KINDS = _ENTITY_KINDS.keys() | _RECORD_KINDS.keys() | {'golden-editions', 'jobs', 'sources', 'operations'}
+_RECORD_KINDS = {
+    'publication-documents': 'publication_document',
+    'publications': 'publication',
+    'research': 'research_result',
+}
+_PATH_KINDS = (
+    _ENTITY_KINDS.keys() | _RECORD_KINDS.keys() | {'golden-editions', 'jobs', 'sources', 'operations'}
+)
 
 OWNER_ONLY = {
     ('GET', '/api/projects/{project_id}/access'),
@@ -66,8 +81,10 @@ _BODY_KEYS = {
 _BODY_PATTERNS = [(method, compile_path(path)[0]) for method, path in _BODY_KEYS]
 # The generic settings endpoint can also read arbitrary internal keys. Only
 # these public project settings may cross the library boundary.
-_PROJECT_SETTINGS = {'GET': {'reference_dictionaries', 'shared_policies', 'glossary_selection'},
-                     'PUT': {'reference_dictionaries'}}
+_PROJECT_SETTINGS = {
+    'GET': {'reference_dictionaries', 'shared_policies', 'glossary_selection'},
+    'PUT': {'reference_dictionaries'},
+}
 
 
 def owner_required():
@@ -165,50 +182,68 @@ def _project_ids(db, group, key, projects=None):
     if group == 'golden-editions':
         # A preparation is saved before its project exists, so its indexed project ID can be empty.
         # Freezing clears the project's link to the preparation; the frozen result keeps naming the project.
-        rows = db.execute("""
+        rows = db.execute(
+            """
             SELECT project.id FROM entities AS preparation
             JOIN entities AS project ON project.id = json_extract(preparation.data, '$.project_id')
               AND project.kind = 'project'
               AND (json_extract(project.data, '$.golden_preparation_id') = preparation.id
                    OR json_extract(preparation.data, '$.result.project_id') = project.id)
             WHERE preparation.id = ? AND preparation.kind = 'golden_preparation'
-        """, (key,))
+        """,
+            (key,),
+        )
     elif group in _ENTITY_KINDS:
         sql = 'SELECT project_id FROM entities WHERE id=? AND kind=?'
         if group == 'policies':
             sql += " AND json_extract(data,'$.scope') IN ('project','edition')"
         rows = db.execute(sql, (key, _ENTITY_KINDS[group]))
     elif group in _RECORD_KINDS:
-        rows = db.execute("""SELECT json_extract(a.content,'$.project_id') FROM records r
-            JOIN artifacts a ON a.hash=r.artifact_ref WHERE r.id=? AND r.kind=?""", (key, _RECORD_KINDS[group]))
+        rows = db.execute(
+            """SELECT json_extract(a.content,'$.project_id') FROM records r
+            JOIN artifacts a ON a.hash=r.artifact_ref WHERE r.id=? AND r.kind=?""",
+            (key, _RECORD_KINDS[group]),
+        )
     elif group == 'jobs':
         rows = db.execute('SELECT project_id FROM jobs WHERE id=?', (key,))
     elif group == 'operations':
-        rows = db.execute("""SELECT json_extract(a.content,'$.project_id') FROM records r
+        rows = db.execute(
+            """SELECT json_extract(a.content,'$.project_id') FROM records r
             JOIN artifacts a ON a.hash=r.artifact_ref WHERE r.id=? AND r.kind='operation_scope'""",
-            (operation_scope_id(key),)).fetchall()
+            (operation_scope_id(key),),
+        ).fetchall()
         if not rows:
             # Older draft and accepted-revision receipts have the exact same
             # artifact as their retained, typed passage record.
-            rows = db.execute("""SELECT DISTINCT e.project_id FROM operations o
+            rows = db.execute(
+                """SELECT DISTINCT e.project_id FROM operations o
                 JOIN records r ON r.artifact_ref=o.result_ref AND r.kind IN ('draft','pair_revision')
                 JOIN artifacts a ON a.hash=r.artifact_ref
                 JOIN entities e ON e.id=json_extract(a.content,'$.translation_edition_id') AND e.kind='translation_edition'
-                WHERE o.idempotency_key=?""", (key,))
+                WHERE o.idempotency_key=?""",
+                (key,),
+            )
     elif group == 'proposals':
-        rows = db.execute("""SELECT e.project_id FROM proposal_state p JOIN entities e ON e.id=p.edition_id
-            WHERE p.proposal_id=? AND e.kind='translation_edition'""", (key,))
+        rows = db.execute(
+            """SELECT e.project_id FROM proposal_state p JOIN entities e ON e.id=p.edition_id
+            WHERE p.proposal_id=? AND e.kind='translation_edition'""",
+            (key,),
+        )
     elif group in {'sources', 'artifacts'}:
         params = {'projects': None if projects is None else json.dumps(list(projects)), 'key': key}
         if group == 'sources':
             rows = db.execute(_SOURCE_VERSIONS + 'SELECT project_id FROM versions WHERE id=:key', params)
         else:
             # Image downloads for rendered source passages use the existing hash URL.
-            rows = db.execute(_SOURCE_VERSIONS + """
+            rows = db.execute(
+                _SOURCE_VERSIONS
+                + """
                 SELECT v.project_id FROM versions v JOIN segments s ON s.text_version_id=v.id,
                     json_each(s.data,'$.source_content.assets') asset
                 WHERE json_extract(asset.value,'$.sha256')=:key
-            """, params)
+            """,
+                params,
+            )
     else:
         fail('NOT_FOUND', 'The requested item does not exist.', 404)
     return {row[0] for row in rows if row[0] is not None}
@@ -233,11 +268,15 @@ def _belongs_to_library(services, keys):
     with services.workspace.repo.connection() as db:
         for group, key in keys:
             if group == 'sources':
-                found = db.execute("SELECT 1 FROM records WHERE kind='text_version' AND id=?", (key,)).fetchone()
+                found = db.execute(
+                    "SELECT 1 FROM records WHERE kind='text_version' AND id=?", (key,)
+                ).fetchone()
             elif group == 'artifacts':
                 found = db.execute('SELECT 1 FROM artifacts WHERE hash=?', (key,)).fetchone()
             elif group in _ENTITY_KINDS:
-                found = db.execute('SELECT 1 FROM entities WHERE id=? AND kind=?', (key, _ENTITY_KINDS[group])).fetchone()
+                found = db.execute(
+                    'SELECT 1 FROM entities WHERE id=? AND kind=?', (key, _ENTITY_KINDS[group])
+                ).fetchone()
             elif group == 'operations':
                 found = db.execute('SELECT 1 FROM operations WHERE idempotency_key=?', (key,)).fetchone()
             else:
@@ -253,9 +292,13 @@ def _belongs_to_library(services, keys):
 
 def _existing_projects(services, ids):
     with services.workspace.repo.connection() as db:
-        return {row[0] for row in db.execute(
-            "SELECT id FROM entities WHERE kind='project' AND id IN (SELECT value FROM json_each(?))",
-            (json.dumps(list(ids)),))}
+        return {
+            row[0]
+            for row in db.execute(
+                "SELECT id FROM entities WHERE kind='project' AND id IN (SELECT value FROM json_each(?))",
+                (json.dumps(list(ids)),),
+            )
+        }
 
 
 class SharedProjects:
@@ -270,8 +313,14 @@ class SharedProjects:
         # A restored copy can retain a project's ID. Keep the active library's
         # own copy and all of its descendants together in that case.
         existing = await asyncio.to_thread(_existing_projects, own, [grant['project_id'] for grant in grants])
-        for (owner, name), entries in groupby(grants, key=lambda grant: (grant['owner_id'], grant['owner_library'])):
-            projects = {entry['project_id']: entry['owner'] for entry in entries if entry['project_id'] not in existing}
+        for (owner, name), entries in groupby(
+            grants, key=lambda grant: (grant['owner_id'], grant['owner_library'])
+        ):
+            projects = {
+                entry['project_id']: entry['owner']
+                for entry in entries
+                if entry['project_id'] not in existing
+            }
             if not projects:
                 continue
             try:
@@ -319,9 +368,19 @@ class SharedProjects:
                     owner_required()
                 method, template = endpoint
                 # These native edits retain human attribution.
-                if request.scope.get('kanava.actor') == 'agent' and method != 'GET' and (
-                    template.startswith(('/api/projects/{project_id}/bibliography/', '/api/projects/{project_id}/witnesses/'))
-                    or template.startswith('/api/source-editions/{source_id}/phonetics') and not template.endswith('/generate')
+                if (
+                    request.scope.get('kanava.actor') == 'agent'
+                    and method != 'GET'
+                    and (
+                        template.startswith(
+                            (
+                                '/api/projects/{project_id}/bibliography/',
+                                '/api/projects/{project_id}/witnesses/',
+                            )
+                        )
+                        or template.startswith('/api/source-editions/{source_id}/phonetics')
+                        and not template.endswith('/generate')
+                    )
                 ):
                     fail('HUMAN_EDITOR_REQUIRED', 'Sign in as a collaborator to make this change.', 403)
                 return app, project, projects[project]
@@ -336,8 +395,10 @@ class SharedProjects:
             with repo.connection() as db:
                 if allowed is None:
                     return repo.entities(db, 'project')
-                rows = db.execute("SELECT id FROM entities WHERE kind='project' AND id IN (SELECT value FROM json_each(?))",
-                                  (json.dumps(list(allowed)),))
+                rows = db.execute(
+                    "SELECT id FROM entities WHERE kind='project' AND id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(list(allowed)),),
+                )
                 entries = []
                 for row in rows:
                     value, version = repo.entity(db, row[0], kind='project')
@@ -353,9 +414,13 @@ class SharedProjects:
     async def browse(self, account, own, query, offset, limit, order='activity', show='active'):
         shared = [(app.state.services, allowed) async for app, allowed in self.libraries(account, own)]
         if not shared:
-            return await asyncio.to_thread(partial(library.browse, own, query, offset, limit, order=order, show=show))
+            return await asyncio.to_thread(
+                partial(library.browse, own, query, offset, limit, order=order, show=show)
+            )
         # Owned and shared matches are paged together in one thread, each library read in one snapshot (library.page).
-        return await asyncio.to_thread(partial(library.page, [(own, None), *shared], query, offset, limit, order=order, show=show))
+        return await asyncio.to_thread(
+            partial(library.page, [(own, None), *shared], query, offset, limit, order=order, show=show)
+        )
 
     async def desk(self, account, own, ids, overview):
         result = await asyncio.to_thread(desk.desk, own, ids, overview)

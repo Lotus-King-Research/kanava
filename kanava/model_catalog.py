@@ -47,7 +47,9 @@ class Choice(Model):
         return f"{self.provider}/{self.model}/{self.reasoning}"
 
 
-PROVIDERS = {role: ["codex", "claude", "gemini"] if role == "review" else ["codex", "claude"] for role in ROLES}
+PROVIDERS = {
+    role: ["codex", "claude", "gemini"] if role == "review" else ["codex", "claude"] for role in ROLES
+}
 
 
 class Assignments(Model):
@@ -115,7 +117,9 @@ def load(repo, db):
         catalog.custom = [c for c in catalog.custom if model_allowed(c.provider, c.model)]
         # Older libraries have never discovered Claude. Offer the initial choice
         # until the first successful Claude refresh, without changing any role.
-        if "claude" not in catalog.refreshed and not any(c.provider == "claude" for c in catalog.choices().values()):
+        if "claude" not in catalog.refreshed and not any(
+            c.provider == "claude" for c in catalog.choices().values()
+        ):
             catalog.available.extend(c for c in defaults.values() if c.provider == "claude")
         for slot, key in catalog.slots.items():
             parts = key.split("/")

@@ -8,6 +8,7 @@ the agent's, named by the label of its hosted grant (`agent_label`) while that g
 (#399). No account id, and nothing about an account but the username of someone who can open the project and the
 labels of their agents, leaves this module.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,8 +18,16 @@ from contextlib import contextmanager
 
 from .storage import AUDIT_ACCOUNT, KANAVA_AUTOMATION
 
-PERSON = 'local-user'  # The actor of a person's own request; agents, workers and imports act under other names.
-_EDITION_KINDS = ('draft.saved', 'translation.accepted', 'points.decided', 'proposal.accepted', 'proposal.declined')
+PERSON = (
+    'local-user'  # The actor of a person's own request; agents, workers and imports act under other names.
+)
+_EDITION_KINDS = (
+    'draft.saved',
+    'translation.accepted',
+    'points.decided',
+    'proposal.accepted',
+    'proposal.declined',
+)
 _EDITIONS = 64  # Editions whose people one library keeps in memory at a time.
 _lock = threading.Lock()
 _EVENT = 'SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref WHERE '
@@ -31,8 +40,10 @@ def _subjects(kind, data):
     if kind == 'translation.accepted':
         return [(('pair', data.get('pair_revision_id')), True)]
     if kind == 'points.decided':
-        return [(('point', data.get('segment_id'), change.get('point_id')), change.get('decision') is not None)
-                for change in data.get('changes', [])]
+        return [
+            (('point', data.get('segment_id'), change.get('point_id')), change.get('decision') is not None)
+            for change in data.get('changes', [])
+        ]
     return [(('proposal', data.get('proposal_id')), True)]
 
 
@@ -73,10 +84,12 @@ class People:
                 row = self.db.execute('SELECT event_id FROM events WHERE sequence=?', (last,)).fetchone()
                 if row is None or row[0] != last_id:
                     last, last_id, marks = 0, None, {}
-            rows = self.db.execute(f'''SELECT e.sequence,e.event_id,e.kind,a.content FROM events e
+            rows = self.db.execute(
+                f'''SELECT e.sequence,e.event_id,e.kind,a.content FROM events e
                 JOIN artifacts a ON a.hash=e.artifact_ref WHERE e.entity_id=? AND e.sequence>?
                 AND e.kind IN ({','.join('?' * len(_EDITION_KINDS))}) ORDER BY e.sequence''',
-                                   (edition_id, last, *_EDITION_KINDS))
+                (edition_id, last, *_EDITION_KINDS),
+            )
             for sequence, event_id, kind, content in rows:
                 last, last_id, data = sequence, event_id, json.loads(content)
                 person = data.get('account_id') or self.owner if data.get('actor') == PERSON else None
@@ -95,17 +108,29 @@ class People:
     def note(self, note):
         """Who wrote a note or reply: the person whose request first saved it."""
         if note.get('actor') == PERSON:
-            self.mark(note, 'author', self._event("e.entity_id=? AND e.kind='annotation.saved' ORDER BY e.sequence LIMIT 1",
-                                                  (note['annotation_id'],)))
+            self.mark(
+                note,
+                'author',
+                self._event(
+                    "e.entity_id=? AND e.kind='annotation.saved' ORDER BY e.sequence LIMIT 1",
+                    (note['annotation_id'],),
+                ),
+            )
         return note
 
     def reviews(self, reviews, pair_id):
         """Who made each person's review of a revision (Ready records one)."""
         for review in reviews:
             if review.get('reviewer_kind') == 'human':
-                self.mark(review, 'reviewer', self._event("e.entity_id=? AND e.kind='review.created' "
-                                                          "AND json_extract(a.content,'$.review_event_id')=?",
-                                                          (pair_id, review.get('review_event_id'))))
+                self.mark(
+                    review,
+                    'reviewer',
+                    self._event(
+                        "e.entity_id=? AND e.kind='review.created' "
+                        "AND json_extract(a.content,'$.review_event_id')=?",
+                        (pair_id, review.get('review_event_id')),
+                    ),
+                )
         return reviews
 
     def ready_events(self, events):
@@ -155,20 +180,29 @@ def name_state(services, edition_id, state):
             return state
         segment_id = state['segment']['segment_id']
         if state.get('ready_at'):
-            row = found.db.execute('SELECT event_id FROM ready WHERE edition_id=? AND segment_id=?',
-                                   (edition_id, segment_id)).fetchone()
+            row = found.db.execute(
+                'SELECT event_id FROM ready WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)
+            ).fetchone()
             found.mark(state, 'ready_by', found._event('e.event_id=?', (row[0],)) if row else None)  # noqa: SLF001
-        settled = [p for p in state.get('proposals', []) if p.get('state') == 'declined'
-                   or p.get('state') == 'accepted' and p.get('decided_by') == 'human']
+        settled = [
+            p
+            for p in state.get('proposals', [])
+            if p.get('state') == 'declined' or p.get('state') == 'accepted' and p.get('decided_by') == 'human'
+        ]
         decided = [p for p in state.get('points') or [] if (p.get('decision') or {}).get('actor') == PERSON]
         if settled or decided:
             marks = found.edition(edition_id)
             for proposal in settled:
-                found.name(proposal, 'decided_by', marks.get(('proposal', proposal['proposal_id']), found.owner))
+                found.name(
+                    proposal, 'decided_by', marks.get(('proposal', proposal['proposal_id']), found.owner)
+                )
             for point in decided:
                 # A copy: the decision is the points record's own (passage_points.py).
-                point['decision'] = found.name({**point['decision']}, 'actor',
-                                               marks.get(('point', segment_id, point['point_id']), found.owner))
+                point['decision'] = found.name(
+                    {**point['decision']},
+                    'actor',
+                    marks.get(('point', segment_id, point['point_id']), found.owner),
+                )
     return state
 
 
@@ -196,27 +230,44 @@ def name_versions(services, edition_id, segment_id, versions):
             account = marks.get(('draft', segment_id, sequence))
             if account is None and activity == 'Accepted checkpoint':
                 base = found.repo.load(db, record_id).get('base_revision')
-                pair = db.execute('SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',
-                                  (edition_id, segment_id, base)).fetchone()
+                pair = db.execute(
+                    'SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',
+                    (edition_id, segment_id, base),
+                ).fetchone()
                 account = marks.get(('pair', pair[0])) if pair else None
             return account or found.owner
 
         for version in versions:
             if version['saved_by'] == 'reviewer':
-                found.name(version, 'saved_by', saver(version['record_id'], version['kind'], version['draft_sequence'],
-                                                      version['activity']))
+                found.name(
+                    version,
+                    'saved_by',
+                    saver(
+                        version['record_id'], version['kind'], version['draft_sequence'], version['activity']
+                    ),
+                )
             if version['author'] != 'reviewer':
                 continue
             if version['text_changed'] and version['saved_by'] == 'reviewer':
                 if 'saved_by_username' in version:
                     version['author_username'] = version['saved_by_username']
                 continue
-            row = db.execute('SELECT record_id,activity FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                             'AND cursor<=? AND text_changed=1 ORDER BY cursor DESC LIMIT 1',
-                             (edition_id, segment_id, version['cursor'])).fetchone()
+            row = db.execute(
+                'SELECT record_id,activity FROM memory_versions WHERE edition_id=? AND segment_id=? '
+                'AND cursor<=? AND text_changed=1 ORDER BY cursor DESC LIMIT 1',
+                (edition_id, segment_id, version['cursor']),
+            ).fetchone()
             if row is None:
                 continue
             record = found.repo.load(db, row['record_id'])
-            found.name(version, 'author', saver(row['record_id'], 'accepted' if 'target_text' in record else 'draft',
-                                                record.get('sequence'), row['activity']))
+            found.name(
+                version,
+                'author',
+                saver(
+                    row['record_id'],
+                    'accepted' if 'target_text' in record else 'draft',
+                    record.get('sequence'),
+                    row['activity'],
+                ),
+            )
     return versions

@@ -35,9 +35,27 @@ FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z
 REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 GIT_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 PAGE_MARK = re.compile(r"(?m)^<!-- source-page: ([^\r\n<>]{1,80}) -->[ \t]*\r?$")
-METADATA = ("id", "title", "title_bo", "title_en", "title_wylie", "work_id", "edition_id", "edition",
-            "witness", "collection", "series", "genre", "period", "volume", "folio", "page",
-            "coverage", "source_url", "text_version_id")
+METADATA = (
+    "id",
+    "title",
+    "title_bo",
+    "title_en",
+    "title_wylie",
+    "work_id",
+    "edition_id",
+    "edition",
+    "witness",
+    "collection",
+    "series",
+    "genre",
+    "period",
+    "volume",
+    "folio",
+    "page",
+    "coverage",
+    "source_url",
+    "text_version_id",
+)
 PROVENANCE = ("provider", "edition", "url", "artifact_url", "locator", "license", "license_url", "credit")
 SCHEMA = """
 CREATE TABLE manifest (data TEXT NOT NULL);
@@ -69,7 +87,8 @@ def lexical_term(operator, text):
 
 def pair_terms(values):
     return {
-        f"pair:{left}་{right}" for left, right in zip(values, values[1:], strict=False)
+        f"pair:{left}་{right}"
+        for left, right in zip(values, values[1:], strict=False)
         if left not in SHADS and right not in SHADS
     }
 
@@ -87,7 +106,7 @@ def _read_markdown(path):
         if TIBETAN.search(text) and text.startswith("---"):
             fail("CONCORDANCE_INPUT", f"Unclosed YAML frontmatter: {path.name}")
         return None
-    body = text[front.end():]
+    body = text[front.end() :]
     if not TIBETAN.search(body):
         return None
     if len(front[1]) > 64000:
@@ -103,7 +122,7 @@ def _read_markdown(path):
     start = front.end()
     if "body_sha256" in values:
         blank = re.match(r"\r?\n", body)
-        if blank is None or digest(body[blank.end():]) != values["body_sha256"]:
+        if blank is None or digest(body[blank.end() :]) != values["body_sha256"]:
             fail("CONCORDANCE_INPUT", f"Corpus body hash mismatch: {path.name}")
         start += blank.end()
         body = text[start:]
@@ -121,8 +140,13 @@ def _read_markdown(path):
 
 
 def _metadata(values, fields):
-    return {key: str(value).strip()[:1000] for key in fields if
-            isinstance(value := values.get(key), (str, int)) and not isinstance(value, bool) and str(value).strip()}
+    return {
+        key: str(value).strip()[:1000]
+        for key in fields
+        if isinstance(value := values.get(key), (str, int))
+        and not isinstance(value, bool)
+        and str(value).strip()
+    }
 
 
 def _annotations(text, units):
@@ -181,8 +205,16 @@ def _index_document(db, root, path, document, delta):
         metadata["botok_surface_only_lines"] = surface_only
     document_id = db.execute(
         "INSERT INTO documents(path,sha,metadata,work_id,source_id,collection,first_line,body) VALUES (?,?,?,?,?,?,?,?)",
-        (relative, sha, json.dumps(metadata, ensure_ascii=False), metadata.get("work_id"),
-         metadata.get("id"), metadata.get("collection"), first_line, body),
+        (
+            relative,
+            sha,
+            json.dumps(metadata, ensure_ascii=False),
+            metadata.get("work_id"),
+            metadata.get("id"),
+            metadata.get("collection"),
+            first_line,
+            body,
+        ),
     ).lastrowid
     annotation_starts = [row[0] for row in annotations]
     for begin in range(0, len(unit_list), WINDOW_STEP):
@@ -190,8 +222,11 @@ def _index_document(db, root, path, document, delta):
         units = unit_list[begin:end]
         first = bisect_right(annotation_starts, begin - 1)
         last = bisect_right(annotation_starts, end - 1)
-        words = [(a - begin, b - begin, start, stop, lemma, particle)
-                 for a, b, start, stop, lemma, particle in annotations[first:last] if b <= end]
+        words = [
+            (a - begin, b - begin, start, stop, lemma, particle)
+            for a, b, start, stop, lemma, particle in annotations[first:last]
+            if b <= end
+        ]
         terms = _window_terms(units, words)
         if delta is not None:
             delta.update(terms)
@@ -199,8 +234,9 @@ def _index_document(db, root, path, document, delta):
             "INSERT INTO windows(document_id,data) VALUES (?,?)",
             (document_id, json.dumps([units, words], ensure_ascii=False, separators=(",", ":"))),
         ).lastrowid
-        db.executemany("INSERT INTO postings(term,window_id) VALUES (?,?)",
-                       ((term, window_id) for term in sorted(terms)))
+        db.executemany(
+            "INSERT INTO postings(term,window_id) VALUES (?,?)", ((term, window_id) for term in sorted(terms))
+        )
         if end == len(unit_list):
             break
 
@@ -224,8 +260,16 @@ def _inventory(db):
     for path, sha, meta, windows, last in rows:
         metadata = json.loads(meta)
         units, _ = json.loads(last)
-        inventory.append((path, sha, windows, (windows - 1) * WINDOW_STEP + len(units),
-                          metadata.get("botok_word_only_lines", 0), metadata.get("botok_surface_only_lines", 0)))
+        inventory.append(
+            (
+                path,
+                sha,
+                windows,
+                (windows - 1) * WINDOW_STEP + len(units),
+                metadata.get("botok_word_only_lines", 0),
+                metadata.get("botok_surface_only_lines", 0),
+            )
+        )
     return sorted(inventory, key=lambda row: Path(row[0]))
 
 
@@ -233,19 +277,24 @@ def _remove_document(db, path, delta):
     item = db.execute("SELECT id FROM documents WHERE path=?", (path,)).fetchone()
     if item is None:
         return False
-    doc_id, = item
+    (doc_id,) = item
     for window_id, data in db.execute("SELECT id,data FROM windows WHERE document_id=?", (doc_id,)):
         terms = _window_terms(*json.loads(data))
         delta.subtract(terms)
-        db.executemany("DELETE FROM postings WHERE term=? AND window_id=?", ((term, window_id) for term in terms))
+        db.executemany(
+            "DELETE FROM postings WHERE term=? AND window_id=?", ((term, window_id) for term in terms)
+        )
     db.execute("DELETE FROM windows WHERE document_id=?", (doc_id,))
     db.execute("DELETE FROM documents WHERE id=?", (doc_id,))
     return True
 
 
 def _indexable(path, corpus):
-    return (path.is_file() and not path.is_symlink()
-            and not any(part.startswith(".") for part in path.relative_to(corpus).parts))
+    return (
+        path.is_file()
+        and not path.is_symlink()
+        and not any(part.startswith(".") for part in path.relative_to(corpus).parts)
+    )
 
 
 def _populate(db, corpus, previous, changes):
@@ -272,12 +321,17 @@ def _populate(db, corpus, previous, changes):
                 indexed += 1
             elif existed:
                 removed += 1
-        db.executemany("""
+        db.executemany(
+            """
             INSERT INTO frequencies(term,windows) VALUES (?,?)
             ON CONFLICT(term) DO UPDATE SET windows=windows+excluded.windows
-        """, sorted((term, change) for term, change in delta.items() if change))
-        db.executemany("DELETE FROM frequencies WHERE term=? AND windows=0",
-                       ((term,) for term, change in delta.items() if change < 0))
+        """,
+            sorted((term, change) for term, change in delta.items() if change),
+        )
+        db.executemany(
+            "DELETE FROM frequencies WHERE term=? AND windows=0",
+            ((term,) for term, change in delta.items() if change < 0),
+        )
     return indexed, removed
 
 
@@ -290,11 +344,15 @@ def refresh_index(corpus, library, repository, source_revision, previous, change
     return _publish_index(corpus, library, repository, source_revision, previous, changes, verified_git=True)
 
 
-def _publish_index(corpus, library, repository, source_revision, previous=None, changes=None, *, verified_git=False):
+def _publish_index(
+    corpus, library, repository, source_revision, previous=None, changes=None, *, verified_git=False
+):
     corpus, library = corpus.resolve(), library.expanduser().resolve()
     if not corpus.is_dir():
         fail("CONCORDANCE_INPUT", "Choose an existing directory containing Markdown corpus files.")
-    if repository and (not REPOSITORY.fullmatch(repository) or not GIT_COMMIT.fullmatch(source_revision or "")):
+    if repository and (
+        not REPOSITORY.fullmatch(repository) or not GIT_COMMIT.fullmatch(source_revision or "")
+    ):
         fail("CONCORDANCE_INPUT", "A GitHub repository citation needs owner/name and a full Git commit SHA.")
     library.mkdir(parents=True, exist_ok=True)
     index = library / INDEX_NAME
@@ -308,12 +366,17 @@ def _publish_index(corpus, library, repository, source_revision, previous=None, 
             inventory = _inventory(db)
             if not inventory:
                 fail("CONCORDANCE_INPUT", "No Tibetan Markdown files with YAML frontmatter were found.")
-            manifest = {"index_version": INDEX_VERSION, "repository": repository, "source_revision": source_revision,
-                        "tokenizer": tokenizer_manifest(),
-                        "documents": len(inventory), "windows": sum(row[2] for row in inventory),
-                        "syllables_and_marks": sum(row[3] for row in inventory),
-                        "botok_word_only_lines": sum(row[4] for row in inventory),
-                        "botok_surface_only_lines": sum(row[5] for row in inventory)}
+            manifest = {
+                "index_version": INDEX_VERSION,
+                "repository": repository,
+                "source_revision": source_revision,
+                "tokenizer": tokenizer_manifest(),
+                "documents": len(inventory),
+                "windows": sum(row[2] for row in inventory),
+                "syllables_and_marks": sum(row[3] for row in inventory),
+                "botok_word_only_lines": sum(row[4] for row in inventory),
+                "botok_surface_only_lines": sum(row[5] for row in inventory),
+            }
             manifest["corpus_revision"] = digest(json_bytes([manifest, inventory]))
             db.execute("DELETE FROM manifest")
             db.execute("INSERT INTO manifest VALUES (?)", (json.dumps(manifest, ensure_ascii=False),))

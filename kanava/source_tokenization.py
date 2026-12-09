@@ -1,4 +1,5 @@
 """Pinned, offline Tibetan word tokenization over exact source slices."""
+
 from functools import lru_cache
 from importlib.metadata import version
 from io import BytesIO
@@ -34,7 +35,9 @@ def _engine():
             for paths in component.values():
                 paths.sort()
         with catch_warnings():
-            filterwarnings("ignore", message="Beware of unexpected results: input string contains the non-expanded char")
+            filterwarnings(
+                "ignore", message="Beware of unexpected results: input string contains the non-expanded char"
+            )
             tokenizer = WordTokenizer(config=config, build_trie=True)
     return tokenizer, data
 
@@ -73,8 +76,16 @@ def _punctuation_gap(text):
 
 
 def retain_profile(repo, db, dictionary):
-    return repo.artifact(db, {"schema_version": 1, "profile_id": "botok-general-1",
-        "engine": "botok", "version": version("botok"), "options": OPTIONS,
-        "dictionary_release": "https://github.com/Esukhia/botok-data/releases/tag/v0.0.1",
-        "dictionary_ref": repo.artifact(db, dictionary, "application/zip"),
-        "projection": "Exact scalar spans with outer whitespace and unclaimed punctuation retained separately."})
+    return repo.artifact(
+        db,
+        {
+            "schema_version": 1,
+            "profile_id": "botok-general-1",
+            "engine": "botok",
+            "version": version("botok"),
+            "options": OPTIONS,
+            "dictionary_release": "https://github.com/Esukhia/botok-data/releases/tag/v0.0.1",
+            "dictionary_ref": repo.artifact(db, dictionary, "application/zip"),
+            "projection": "Exact scalar spans with outer whitespace and unclaimed punctuation retained separately.",
+        },
+    )

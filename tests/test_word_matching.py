@@ -4,6 +4,7 @@ Off: a passage is accepted, marked Ready (by a human) and carried across a sourc
 translation is asked for none, and imported English is accepted without any model call. On is the default, and
 every existing project keeps it.
 """
+
 import json
 
 import pytest
@@ -36,20 +37,37 @@ from tests.test_pipeline import FixtureCli
 
 
 def switch(s, project_id, enabled):
-    return s.management.update_pipeline(project_id, ProjectPipelineUpdate(
-        operation_id=identity('switch_'), stage='word_matching', enabled=enabled))
+    return s.management.update_pipeline(
+        project_id,
+        ProjectPipelineUpdate(operation_id=identity('switch_'), stage='word_matching', enabled=enabled),
+    )
 
 
 def project(s, *, word_matching, passages=PASSAGES[:2], tokenized=None):
     """A segmented project; ``tokenized`` lists the passages that already have their word grouping."""
-    result = s.projects.create(ProjectCreate(title='Words', text='\n\n'.join(t for t, _ in passages),
-                                             word_matching=word_matching), identity('import_'))
+    result = s.projects.create(
+        ProjectCreate(title='Words', text='\n\n'.join(t for t, _ in passages), word_matching=word_matching),
+        identity('import_'),
+    )
     version = result['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
         db.execute("UPDATE jobs SET state='cancelled'")
-    s.projects.segment(version, [SegmentProposal(text=t, type='verse', formatting='body', list_item_id=None,
-                                                 boundary_uncertain=False, boundary_reason=None) for t, _ in passages], ref)
+    s.projects.segment(
+        version,
+        [
+            SegmentProposal(
+                text=t,
+                type='verse',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+            for t, _ in passages
+        ],
+        ref,
+    )
     for segment_id, (_, chunks) in enumerate(passages, 1):
         if tokenized is None or segment_id in tokenized:
             s.projects.tokenize(version, segment_id, chunks, ref)
@@ -58,39 +76,81 @@ def project(s, *, word_matching, passages=PASSAGES[:2], tokenized=None):
 
 def edit(s, eid, segment_id, text):
     state = s.editor.state(eid, segment_id)
-    return s.editor.save(eid, segment_id, DraftSave(client_id='test', operation_id=identity('save_'), text=text,
-        expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
-        expected_parent_revision=state['head']['revision'] if state['head'] else 0))
+    return s.editor.save(
+        eid,
+        segment_id,
+        DraftSave(
+            client_id='test',
+            operation_id=identity('save_'),
+            text=text,
+            expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
+            expected_parent_revision=state['head']['revision'] if state['head'] else 0,
+        ),
+    )
 
 
 def accept(s, eid, segment_id):
     state = s.editor.state(eid, segment_id)
-    return s.editor.commit(eid, segment_id, DraftCommit(operation_id=identity('commit_'), reason='Edit',
-        expected_sequence=state['draft']['sequence'], expected_parent_revision=state['head']['revision'] if state['head'] else 0))
+    return s.editor.commit(
+        eid,
+        segment_id,
+        DraftCommit(
+            operation_id=identity('commit_'),
+            reason='Edit',
+            expected_sequence=state['draft']['sequence'],
+            expected_parent_revision=state['head']['revision'] if state['head'] else 0,
+        ),
+    )
 
 
 def jobs(s, kind):
     with s.workspace.repo.connection() as db:
-        return [dict(row) for row in db.execute('SELECT id,state,payload FROM jobs WHERE kind=?', (kind,)).fetchall()]
+        return [
+            dict(row)
+            for row in db.execute('SELECT id,state,payload FROM jobs WHERE kind=?', (kind,)).fetchall()
+        ]
 
 
 def unlinked_translation(s, editions, segment_id, text):
     """A translation answer with no word links, as a model returns when word matching is off."""
-    request = s.translations.prepare([e['translation_edition_id'] for e in editions], segment_id, identity('request_'))
-    response = TranslationResponse.model_validate({'request_id': request.request_id, 'text_version_id': request.text_version_id,
-        'target_segment_id': segment_id, 'source_token_snapshot_id': request.source_token_snapshot_id, 'outputs': [{
-            'translation_edition_id': t.translation_edition_id, 'target_language': t.target_language,
-            'target_text': text, 'alignment': [], 'translation_issues': []} for t in request.edition_targets]})
-    return s.translations.commit(request.request_id, retain_execution(s.workspace, request, response), response,
-                                 retain_unaligned=True)
+    request = s.translations.prepare(
+        [e['translation_edition_id'] for e in editions], segment_id, identity('request_')
+    )
+    response = TranslationResponse.model_validate(
+        {
+            'request_id': request.request_id,
+            'text_version_id': request.text_version_id,
+            'target_segment_id': segment_id,
+            'source_token_snapshot_id': request.source_token_snapshot_id,
+            'outputs': [
+                {
+                    'translation_edition_id': t.translation_edition_id,
+                    'target_language': t.target_language,
+                    'target_text': text,
+                    'alignment': [],
+                    'translation_issues': [],
+                }
+                for t in request.edition_targets
+            ],
+        }
+    )
+    return s.translations.commit(
+        request.request_id, retain_execution(s.workspace, request, response), response, retain_unaligned=True
+    )
 
 
-def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects(tmp_path, monkeypatch, capsys):
+def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects(
+    tmp_path, monkeypatch, capsys
+):
     app = create_app(tmp_path / 'library', enable_workers=False)
     with TestClient(app, base_url='http://127.0.0.1', headers={'X-Kanava-Client': 'kanava-test'}) as client:
+
         def create(**options):
-            response = client.post('/api/projects', headers={'X-Operation-Id': identity('create_')},
-                                   json={'title': 'Words', 'text': 'བོད་ ཡིག།', **options})
+            response = client.post(
+                '/api/projects',
+                headers={'X-Operation-Id': identity('create_')},
+                json={'title': 'Words', 'text': 'བོད་ ཡིག།', **options},
+            )
             assert response.status_code == 200, response.text
             return response.json()['project']
 
@@ -102,17 +162,39 @@ def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects
         assert off['word_matching'] is False
         settings = client.get(f"/api/projects/{off['project_id']}/pipeline").json()
         # Fully automatic turns on the automation stages, never word matching.
-        assert settings == {'auto_translate': True, 'auto_review': True, 'auto_fix': True, 'final_edit': True,
-                            'prepare_signoff': False,
-                            'word_matching': False}
-        switched = client.patch(f"/api/projects/{off['project_id']}/pipeline",
-                                json={'operation_id': identity('switch_'), 'stage': 'word_matching', 'enabled': True}).json()
+        assert settings == {
+            'auto_translate': True,
+            'auto_review': True,
+            'auto_fix': True,
+            'final_edit': True,
+            'prepare_signoff': False,
+            'word_matching': False,
+        }
+        switched = client.patch(
+            f"/api/projects/{off['project_id']}/pipeline",
+            json={'operation_id': identity('switch_'), 'stage': 'word_matching', 'enabled': True},
+        ).json()
         assert switched['pipeline']['word_matching'] is True and 'word_matching' not in switched['project']
 
     # The agent CLI sets the same switch through the same operation.
-    monkeypatch.setattr(agent_cli.httpx, 'Client', lambda **kwargs: TestClient(app, base_url=kwargs['base_url']))
-    assert agent_cli.main(['--no-profile', 'pipeline', off['project_id'], '--set', 'word_matching', 'off',
-                           '--operation-id', identity('cli_')]) == 0
+    monkeypatch.setattr(
+        agent_cli.httpx, 'Client', lambda **kwargs: TestClient(app, base_url=kwargs['base_url'])
+    )
+    assert (
+        agent_cli.main(
+            [
+                '--no-profile',
+                'pipeline',
+                off['project_id'],
+                '--set',
+                'word_matching',
+                'off',
+                '--operation-id',
+                identity('cli_'),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)['word_matching'] is False
 
 
@@ -165,15 +247,19 @@ def test_switching_off_settles_waiting_word_linking_without_a_model_call(library
     edit(s, eid, 1, 'Changed text.')
     [waiting] = jobs(s, 'alignment')
     with s.workspace.repo.transaction() as db:  # Due now rather than after the editor's short pause.
-        db.execute("UPDATE jobs SET payload=json_set(payload,'$.available_at','2000-01-01T00:00:00.000Z') WHERE id=?",
-                   (waiting['id'],))
+        db.execute(
+            "UPDATE jobs SET payload=json_set(payload,'$.available_at','2000-01-01T00:00:00.000Z') WHERE id=?",
+            (waiting['id'],),
+        )
     switch(s, p['project']['project_id'], False)
     cli = FixtureCli(s)
     assert Pipeline(s, cli).run_next()
     assert cli.calls == []
     assert jobs(s, 'alignment')[0]['state'] == 'completed'
     request_id = json.loads(waiting['payload'])['alignment_request_id']
-    assert next(i for i in s.realignment.list(eid, 1) if i['request_id'] == request_id)['state'] == 'superseded'
+    assert (
+        next(i for i in s.realignment.list(eid, 1) if i['request_id'] == request_id)['state'] == 'superseded'
+    )
     # The text saved while it was on is now accepted without links.
     assert accept(s, eid, 1)['revision']['alignment'] == []
     assert s.editor.state(eid, 1)['draft']['alignment_valid'] is True
@@ -185,13 +271,29 @@ def test_off_saves_partial_manual_links(tmp_path):
     eid = created['editions'][0]['translation_edition_id']
     edit(s, eid, 1, 'Tibetan script.')
     state = s.editor.state(eid, 1)
-    groups = [{'kind': 'lexical', 'source_token_ids': [state['source_tokens']['tokens'][0]['token_id']],
-               'target_token_ids': [state['target_tokens'][0]['token_id']], 'reason': None,
-               'transliteration_profile_ref': None, 'transliteration_tag': None}]
-    s.editor.save(eid, 1, DraftSave(client_id='test', operation_id=identity('link_'),
-        expected_sequence=state['draft']['sequence'], expected_parent_revision=0,
-        text=state['draft']['text'], source_token_snapshot_id=state['source_tokens']['token_snapshot_id'],
-        alignment=groups))
+    groups = [
+        {
+            'kind': 'lexical',
+            'source_token_ids': [state['source_tokens']['tokens'][0]['token_id']],
+            'target_token_ids': [state['target_tokens'][0]['token_id']],
+            'reason': None,
+            'transliteration_profile_ref': None,
+            'transliteration_tag': None,
+        }
+    ]
+    s.editor.save(
+        eid,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id=identity('link_'),
+            expected_sequence=state['draft']['sequence'],
+            expected_parent_revision=0,
+            text=state['draft']['text'],
+            source_token_snapshot_id=state['source_tokens']['token_snapshot_id'],
+            alignment=groups,
+        ),
+    )
     reopened = s.editor.state(eid, 1)['draft']
     assert (reopened['alignment'], reopened['alignment_valid'], reopened['diagnostics']) == (groups, True, [])
     assert jobs(s, 'alignment') == []
@@ -206,33 +308,60 @@ def test_formatting_edit_queues_missing_links_after_switching_on(tmp_path):
     switch(s, created['project']['project_id'], True)
 
     pair, previous = accepted['revision'], accepted['draft']
-    saved = s.editor.save(eid, 1, DraftSave(client_id='test', operation_id=identity('format_'),
-        expected_sequence=previous['sequence'], expected_parent_revision=pair['revision'],
-        text=pair['target_text'], source_token_snapshot_id=pair['source_token_snapshot_id'],
-        alignment=pair['alignment'], marks=[{'kind': 'bold', 'start': 0, 'end': 7}]))
+    saved = s.editor.save(
+        eid,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id=identity('format_'),
+            expected_sequence=previous['sequence'],
+            expected_parent_revision=pair['revision'],
+            text=pair['target_text'],
+            source_token_snapshot_id=pair['source_token_snapshot_id'],
+            alignment=pair['alignment'],
+            marks=[{'kind': 'bold', 'start': 0, 'end': 7}],
+        ),
+    )
     assert saved['alignment_valid'] is False
     [queued] = s.realignment.list(eid, 1)
-    assert (queued['state'], queued['automatic'], queued['base']['sequence']) == ('queued', True, saved['sequence'])
+    assert (queued['state'], queued['automatic'], queued['base']['sequence']) == (
+        'queued',
+        True,
+        saved['sequence'],
+    )
 
 
 def test_off_translation_asks_for_no_links_and_keeps_its_text(tmp_path):
     s = Services(tmp_path)
     cli = FixtureCli(s)
-    cli.transform_result = lambda operation, result: result.model_copy(update={'outputs': [
-        output.model_copy(update={'alignment': []}) for output in result.outputs]}) if operation == 'translation' else result
-    created = s.projects.create(ProjectCreate(title='Words', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=False,
-                                              auto_review=False), identity('import_'))
+    cli.transform_result = lambda operation, result: (
+        result.model_copy(
+            update={'outputs': [output.model_copy(update={'alignment': []}) for output in result.outputs]}
+        )
+        if operation == 'translation'
+        else result
+    )
+    created = s.projects.create(
+        ProjectCreate(title='Words', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=False, auto_review=False),
+        identity('import_'),
+    )
     pipeline = Pipeline(s, cli)
     assert pipeline.run_next()
     assert pipeline.detail(created['job_id'])['run']['state'] == 'completed'
     translations = [prompt for operation, prompt in cli.calls if operation == 'translation']
     assert translations and all(NO_WORD_LINKS in prompt['instructions'] for prompt in translations)
-    assert not any('previous_attempt_diagnostics' in prompt for prompt in translations)  # No repair call for links.
+    assert not any(
+        'previous_attempt_diagnostics' in prompt for prompt in translations
+    )  # No repair call for links.
     assert not [operation for operation, _ in cli.calls if operation == 'alignment']
     with s.workspace.repo.connection() as db:
-        heads = [s.workspace.head(db, created['editions'][0]['translation_edition_id'], sid) for sid in (1, 2)]
+        heads = [
+            s.workspace.head(db, created['editions'][0]['translation_edition_id'], sid) for sid in (1, 2)
+        ]
         assert db.execute("SELECT count(*) FROM proposal_state").fetchone()[0] == 0
-    assert [(head['target_text'], head['alignment'], head['origin']) for head in heads] == [('Tibetan text.', [], 'ai')] * 2
+    assert [(head['target_text'], head['alignment'], head['origin']) for head in heads] == [
+        ('Tibetan text.', [], 'ai')
+    ] * 2
 
 
 def test_on_translation_prompt_is_unchanged(tmp_path):
@@ -242,21 +371,33 @@ def test_on_translation_prompt_is_unchanged(tmp_path):
     assert Pipeline(s, cli).run_next()
     translations = [prompt for operation, prompt in cli.calls if operation == 'translation']
     assert translations and not any(NO_WORD_LINKS in prompt['instructions'] for prompt in translations)
-    assert all('Every non-whitespace source/target token occurrence needs exactly one alignment group.'
-               in prompt['instructions'] for prompt in translations)
+    assert all(
+        'Every non-whitespace source/target token occurrence needs exactly one alignment group.'
+        in prompt['instructions']
+        for prompt in translations
+    )
 
 
 @pytest.mark.parametrize('mode', ['segment', 'whole'])
 def test_translation_dispatched_without_links_is_accepted_after_switching_on(tmp_path, mode):
     s = Services(tmp_path)
     cli = FixtureCli(s)
-    created = s.projects.create(ProjectCreate(title='Words', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=False,
-        auto_review=False, processing=ProcessingSettings(mode=mode)), identity('import_'))
+    created = s.projects.create(
+        ProjectCreate(
+            title='Words',
+            text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
+            word_matching=False,
+            auto_review=False,
+            processing=ProcessingSettings(mode=mode),
+        ),
+        identity('import_'),
+    )
     eid, pid = created['editions'][0]['translation_edition_id'], created['project']['project_id']
 
     def omit_links(response):
-        return response.model_copy(update={'outputs': [output.model_copy(update={'alignment': []})
-                                                        for output in response.outputs]})
+        return response.model_copy(
+            update={'outputs': [output.model_copy(update={'alignment': []}) for output in response.outputs]}
+        )
 
     def after_dispatch(operation, result):
         if operation != 'translation' or NO_WORD_LINKS not in cli.calls[-1][1]['instructions']:
@@ -291,7 +432,11 @@ def test_off_revisions_without_links_carry_across_a_source_checkpoint(tmp_path):
     with s.workspace.repo.connection() as db:
         for segment_id in (1, 5):
             old, new = s.workspace.head(db, eid, segment_id), s.workspace.head(db, child, segment_id)
-            assert (new['target_text'], new['alignment'], new['origin']) == (old['target_text'], [], 'memory_reuse')
+            assert (new['target_text'], new['alignment'], new['origin']) == (
+                old['target_text'],
+                [],
+                'memory_reuse',
+            )
     audit_database(s.workspace.repo.path)
 
 
@@ -308,8 +453,14 @@ def test_off_revisions_publish_and_survive_a_backup_restore(tmp_path, person_act
         accept(s, eid, segment_id)
         s.editor.ready(eid, segment_id, ReadyInput(revision=1, ready=True), identity('ready_'))
     switch(s, pid, True)
-    preview = s.publications.preview(pid, PublicationRequest(source_edition_id=created['source_edition']['source_edition_id'],
-                                                            translation_edition_id=eid, mode='final'))
+    preview = s.publications.preview(
+        pid,
+        PublicationRequest(
+            source_edition_id=created['source_edition']['source_edition_id'],
+            translation_edition_id=eid,
+            mode='final',
+        ),
+    )
     assert preview['shown_units'] == 2 and 'Dharma.' in preview['html']
 
     backups = Backups(s.workspace)
@@ -323,7 +474,11 @@ def test_off_revisions_publish_and_survive_a_backup_restore(tmp_path, person_act
     backups.run_next()
     assert next(t for t in backups.list() if t['task_id'] == restore['task_id'])['state'] == 'completed'
     restored = Services(target).editor.state(eid, 2)
-    assert (restored['head']['target_text'], restored['head']['alignment'], restored['ready']) == ('Dharma.', [], True)
+    assert (restored['head']['target_text'], restored['head']['alignment'], restored['ready']) == (
+        'Dharma.',
+        [],
+        True,
+    )
 
 
 def replace_pair(s, pair):
@@ -331,7 +486,9 @@ def replace_pair(s, pair):
     repo = s.workspace.repo
     with repo.transaction() as db:
         replacement = repo.artifact(db, pair)
-        trigger = db.execute("SELECT sql FROM sqlite_master WHERE name='immutable_records_UPDATE'").fetchone()[0]
+        trigger = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name='immutable_records_UPDATE'"
+        ).fetchone()[0]
         db.execute('DROP TRIGGER immutable_records_UPDATE')
         db.execute('UPDATE records SET artifact_ref=? WHERE id=?', (replacement, pair['pair_revision_id']))
         db.execute(trigger)
@@ -348,10 +505,18 @@ def test_missing_required_links_fail_audit_carry_forward_and_publication(tmp_pat
     with pytest.raises(KanavaError) as backup:
         audit_database(s.workspace.repo.path)
     with pytest.raises(KanavaError) as publication:
-        s.publications.preview(pid, PublicationRequest(source_edition_id=created['source_edition']['source_edition_id'],
-                                                       translation_edition_id=eid, mode='draft'))
+        s.publications.preview(
+            pid,
+            PublicationRequest(
+                source_edition_id=created['source_edition']['source_edition_id'],
+                translation_edition_id=eid,
+                mode='draft',
+            ),
+        )
     for rejected in (backup, publication):
-        assert {diagnostic.code for diagnostic in rejected.value.diagnostics} == {'ALIGNMENT_OWNERSHIP_INVALID'}
+        assert {diagnostic.code for diagnostic in rejected.value.diagnostics} == {
+            'ALIGNMENT_OWNERSHIP_INVALID'
+        }
 
     result, _, _ = correct(s, created, 3, 'སེམས་ ཉིད་ཀྱི།')
     child = child_of(result, eid)
@@ -383,8 +548,10 @@ def client(tmp_path):
 
 def test_off_imported_english_is_accepted_unchanged_without_any_model_call(client, person_actor):
     s = client.app.state.services
-    response = client.post('/api/completed-packages/import',
-                           json={'operation_id': identity('import_'), 'package': build_package(5)})
+    response = client.post(
+        '/api/completed-packages/import',
+        json={'operation_id': identity('import_'), 'package': build_package(5)},
+    )
     assert response.status_code == 200, response.text
     eid, pid = response.json()['edition_id'], response.json()['project_id']
     with s.workspace.repo.connection() as db:
@@ -392,7 +559,9 @@ def test_off_imported_english_is_accepted_unchanged_without_any_model_call(clien
     switch(s, pid, False)
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['word_matching'] is False and status['pending'] == 5
-    started = client.post(f'/api/editions/{eid}/imported-acceptance', json={'operation_id': identity('accept_')})
+    started = client.post(
+        f'/api/editions/{eid}/imported-acceptance', json={'operation_id': identity('accept_')}
+    )
     assert started.status_code == 200, started.text
 
     cli = AlignCli(s)
@@ -401,25 +570,42 @@ def test_off_imported_english_is_accepted_unchanged_without_any_model_call(clien
         pass
     assert cli.calls == []  # No model call of any kind.
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['accepted_unchanged'], status['pending'], status['failed']) == (5, 5, 0, 0)
-    assert status['job']['current_stage'] == 'imported_accepted' and status['words'] == status['phonetics'] == 5
+    assert (status['accepted'], status['accepted_unchanged'], status['pending'], status['failed']) == (
+        5,
+        5,
+        0,
+        0,
+    )
+    assert (
+        status['job']['current_stage'] == 'imported_accepted' and status['words'] == status['phonetics'] == 5
+    )
     with s.workspace.repo.connection() as db:
         r = s.workspace.repo
         for sid, draft in enumerate(before, 1):
             head = s.workspace.head(db, eid, sid)
-            assert head['target_text'] == draft['text'] and digest(head['target_text']) == draft['text_sha256']
+            assert (
+                head['target_text'] == draft['text'] and digest(head['target_text']) == draft['text_sha256']
+            )
             assert (head['alignment'], head['origin'], head['request_id']) == ([], 'agent', None)
             assert s.editor.retained_marks(db, head) == draft['marks']
             lineage = r.document(db, r.document(db, head['change_record_ref'])['lineage_ref'])
             assert (lineage['kind'], lineage['word_matching'], lineage['source_revision']) == (
-                'imported_english_acceptance', 'off', 'pinned-test-commit')
+                'imported_english_acceptance',
+                'off',
+                'pinned-test-commit',
+            )
             assert 'alignment' not in lineage and lineage['human_ready'] is False
         assert db.execute("SELECT count(*) FROM jobs WHERE kind='review'").fetchone()[0] == 0
         assert db.execute('SELECT count(*) FROM ready').fetchone()[0] == 0
     history = s.editor.history(eid, 1)
-    assert history[0]['imported']['alignment_model'] is None and history[0]['imported']['source_pair_id'] == 'WORK-1'
+    assert (
+        history[0]['imported']['alignment_model'] is None
+        and history[0]['imported']['source_pair_id'] == 'WORK-1'
+    )
     # Ready is now possible, for a human only.
-    assert s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity('ready_'))['ready']
+    assert s.editor.ready(
+        eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity('ready_')
+    )['ready']
 
 
 @pytest.mark.parametrize('switch_after', [0, 1])
@@ -449,7 +635,8 @@ def test_imported_acceptance_uses_new_mode_for_pending_passages(client, monkeypa
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert (status['accepted'], status['failed'], status['job']['state']) == (4, 0, 'completed')
     assert [bool(s.editor.state(eid, sid)['head']['alignment']) for sid in range(1, 5)] == (
-        [False] * switch_after + [True] * (4 - switch_after))
+        [False] * switch_after + [True] * (4 - switch_after)
+    )
 
 
 def test_imported_acceptance_skips_repairs_and_later_split_batches_after_switching_off(client, monkeypatch):
@@ -473,4 +660,5 @@ def test_imported_acceptance_skips_repairs_and_later_split_batches_after_switchi
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert (status['accepted'], status['failed'], status['job']['state']) == (5, 0, 'completed')
     assert [bool(s.editor.state(eid, sid)['head']['alignment']) for sid in range(1, 6)] == (
-        [False, True, False, False, False])
+        [False, True, False, False, False]
+    )

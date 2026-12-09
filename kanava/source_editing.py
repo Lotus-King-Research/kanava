@@ -1,4 +1,5 @@
 """Durable sparse source-edition drafts and atomic, explicit source lineage."""
+
 from __future__ import annotations
 
 from .contracts import (
@@ -34,7 +35,10 @@ def _keep_object(segment, text, split_offsets):
     if segment.source_content is None:
         return
     if split_offsets:
-        fail('PARTITION_INVALID', 'Original source objects keep their boundaries; correct the text within them.')
+        fail(
+            'PARTITION_INVALID',
+            'Original source objects keep their boundaries; correct the text within them.',
+        )
     if _nontext(segment.source_content) and text != segment.source_text:
         fail('PARTITION_INVALID', 'Images and other non-text source objects cannot be edited.')
     if not _nontext(segment.source_content) and is_separator(text):
@@ -46,15 +50,37 @@ def _partition(version, pieces):
     segments, parts, cursor = [], [], 0
     for segment_id, piece in enumerate(pieces, 1):
         if piece['start'] > cursor:
-            parts.append(SourcePart(kind='separator', source_start=cursor, source_end=piece['start'], segment_id=None))
-        segments.append(Segment(text_version_id=version.text_version_id, segment_id=segment_id, source_start=piece['start'],
-            source_end=piece['end'], source_text=piece['text'], source_sha256=digest(piece['text']),
-            source_content=piece['source_content'], type=piece['type'], initial_formatting=piece['formatting'],
-            list_item_id=piece['list_item_id'], boundary_uncertain=False, boundary_reason=None))
-        parts.append(SourcePart(kind='segment', source_start=piece['start'], source_end=piece['end'], segment_id=segment_id))
+            parts.append(
+                SourcePart(kind='separator', source_start=cursor, source_end=piece['start'], segment_id=None)
+            )
+        segments.append(
+            Segment(
+                text_version_id=version.text_version_id,
+                segment_id=segment_id,
+                source_start=piece['start'],
+                source_end=piece['end'],
+                source_text=piece['text'],
+                source_sha256=digest(piece['text']),
+                source_content=piece['source_content'],
+                type=piece['type'],
+                initial_formatting=piece['formatting'],
+                list_item_id=piece['list_item_id'],
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        )
+        parts.append(
+            SourcePart(
+                kind='segment', source_start=piece['start'], source_end=piece['end'], segment_id=segment_id
+            )
+        )
         cursor = piece['end']
     if cursor < len(version.source_text):
-        parts.append(SourcePart(kind='separator', source_start=cursor, source_end=len(version.source_text), segment_id=None))
+        parts.append(
+            SourcePart(
+                kind='separator', source_start=cursor, source_end=len(version.source_text), segment_id=None
+            )
+        )
     return segments, parts
 
 
@@ -70,13 +96,32 @@ class SourceEditing:
         version = self.w.version(db, draft.base_text_version_id)
         if draft.base_manifest_ref:
             manifest = Manifest.model_validate(self.r.document(db, draft.base_manifest_ref))
-            if manifest.text_version_id != version.text_version_id or manifest.source_sha256 != version.source_sha256:
-                fail('INTEGRITY_CHECK_FAILED', 'The source draft layout does not match its retained source.', 500)
+            if (
+                manifest.text_version_id != version.text_version_id
+                or manifest.source_sha256 != version.source_sha256
+            ):
+                fail(
+                    'INTEGRITY_CHECK_FAILED',
+                    'The source draft layout does not match its retained source.',
+                    500,
+                )
             return version, manifest.segments
         # An unsegmented import can still be corrected before CLI setup succeeds.
-        return version, [Segment(text_version_id=version.text_version_id, segment_id=1, source_start=0,
-            source_end=len(version.source_text), source_text=version.source_text, source_sha256=version.source_sha256,
-            type='prose', initial_formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)]
+        return version, [
+            Segment(
+                text_version_id=version.text_version_id,
+                segment_id=1,
+                source_start=0,
+                source_end=len(version.source_text),
+                source_text=version.source_text,
+                source_sha256=version.source_sha256,
+                type='prose',
+                initial_formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ]
 
     def get(self, draft_id):
         with self.r.connection() as db:
@@ -96,17 +141,33 @@ class SourceEditing:
                 return prior
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
             if source.archived or source.active_text_version_id != request.base_text_version_id:
-                fail('REVISION_CONFLICT', 'Open the current source edition before beginning a correction.', 409)
+                fail(
+                    'REVISION_CONFLICT', 'Open the current source edition before beginning a correction.', 409
+                )
             for item in self.r.entities(db, 'source_draft', source.project_id):
-                if item['state'] == 'editing' and source_id in {item['parent_source_edition_id'], item['working_source_edition_id']}:
+                if item['state'] == 'editing' and source_id in {
+                    item['parent_source_edition_id'],
+                    item['working_source_edition_id'],
+                }:
                     self.r.finish_operation(db, request.operation_id, payload, item)
                     return item
-            manifest = db.execute('SELECT artifact_ref FROM manifests WHERE text_version_id=?', (source.active_text_version_id,)).fetchone()
-            draft = SourceDraft(source_draft_id=identity('source_draft_'), project_id=source.project_id,
-                parent_source_edition_id=source_id, working_source_edition_id=None if source.is_original else source_id,
-                base_text_version_id=source.active_text_version_id, base_manifest_ref=manifest[0] if manifest else None, name='Edited source' if source.is_original else source.name,
-                created_at=now(), updated_at=now())
-            revision = self.r.put_entity(db, draft.source_draft_id, 'source_draft', draft, 0, draft.project_id)
+            manifest = db.execute(
+                'SELECT artifact_ref FROM manifests WHERE text_version_id=?', (source.active_text_version_id,)
+            ).fetchone()
+            draft = SourceDraft(
+                source_draft_id=identity('source_draft_'),
+                project_id=source.project_id,
+                parent_source_edition_id=source_id,
+                working_source_edition_id=None if source.is_original else source_id,
+                base_text_version_id=source.active_text_version_id,
+                base_manifest_ref=manifest[0] if manifest else None,
+                name='Edited source' if source.is_original else source.name,
+                created_at=now(),
+                updated_at=now(),
+            )
+            revision = self.r.put_entity(
+                db, draft.source_draft_id, 'source_draft', draft, 0, draft.project_id
+            )
             result = {**draft.model_dump(), 'entity_version': revision}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
@@ -129,18 +190,28 @@ class SourceEditing:
                     fail('SEGMENT_MISMATCH', 'The source passage is outside this draft.')
                 strict_text(passage.text)
                 offsets = passage.split_offsets
-                if offsets != sorted(set(offsets)) or any(not 0 < offset < len(passage.text) for offset in offsets):
-                    fail('PARTITION_INVALID', 'Split positions must be distinct interior scalar offsets in source order.')
+                if offsets != sorted(set(offsets)) or any(
+                    not 0 < offset < len(passage.text) for offset in offsets
+                ):
+                    fail(
+                        'PARTITION_INVALID',
+                        'Split positions must be distinct interior scalar offsets in source order.',
+                    )
                 _keep_object(by_id[passage.segment_id], passage.text, offsets)
                 if passage.text == by_id[passage.segment_id].source_text and not offsets:
                     passages.pop(passage.segment_id, None)
                 else:
                     passages[passage.segment_id] = passage
             if request.join_after is not None:
-                if request.join_after != sorted(set(request.join_after)) or any(i not in by_id or i == segments[-1].segment_id for i in request.join_after):
+                if request.join_after != sorted(set(request.join_after)) or any(
+                    i not in by_id or i == segments[-1].segment_id for i in request.join_after
+                ):
                     fail('PARTITION_INVALID', 'Join only adjacent source passages, once per boundary.')
                 if any(by_id[i].source_content or by_id[i + 1].source_content for i in request.join_after):
-                    fail('PARTITION_INVALID', 'Original source objects keep their boundaries; they cannot be joined.')
+                    fail(
+                        'PARTITION_INVALID',
+                        'Original source objects keep their boundaries; they cannot be joined.',
+                    )
                 draft.join_after = request.join_after
             draft.passages = [passages[i] for i in sorted(passages)]
             if request.name is not None:
@@ -150,13 +221,24 @@ class SourceEditing:
             if request.reason is not None:
                 draft.reason = request.reason
             if draft.working_source_edition_id is None and (draft.passages or draft.join_after):
-                child = SourceEdition(source_edition_id=identity('source_edition_'), project_id=draft.project_id,
-                    name=draft.name, parent_source_edition_id=draft.parent_source_edition_id,
-                    base_text_version_id=draft.base_text_version_id, active_text_version_id=draft.base_text_version_id,
-                    is_original=False, created_at=now())
+                child = SourceEdition(
+                    source_edition_id=identity('source_edition_'),
+                    project_id=draft.project_id,
+                    name=draft.name,
+                    parent_source_edition_id=draft.parent_source_edition_id,
+                    base_text_version_id=draft.base_text_version_id,
+                    active_text_version_id=draft.base_text_version_id,
+                    is_original=False,
+                    created_at=now(),
+                )
                 self.r.put_entity(db, child.source_edition_id, 'source_edition', child, 0, draft.project_id)
                 draft.working_source_edition_id = child.source_edition_id
-                self.w.audit(db, child.source_edition_id, 'source.draft.branch', {'source_draft_id': draft_id, 'parent_source_edition_id': draft.parent_source_edition_id})
+                self.w.audit(
+                    db,
+                    child.source_edition_id,
+                    'source.draft.branch',
+                    {'source_draft_id': draft_id, 'parent_source_edition_id': draft.parent_source_edition_id},
+                )
             draft.client_id, draft.updated_at = request.client_id, now()
             revision = self.r.put_entity(db, draft_id, 'source_draft', draft, revision, draft.project_id)
             result = {**draft.model_dump(), 'entity_version': revision}
@@ -176,23 +258,38 @@ class SourceEditing:
         patches = {p.segment_id: p for p in draft.passages}
         text, cursor, length, pieces = [], 0, 0, []
         for segment in base:
-            gap = version.source_text[cursor:segment.source_start]
+            gap = version.source_text[cursor : segment.source_start]
             patch = patches.get(segment.segment_id)
             value = patch.text if patch else segment.source_text
             splits = patch.split_offsets if patch else []
             _keep_object(segment, value, splits)
             joined = segment.segment_id - 1 in draft.join_after and bool(pieces)
             if segment.source_content is not None and (joined or segment.segment_id in draft.join_after):
-                fail('PARTITION_INVALID', 'Original source objects keep their boundaries; they cannot be joined.')
+                fail(
+                    'PARTITION_INVALID',
+                    'Original source objects keep their boundaries; they cannot be joined.',
+                )
             start = length + len(gap)
             text.extend([gap, value])
             length, cursor = start + len(value), segment.source_end
             cuts = [0, *splits, len(value)]
-            formatting, _ = self.r.setting(db, version.text_version_id, f'formatting:{segment.segment_id}', {'formatting': segment.initial_formatting})
+            formatting, _ = self.r.setting(
+                db,
+                version.text_version_id,
+                f'formatting:{segment.segment_id}',
+                {'formatting': segment.initial_formatting},
+            )
             for index, (a, b) in enumerate(zip(cuts, cuts[1:], strict=False)):
-                piece = {'text': value[a:b], 'start': start + a, 'end': start + b, 'parent_segment_ids': [segment.segment_id],
-                         'type': segment.type, 'formatting': formatting['formatting'] if index == 0 else 'body',
-                         'list_item_id': segment.list_item_id, 'source_content': segment.source_content}
+                piece = {
+                    'text': value[a:b],
+                    'start': start + a,
+                    'end': start + b,
+                    'parent_segment_ids': [segment.segment_id],
+                    'type': segment.type,
+                    'formatting': formatting['formatting'] if index == 0 else 'body',
+                    'list_item_id': segment.list_item_id,
+                    'source_content': segment.source_content,
+                }
                 if index == 0 and joined:
                     pieces[-1]['text'] += gap + piece['text']
                     pieces[-1]['end'] = piece['end']
@@ -203,24 +300,49 @@ class SourceEditing:
         result = ''.join(text)
         # Deleting a passage is explicit draft content; any remaining separators stay in the source partition.
         # An original non-text object (an image, or an empty or graphic object) keeps its place as it is.
-        pieces = [p for p in pieces if _nontext(p['source_content']) or (p['text'] and not is_separator(p['text'], p['start']))]
+        pieces = [
+            p
+            for p in pieces
+            if _nontext(p['source_content']) or (p['text'] and not is_separator(p['text'], p['start']))
+        ]
         if not pieces:
             fail('SOURCE_EMPTY', 'The Tibetan text is empty; add text before finishing.')
         candidate = version.model_copy(update={'source_text': result, 'source_sha256': digest(result)})
         segments, parts = _partition(candidate, pieces)
-        validate_manifest(candidate, Manifest(text_version_id=candidate.text_version_id, source_sha256=candidate.source_sha256,
-            segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=self.w.segmentation_ref,
-            segments=segments, source_parts=parts, created_at=now()))
+        validate_manifest(
+            candidate,
+            Manifest(
+                text_version_id=candidate.text_version_id,
+                source_sha256=candidate.source_sha256,
+                segmentation_profile_ref=self.w.segmentation_ref,
+                provenance_ref=self.w.segmentation_ref,
+                segments=segments,
+                source_parts=parts,
+                created_at=now(),
+            ),
+        )
         return result, pieces, segments, parts, base
 
     def preview(self, draft_id, after=0, limit=60):
         with self.r.connection() as db:
             draft, revision = self.get_in(db, draft_id)
             text, pieces, segments, _, _ = self._compose(db, draft)
-            selected = segments[max(0, after):max(0, after)+max(1, min(120, limit))]
-            return {'entity_version': revision, 'segmentation_pending': draft.base_manifest_ref is None and not any(p.split_offsets for p in draft.passages), 'source_sha256': digest(text), 'source_scalars': len(text), 'total': len(segments),
-                    'rows': [{'segment': s, 'parent_segment_ids': pieces[s.segment_id-1]['parent_segment_ids']} for s in selected],
-                    'next_after': selected[-1].segment_id if selected and selected[-1].segment_id < len(segments) else None}
+            selected = segments[max(0, after) : max(0, after) + max(1, min(120, limit))]
+            return {
+                'entity_version': revision,
+                'segmentation_pending': draft.base_manifest_ref is None
+                and not any(p.split_offsets for p in draft.passages),
+                'source_sha256': digest(text),
+                'source_scalars': len(text),
+                'total': len(segments),
+                'rows': [
+                    {'segment': s, 'parent_segment_ids': pieces[s.segment_id - 1]['parent_segment_ids']}
+                    for s in selected
+                ],
+                'next_after': selected[-1].segment_id
+                if selected and selected[-1].segment_id < len(segments)
+                else None,
+            }
 
     @staticmethod
     def _lineage(base, child, pieces):
@@ -245,7 +367,19 @@ class SourceEditing:
                     children.add(child_id)
                     pending.extend(reverse[child_id] - seen)
             a, b = sorted(parents), sorted(children)
-            relation = 'removed' if not b else 'split' if len(a) == 1 and len(b) > 1 else 'merged' if len(a) > 1 and len(b) == 1 else 'split_merged' if len(a)+len(b) > 2 else 'unchanged' if base[a[0]-1].source_text == child[b[0]-1].source_text else 'edited'
+            relation = (
+                'removed'
+                if not b
+                else 'split'
+                if len(a) == 1 and len(b) > 1
+                else 'merged'
+                if len(a) > 1 and len(b) == 1
+                else 'split_merged'
+                if len(a) + len(b) > 2
+                else 'unchanged'
+                if base[a[0] - 1].source_text == child[b[0] - 1].source_text
+                else 'edited'
+            )
             entries.append({'parent_segment_ids': a, 'child_segment_ids': b, 'relation': relation})
         return entries
 
@@ -257,49 +391,138 @@ class SourceEditing:
                 return prior
             draft, revision = self.get_in(db, draft_id)
             self.require_editable(db, draft, revision, request.expected_revision)
-            if not draft.working_source_edition_id or not (draft.passages or draft.join_after) or not draft.reason.strip():
+            if (
+                not draft.working_source_edition_id
+                or not (draft.passages or draft.join_after)
+                or not draft.reason.strip()
+            ):
                 fail('SCHEMA_INVALID', 'Correct the Tibetan and say why before finishing.')
             text, pieces, _, _, base = self._compose(db, draft)
             # A correction keeps the source's fixed-line segmentation choice for the passages still to be segmented.
             fixed_lines = self.w.version(db, draft.base_text_version_id).preserve_source_lines
-            version, imported = self.projects.create_source_in(db, pasted(text, 'source_edit'), draft.base_text_version_id, draft.reason,
-                                                      preserve_source_lines=fixed_lines)
-            source, source_revision = self.r.entity(db, draft.working_source_edition_id, SourceEdition, 'source_edition')
+            version, imported = self.projects.create_source_in(
+                db,
+                pasted(text, 'source_edit'),
+                draft.base_text_version_id,
+                draft.reason,
+                preserve_source_lines=fixed_lines,
+            )
+            source, source_revision = self.r.entity(
+                db, draft.working_source_edition_id, SourceEdition, 'source_edition'
+            )
             if source.is_original:
                 fail('BOUNDARY_FROZEN', 'The original source edition cannot advance.')
             source.active_text_version_id, source.name = version.text_version_id, draft.name
-            self.r.put_entity(db, source.source_edition_id, 'source_edition', source, source_revision, draft.project_id)
-            draft_ref = self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0])
-            provenance = self.r.artifact(db, {'schema_version': 1, 'actor': editor_actor(), 'source_draft_ref': draft_ref, 'reason': draft.reason})
+            self.r.put_entity(
+                db, source.source_edition_id, 'source_edition', source, source_revision, draft.project_id
+            )
+            draft_ref = self.r.reference(
+                db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0]
+            )
+            provenance = self.r.artifact(
+                db,
+                {
+                    'schema_version': 1,
+                    'actor': editor_actor(),
+                    'source_draft_ref': draft_ref,
+                    'reason': draft.reason,
+                },
+            )
             segments, parts = _partition(version, pieces)
             if draft.base_manifest_ref is not None or any(p.split_offsets for p in draft.passages):
-                self.w.freeze(db, Manifest(text_version_id=version.text_version_id, source_sha256=version.source_sha256,
-                    segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance, segments=segments, source_parts=parts, created_at=now()))
-            lineage = {'schema_version': 1, 'parent_text_version_id': draft.base_text_version_id, 'child_text_version_id': version.text_version_id,
-                       'source_draft_ref': draft_ref, 'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [], 'actor': editor_actor(), 'created_at': now()}
+                self.w.freeze(
+                    db,
+                    Manifest(
+                        text_version_id=version.text_version_id,
+                        source_sha256=version.source_sha256,
+                        segmentation_profile_ref=self.w.segmentation_ref,
+                        provenance_ref=provenance,
+                        segments=segments,
+                        source_parts=parts,
+                        created_at=now(),
+                    ),
+                )
+            lineage = {
+                'schema_version': 1,
+                'parent_text_version_id': draft.base_text_version_id,
+                'child_text_version_id': version.text_version_id,
+                'source_draft_ref': draft_ref,
+                'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [],
+                'actor': editor_actor(),
+                'created_at': now(),
+            }
             lineage_ref = self.r.artifact(db, SourceLineage.model_validate(lineage))
-            self.r.save_setting(db, version.text_version_id, 'source_lineage', {'lineage_ref': lineage_ref}, 0)
+            self.r.save_setting(
+                db, version.text_version_id, 'source_lineage', {'lineage_ref': lineage_ref}, 0
+            )
             editions, carried = [], []
             for parent in self.r.entities(db, 'translation_edition', draft.project_id):
-                if parent['source_edition_id'] == draft.parent_source_edition_id and parent['text_version_id'] == draft.base_text_version_id and not parent['archived']:
-                    edition = self.projects.add_edition_in(db, draft.project_id, EditionCreate(name=parent['name'], language=parent['target_language'], purpose=parent['purpose'],
-                        source_edition_id=source.source_edition_id, text_version_id=version.text_version_id, parent_edition_id=parent['translation_edition_id']))
-                    self.projects.copy_edition_policies(db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id)
+                if (
+                    parent['source_edition_id'] == draft.parent_source_edition_id
+                    and parent['text_version_id'] == draft.base_text_version_id
+                    and not parent['archived']
+                ):
+                    edition = self.projects.add_edition_in(
+                        db,
+                        draft.project_id,
+                        EditionCreate(
+                            name=parent['name'],
+                            language=parent['target_language'],
+                            purpose=parent['purpose'],
+                            source_edition_id=source.source_edition_id,
+                            text_version_id=version.text_version_id,
+                            parent_edition_id=parent['translation_edition_id'],
+                        ),
+                    )
+                    self.projects.copy_edition_policies(
+                        db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id
+                    )
                     editions.append(edition)
                     # Unchanged passages keep their English; only changed or unproven ones are translated again.
                     if self.carry_forward is not None and lineage['entries']:
-                        carried.append(self.carry_forward.apply(db, parent['translation_edition_id'], edition.translation_edition_id,
-                                                                lineage_ref, request.operation_id))
+                        carried.append(
+                            self.carry_forward.apply(
+                                db,
+                                parent['translation_edition_id'],
+                                edition.translation_edition_id,
+                                lineage_ref,
+                                request.operation_id,
+                            )
+                        )
             project, pv = self.r.entity(db, draft.project_id, Project, 'project')
             project.selected_source_edition_id, project.updated_at = source.source_edition_id, now()
             self.r.put_entity(db, project.project_id, 'project', project, pv, project.project_id)
-            draft.state, draft.result_text_version_id, draft.updated_at = 'completed', version.text_version_id, now()
+            draft.state, draft.result_text_version_id, draft.updated_at = (
+                'completed',
+                version.text_version_id,
+                now(),
+            )
             self.r.put_entity(db, draft_id, 'source_draft', draft, revision, draft.project_id)
-            self.w.audit(db, source.source_edition_id, 'source.checkpoint', {'source_draft_id': draft_id, 'parent_text_version_id': draft.base_text_version_id,
-                'text_version_id': version.text_version_id, 'lineage_ref': lineage_ref, 'import_id': imported.import_id, 'reason': draft.reason})
-            result = {'source_edition': source.model_dump(), 'editions': [e.model_dump() for e in editions], 'lineage_ref': lineage_ref,
-                      'carry_forward': carried,
-                      'job_id': self.projects.enqueue_processing_in(db, draft.project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
+            self.w.audit(
+                db,
+                source.source_edition_id,
+                'source.checkpoint',
+                {
+                    'source_draft_id': draft_id,
+                    'parent_text_version_id': draft.base_text_version_id,
+                    'text_version_id': version.text_version_id,
+                    'lineage_ref': lineage_ref,
+                    'import_id': imported.import_id,
+                    'reason': draft.reason,
+                },
+            )
+            result = {
+                'source_edition': source.model_dump(),
+                'editions': [e.model_dump() for e in editions],
+                'lineage_ref': lineage_ref,
+                'carry_forward': carried,
+                'job_id': self.projects.enqueue_processing_in(
+                    db,
+                    draft.project_id,
+                    source.source_edition_id,
+                    [e.translation_edition_id for e in editions],
+                ),
+            }
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -311,10 +534,17 @@ class SourceEditing:
                 return prior
             draft, revision = self.get_in(db, draft_id)
             self.require_editable(db, draft, revision, request.expected_revision)
-            if draft.working_source_edition_id and draft.working_source_edition_id != draft.parent_source_edition_id:
-                source, sv = self.r.entity(db, draft.working_source_edition_id, SourceEdition, 'source_edition')
+            if (
+                draft.working_source_edition_id
+                and draft.working_source_edition_id != draft.parent_source_edition_id
+            ):
+                source, sv = self.r.entity(
+                    db, draft.working_source_edition_id, SourceEdition, 'source_edition'
+                )
                 source.archived = True
-                self.r.put_entity(db, source.source_edition_id, 'source_edition', source, sv, draft.project_id)
+                self.r.put_entity(
+                    db, source.source_edition_id, 'source_edition', source, sv, draft.project_id
+                )
             draft.state, draft.updated_at = 'abandoned', now()
             revision = self.r.put_entity(db, draft_id, 'source_draft', draft, revision, draft.project_id)
             result = {**draft.model_dump(), 'entity_version': revision}
@@ -326,11 +556,25 @@ class SourceEditing:
             draft, _ = self.get_in(db, draft_id)
             _, segments = self._base(db, draft)
             patches = {p.segment_id: p for p in draft.passages}
-            return {'text_version_id': draft.base_text_version_id, 'total': len(segments), 'items': [
-                {'segment_id': s.segment_id, 'source_length': len(patches[s.segment_id].text) if s.segment_id in patches else len(s.source_text),
-                 'target_length': len(s.source_text), 'type': s.type, 'formatting': s.initial_formatting, 'heading': '',
-                 # An original source object keeps its boundaries (_keep_object, save): the editor offers no split or join.
-                 **({'fixed_boundaries': True} if s.source_content else {})} for s in segments]}
+            return {
+                'text_version_id': draft.base_text_version_id,
+                'total': len(segments),
+                'items': [
+                    {
+                        'segment_id': s.segment_id,
+                        'source_length': len(patches[s.segment_id].text)
+                        if s.segment_id in patches
+                        else len(s.source_text),
+                        'target_length': len(s.source_text),
+                        'type': s.type,
+                        'formatting': s.initial_formatting,
+                        'heading': '',
+                        # An original source object keeps its boundaries (_keep_object, save): the editor offers no split or join.
+                        **({'fixed_boundaries': True} if s.source_content else {}),
+                    }
+                    for s in segments
+                ],
+            }
 
     def _visible_segments(self, db, draft, segment_ids):
         if not draft.base_manifest_ref:
@@ -338,9 +582,15 @@ class SourceEditing:
             if any(i != 1 for i in segment_ids):
                 fail('SEGMENT_MISMATCH', 'The source passage is outside this draft.')
             return {1: segments[0]}
-        manifest = db.execute('SELECT artifact_ref FROM manifests WHERE text_version_id=?', (draft.base_text_version_id,)).fetchone()
+        manifest = db.execute(
+            'SELECT artifact_ref FROM manifests WHERE text_version_id=?', (draft.base_text_version_id,)
+        ).fetchone()
         if not manifest or manifest[0] != draft.base_manifest_ref:
-            fail('INTEGRITY_CHECK_FAILED', 'The indexed source layout differs from the pinned draft layout.', 500)
+            fail(
+                'INTEGRITY_CHECK_FAILED',
+                'The indexed source layout differs from the pinned draft layout.',
+                500,
+            )
         # The append-only segment projection is verified against this immutable manifest at freeze/restore.
         # Reading a viewport or retaining its position must not deserialize the entire long source.
         return {i: self.w.segment(db, draft.base_text_version_id, i) for i in segment_ids}
@@ -355,11 +605,39 @@ class SourceEditing:
                 if segment_id not in by_id:
                     fail('SEGMENT_MISMATCH', 'The source passage is outside this draft.')
                 s = by_id[segment_id]
-                formatting, revision = self.r.setting(db, s.text_version_id, f'formatting:{segment_id}', {'formatting': s.initial_formatting})
-                rows.append({'segment': s, 'head': None, 'draft': None, 'marks': [], 'formatting': formatting['formatting'], 'formatting_revision': revision})
-                units.append({'segment_id': segment_id, 'source_text': patches[segment_id].text if segment_id in patches else s.source_text,
-                    'target_text': s.source_text, 'target_marks': [], 'phonetic_text': None, 'type': s.type, 'formatting': formatting['formatting'], 'ready': False, 'draft_ref': None, 'diagnostics': []})
-            return {'text_version_id': draft.base_text_version_id, 'units': units, 'rows': rows, 'annotations': []}
+                formatting, revision = self.r.setting(
+                    db, s.text_version_id, f'formatting:{segment_id}', {'formatting': s.initial_formatting}
+                )
+                rows.append(
+                    {
+                        'segment': s,
+                        'head': None,
+                        'draft': None,
+                        'marks': [],
+                        'formatting': formatting['formatting'],
+                        'formatting_revision': revision,
+                    }
+                )
+                units.append(
+                    {
+                        'segment_id': segment_id,
+                        'source_text': patches[segment_id].text if segment_id in patches else s.source_text,
+                        'target_text': s.source_text,
+                        'target_marks': [],
+                        'phonetic_text': None,
+                        'type': s.type,
+                        'formatting': formatting['formatting'],
+                        'ready': False,
+                        'draft_ref': None,
+                        'diagnostics': [],
+                    }
+                )
+            return {
+                'text_version_id': draft.base_text_version_id,
+                'units': units,
+                'rows': rows,
+                'annotations': [],
+            }
 
     def position(self, draft_id, request: ReadingPositionSave | None = None):
         with self.r.transaction() as db:
@@ -369,7 +647,9 @@ class SourceEditing:
                     fail('TARGET_MISMATCH', 'The position belongs to another source draft.')
                 self._visible_segments(db, draft, [request.position.segment_id])
                 value = request.position.model_dump()
-                version = self.r.save_setting(db, draft_id, self.r.personal_key('source_position'), value, request.expected_version)
+                version = self.r.save_setting(
+                    db, draft_id, self.r.personal_key('source_position'), value, request.expected_version
+                )
             else:
                 value, version = self.r.setting(db, draft_id, self.r.personal_key('source_position'), None)
             return {'position': value, 'version': version}
@@ -385,7 +665,9 @@ class SourceEditing:
             if not request.name.strip():
                 fail('SCHEMA_INVALID', 'The source edition needs a name.')
             source.name = request.name.strip()
-            version = self.r.put_entity(db, source_id, 'source_edition', source, request.expected_revision, source.project_id)
+            version = self.r.put_entity(
+                db, source_id, 'source_edition', source, request.expected_revision, source.project_id
+            )
             result = {**source.model_dump(), 'entity_version': version}
             if request.operation_id:
                 self.r.finish_operation(db, request.operation_id, payload, result)
@@ -402,5 +684,9 @@ class SourceEditing:
                 return lineage
             entries = lineage['entries']
             start, stop = max(0, after), max(0, after) + max(1, min(120, limit))
-            return {**lineage, 'entries': entries[start:stop], 'total': len(entries),
-                    'next_after': stop if stop < len(entries) else None}
+            return {
+                **lineage,
+                'entries': entries[start:stop],
+                'total': len(entries),
+                'next_after': stop if stop < len(entries) else None,
+            }

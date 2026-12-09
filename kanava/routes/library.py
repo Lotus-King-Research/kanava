@@ -8,7 +8,9 @@ from ..library import browse
 
 def register_library_routes(app, services):
     @app.get("/api/library")
-    def library(query: str = "", offset: int = 0, limit: int = 40, order: str = "activity", show: str = "active"):
+    def library(
+        query: str = "", offset: int = 0, limit: int = 40, order: str = "activity", show: str = "active"
+    ):
         return browse(services, query, offset, limit, order=order, show=show)
 
 

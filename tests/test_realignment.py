@@ -21,16 +21,32 @@ from kanava.storage import identity, now
 
 def save(s, eid, text='Changed text.', **kwargs):
     state = s.editor.state(eid, 1)
-    return s.editor.save(eid, 1, DraftSave(client_id='test', operation_id=identity(), text=text,
-        expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
-        expected_parent_revision=state['head']['revision'], **kwargs))
+    return s.editor.save(
+        eid,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id=identity(),
+            text=text,
+            expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
+            expected_parent_revision=state['head']['revision'],
+            **kwargs,
+        ),
+    )
 
 
 def request(s, eid):
     state = s.editor.state(eid, 1)
-    return s.realignment.prepare(eid, 1, AlignmentRepairInput(operation_id=identity(),
-        expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
-        expected_parent_revision=state['head']['revision'], expected_source_snapshot_id=state['source_tokens']['token_snapshot_id']))
+    return s.realignment.prepare(
+        eid,
+        1,
+        AlignmentRepairInput(
+            operation_id=identity(),
+            expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
+            expected_parent_revision=state['head']['revision'],
+            expected_source_snapshot_id=state['source_tokens']['token_snapshot_id'],
+        ),
+    )
 
 
 def candidate(s, rid, **overrides):
@@ -38,13 +54,30 @@ def candidate(s, rid, **overrides):
     with s.workspace.repo.connection() as db:
         context = s.workspace.repo.document(db, model_request.context_ref)
     binding = context['binding']
-    response = AlignmentResponse(request_id=rid, translation_edition_id=binding['translation_edition_id'],
-        text_version_id=binding['text_version_id'], segment_id=binding['segment_id'],
-        source_token_snapshot_id=binding['base']['source_snapshot_id'], target_text_sha256=binding['base']['text_sha256'],
-        alignment=[{'source_token_ids': [t['token_id'] for t in context['source_tokens']['tokens'] if t['kind'] != 'whitespace'],
-                    'target_token_ids': [t['token_id'] for t in context['target_tokens'] if t['kind'] != 'whitespace'],
-                    'kind': 'lexical', 'reason': None, 'transliteration_tag': None, 'transliteration_profile_ref': None}],
-        reason='Structural test fixture mapping; not a semantic judgment.', uncertainty=['Fixture uncertainty'])
+    response = AlignmentResponse(
+        request_id=rid,
+        translation_edition_id=binding['translation_edition_id'],
+        text_version_id=binding['text_version_id'],
+        segment_id=binding['segment_id'],
+        source_token_snapshot_id=binding['base']['source_snapshot_id'],
+        target_text_sha256=binding['base']['text_sha256'],
+        alignment=[
+            {
+                'source_token_ids': [
+                    t['token_id'] for t in context['source_tokens']['tokens'] if t['kind'] != 'whitespace'
+                ],
+                'target_token_ids': [
+                    t['token_id'] for t in context['target_tokens'] if t['kind'] != 'whitespace'
+                ],
+                'kind': 'lexical',
+                'reason': None,
+                'transliteration_tag': None,
+                'transliteration_profile_ref': None,
+            }
+        ],
+        reason='Structural test fixture mapping; not a semantic judgment.',
+        uncertainty=['Fixture uncertainty'],
+    )
     return model_request, response.model_copy(update=overrides)
 
 
@@ -52,12 +85,29 @@ def execution(s, model_request, response):
     with s.workspace.repo.transaction() as db:
         r = s.workspace.repo
         response_ref = r.artifact(db, response)
-        value = ExecutionRecord(attempt_id=identity('attempt_'), request_id=model_request.request_id, operation='alignment',
-            transport='fixture', execution_profile_ref=model_request.execution_profile_ref, prompt_ref=model_request.context_ref,
-            response_schema_ref=model_request.response_schema_ref, stdout_ref=response_ref, stderr_ref=r.artifact(db, b''),
-            response_ref=response_ref, command=[], requested_model='fixture', requested_reasoning='fixture', effective_model=None,
-            effective_reasoning=None, context_verified=True, context_evidence='Structural test fixture, not live AI.',
-            exit_code=0, status='completed', started_at=now(), completed_at=now())
+        value = ExecutionRecord(
+            attempt_id=identity('attempt_'),
+            request_id=model_request.request_id,
+            operation='alignment',
+            transport='fixture',
+            execution_profile_ref=model_request.execution_profile_ref,
+            prompt_ref=model_request.context_ref,
+            response_schema_ref=model_request.response_schema_ref,
+            stdout_ref=response_ref,
+            stderr_ref=r.artifact(db, b''),
+            response_ref=response_ref,
+            command=[],
+            requested_model='fixture',
+            requested_reasoning='fixture',
+            effective_model=None,
+            effective_reasoning=None,
+            context_verified=True,
+            context_evidence='Structural test fixture, not live AI.',
+            exit_code=0,
+            status='completed',
+            started_at=now(),
+            completed_at=now(),
+        )
         r.record(db, value.attempt_id, 'execution', value)
         return value
 
@@ -90,7 +140,9 @@ def complete(s, item):
 
 
 def decide(s, rid, decision='accept', operation=None):
-    return s.realignment.decide(rid, AlignmentDecision(operation_id=operation or identity(), client_id='test', decision=decision))
+    return s.realignment.decide(
+        rid, AlignmentDecision(operation_id=operation or identity(), client_id='test', decision=decision)
+    )
 
 
 def test_automatic_queue_coalesces_saved_edits_and_captures_full_exact_context(library):
@@ -103,7 +155,9 @@ def test_automatic_queue_coalesces_saved_edits_and_captures_full_exact_context(l
     assert items[0]['automatic'] and items[0]['base']['sequence'] == second['sequence']
     with s.workspace.repo.connection() as db:
         assert db.execute('SELECT state FROM jobs WHERE id=?', (old['job_id'],)).fetchone()[0] == 'cancelled'
-        assert not db.execute("SELECT 1 FROM records WHERE kind='model_request' AND id=?", (items[0]['request_id'],)).fetchone()
+        assert not db.execute(
+            "SELECT 1 FROM records WHERE kind='model_request' AND id=?", (items[0]['request_id'],)
+        ).fetchone()
     req, _ = candidate(s, items[0]['request_id'])
     save(s, eid, 'Third exact edit.')
     with s.workspace.repo.connection() as db:
@@ -131,8 +185,16 @@ def test_pipeline_proposes_without_mutation_acceptance_preserves_text_marks_and_
     assert result['draft']['alignment_valid'] and s.editor.state(eid, 1)['head'] == pair
     # A subsequent human mapping save keeps the model result in the immutable ancestry.
     manual = save(s, eid, alignment=result['draft']['alignment'], marks=result['draft']['marks'])
-    committed = s.editor.commit(eid, 1, DraftCommit(operation_id='checkpoint', expected_sequence=manual['sequence'],
-        expected_parent_revision=1, reason='Human review of mapping'))['revision']
+    committed = s.editor.commit(
+        eid,
+        1,
+        DraftCommit(
+            operation_id='checkpoint',
+            expected_sequence=manual['sequence'],
+            expected_parent_revision=1,
+            reason='Human review of mapping',
+        ),
+    )['revision']
     assert committed['origin'] == 'human' and committed['request_id'] is None
     with s.workspace.repo.connection() as db:
         r = s.workspace.repo
@@ -169,7 +231,7 @@ def test_invalid_response_has_no_proposal_or_partial_mutation(library, mutation)
     item = request(s, eid)
     req, response = candidate(s, item['request_id'])
     if mutation == 'identity':
-        response.target_text_sha256 = '0'*64
+        response.target_text_sha256 = '0' * 64
     if mutation == 'mapping':
         response.alignment[0].source_token_ids.append(999)
     retained = execution(s, req, response)
@@ -199,7 +261,9 @@ def test_acceptance_rollback_preserves_undecided_proposal(library, monkeypatch):
     item = request(s, eid)
     complete(s, item)
     before = s.editor.state(eid, 1)
-    monkeypatch.setattr(s.editor, 'write_draft_in', lambda *args: (_ for _ in ()).throw(RuntimeError('fixture write failure')))
+    monkeypatch.setattr(
+        s.editor, 'write_draft_in', lambda *args: (_ for _ in ()).throw(RuntimeError('fixture write failure'))
+    )
     with pytest.raises(RuntimeError):
         decide(s, item['request_id'])
     assert s.editor.state(eid, 1) == before
@@ -211,17 +275,58 @@ def test_human_mapping_keeps_original_translation_origin(library, origin):
     s, _, eid, pair = library
     if origin == 'memory':
         record = s.memory.search('Tibetan')['entries'][0]
-        draft = s.memory.reuse(eid, 1, MemoryReuse(operation_id='reuse', record_id=record['record_id'], client_id='test', expected_sequence=0, expected_parent_revision=1))
+        draft = s.memory.reuse(
+            eid,
+            1,
+            MemoryReuse(
+                operation_id='reuse',
+                record_id=record['record_id'],
+                client_id='test',
+                expected_sequence=0,
+                expected_parent_revision=1,
+            ),
+        )
     else:
-        proposal = Proposal(proposal_id='proposal_origin', request_id=pair['request_id'], attempt_id=pair['attempt_id'],
-            project_id=pair['project_id'], translation_edition_id=eid, text_version_id=pair['text_version_id'], segment_id=1,
-            base_revision=1, base_draft_sequence=0, base_text_sha256=digest(pair['target_text']), start=0, end=7,
-            old_text='Tibetan', new_text='Written', reason='Attributed fixture suggestion', policy_snapshot_ref=pair['policy_snapshot_ref'],
-            source_token_snapshot_id=pair['source_token_snapshot_id'], created_at=now())
+        proposal = Proposal(
+            proposal_id='proposal_origin',
+            request_id=pair['request_id'],
+            attempt_id=pair['attempt_id'],
+            project_id=pair['project_id'],
+            translation_edition_id=eid,
+            text_version_id=pair['text_version_id'],
+            segment_id=1,
+            base_revision=1,
+            base_draft_sequence=0,
+            base_text_sha256=digest(pair['target_text']),
+            start=0,
+            end=7,
+            old_text='Tibetan',
+            new_text='Written',
+            reason='Attributed fixture suggestion',
+            policy_snapshot_ref=pair['policy_snapshot_ref'],
+            source_token_snapshot_id=pair['source_token_snapshot_id'],
+            created_at=now(),
+        )
         s.editor.add_proposal(proposal)
-        draft = s.editor.decide(ProposalDecision(operation_id='suggestion', client_id='test', proposal_ids=[proposal.proposal_id], decision='accept'))['draft']
+        draft = s.editor.decide(
+            ProposalDecision(
+                operation_id='suggestion',
+                client_id='test',
+                proposal_ids=[proposal.proposal_id],
+                decision='accept',
+            )
+        )['draft']
     mapped = save(s, eid, draft['text'], alignment=s.editor._head_alignment(pair))
-    pair = s.editor.commit(eid, 1, DraftCommit(operation_id='commit', expected_sequence=mapped['sequence'], expected_parent_revision=1, reason='Mapping review'))['revision']
+    pair = s.editor.commit(
+        eid,
+        1,
+        DraftCommit(
+            operation_id='commit',
+            expected_sequence=mapped['sequence'],
+            expected_parent_revision=1,
+            reason='Mapping review',
+        ),
+    )['revision']
     with s.workspace.repo.connection() as db:
         r = s.workspace.repo
         cause = r.document(db, r.document(db, pair['change_record_ref'])['lineage_ref'])
@@ -245,7 +350,10 @@ def test_superseded_queue_never_calls_model(library):
     cli = MappingCli(s)
     assert Pipeline(s, cli).run_next()
     assert cli.calls == []
-    assert next(i for i in s.realignment.list(eid, 1) if i['request_id'] == item['request_id'])['state'] == 'superseded'
+    assert (
+        next(i for i in s.realignment.list(eid, 1) if i['request_id'] == item['request_id'])['state']
+        == 'superseded'
+    )
 
 
 def test_cancelled_run_never_publishes_mapping(library):
@@ -266,20 +374,37 @@ def test_cancelled_run_never_publishes_mapping(library):
 
 def test_policy_update_and_word_correction_require_fresh_proposals(library):
     from kanava.contracts import Guidelines, PolicyInput, SourceTokenCorrection
+
     s, _, eid, _ = library
     save(s, eid)
     item = request(s, eid)
     complete(s, item)
-    s.policies.save('guidelines', PolicyInput(name='Updated style', scope='global', guidelines=Guidelines(style='New editorial guidance.')), 'policy-change')
+    s.policies.save(
+        'guidelines',
+        PolicyInput(
+            name='Updated style', scope='global', guidelines=Guidelines(style='New editorial guidance.')
+        ),
+        'policy-change',
+    )
     with pytest.raises(KanavaError, match='glossary changed'):
         decide(s, item['request_id'])
     fresh = request(s, eid)
     complete(s, fresh)
     state = s.editor.state(eid, 1)
-    s.editor.correct_source_tokens(eid, 1, SourceTokenCorrection(operation_id='words', client_id='test',
-        expected_sequence=state['draft']['sequence'], expected_parent_revision=1,
-        expected_source_snapshot_id=state['source_tokens']['token_snapshot_id'], expected_preference_version=state['source_token_preference_version'],
-        boundaries=[4, 5], reason='Fixture word correction'))
+    s.editor.correct_source_tokens(
+        eid,
+        1,
+        SourceTokenCorrection(
+            operation_id='words',
+            client_id='test',
+            expected_sequence=state['draft']['sequence'],
+            expected_parent_revision=1,
+            expected_source_snapshot_id=state['source_tokens']['token_snapshot_id'],
+            expected_preference_version=state['source_token_preference_version'],
+            boundaries=[4, 5],
+            reason='Fixture word correction',
+        ),
+    )
     with pytest.raises(KanavaError, match='word grouping'):
         decide(s, fresh['request_id'])
     assert s.realignment.list(eid, 1)[0]['automatic']
@@ -296,14 +421,20 @@ def test_portable_restore_keeps_mapping_proposal_and_causal_graph(library, tmp_p
     from test_backups import completed, upload
 
     from kanava.api import Services
+
     s, _, eid, _ = library
     save(s, eid)
     item = request(s, eid)
     complete(s, item)
     before = s.realignment.list(eid, 1)[0]
     archive = completed(s.backups, s.backups.enqueue('mapping-backup'))
-    target = tmp_path.parent/(tmp_path.name+'-mapping-restored')
-    completed(s.backups, s.backups.enqueue('mapping-restore', upload_id=upload(s.backups, archive['archive_path']), destination=str(target)))
+    target = tmp_path.parent / (tmp_path.name + '-mapping-restored')
+    completed(
+        s.backups,
+        s.backups.enqueue(
+            'mapping-restore', upload_id=upload(s.backups, archive['archive_path']), destination=str(target)
+        ),
+    )
     restored = Services(target)
     assert restored.realignment.list(eid, 1)[0] == before
     assert decide(restored, item['request_id'])['draft']['alignment_valid']
@@ -314,11 +445,25 @@ def test_alignment_model_receives_full_glossary_and_guidelines_once(library):
 
     services, project, eid, _ = library
     guide = 'Preserve every qualification and uncertainty.\n' * 10
-    services.policies.save('alignment-standard', PolicyInput(name='Canonical standard', scope='project',
-        scope_id=project['project']['project_id'], guidelines={'translation': guide}, entries=[
-            {'entry_id': 'here', 'headword': 'བོད་', 'preferred': 'Tibetan'},
-            {'entry_id': 'elsewhere', 'headword': 'རིག་པ་', 'preferred': 'awareness', 'grammatical_forms': 'exact original value'},
-        ]), 'alignment-standard')
+    services.policies.save(
+        'alignment-standard',
+        PolicyInput(
+            name='Canonical standard',
+            scope='project',
+            scope_id=project['project']['project_id'],
+            guidelines={'translation': guide},
+            entries=[
+                {'entry_id': 'here', 'headword': 'བོད་', 'preferred': 'Tibetan'},
+                {
+                    'entry_id': 'elsewhere',
+                    'headword': 'རིག་པ་',
+                    'preferred': 'awareness',
+                    'grammatical_forms': 'exact original value',
+                },
+            ],
+        ),
+        'alignment-standard',
+    )
     save(services, eid)
     item = request(services, eid)
     cli = MappingCli(services)
@@ -326,21 +471,46 @@ def test_alignment_model_receives_full_glossary_and_guidelines_once(library):
     supplied = cli.calls[0]['context']
     compact = supplied['policy']
     glossary = compact['glossary']
-    entries = [{key: value for key, value in {**glossary['common_fields'],
-        **dict(zip(glossary['columns'], row, strict=True))}.items() if value is not None} for row in glossary['rows']]
+    entries = [
+        {
+            key: value
+            for key, value in {
+                **glossary['common_fields'],
+                **dict(zip(glossary['columns'], row, strict=True)),
+            }.items()
+            if value is not None
+        }
+        for row in glossary['rows']
+    ]
     with services.workspace.repo.connection() as db:
         req = services.workspace.repo.load(db, item['request_id'])
         retained = services.workspace.repo.document(db, req['context_ref'])
         assert entries == retained['policy']['entries']
         assert retained['policy']['collections'][0]['guidelines']['translation'] == guide
-        restored = {**supplied, 'source_tokens': {**supplied['source_tokens'],
-            'tokens': [dict(zip(supplied['source_tokens']['tokens']['columns'], row, strict=True)) for row in supplied['source_tokens']['tokens']['rows']]},
-            'target_tokens': [dict(zip(supplied['target_tokens']['columns'], row, strict=True)) for row in supplied['target_tokens']['rows']]}
-        assert {key: value for key, value in restored.items() if key != 'policy'} == {key: value for key, value in retained.items() if key != 'policy'}
+        restored = {
+            **supplied,
+            'source_tokens': {
+                **supplied['source_tokens'],
+                'tokens': [
+                    dict(zip(supplied['source_tokens']['tokens']['columns'], row, strict=True))
+                    for row in supplied['source_tokens']['tokens']['rows']
+                ],
+            },
+            'target_tokens': [
+                dict(zip(supplied['target_tokens']['columns'], row, strict=True))
+                for row in supplied['target_tokens']['rows']
+            ],
+        }
+        assert {key: value for key, value in restored.items() if key != 'policy'} == {
+            key: value for key, value in retained.items() if key != 'policy'
+        }
         assert services.realignment.TOKEN_TABLE_NOTE in cli.calls[0]['instructions']
         assert compact['policy_snapshot_ref'] == item['policy_ref']
     assert compact['guidelines'][0]['sections']['translation'] == guide
-    assert all('guidelines' not in collection and 'entries' not in collection for collection in compact['collections'])
+    assert all(
+        'guidelines' not in collection and 'entries' not in collection
+        for collection in compact['collections']
+    )
     assert {entry['entry_id'] for entry in entries} == {'here', 'elsewhere'}
 
 
@@ -354,11 +524,22 @@ def test_alignment_token_tables_are_lossless_and_fit_a_long_passage_budget():
 
     # Conservative byte budgeting counts repeated field names; table columns
     # preserve even whitespace and repeated occurrences without that duplication.
-    tokens = [{'token_id': i + 1, 'start': i * 3, 'end': i * 3 + 3,
-               'text': 'བོད' if i % 2 else ' \u00a0 ', 'kind': 'lexical' if i % 2 else 'whitespace'} for i in range(400)]
-    context = {'source_tokens': {'tokens': tokens, 'token_snapshot_id': 'exact-source-snapshot'},
-               'target_tokens': copy.deepcopy(tokens), 'whole_source': {'source_text': 'whole source ' * 3300},
-               'policy': {'guidelines': ['full guide ' * 10500], 'glossary': {'all_fields': 'retained'}}}
+    tokens = [
+        {
+            'token_id': i + 1,
+            'start': i * 3,
+            'end': i * 3 + 3,
+            'text': 'བོད' if i % 2 else ' \u00a0 ',
+            'kind': 'lexical' if i % 2 else 'whitespace',
+        }
+        for i in range(400)
+    ]
+    context = {
+        'source_tokens': {'tokens': tokens, 'token_snapshot_id': 'exact-source-snapshot'},
+        'target_tokens': copy.deepcopy(tokens),
+        'whole_source': {'source_text': 'whole source ' * 3300},
+        'policy': {'guidelines': ['full guide ' * 10500], 'glossary': {'all_fields': 'retained'}},
+    }
     before = copy.deepcopy(context)
     projected = Realignment.model_context(context)
     for table in [projected['source_tokens']['tokens'], projected['target_tokens']]:
@@ -366,7 +547,10 @@ def test_alignment_token_tables_are_lossless_and_fit_a_long_passage_budget():
     assert projected['policy'] == context['policy'] and projected['whole_source'] == context['whole_source']
     assert context == before
     raw_prompt = {'context': context, 'instructions': 'Fixed instructions.'}
-    compact_prompt = {'context': projected, 'instructions': 'Fixed instructions.\n' + Realignment.TOKEN_TABLE_NOTE}
+    compact_prompt = {
+        'context': projected,
+        'instructions': 'Fixed instructions.\n' + Realignment.TOKEN_TABLE_NOTE,
+    }
     schema = json_bytes(AlignmentResponse.model_json_schema())
     preflight = {'effective_context_window': 258400}
     profile = ExecutionProfile()

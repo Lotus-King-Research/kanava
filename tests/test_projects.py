@@ -22,14 +22,19 @@ def test_create_exact_retry_and_defaults(work):
 def test_source_edit_derives_without_changing_original_or_editions(work, segmented):
     w, p, *_ = work
     original = segmented["source_edition"]
-    result = p.derive_source(original["source_edition_id"], "བོད་ ཡིག་གསར།", "Corrected reading", "Correct transcription", 1, "edit1")
+    result = p.derive_source(
+        original["source_edition_id"], "བོད་ ཡིག་གསར།", "Corrected reading", "Correct transcription", 1, "edit1"
+    )
     with w.repo.connection() as db:
         retained, revision = w.repo.entity(db, original["source_edition_id"], SourceEdition, "source_edition")
         assert revision == 1 and retained.model_dump() == original
         assert w.version(db, retained.active_text_version_id).source_text == "བོད་ ཡིག།\n\nཆོས།"
         assert len(w.repo.entities(db, "translation_edition")) == 4
         assert all(e["parent_edition_id"] for e in result["editions"])
-        assert all(w.edition(db, e["translation_edition_id"]).text_version_id == original["active_text_version_id"] for e in segmented["editions"])
+        assert all(
+            w.edition(db, e["translation_edition_id"]).text_version_id == original["active_text_version_id"]
+            for e in segmented["editions"]
+        )
         assert db.execute("SELECT count(*) FROM heads").fetchone()[0] == 0
 
 

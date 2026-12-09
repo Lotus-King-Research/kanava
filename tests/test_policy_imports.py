@@ -330,6 +330,7 @@ def test_import_acceptance_and_policy_restore_keep_request_actor(library, actor)
         repo = services.workspace.repo
         acceptance = repo.load(db, candidate['preview_id'] + '_accepted')
         assert acceptance['actor'] == actor
-        row = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='policy.restored'",
-                         (policy_id,)).fetchone()
+        row = db.execute(
+            "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='policy.restored'", (policy_id,)
+        ).fetchone()
         assert repo.document(db, row[0])['actor'] == actor

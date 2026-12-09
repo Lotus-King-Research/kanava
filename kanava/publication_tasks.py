@@ -1,4 +1,5 @@
 """Durable, cancellable publication batches with an owned renderer subprocess."""
+
 from __future__ import annotations
 
 import fcntl
@@ -40,16 +41,31 @@ class PublicationTasks:
                 # A replay must not make a completed task appear newly queued.
                 current, version = self._get(db, prior['task_id'])
                 return {**current, 'entity_version': version}
-            document = self.r.load(db, request.render.document_id, PublicationDocument, 'publication_document')
+            document = self.r.load(
+                db, request.render.document_id, PublicationDocument, 'publication_document'
+            )
             if document.project_id != project_id:
                 fail('TARGET_MISMATCH', 'The publication document belongs to another project.')
             if not request.render.formats or len(request.render.formats) != len(set(request.render.formats)):
                 fail('SCHEMA_INVALID', 'Choose each publication format exactly once.')
-            task = {'schema_version': 1, 'task_id': identity('publication_task_'), 'project_id': project_id,
-                'document_id': document.document_id, 'document_ref': self.r.reference(db, document.document_id),
-                'formats': request.render.formats, 'title': document.title, 'mode': document.mode,
-                'state': 'queued', 'attempt_id': None, 'attempts': 0, 'publication_id': None,
-                'result_ref': None, 'error': None, 'created_at': now(), 'updated_at': now()}
+            task = {
+                'schema_version': 1,
+                'task_id': identity('publication_task_'),
+                'project_id': project_id,
+                'document_id': document.document_id,
+                'document_ref': self.r.reference(db, document.document_id),
+                'formats': request.render.formats,
+                'title': document.title,
+                'mode': document.mode,
+                'state': 'queued',
+                'attempt_id': None,
+                'attempts': 0,
+                'publication_id': None,
+                'result_ref': None,
+                'error': None,
+                'created_at': now(),
+                'updated_at': now(),
+            }
             version = self.r.put_entity(db, task['task_id'], 'publication_task', task, 0, project_id)
             result = {**task, 'entity_version': version}
             self.r.finish_operation(db, request.operation_id, payload, result)
@@ -61,12 +77,17 @@ class PublicationTasks:
             fail('SCHEMA_INVALID', 'Choose a valid publication-task page.')
         with self.r.connection() as db:
             self.r.entity(db, project_id, kind='project')
-            rows = db.execute("SELECT rowid,id FROM entities WHERE project_id=? AND kind='publication_task' "
-                'AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?', (project_id, before, before, limit + 1)).fetchall()
+            rows = db.execute(
+                "SELECT rowid,id FROM entities WHERE project_id=? AND kind='publication_task' "
+                'AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?',
+                (project_id, before, before, limit + 1),
+            ).fetchall()
             items = []
             for row in rows[:limit]:
                 task, version = self._get(db, row['id'])
-                removed = bool(task['publication_id'] and self.s.publications.removed(db, task['publication_id']))
+                removed = bool(
+                    task['publication_id'] and self.s.publications.removed(db, task['publication_id'])
+                )
                 items.append({**task, 'entity_version': version, 'publication_removed': removed})
             return {'items': items, 'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None}
 
@@ -82,16 +103,22 @@ class PublicationTasks:
                 result = {**task, 'entity_version': version, 'already_completed': True}
             else:
                 if version != request.expected_version:
-                    fail('REVISION_CONFLICT', 'The export task changed. Refresh its status before acting.', 409)
+                    fail(
+                        'REVISION_CONFLICT', 'The export task changed. Refresh its status before acting.', 409
+                    )
                 if request.action == 'cancel':
                     if task['state'] not in {'queued', 'running', 'paused'}:
                         fail('TASK_STATE_INVALID', 'This task is no longer active.', 409)
                     task.update(state='cancelled', error=None, attempt_id=None, updated_at=now())
                 else:
                     if task['state'] not in {'failed', 'cancelled', 'paused'}:
-                        fail('TASK_STATE_INVALID', 'Only a stopped or failed publication can be retried.', 409)
+                        fail(
+                            'TASK_STATE_INVALID', 'Only a stopped or failed publication can be retried.', 409
+                        )
                     task.update(state='queued', error=None, attempt_id=None, updated_at=now())
-                version = self.r.put_entity(db, task_id, 'publication_task', task, version, task['project_id'])
+                version = self.r.put_entity(
+                    db, task_id, 'publication_task', task, version, task['project_id']
+                )
                 result = {**task, 'entity_version': version}
             self.r.finish_operation(db, request.operation_id, payload, result)
         if request.action == 'cancel' and self.process_task == task_id and self.process is not None:
@@ -108,17 +135,25 @@ class PublicationTasks:
     def completed(self, db, task_id, attempt_id, snapshot):
         self.guard(db, task_id, attempt_id)
         task, version = self._get(db, task_id)
-        task.update(state='completed', publication_id=snapshot.publication_id,
-                    result_ref=self.r.reference(db, snapshot.publication_id), error=None, updated_at=now())
+        task.update(
+            state='completed',
+            publication_id=snapshot.publication_id,
+            result_ref=self.r.reference(db, snapshot.publication_id),
+            error=None,
+            updated_at=now(),
+        )
         self.r.put_entity(db, task_id, 'publication_task', task, version, task['project_id'])
 
     def render_attempt(self, task_id, attempt_id):
         with self.r.connection() as db:
             task = self.guard(db, task_id, attempt_id)
-        return self.s.publications.render(task['project_id'], PublicationRender(
-            document_id=task['document_id'], formats=task['formats']), 'render:' + task_id,
+        return self.s.publications.render(
+            task['project_id'],
+            PublicationRender(document_id=task['document_id'], formats=task['formats']),
+            'render:' + task_id,
             guard=lambda db: self.guard(db, task_id, attempt_id),
-            completed=lambda db, snapshot: self.completed(db, task_id, attempt_id, snapshot))
+            completed=lambda db, snapshot: self.completed(db, task_id, attempt_id, snapshot),
+        )
 
     def start(self):
         if self.thread and self.thread.is_alive():
@@ -146,18 +181,27 @@ class PublicationTasks:
                 # Old attempts lose authority immediately. Their process guardians
                 # also stop them after parent death; retries get a new attempt ID.
                 with self.r.transaction() as db:
-                    for row in db.execute("SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='running'").fetchall():
+                    for row in db.execute(
+                        "SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='running'"
+                    ).fetchall():
                         task, version = self._get(db, row['id'])
-                        task.update(state='paused', attempt_id=None, error='Export interrupted. Retry from the saved document.', updated_at=now())
-                        self.r.put_entity(db, task['task_id'], 'publication_task', task, version, task['project_id'])
+                        task.update(
+                            state='paused',
+                            attempt_id=None,
+                            error='Export interrupted. Retry from the saved document.',
+                            updated_at=now(),
+                        )
+                        self.r.put_entity(
+                            db, task['task_id'], 'publication_task', task, version, task['project_id']
+                        )
                 while not self.stop_event.is_set():
                     try:
                         if not self.run_next():
-                            self.wake.wait(.5)
+                            self.wake.wait(0.5)
                             self.wake.clear()
                     except Exception as exc:
                         self.error = f'{type(exc).__name__}: {exc}'
-                        self.stop_event.wait(.5)
+                        self.stop_event.wait(0.5)
             finally:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
@@ -166,12 +210,20 @@ class PublicationTasks:
 
     def run_next(self):
         with self.r.transaction() as db:
-            row = db.execute("SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='queued' ORDER BY rowid LIMIT 1").fetchone()
+            row = db.execute(
+                "SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='queued' ORDER BY rowid LIMIT 1"
+            ).fetchone()
             if not row:
                 return False
             task, version = self._get(db, row['id'])
             attempt_id = identity('publication_attempt_')
-            task.update(state='running', attempt_id=attempt_id, attempts=task['attempts'] + 1, error=None, updated_at=now())
+            task.update(
+                state='running',
+                attempt_id=attempt_id,
+                attempts=task['attempts'] + 1,
+                error=None,
+                updated_at=now(),
+            )
             self.r.put_entity(db, task['task_id'], 'publication_task', task, version, task['project_id'])
         folder = self.r.directory / 'runtime' / task['task_id'] / attempt_id
         command = self.renderer_command(task['task_id'], attempt_id)
@@ -182,10 +234,14 @@ class PublicationTasks:
             spec.write_text(json.dumps({'command': command, 'parent_pid': os.getpid()}))
             with (folder / 'stdout.txt').open('wb') as stdout, (folder / 'stderr.txt').open('wb') as stderr:
                 self.process_task = task['task_id']
-                self.process = subprocess.Popen([sys.executable, str(Path(__file__).with_name('cli_host.py')), str(spec)],
-                    stdout=stdout, stderr=stderr, start_new_session=True)
+                self.process = subprocess.Popen(
+                    [sys.executable, str(Path(__file__).with_name('cli_host.py')), str(spec)],
+                    stdout=stdout,
+                    stderr=stderr,
+                    start_new_session=True,
+                )
                 while self.process.poll() is None:
-                    if self.stop_event.wait(.1):
+                    if self.stop_event.wait(0.1):
                         Cli.stop(self.process)
                         break
                     with self.r.connection() as db:
@@ -194,7 +250,9 @@ class PublicationTasks:
                         Cli.stop(self.process)
                         break
                 if self.process.poll() not in {0, None}:
-                    reason = 'The renderer stopped without publishing a complete batch. Its logs are retained.'
+                    reason = (
+                        'The renderer stopped without publishing a complete batch. Its logs are retained.'
+                    )
         except Exception as exc:
             reason = f'{type(exc).__name__}: {exc}'
         finally:
@@ -204,7 +262,13 @@ class PublicationTasks:
         with self.r.transaction() as db:
             current, version = self._get(db, task['task_id'])
             if current['state'] == 'running' and current['attempt_id'] == attempt_id:
-                current.update(state='paused' if self.stop_event.is_set() else 'failed', attempt_id=None,
-                    error=reason or 'Export completion unconfirmed. Retry from the saved document.', updated_at=now())
-                self.r.put_entity(db, task['task_id'], 'publication_task', current, version, current['project_id'])
+                current.update(
+                    state='paused' if self.stop_event.is_set() else 'failed',
+                    attempt_id=None,
+                    error=reason or 'Export completion unconfirmed. Retry from the saved document.',
+                    updated_at=now(),
+                )
+                self.r.put_entity(
+                    db, task['task_id'], 'publication_task', current, version, current['project_id']
+                )
         return True

@@ -14,8 +14,13 @@ def draft_status(document, scope=None):
 
 
 def object_identity(content):
-    return " · ".join([content.external_pair_id, *(content.roles or [content.role]),
-                       *([content.kind.capitalize() + " source object"] if content.kind != "text" else [])])
+    return " · ".join(
+        [
+            content.external_pair_id,
+            *(content.roles or [content.role]),
+            *([content.kind.capitalize() + " source object"] if content.kind != "text" else []),
+        ]
+    )
 
 
 def note_segment(data, segments):
@@ -26,8 +31,12 @@ def note_segment(data, segments):
 
 
 def note_order_fields(data, segment_id):
-    return (segment_id, data['type'], data.get('parent_annotation_id'),
-            data.get('created_at') or data.get('updated_at', ''))
+    return (
+        segment_id,
+        data['type'],
+        data.get('parent_annotation_id'),
+        data.get('created_at') or data.get('updated_at', ''),
+    )
 
 
 def order_note_ids(notes):

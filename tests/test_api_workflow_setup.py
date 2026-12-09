@@ -1,6 +1,5 @@
 """An API client can install policy before any machine stage, using the existing job controls."""
 
-
 import pytest
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
@@ -45,30 +44,55 @@ def test_word_edition_setup_choice_applies_to_later_editions_and_languages(clien
     expected = ['close', 'readable'] if include_word else ['readable']
     assert [edition['purpose'] for edition in project['editions']] == expected
 
-    conflict = http.post('/api/projects', headers={'X-Operation-Id': 'import1'}, json={
-        'title': 'Policy setup', 'text': 'བོད་ ཡིག།', 'auto_process': False,
-        'include_word_translation': not include_word})
+    conflict = http.post(
+        '/api/projects',
+        headers={'X-Operation-Id': 'import1'},
+        json={
+            'title': 'Policy setup',
+            'text': 'བོད་ ཡིག།',
+            'auto_process': False,
+            'include_word_translation': not include_word,
+        },
+    )
     assert conflict.status_code == 409 and conflict.json()['code'] == 'IDEMPOTENCY_CONFLICT'
-    edit = http.patch(path + '/management', json={'operation_id': 'edit', 'expected_version': 1,
-        'title': 'Renamed project', 'include_word_translation': not include_word})
+    edit = http.patch(
+        path + '/management',
+        json={
+            'operation_id': 'edit',
+            'expected_version': 1,
+            'title': 'Renamed project',
+            'include_word_translation': not include_word,
+        },
+    )
     assert edit.status_code == 422
     assert http.get(path).json()['project']['include_word_translation'] is include_word
 
-    language = http.post(path + '/languages', json={
-        'operation_id': 'add-french', 'language': 'fr', 'source_edition_id': source['source_edition_id'],
-        'expected_text_version_id': source['active_text_version_id']})
+    language = http.post(
+        path + '/languages',
+        json={
+            'operation_id': 'add-french',
+            'language': 'fr',
+            'source_edition_id': source['source_edition_id'],
+            'expected_text_version_id': source['active_text_version_id'],
+        },
+    )
     assert language.status_code == 200, language.text
     assert [edition['purpose'] for edition in language.json()['editions']] == expected
 
-    body = {'name': 'Close rendering', 'purpose': 'close', 'source_edition_id': source['source_edition_id'],
-            'text_version_id': source['active_text_version_id']}
+    body = {
+        'name': 'Close rendering',
+        'purpose': 'close',
+        'source_edition_id': source['source_edition_id'],
+        'text_version_id': source['active_text_version_id'],
+    }
     close = http.post(path + '/editions', headers={'X-Operation-Id': 'add-close'}, json=body)
     if include_word:
         assert close.status_code == 200, close.text
     else:
         assert close.status_code == 409 and close.json()['code'] == 'WORD_TRANSLATION_DISABLED'
-    custom = http.post(path + '/editions', headers={'X-Operation-Id': 'add-custom'},
-                       json={**body, 'purpose': 'custom'})
+    custom = http.post(
+        path + '/editions', headers={'X-Operation-Id': 'add-custom'}, json={**body, 'purpose': 'custom'}
+    )
     assert custom.status_code == 200, custom.text
 
 
@@ -88,7 +112,9 @@ def test_deferred_import_pins_installed_policy_when_resumed(client):
         "/api/policies/translation-standard",
         headers={"X-Operation-Id": "install-policy"},
         json={
-            "name": "Translation standard", "scope": "project", "scope_id": project_id,
+            "name": "Translation standard",
+            "scope": "project",
+            "scope_id": project_id,
             "guidelines": guidelines,
             "entries": [{"entry_id": "tibetan", "headword": "བོད་", "preferred": "Tibetan"}],
         },
@@ -109,7 +135,10 @@ def test_deferred_import_pins_installed_policy_when_resumed(client):
         binding = translation["context"]["policies"][edition_id]
         retained = translation["context"]["policy_documents"][binding["rules_ref"]]
         glossary = retained["glossary"]
-        entry = {**glossary["common_fields"], **dict(zip(glossary["columns"], glossary["rows"][0], strict=True))}
+        entry = {
+            **glossary["common_fields"],
+            **dict(zip(glossary["columns"], glossary["rows"][0], strict=True)),
+        }
         assert entry["preferred"] == "Tibetan"
         assert retained["guidelines"][0]["sections"] == guidelines
         state = http.get(f"/api/editions/{edition_id}/segments/1").json()
@@ -126,7 +155,8 @@ def test_import_retry_cannot_change_processing_choice(client):
     http, _ = client
     create(http, auto_process=False)
     response = http.post(
-        "/api/projects", headers={"X-Operation-Id": "import1"},
+        "/api/projects",
+        headers={"X-Operation-Id": "import1"},
         json={"title": "Policy setup", "text": "བོད་ ཡིག།", "auto_process": True},
     )
     assert response.status_code == 409
@@ -135,20 +165,31 @@ def test_import_retry_cannot_change_processing_choice(client):
 
 @pytest.mark.parametrize(('mode', 'expected_groups'), [('batch', 2), ('whole', 1)])
 @pytest.mark.parametrize('include_word', [False, True])
-def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(client, mode, expected_groups, include_word):
+def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
+    client, mode, expected_groups, include_word
+):
     http, services = client
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
-    project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': mode, 'batch_size': 2},
-                     include_word_translation=include_word)
+    project = create(
+        http,
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+        processing={'mode': mode, 'batch_size': 2},
+        include_word_translation=include_word,
+    )
     project_id, job_id = project['project']['project_id'], project['job_id']
     assert project['project']['processing'] == {'mode': mode, 'batch_size': 2}
     # A project edit changes later runs without rebinding a queued run.
-    patch = http.patch(f'/api/projects/{project_id}/management', json={
-        'operation_id': 'change-mode', 'expected_version': 1, 'title': 'Policy setup',
-        'processing': {'mode': 'segment', 'batch_size': 2},
-    })
+    patch = http.patch(
+        f'/api/projects/{project_id}/management',
+        json={
+            'operation_id': 'change-mode',
+            'expected_version': 1,
+            'title': 'Policy setup',
+            'processing': {'mode': 'segment', 'batch_size': 2},
+        },
+    )
     assert patch.status_code == 200, patch.text
     assert patch.json()['processing']['mode'] == 'segment'
     assert services.pipeline.run_next()
@@ -159,9 +200,14 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
     assert [operation for operation, _ in fixture.calls].count('segmentation') == 1
     assert [operation for operation, _ in fixture.calls].count('tokenization') == 0
     assert [operation for operation, _ in fixture.calls].count('translation') == expected_groups
-    assert [operation for operation, _ in fixture.calls].count('review') == (1 + include_word) * expected_groups
-    assert all('policy_documents' in prompt['context']['shared']
-               for operation, prompt in fixture.calls if operation == 'translation')
+    assert [operation for operation, _ in fixture.calls].count('review') == (
+        1 + include_word
+    ) * expected_groups
+    assert all(
+        'policy_documents' in prompt['context']['shared']
+        for operation, prompt in fixture.calls
+        if operation == 'translation'
+    )
     for edition in project['editions']:
         eid = edition['translation_edition_id']
         for sid in range(1, 5):
@@ -183,7 +229,9 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
-    project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'}, include_word_translation=True)
+    project = create(
+        http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'}, include_word_translation=True
+    )
     job_id = project['job_id']
 
     def break_alignment(operation, value):
@@ -212,8 +260,9 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
             assert http.get(f'/api/editions/{eid}/segments/2').json()['proposals']
         services.pipeline.stopping.clear()
     elif scenario == 'rate_limit':
-        fixture.fail_request = lambda operation, _: operation == 'translation' and sum(
-            op == 'translation' for op, _ in fixture.calls) > 1
+        fixture.fail_request = lambda operation, _: (
+            operation == 'translation' and sum(op == 'translation' for op, _ in fixture.calls) > 1
+        )
 
     assert services.pipeline.run_next()
     run = http.get(f'/api/jobs/{job_id}').json()['run']
@@ -227,13 +276,15 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
         translated_revisions[eid] = saved['head']['pair_revision_id']
         waiting = http.get(f'/api/editions/{eid}/segments/2').json()
         assert waiting['head'] is None and not waiting['ready']
-        proposal, = waiting['proposals']
+        (proposal,) = waiting['proposals']
         assert proposal['state'] == 'pending' and proposal['new_text'] == 'Tibetan text.'
         assert proposal['request_id'] and proposal['attempt_id']
         if edition['purpose'] == 'readable':
             assert proposal['proposed_alignment'] is None
 
-    assert len([1 for operation, _ in fixture.calls if operation == 'translation']) == (2 if scenario == 'rate_limit' else 3)
+    assert len([1 for operation, _ in fixture.calls if operation == 'translation']) == (
+        2 if scenario == 'rate_limit' else 3
+    )
     fixture.fail_request = lambda *_: False
     fixture.transform_result = None
     assert http.post(f'/api/jobs/{job_id}/control', json={'action': 'retry'}).status_code == 200
@@ -241,8 +292,10 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
     calls = [prompt for operation, prompt in fixture.calls if operation == 'translation']
-    assert all({key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'} == calls[0]
-               for prompt in calls)
+    assert all(
+        {key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'} == calls[0]
+        for prompt in calls
+    )
     repair = calls[-1]['previous_attempt_diagnostics']
     assert repair['error']['code'] in {'ALIGNMENT_REFERENCE_INVALID', 'VALIDATION_FAILED'}
     assert 'passage 2' in repair['error']['message']
@@ -270,10 +323,17 @@ def test_single_unaligned_translation_can_be_taken_into_a_draft(client):
     fixture.transform_result = break_alignment
     assert services.pipeline.run_next()
     state = http.get(f'/api/editions/{eid}/segments/1').json()
-    proposal, = state['proposals']
+    (proposal,) = state['proposals']
     assert state['head'] is None and not state['ready']
-    accepted = http.post('/api/proposals/decide', json={'decision': 'accept', 'client_id': 'operator',
-        'operation_id': 'take-generated-text', 'proposal_ids': [proposal['proposal_id']]})
+    accepted = http.post(
+        '/api/proposals/decide',
+        json={
+            'decision': 'accept',
+            'client_id': 'operator',
+            'operation_id': 'take-generated-text',
+            'proposal_ids': [proposal['proposal_id']],
+        },
+    )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()['draft']['text'] == 'Tibetan text.'
     assert not accepted.json()['draft']['alignment_valid']
@@ -305,6 +365,7 @@ def test_batch_timeout_retries_the_exact_retained_request(client, stage):
     assert detail['run']['state'] == 'failed', detail
     assert detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
     calls = [prompt for operation, prompt in fixture.calls if belongs(operation, prompt)]
+
     def retained(prompt):
         return {key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'}
 
@@ -329,7 +390,9 @@ def test_batch_timeout_retries_the_exact_retained_request(client, stage):
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
     assert detail['run']['completed_segments'] == 4
-    assert [retained(prompt) for operation, prompt in fixture.calls if belongs(operation, prompt)] == [calls[0]]
+    assert [retained(prompt) for operation, prompt in fixture.calls if belongs(operation, prompt)] == [
+        calls[0]
+    ]
     assert all(len(state(sid)['reviews']) == 1 for sid in range(1, 5))
 
 
@@ -343,8 +406,20 @@ def test_native_botok_tokenization_preserves_exact_source_and_reuses_snapshot(cl
         provenance = repo.artifact(db, {'actor': 'test source boundaries'})
     from kanava.contracts import SegmentProposal
 
-    services.projects.segment(version, [SegmentProposal(text=text, type='prose', formatting='body',
-        list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
+    services.projects.segment(
+        version,
+        [
+            SegmentProposal(
+                text=text,
+                type='prose',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ],
+        provenance,
+    )
     path = f'/api/sources/{version}/segments/1/tokenize'
     response = http.post(path)
     assert response.status_code == 200, response.text
@@ -369,7 +444,11 @@ def test_batch_that_cannot_fit_reports_context_error_without_splitting(client, m
     execute = fixture.execute
 
     def check(request_id, operation, prompt, *args, **kwargs):
-        ids = [item['target_segment_id'] for item in prompt['context'].get('items', []) if 'target_segment_id' in item]
+        ids = [
+            item['target_segment_id']
+            for item in prompt['context'].get('items', [])
+            if 'target_segment_id' in item
+        ]
         checked.append(ids)
         if len(ids) > 2:
             fail('CONTEXT_TOO_LARGE', 'Complete request exceeds the configured context window.')

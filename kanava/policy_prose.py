@@ -17,8 +17,13 @@ def set_prose(value, key, part):
 
 
 def semantic_entry(entry):
-    result = {key: value for key, value in entry.items()
-              if key not in {'collection_revision', 'collection_id', 'entry_id', 'prose_marks'}}
-    result['references'] = [{key: value for key, value in ref.items() if key != 'passage_marks'}
-                            for ref in result.get('references', [])]
+    result = {
+        key: value
+        for key, value in entry.items()
+        if key not in {'collection_revision', 'collection_id', 'entry_id', 'prose_marks'}
+    }
+    result['references'] = [
+        {key: value for key, value in ref.items() if key != 'passage_marks'}
+        for ref in result.get('references', [])
+    ]
     return result

@@ -1,4 +1,5 @@
 """Loopback HTTP application. The GUI calls local domain services, never a model API."""
+
 from __future__ import annotations
 
 import asyncio
@@ -109,7 +110,9 @@ class Services:
         self.word_drafts = WordDrafts(self)
         self.editor.word_draft_target = self.word_drafts.target
         self.projects.on_tokenized = self.realignment.on_tokenized
-        self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(version_id, segment_id, db=db)
+        self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(
+            version_id, segment_id, db=db
+        )
         self.editor.on_committed = self.pipeline.queue_review
         self.editor.on_reviewed = self.pipeline.fixes.review_created
         self.editor.fix_status = self.pipeline.fixes.status
@@ -135,7 +138,9 @@ class Services:
         self.golden = GoldenEditions(self)
 
 
-def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
+def create_app(
+    directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True
+) -> FastAPI:
     services = Services(directory)
     workflow_status = StatusCache(services)
 
@@ -152,9 +157,13 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         finally:
             workflow_status.close()
             if enable_workers:
-                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop),
-                                     asyncio.to_thread(services.concordance.sources.stop), asyncio.to_thread(services.backups.stop),
-                                     asyncio.to_thread(services.publication_tasks.stop))
+                await asyncio.gather(
+                    asyncio.to_thread(services.pipeline.stop),
+                    asyncio.to_thread(services.resource_worker.stop),
+                    asyncio.to_thread(services.concordance.sources.stop),
+                    asyncio.to_thread(services.backups.stop),
+                    asyncio.to_thread(services.publication_tasks.stop),
+                )
 
     app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
@@ -165,22 +174,41 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     imported_routes(app, services)
 
     hosts = set(allowed_hosts or ["127.0.0.1", "localhost", "::1"])
-    origins = set(allowed_origins or ["http://127.0.0.1:8743", "http://localhost:8743", "http://127.0.0.1:4173", "http://localhost:4173"])
+    origins = set(
+        allowed_origins
+        or [
+            "http://127.0.0.1:8743",
+            "http://localhost:8743",
+            "http://127.0.0.1:4173",
+            "http://localhost:4173",
+        ]
+    )
 
     @app.middleware("http")
     async def local_boundary(request: Request, call_next):
         if request.url.hostname not in hosts:
-            return JSONResponse({"code": "HOST_FORBIDDEN", "message": "Kanava serves this computer only."}, status_code=403)
+            return JSONResponse(
+                {"code": "HOST_FORBIDDEN", "message": "Kanava serves this computer only."}, status_code=403
+            )
         origin = request.headers.get("origin")
         if origin and origin not in origins:
-            return JSONResponse({"code": "ORIGIN_FORBIDDEN", "message": "This origin cannot access the local library."}, status_code=403)
+            return JSONResponse(
+                {"code": "ORIGIN_FORBIDDEN", "message": "This origin cannot access the local library."},
+                status_code=403,
+            )
         if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.headers.get("x-kanava-client"):
-            return JSONResponse({"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."}, status_code=403)
+            return JSONResponse(
+                {"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."},
+                status_code=403,
+            )
         keys = request.scope.get("kanava.project_keys")
         if keys is None and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             _, keys = await request_keys(app, request)
         operation_token = OPERATION_PROJECT.set(partial(project_for_keys, keys=keys) if keys else None)
-        actor_token = AUDIT_ACTOR.set(request.scope.get("kanava.actor") or ("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user"))
+        actor_token = AUDIT_ACTOR.set(
+            request.scope.get("kanava.actor")
+            or ("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user")
+        )
         credential_token = AUDIT_CREDENTIAL.set(request.scope.get("kanava.credential_id"))
         account_token = AUDIT_ACCOUNT.set(request.scope.get("kanava.account"))
         project_token = SHARED_PROJECT.set(request.scope.get("kanava.shared_project"))
@@ -194,7 +222,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             OPERATION_PROJECT.reset(operation_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        )
         return response
 
     @app.exception_handler(KanavaError)
@@ -204,11 +235,22 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.exception_handler(ValidationError)
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
-        result = {"code": "SCHEMA_INVALID", "message": "The request does not match the required contract.",
-                  "diagnostics": [{"path": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}
-        if isinstance(exc, RequestValidationError) and request.method == "POST" and request.url.path == "/api/concordance/query":
+        result = {
+            "code": "SCHEMA_INVALID",
+            "message": "The request does not match the required contract.",
+            "diagnostics": [
+                {"path": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()
+            ],
+        }
+        if (
+            isinstance(exc, RequestValidationError)
+            and request.method == "POST"
+            and request.url.path == "/api/concordance/query"
+        ):
             representation = request.query_params.get("format", "full")
-            await asyncio.to_thread(services.concordance.record_rejected_query, exc.body, representation, result)
+            await asyncio.to_thread(
+                services.concordance.record_rejected_query, exc.body, representation, result
+            )
         return JSONResponse(result, status_code=422)
 
     system.register_system_routes(app, services)

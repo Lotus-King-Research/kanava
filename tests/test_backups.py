@@ -296,7 +296,9 @@ def test_backup_preferences_sent_again_with_their_operation_apply_once(library):
     with pytest.raises(KanavaError) as reused:
         b.save_preferences({**data, "interval_minutes": 180}, prefs["version"], "backup-preferences-once")
     assert reused.value.code == "IDEMPOTENCY_CONFLICT"
-    later = b.save_preferences({**data, "interval_minutes": 180}, first["version"], "backup-preferences-twice")
+    later = b.save_preferences(
+        {**data, "interval_minutes": 180}, first["version"], "backup-preferences-twice"
+    )
     assert (later["data"]["interval_minutes"], later["version"]) == (180, first["version"] + 1)
     # Without an operation, a stale version is still refused.
     with pytest.raises(KanavaError):
@@ -480,11 +482,15 @@ def test_http_backup_download_upload_restore_and_preferences(tmp_path):
             "interval_minutes": 240,
             "directory": str(tmp_path / "custom-backups"),
         }
-        preferences = client.put(
-            "/api/backups/preferences",
-            headers={**headers, "X-Operation-Id": "preferences-before-backup"},
-            json={"data": archived, "expected_version": status["version"]},
-        ).raise_for_status().json()
+        preferences = (
+            client.put(
+                "/api/backups/preferences",
+                headers={**headers, "X-Operation-Id": "preferences-before-backup"},
+                json={"data": archived, "expected_version": status["version"]},
+            )
+            .raise_for_status()
+            .json()
+        )
         task = client.post("/api/backups", headers=headers).json()
         completed(s.backups, task)
         archive = client.get("/api/backups/" + task["task_id"] + "/download")

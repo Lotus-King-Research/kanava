@@ -164,12 +164,12 @@ def segments(body: bytes):
                     break
             if not length or index + length > end:
                 raise DamagedNode("truncated literal")
-            yield LITERAL, body[index:index + length]
+            yield LITERAL, body[index : index + length]
             index += length
         elif tag == CHILD:
             if index + 32 > end:
                 raise DamagedNode("truncated child reference")
-            yield CHILD, body[index:index + 32]
+            yield CHILD, body[index : index + 32]
             index += 32
         else:
             raise DamagedNode("unknown segment")
@@ -209,8 +209,11 @@ def _node(db, key: bytes, budget: int | None = None):
     bytes (default MAX_NODE_BYTES); otherwise it comes back as None, unread."""
     budget = MAX_NODE_BYTES if budget is None else budget
     try:
-        return db.execute("SELECT size,CASE WHEN typeof(body)='blob' AND size BETWEEN 0 AND ? THEN body END "
-                          "FROM artifact_nodes WHERE hash=?", (budget, key.hex())).fetchone()
+        return db.execute(
+            "SELECT size,CASE WHEN typeof(body)='blob' AND size BETWEEN 0 AND ? THEN body END "
+            "FROM artifact_nodes WHERE hash=?",
+            (budget, key.hex()),
+        ).fetchone()
     except sqlite3.OperationalError as error:
         if "no such table" in str(error):  # schema 1 has no shared artifacts
             return None
@@ -286,8 +289,13 @@ def expand(db, ref: str) -> bytes | None:
     pending: dict[bytes, bytes] = {}
     data = _expand(db, key, row, pending, 0)
     if digest(data) == ref:
-        _cache.add([(piece, value) for piece, value in pending.items()
-                    if piece == key or hashlib.sha256(value).digest() == piece])
+        _cache.add(
+            [
+                (piece, value)
+                for piece, value in pending.items()
+                if piece == key or hashlib.sha256(value).digest() == piece
+            ]
+        )
     return data
 
 
@@ -375,8 +383,10 @@ class Verifier:
             if _key(ref) not in self.heights:
                 raise DamagedNode("a node belongs to no artifact")
         for table, name in (("records", "a record"), ("events", "an event")):
-            if self.db.execute(f"SELECT 1 FROM {table} t JOIN artifacts a ON a.hash=t.artifact_ref "
-                               "WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM artifact_nodes) LIMIT 1").fetchone():
+            if self.db.execute(
+                f"SELECT 1 FROM {table} t JOIN artifacts a ON a.hash=t.artifact_ref "
+                "WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM artifact_nodes) LIMIT 1"
+            ).fetchone():
                 raise DamagedNode(f"{name} is stored as shared nodes")
 
 

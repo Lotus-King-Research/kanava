@@ -28,7 +28,9 @@ OTHER = 2 if storage.SCHEMA_VERSION == 1 else 1
 def library(work, segmented):
     """A library with an accepted translation: requests, executions, history and settings."""
     w, _, _, translations = work
-    request = translations.prepare([e["translation_edition_id"] for e in segmented["editions"]], 1, "request_rebuild")
+    request = translations.prepare(
+        [e["translation_edition_id"] for e in segmented["editions"]], 1, "request_rebuild"
+    )
     response = response_for(request)
     translations.commit(request.request_id, retain_execution(w, request, response), response)
     with w.repo.transaction() as db:
@@ -40,9 +42,13 @@ def contents(directory):
     repository = Repository(directory)
     with repository.connection() as db:
         refs = [row[0] for row in db.execute("SELECT hash FROM artifacts ORDER BY rowid")]
-        tables = {t: db.execute(f'SELECT rowid,* FROM "{t}" ORDER BY rowid').fetchall()
-                  for t in ("records", "events", "entities", "revisions", "heads", "settings", "jobs", "operations")}
-        return {ref: repository.content(db, ref) for ref in refs}, {t: [tuple(r) for r in rows] for t, rows in tables.items()}
+        tables = {
+            t: db.execute(f'SELECT rowid,* FROM "{t}" ORDER BY rowid').fetchall()
+            for t in ("records", "events", "entities", "revisions", "heads", "settings", "jobs", "operations")
+        }
+        return {ref: repository.content(db, ref) for ref in refs}, {
+            t: [tuple(r) for r in rows] for t, rows in tables.items()
+        }
 
 
 def stored(directory, ref):
@@ -96,7 +102,9 @@ def test_a_later_run_copies_only_what_was_added(library):
 def test_another_rebuild_in_progress_is_not_overwritten(library):
     directory, _ = library
     (directory / STAGE).mkdir()
-    (directory / STAGE / "source.json").write_text(json.dumps({"library_id": "other", "source_schema": 1, "schema": 2}))
+    (directory / STAGE / "source.json").write_text(
+        json.dumps({"library_id": "other", "source_schema": 1, "schema": 2})
+    )
     with pytest.raises(KanavaError) as error:
         rebuild(directory, schema=OTHER)
     assert error.value.code == "REBUILD_CONFLICT"
@@ -110,8 +118,11 @@ def test_rebuild_keeps_an_unrelated_done_directory(library, marked):
     backup = done / "backup"
     backup.write_bytes(b"keep this backup")
     if marked:
-        (done / "source.json").write_text(json.dumps(
-            {"library_id": "another_library", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+        (done / "source.json").write_text(
+            json.dumps(
+                {"library_id": "another_library", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}
+            )
+        )
 
     assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"]
     assert backup.read_bytes() == b"keep this backup"
@@ -130,7 +141,9 @@ def test_rebuild_shares_what_the_live_writer_shares(tmp_path):
         # A review page receipt exactly as the live writer makes it, so the classifier follows its real shape.
         reviews = object.__new__(ExternalReviews)
         reviews._parts = lambda db, context, stage: [big]
-        page = source.artifact(db, reviews._page(db, {"context_id": "context_1", "context_ref": "0" * 64}, "source", 0, 1))
+        page = source.artifact(
+            db, reviews._page(db, {"context_id": "context_1", "context_ref": "0" * 64}, "source", 0, 1)
+        )
         receipt = source.artifact(db, {"result": big})
         source.record(db, "request_1", "model_request", {"context_ref": context})
         source.record(db, "request_2", "model_request", {"context_ref": batch})
@@ -143,7 +156,11 @@ def test_rebuild_shares_what_the_live_writer_shares(tmp_path):
             db.execute("INSERT INTO operations VALUES(?,?,?,?)", (key, "0" * 64, ref, "2026-12-04T00:00:00Z"))
     assert server_cli(["storage-rebuild", str(source.directory), "--swap"]) == 0
     assert Repository(source.directory).schema == 2
-    shared = {ref for ref in (context, batch, unreferenced, page, receipt, authority, prompt) if stored(source.directory, ref) == b""}
+    shared = {
+        ref
+        for ref in (context, batch, unreferenced, page, receipt, authority, prompt)
+        if stored(source.directory, ref) == b""
+    }
     assert shared == {context, page, prompt}
     with Repository(source.directory).connection() as db:
         assert Repository(source.directory).content(db, context) == json_bytes({**big, "target_segment": 1})
@@ -161,6 +178,7 @@ def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch
             if at(*args, **kwargs):
                 raise OSError("interrupted")
             return real(*args, **kwargs)
+
         return call
 
     # Before the rebuilt database moves in: the original is still in place.
@@ -197,7 +215,7 @@ def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch
     monkeypatch.setattr(shutil, "rmtree", remove_partway)
     with pytest.raises(PermissionError, match="unfinished cleanup"):
         rebuild(directory, schema=storage.SCHEMA_VERSION, swap=True)
-    done, = directory.glob(f"{STAGE}.done-*")
+    (done,) = directory.glob(f"{STAGE}.done-*")
     assert not (done / "leftovers" / "removed").exists()
     assert (done / "leftovers" / "remaining").is_file()
     assert (done / "source.json").is_file()
@@ -218,8 +236,11 @@ def test_rebuild_clears_a_marked_done_directory_from_an_older_run(library, monke
     done = directory / f"{STAGE}.done"
     done.mkdir()
     marker = done / "source.json"
-    marker.write_text(json.dumps(
-        {"library_id": "library_rebuild", "source_schema": OTHER, "schema": storage.SCHEMA_VERSION}))
+    marker.write_text(
+        json.dumps(
+            {"library_id": "library_rebuild", "source_schema": OTHER, "schema": storage.SCHEMA_VERSION}
+        )
+    )
     (done / "kanava.sqlite3-shm").touch()
     read_text = Path.read_text
 
@@ -243,14 +264,18 @@ def test_rebuild_reports_directory_scan_failure_before_continuing(library, monke
     directory, _ = library
     partial = directory / f"{STAGE}.partial-interrupted"
     partial.mkdir()
-    (partial / "source.json").write_text(json.dumps({
-        "library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+    (partial / "source.json").write_text(
+        json.dumps(
+            {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}
+        )
+    )
 
     def reject_scan(scan):
         def guarded(path):
             if path in (directory, str(directory)):
                 raise PermissionError("cannot scan the library")
             return scan(path)
+
         return guarded
 
     with monkeypatch.context() as patch:
@@ -278,7 +303,7 @@ def test_cleanup_interrupted_after_marker_removal_allows_the_next_swap(library, 
         patch.setattr(Path, "rmdir", interrupt_rmdir)
         with pytest.raises(PermissionError, match="interrupted after marker removal"):
             rebuild(directory, schema=OTHER, swap=True)
-    done, = directory.glob(f"{STAGE}.done-*")
+    (done,) = directory.glob(f"{STAGE}.done-*")
     assert rebuild(directory, schema=OTHER)["unchanged"] and done.is_dir()
     assert rebuild(directory, schema=storage.SCHEMA_VERSION, swap=True)["swapped"]
 
@@ -287,8 +312,11 @@ def test_a_stopped_rebuild_resumes_and_an_unreadable_stage_is_refused(library):
     directory, _ = library
     stage = directory / STAGE
     stage.mkdir()  # an older run stopped before creating its database
-    (stage / "source.json").write_text(json.dumps(
-        {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+    (stage / "source.json").write_text(
+        json.dumps(
+            {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}
+        )
+    )
     assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
     shutil.rmtree(stage)
     partial = directory / f"{STAGE}.partial"
@@ -297,8 +325,11 @@ def test_a_stopped_rebuild_resumes_and_an_unreadable_stage_is_refused(library):
     backup.write_bytes(b"keep this backup")
     stopped = directory / f"{STAGE}.partial-stopped"
     stopped.mkdir()
-    (stopped / "source.json").write_text(json.dumps(
-        {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+    (stopped / "source.json").write_text(
+        json.dumps(
+            {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}
+        )
+    )
     (stopped / "kanava.sqlite3").touch()
     assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0 and not stopped.exists()
     assert backup.read_bytes() == b"keep this backup"
@@ -347,7 +378,7 @@ def test_a_failed_flock_closes_the_library_descriptor(library, monkeypatch):
     monkeypatch.setattr(fcntl, "flock", fail_flock)
     with pytest.raises(OSError, match="flock failed"):
         rebuild(directory, schema=OTHER)
-    fd, = held
+    (fd,) = held
     try:
         os.fstat(fd)
     except OSError as error:
@@ -363,7 +394,10 @@ def test_a_swap_keeps_a_database_retained_under_the_same_name(library, monkeypat
     retained = directory / f"kanava.sqlite3.schema{storage.SCHEMA_VERSION}-20261204T000000Z"
     retained.write_bytes(b"retained by an earlier swap")
     swapped = rebuild(directory, schema=OTHER, swap=True)
-    assert swapped["previous_database"] == f"{retained}-2" and retained.read_bytes() == b"retained by an earlier swap"
+    assert (
+        swapped["previous_database"] == f"{retained}-2"
+        and retained.read_bytes() == b"retained by an earlier swap"
+    )
 
 
 # Review follow-up for #233 (#234).
@@ -395,7 +429,11 @@ def test_a_lock_taken_after_the_checks_is_a_library_in_use(library, monkeypatch)
         opened.append(sqlite3.connect(*args, **kwargs))
         return Swapping(opened[-1]) if len(opened) == 1 else opened[-1]
 
-    monkeypatch.setattr(storage_rebuild, "sqlite3", SimpleNamespace(connect=connect, OperationalError=sqlite3.OperationalError))
+    monkeypatch.setattr(
+        storage_rebuild,
+        "sqlite3",
+        SimpleNamespace(connect=connect, OperationalError=sqlite3.OperationalError),
+    )
     with pytest.raises(KanavaError) as error:
         rebuild(directory, schema=OTHER, swap=True)
     assert error.value.code == "LIBRARY_IN_USE"
@@ -459,7 +497,9 @@ def test_a_resumed_rebuild_shares_what_an_earlier_pass_staged_whole(tmp_path):
     assert rebuild(source.directory, schema=2, swap=True)["swapped"]
     assert stored(source.directory, prompt) == b""
     with Repository(source.directory).connection() as db:
-        assert Repository(source.directory).content(db, prompt) == json_bytes({**big, "prompt": "an attempt named after the first pass"})
+        assert Repository(source.directory).content(db, prompt) == json_bytes(
+            {**big, "prompt": "an attempt named after the first pass"}
+        )
     audit_database(source.directory / "kanava.sqlite3")
 
 
@@ -467,11 +507,15 @@ def test_a_resumed_rebuild_shares_what_an_earlier_pass_staged_whole(tmp_path):
 def test_a_database_error_while_taking_the_library_is_not_reported_as_in_use(library):
     directory, _ = library
     path = directory / "kanava.sqlite3"
-    path.chmod(0o444)  # SQLite then fails with a disk I/O error, which is no other process holding the library
+    path.chmod(
+        0o444
+    )  # SQLite then fails with a disk I/O error, which is no other process holding the library
     try:
         with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
             rebuild(directory, schema=OTHER, swap=True)
     finally:
-        for name in directory.glob("kanava.sqlite3*"):  # SQLite gives its -wal and -shm files the database's mode
+        for name in directory.glob(
+            "kanava.sqlite3*"
+        ):  # SQLite gives its -wal and -shm files the database's mode
             name.chmod(0o644)
     assert Repository(directory).schema == storage.SCHEMA_VERSION

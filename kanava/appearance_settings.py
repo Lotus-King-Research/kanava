@@ -77,7 +77,9 @@ class AppearanceSettings:
             library = db.execute("SELECT value FROM metadata WHERE key='library_id'").fetchone()
             if personal:
                 layers["global"] = personal["layers"]["global"]
-                presets = personal["presets"] + [preset for preset in presets if preset["project_id"] == project_id]
+                presets = personal["presets"] + [
+                    preset for preset in presets if preset["project_id"] == project_id
+                ]
             return {
                 "library_id": personal["library_id"] if personal else library[0],
                 "project_id": project_id,

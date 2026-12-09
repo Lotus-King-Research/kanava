@@ -17,8 +17,17 @@ def test_extraction_retains_html_blocks_and_notes_separately():
     assert result.extraction["blocks"][1]["source_start"] == 6
 
 
-@pytest.mark.parametrize("url", ["http://www.lotsawahouse.org/bo/x", "https://evil.test/bo/x", "https://lotsawahouse.org.evil.test/bo/x",
-                                 "https://www.lotsawahouse.org/en/x", "https://user@www.lotsawahouse.org/bo/x", "https://www.lotsawahouse.org:8080/bo/x"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://www.lotsawahouse.org/bo/x",
+        "https://evil.test/bo/x",
+        "https://lotsawahouse.org.evil.test/bo/x",
+        "https://www.lotsawahouse.org/en/x",
+        "https://user@www.lotsawahouse.org/bo/x",
+        "https://www.lotsawahouse.org:8080/bo/x",
+    ],
+)
 def test_import_accepts_only_https_tibetan_lotsawa_url(url):
     with pytest.raises(KanavaError):
         lotsawa_url(url)
@@ -26,9 +35,11 @@ def test_import_accepts_only_https_tibetan_lotsawa_url(url):
 
 def test_redirect_destination_is_checked_before_fetch():
     calls = []
+
     def handler(request):
         calls.append(str(request.url))
         return httpx.Response(302, headers={"location": "http://127.0.0.1/private"})
+
     with httpx.Client(transport=httpx.MockTransport(handler)) as client, pytest.raises(KanavaError):
         fetch_lotsawa(URL, client)
     assert calls == [URL]

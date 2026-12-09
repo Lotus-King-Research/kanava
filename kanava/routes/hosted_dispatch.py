@@ -25,18 +25,37 @@ def register_dispatch_routes(app, library, shared, authenticated):
                 if request.url.path.startswith('/fonts/'):
                     font_scope = {**scope, 'root_path': scope.get('root_path', '') + '/fonts'}
                     return await compressed_static(DIST / 'fonts')(font_scope, receive, send)
-                response = (JSONResponse(exc.payload(), status_code=exc.status) if request.url.path.startswith('/api/')
-                            else RedirectResponse('/login', status_code=303))
+                response = (
+                    JSONResponse(exc.payload(), status_code=exc.status)
+                    if request.url.path.startswith('/api/')
+                    else RedirectResponse('/login', status_code=303)
+                )
                 return await response(scope, receive, send)
             inner = await library(account['id'], account.get('library', 'library'))
             if request.method == 'GET' and request.url.path == '/sw.js':
-                code = (DIST / 'sw.js').read_text().replace('Start it on this computer, for example with <code>uv run kanava</code> in its folder.', 'The server cannot be reached.')
+                code = (
+                    (DIST / 'sw.js')
+                    .read_text()
+                    .replace(
+                        'Start it on this computer, for example with <code>uv run kanava</code> in its folder.',
+                        'The server cannot be reached.',
+                    )
+                )
                 return await Response(code, media_type='text/javascript')(scope, receive, send)
-            if request.method == 'GET' and not request.url.path.startswith(('/api/', '/auth/', '/fonts/', '/icons/')) and request.url.path.rsplit('/', 1)[-1] not in {'theme.js', 'sw.js', 'manifest.webmanifest'}:
+            if (
+                request.method == 'GET'
+                and not request.url.path.startswith(('/api/', '/auth/', '/fonts/', '/icons/'))
+                and request.url.path.rsplit('/', 1)[-1] not in {'theme.js', 'sw.js', 'manifest.webmanifest'}
+            ):
                 if not (DIST / 'index.html').is_file():
                     return await inner(scope, receive, send)
-                content = (DIST / 'index.html').read_text().replace('<head>',
-                    f'<head><meta name="kanava-account" content="{html.escape(account["id"])}">')
+                content = (
+                    (DIST / 'index.html')
+                    .read_text()
+                    .replace(
+                        '<head>', f'<head><meta name="kanava-account" content="{html.escape(account["id"])}">'
+                    )
+                )
                 return await HTMLResponse(content)(scope, receive, send)
             if request.url.path.startswith('/api/'):
                 target = await shared.resolve(account, request, inner)

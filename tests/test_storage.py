@@ -44,6 +44,7 @@ def test_exact_idempotency(tmp_path):
 
 def test_two_windows_only_one_cas_wins(tmp_path):
     repo = Repository(tmp_path)
+
     def save(value):
         try:
             with repo.transaction() as db:
@@ -51,6 +52,7 @@ def test_two_windows_only_one_cas_wins(tmp_path):
             return "saved"
         except KanavaError as exc:
             return exc.code
+
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(save, [1, 2])) == ["REVISION_CONFLICT", "saved"]
     with repo.connection() as db:

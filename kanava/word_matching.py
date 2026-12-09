@@ -1,4 +1,5 @@
 """Revalidate word links using the accepted revision's retained mode."""
+
 import json
 
 from .artifact_nodes import read_artifact
@@ -28,7 +29,8 @@ def _accepted_with_matching_off(db, pair):
         return False
     # Older AI revisions used the project setting at acceptance without recording it on the change.
     # Event sequence identifies the exact project state even when a switch shares the same timestamp.
-    row = db.execute("""SELECT json_extract(project.content, '$.word_matching')
+    row = db.execute(
+        """SELECT json_extract(project.content, '$.word_matching')
         FROM events accepted JOIN artifacts acceptance ON acceptance.hash=accepted.artifact_ref
         JOIN events saved ON saved.entity_id=? AND saved.kind='project.saved' AND saved.sequence<accepted.sequence
         JOIN artifacts snapshot ON snapshot.hash=saved.artifact_ref
@@ -36,7 +38,9 @@ def _accepted_with_matching_off(db, pair):
         JOIN artifacts project ON project.hash=record.artifact_ref
         WHERE accepted.entity_id=? AND accepted.kind='translation.accepted'
             AND json_extract(acceptance.content, '$.pair_revision_id')=?
-        ORDER BY saved.sequence DESC LIMIT 1""", (pair.project_id, pair.translation_edition_id, pair.pair_revision_id)).fetchone()
+        ORDER BY saved.sequence DESC LIMIT 1""",
+        (pair.project_id, pair.translation_edition_id, pair.pair_revision_id),
+    ).fetchone()
     return row is not None and row[0] == 0
 
 

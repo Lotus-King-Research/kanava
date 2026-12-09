@@ -1,4 +1,5 @@
 """Shutdown handles exit races without concealing genuine signal permission errors."""
+
 import signal
 import subprocess
 from unittest.mock import Mock
@@ -13,10 +14,12 @@ def test_group_signal_exit_race_reaps_the_owned_process(monkeypatch, escalating)
     process = Mock(pid=1234567)
     process.poll.return_value = None
     process.wait.side_effect = [subprocess.TimeoutExpired('fixture', 3), 0] if escalating else None
+
     def signal_group(_pid, sig):
         if not escalating or sig == signal.SIGKILL:
             process.poll.return_value = 0
             raise PermissionError('Fixture process group disappeared during exit')
+
     monkeypatch.setattr('kanava.cli.os.killpg', signal_group)
     Cli.stop(process)
     process.send_signal.assert_not_called()

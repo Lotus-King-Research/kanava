@@ -1,5 +1,6 @@
 """Answerable points (Q13), merged doubts (T5) and honest Ready (Q14): one decision record per point, attributed and
 bound to the revision and evidence it answered. See docs/history/WEAK-SPOTS-20261207.md."""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,10 +14,20 @@ from scripts.serve_test import review_fixture, seed
 
 # Two findings: one on the words the translator was unsure of, one elsewhere.
 FINDINGS = [
-    {'code': 'word_choice', 'note': 'Read the first word again.', 'source_token_ids': [1],
-     'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'},
-    {'code': 'register', 'note': 'The last word is too plain.', 'source_token_ids': [3],
-     'target_spans': [{'start': 8, 'end': 12}], 'suggestion': None},
+    {
+        'code': 'word_choice',
+        'note': 'Read the first word again.',
+        'source_token_ids': [1],
+        'target_spans': [{'start': 0, 'end': 7}],
+        'suggestion': 'Written Tibetan',
+    },
+    {
+        'code': 'register',
+        'note': 'The last word is too plain.',
+        'source_token_ids': [3],
+        'target_spans': [{'start': 8, 'end': 12}],
+        'suggestion': None,
+    },
 ]
 
 
@@ -36,13 +47,21 @@ def points(s, eid):
 
 
 def decide(s, eid, point_id, outcome, reason='', operation_id=None):
-    return s.editor.decide_point(eid, 1, point_id, PointDecision(operation_id=operation_id or identity(), outcome=outcome, reason=reason))
+    return s.editor.decide_point(
+        eid,
+        1,
+        point_id,
+        PointDecision(operation_id=operation_id or identity(), outcome=outcome, reason=reason),
+    )
 
 
 def test_a_doubt_and_a_finding_on_the_same_words_are_one_point_answered_once(passage):
     s, _, eid = passage
     found = points(s, eid)
-    assert [[voice['who'] for voice in point['voices']] for point in found] == [['reviewer', 'translator'], ['reviewer']]
+    assert [[voice['who'] for voice in point['voices']] for point in found] == [
+        ['reviewer', 'translator'],
+        ['reviewer'],
+    ]
     merged = found[0]
     assert merged['voices'][0]['suggestion'] == 'Written Tibetan' and merged['voices'][1]['kind'] == 'doubt'
     assert merged['source_token_ids'] == [1] and merged['target_spans'] == [{'start': 0, 'end': 7}]
@@ -51,47 +70,96 @@ def test_a_doubt_and_a_finding_on_the_same_words_are_one_point_answered_once(pas
 
 def test_merge_joins_overlapping_words_and_keeps_points_about_no_words_apart():
     def voice(kind, tokens=(), spans=()):
-        return {'kind': kind, 'source_token_ids': list(tokens), 'target_spans': [{'start': a, 'end': b} for a, b in spans]}
-    groups = merge([voice('finding', [1], [(0, 5)]), voice('check'), voice('doubt', [2]), voice('finding', [], [(3, 9)]),
-                    voice('finding'), voice('doubt', [2, 4]), voice('doubt', [4])])
-    assert [[v['kind'] for v in group] for group in groups] == [['finding', 'finding'], ['check'], ['doubt', 'doubt', 'doubt'], ['finding']]
+        return {
+            'kind': kind,
+            'source_token_ids': list(tokens),
+            'target_spans': [{'start': a, 'end': b} for a, b in spans],
+        }
+
+    groups = merge(
+        [
+            voice('finding', [1], [(0, 5)]),
+            voice('check'),
+            voice('doubt', [2]),
+            voice('finding', [], [(3, 9)]),
+            voice('finding'),
+            voice('doubt', [2, 4]),
+            voice('doubt', [4]),
+        ]
+    )
+    assert [[v['kind'] for v in group] for group in groups] == [
+        ['finding', 'finding'],
+        ['check'],
+        ['doubt', 'doubt', 'doubt'],
+        ['finding'],
+    ]
 
 
 def test_a_check_about_aligned_words_joins_the_finding_about_them():
     """A check that names words is a point about them like any other (T5, #393); one about none stays apart."""
+
     def voice(kind, tokens=(), spans=()):
-        return {'kind': kind, 'source_token_ids': list(tokens), 'target_spans': [{'start': a, 'end': b} for a, b in spans]}
-    found = [voice('finding', [1], [(0, 7)]), voice('check', [], [(4, 7)]), voice('check'), voice('check', [3], [])]
-    assert [[v['kind'] for v in group] for group in merge(found)] == [['finding', 'check'], ['check'], ['check']]
+        return {
+            'kind': kind,
+            'source_token_ids': list(tokens),
+            'target_spans': [{'start': a, 'end': b} for a, b in spans],
+        }
+
+    found = [
+        voice('finding', [1], [(0, 7)]),
+        voice('check', [], [(4, 7)]),
+        voice('check'),
+        voice('check', [3], []),
+    ]
+    assert [[v['kind'] for v in group] for group in merge(found)] == [
+        ['finding', 'check'],
+        ['check'],
+        ['check'],
+    ]
     # As points were made before, every check stays apart.
     assert len(merge(found, checks_join=False)) == 4
 
 
 def glossary_checks(monkeypatch, s, *codes):
     """Kanava's glossary checks of the passage, as named here."""
-    checks = [{'code': 'TERMINOLOGY_REVIEW', 'entry_id': f'term-{code}', 'headword': code, 'form': code,
-               'message': f"Preferred rendering '{code}' was not found; review context and inflection."} for code in codes]
+    checks = [
+        {
+            'code': 'TERMINOLOGY_REVIEW',
+            'entry_id': f'term-{code}',
+            'headword': code,
+            'form': code,
+            'message': f"Preferred rendering '{code}' was not found; review context and inflection.",
+        }
+        for code in codes
+    ]
     monkeypatch.setattr(s.editor.p, 'checks', lambda *args, **kwargs: [dict(check) for check in checks])
 
 
 def test_a_new_check_never_renames_the_points_after_it_or_drops_their_answers(passage, monkeypatch):
     s, _, eid = passage
+
     def checks():
         return [point for point in points(s, eid) if point['voices'][0]['kind'] == 'check']
+
     glossary_checks(monkeypatch, s, 'text', 'script')
     before = {point['voices'][0]['headword']: point['point_id'] for point in checks()}
     decide(s, eid, before['script'], 'keep', 'Script is right here.')
     # A glossary change adds a check ahead of the others.
     glossary_checks(monkeypatch, s, 'letters', 'text', 'script')
     after = {point['voices'][0]['headword']: point for point in checks()}
-    assert after['script']['point_id'] == before['script'] and after['script']['decision']['reason'] == 'Script is right here.'
+    assert (
+        after['script']['point_id'] == before['script']
+        and after['script']['decision']['reason'] == 'Script is right here.'
+    )
     assert after['text']['point_id'] == before['text'] and after['letters']['decision'] is None
     # The same check twice is one point.
     glossary_checks(monkeypatch, s, 'text', 'text', 'script')
     assert [point['voices'][0]['headword'] for point in checks()] == ['text', 'script']
 
 
-def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_its_point(passage, monkeypatch):
+def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_its_point(
+    passage, monkeypatch
+):
     s, _, eid = passage
     glossary_checks(monkeypatch, s, 'text', 'script')
     finding = points(s, eid)[0]
@@ -104,8 +172,13 @@ def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_
         legacy = _point_id(data['pair_revision_ref'], check['voices'], legacy=True)
         assert legacy != check['point_id']
         earlier = {**data['decisions'][finding['point_id']], 'reason': 'Script is the term here.'}
-        repo.save_setting(db, eid, KEY.format(1), {**data, 'decisions': {**data['decisions'], legacy: earlier}}, version)
-    assert next(point for point in points(s, eid) if point['point_id'] == check['point_id'])['decision'] == earlier
+        repo.save_setting(
+            db, eid, KEY.format(1), {**data, 'decisions': {**data['decisions'], legacy: earlier}}, version
+        )
+    assert (
+        next(point for point in points(s, eid) if point['point_id'] == check['point_id'])['decision']
+        == earlier
+    )
     # Answering another point keeps it, now under the point's id.
     decide(s, eid, finding['point_id'], 'reopen')
     with repo.connection() as db:
@@ -115,13 +188,18 @@ def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_
     assert all(point['decision'] is None for point in points(s, eid))
 
 
-@pytest.mark.parametrize('checks, term, place', [
-    # Recorded before a new check came ahead of it.
-    (('letters', 'text', 'script'), 'script', -1),
-    # Recorded on the second of two identical checks, which are one check now.
-    (('text', 'text', 'script'), 'text', 1),
-])
-def test_an_answer_recorded_at_another_place_of_a_check_stays_with_it(passage, monkeypatch, checks, term, place):
+@pytest.mark.parametrize(
+    'checks, term, place',
+    [
+        # Recorded before a new check came ahead of it.
+        (('letters', 'text', 'script'), 'script', -1),
+        # Recorded on the second of two identical checks, which are one check now.
+        (('text', 'text', 'script'), 'text', 1),
+    ],
+)
+def test_an_answer_recorded_at_another_place_of_a_check_stays_with_it(
+    passage, monkeypatch, checks, term, place
+):
     """Before #393 a check's place among the checks named its point; an answer recorded at another place of the same
     check is still its answer (#396)."""
     s, _, eid = passage
@@ -133,10 +211,17 @@ def test_an_answer_recorded_at_another_place_of_a_check_stays_with_it(passage, m
     repo = s.workspace.repo
     with repo.transaction() as db:
         data, version = repo.setting(db, eid, KEY.format(1), {})
-        elsewhere = _point_id(data['pair_revision_ref'], [{**voice, 'index': voice['index'] + place}], legacy=True)
+        elsewhere = _point_id(
+            data['pair_revision_ref'], [{**voice, 'index': voice['index'] + place}], legacy=True
+        )
         answer = {**data['decisions'][finding['point_id']], 'reason': 'The term is right here.'}
-        repo.save_setting(db, eid, KEY.format(1), {**data, 'decisions': {**data['decisions'], elsewhere: answer}}, version)
-    assert next(point for point in points(s, eid) if point['point_id'] == check['point_id'])['decision'] == answer
+        repo.save_setting(
+            db, eid, KEY.format(1), {**data, 'decisions': {**data['decisions'], elsewhere: answer}}, version
+        )
+    assert (
+        next(point for point in points(s, eid) if point['point_id'] == check['point_id'])['decision']
+        == answer
+    )
     decide(s, eid, finding['point_id'], 'reopen')
     with repo.connection() as db:
         data, _ = repo.setting(db, eid, KEY.format(1), {})
@@ -156,7 +241,12 @@ def test_keeping_a_point_is_recorded_with_its_reason_and_can_be_reopened(passage
     decide(s, eid, point['point_id'], 'reopen')
     assert points(s, eid)[0]['decision'] is None
     with s.workspace.repo.connection() as db:
-        kinds = [row[0] for row in db.execute("SELECT kind FROM events WHERE entity_id=? AND kind='points.decided'", (eid,))]
+        kinds = [
+            row[0]
+            for row in db.execute(
+                "SELECT kind FROM events WHERE entity_id=? AND kind='points.decided'", (eid,)
+            )
+        ]
     assert len(kinds) == 2
 
 
@@ -205,31 +295,74 @@ def test_point_route_records_the_answer_and_refuses_a_superseded_point(passage):
 def test_asking_the_translator_records_the_question_and_a_reply_links_without_deciding(passage):
     s, pid, eid = passage
     first, second = points(s, eid)
-    asked = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
-                                                body='Please read the first word again.', assigned_to='translator', point_id=first['point_id']))
-    replied = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
-                                                  body='Plain is right here.', assigned_to='reviewer', point_id=second['point_id']))
+    asked = s.note_threads.post(
+        pid,
+        ThreadPost(
+            operation_id=identity(),
+            note_id=identity('note_'),
+            edition_id=eid,
+            segment_id=1,
+            body='Please read the first word again.',
+            assigned_to='translator',
+            point_id=first['point_id'],
+        ),
+    )
+    replied = s.note_threads.post(
+        pid,
+        ThreadPost(
+            operation_id=identity(),
+            note_id=identity('note_'),
+            edition_id=eid,
+            segment_id=1,
+            body='Plain is right here.',
+            assigned_to='reviewer',
+            point_id=second['point_id'],
+        ),
+    )
     assert f"point:{first['point_id']}" in asked['tags'] and f"point:{second['point_id']}" in replied['tags']
     first, second = points(s, eid)
     assert first['decision']['outcome'] == 'ask' and first['decision']['note_id'] == asked['annotation_id']
     assert second['decision'] is None
     with pytest.raises(KanavaError) as error:
-        s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
-                                            body='Too late.', assigned_to='reviewer', point_id='0' * 64))
+        s.note_threads.post(
+            pid,
+            ThreadPost(
+                operation_id=identity(),
+                note_id=identity('note_'),
+                edition_id=eid,
+                segment_id=1,
+                body='Too late.',
+                assigned_to='reviewer',
+                point_id='0' * 64,
+            ),
+        )
     assert error.value.code == 'POINT_SUPERSEDED'
 
 
 def test_ready_keeps_what_is_open_and_withdrawing_it_restores_every_earlier_answer(passage, person_actor):
     s, pid, eid = passage
     first, second = points(s, eid)
-    asked = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
-                                                body='Please read the first word again.', assigned_to='translator', point_id=first['point_id']))
+    asked = s.note_threads.post(
+        pid,
+        ThreadPost(
+            operation_id=identity(),
+            note_id=identity('note_'),
+            edition_id=eid,
+            segment_id=1,
+            body='Please read the first word again.',
+            assigned_to='translator',
+            point_id=first['point_id'],
+        ),
+    )
     # Ready keeps the wording: both points are recorded as kept by it, and it says how many.
     result = s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())
     assert result['kept'] == 2
     first, second = points(s, eid)
     assert first['decision']['outcome'] == second['decision']['outcome'] == 'keep'
-    assert first['decision']['ready_event_id'] == result['event_id'] and first['decision']['note_id'] == asked['annotation_id']
+    assert (
+        first['decision']['ready_event_id'] == result['event_id']
+        and first['decision']['note_id'] == asked['annotation_id']
+    )
     # A point you kept yourself stays yours; withdrawing Ready gives back the question and the open point.
     s.editor.ready(eid, 1, ReadyInput(revision=1, ready=False), identity())
     first, second = points(s, eid)
@@ -246,7 +379,12 @@ def test_ready_without_open_points_keeps_nothing_and_an_agent_still_cannot_mark_
     s, _, eid = passage
     for point in points(s, eid):
         decide(s, eid, point['point_id'], 'keep')
-    assert s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())['kept'] == 0
+    assert (
+        s.editor.ready(eid, 1, ReadyInput(revision=1, ready=True, acknowledge_findings=True), identity())[
+            'kept'
+        ]
+        == 0
+    )
     token = AUDIT_ACTOR.set('agent')
     try:
         with pytest.raises(KanavaError) as error:
@@ -288,27 +426,70 @@ def test_a_newer_review_answers_with_its_own_suggestion(passage):
 def test_sending_a_reply_about_a_point_to_the_translator_asks_about_it(passage):
     s, pid, eid = passage
     first = points(s, eid)[0]
-    reply = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
-                                                body='Is this the established term?', assigned_to='reviewer', point_id=first['point_id']))
+    reply = s.note_threads.post(
+        pid,
+        ThreadPost(
+            operation_id=identity(),
+            note_id=identity('note_'),
+            edition_id=eid,
+            segment_id=1,
+            body='Is this the established term?',
+            assigned_to='reviewer',
+            point_id=first['point_id'],
+        ),
+    )
     assert points(s, eid)[0]['decision'] is None
-    s.note_threads.update(pid, reply['annotation_id'], ThreadUpdate(operation_id=identity(), edition_id=eid,
-                                                                     expected_revision=reply['entity_version'], assigned_to='translator'))
+    s.note_threads.update(
+        pid,
+        reply['annotation_id'],
+        ThreadUpdate(
+            operation_id=identity(),
+            edition_id=eid,
+            expected_revision=reply['entity_version'],
+            assigned_to='translator',
+        ),
+    )
     decision = points(s, eid)[0]['decision']
     assert decision['outcome'] == 'ask' and decision['note_id'] == reply['annotation_id']
 
 
-def test_keeping_a_point_resolves_the_conversation_about_it_and_reopening_opens_it_again(passage, person_actor):
+def test_keeping_a_point_resolves_the_conversation_about_it_and_reopening_opens_it_again(
+    passage, person_actor
+):
     s, pid, eid = passage
     first = points(s, eid)[0]
-    asked = s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'), edition_id=eid, segment_id=1,
-                                                body='Please read the first word again.', assigned_to='translator', point_id=first['point_id']))
-    s.note_threads.update(pid, asked['annotation_id'], ThreadUpdate(operation_id=identity(), edition_id=eid,
-                                                                     expected_revision=asked['entity_version'], assigned_to='reviewer'))
+    asked = s.note_threads.post(
+        pid,
+        ThreadPost(
+            operation_id=identity(),
+            note_id=identity('note_'),
+            edition_id=eid,
+            segment_id=1,
+            body='Please read the first word again.',
+            assigned_to='translator',
+            point_id=first['point_id'],
+        ),
+    )
+    s.note_threads.update(
+        pid,
+        asked['annotation_id'],
+        ThreadUpdate(
+            operation_id=identity(),
+            edition_id=eid,
+            expected_revision=asked['entity_version'],
+            assigned_to='reviewer',
+        ),
+    )
+
     def note_state():
         with s.workspace.repo.connection() as db:
             return s.workspace.repo.entity(db, asked['annotation_id'], kind='annotation')[0]['state']
+
     kept = decide(s, eid, first['point_id'], 'keep', 'The translator agreed.')
-    assert kept['decision']['resolved'] == [asked['annotation_id']] and note_state() in {'completed', 'resolved'}
+    assert kept['decision']['resolved'] == [asked['annotation_id']] and note_state() in {
+        'completed',
+        'resolved',
+    }
     decide(s, eid, first['point_id'], 'reopen')
     assert note_state() == 'open'
     # Ready keeps the wording and leaves the conversation as it was.
@@ -319,6 +500,7 @@ def test_keeping_a_point_resolves_the_conversation_about_it_and_reopening_opens_
 def test_the_gutter_the_filter_and_waiting_count_what_is_still_open(passage):
     from kanava.contracts import ReadingWindow
     from kanava.passages import Passages
+
     s, _, eid = passage
 
     def counts():
@@ -327,6 +509,7 @@ def test_the_gutter_the_filter_and_waiting_count_what_is_still_open(passage):
             waiting = Passages(s).waiting(eid, db)
         flagged = 1 in {item['segment_id'] for item in s.reading.index(eid, status='ai_findings')['items']}
         return row['findings'], flagged, waiting['first'] == 1
+
     findings, flagged, waiting = counts()
     assert findings > 0 and flagged and waiting
     first, second = points(s, eid)

@@ -39,4 +39,6 @@ def matcher(query):
 
 def install(db):
     """`kanava_fold(text)` for SQL, so a search that reads the library with SQL folds as `fold` does."""
-    db.create_function('kanava_fold', 1, lambda value: fold(value) if isinstance(value, str) else value, deterministic=True)
+    db.create_function(
+        'kanava_fold', 1, lambda value: fold(value) if isinstance(value, str) else value, deterministic=True
+    )

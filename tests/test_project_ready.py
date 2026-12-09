@@ -16,11 +16,18 @@ class SignoffFixture(FixtureCli):
     def value(self, request_id, operation, prompt, model):
         context = prompt['context']
         if context.get('stage') == 'signoff_preparation':
-            return model.model_validate({'decisions': [
-                {'input_ref': passage['input_ref'], 'outcome': 'keep',
-                 'reason': 'The current wording preserves the source reading in context.'}
-                for passage in context['passages']
-            ]})
+            return model.model_validate(
+                {
+                    'decisions': [
+                        {
+                            'input_ref': passage['input_ref'],
+                            'outcome': 'keep',
+                            'reason': 'The current wording preserves the source reading in context.',
+                        }
+                        for passage in context['passages']
+                    ]
+                }
+            )
         return super().value(request_id, operation, prompt, model)
 
 
@@ -29,7 +36,9 @@ def library(tmp_path):
     app = create_app(tmp_path, allowed_hosts=['testserver'], enable_workers=False)
     services = app.state.services
     fixture = SignoffFixture(services)
-    fixture.transform_result = lambda op, result: ReviewResponse(outcome='pass', findings=[]) if op == 'review' else result
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='pass', findings=[]) if op == 'review' else result
+    )
     services.pipeline.cli = fixture
     with TestClient(app, headers=EDITOR) as client:
         yield client, services, fixture
@@ -37,17 +46,26 @@ def library(tmp_path):
 
 def project(library, **options):
     client, services, _ = library
-    response = client.post('/api/projects', headers={'X-Operation-Id': 'import'}, json={
-        'title': 'Project sign-off', 'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
-        'include_word_translation': True, 'prepare_signoff': True, **options,
-    })
+    response = client.post(
+        '/api/projects',
+        headers={'X-Operation-Id': 'import'},
+        json={
+            'title': 'Project sign-off',
+            'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
+            'include_word_translation': True,
+            'prepare_signoff': True,
+            **options,
+        },
+    )
     assert response.status_code == 200, response.text
     assert services.pipeline.run_next()
     return response.json()
 
 
 def approval(client, path, snapshot, operation='approve', **headers):
-    return client.post(path, headers={'X-Operation-Id': operation, **headers}, json={'snapshot_ref': snapshot})
+    return client.post(
+        path, headers={'X-Operation-Id': operation, **headers}, json={'snapshot_ref': snapshot}
+    )
 
 
 def test_project_approval_is_attributed_once_and_updates_publication_and_library(library):
@@ -59,8 +77,9 @@ def test_project_approval_is_attributed_once_and_updates_publication_and_library
     root = f'/api/projects/{pid}'
     path = root + '/ready'
     passage = f'/api/editions/{eid}/segments/1'
-    individual = client.post(passage + '/ready', headers={'X-Operation-Id': 'individual'},
-                             json={'revision': 1})
+    individual = client.post(
+        passage + '/ready', headers={'X-Operation-Id': 'individual'}, json={'revision': 1}
+    )
     assert individual.status_code == 200, individual.text
     preview = client.get(path).json()
     assert (preview['state'], preview['ready'], preview['total']) == ('eligible', 1, 4)
@@ -88,25 +107,42 @@ def test_project_approval_is_attributed_once_and_updates_publication_and_library
     assert all(unit['ready'] for unit in document.json()['units'])
 
     with services.workspace.repo.connection() as db:
-        event = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='project.ready'", (pid,)).fetchall()
+        event = db.execute(
+            "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='project.ready'", (pid,)
+        ).fetchall()
         assert len(event) == 1
         attestation = services.workspace.repo.document(db, event[0][0])
         assert attestation['actor'] == 'local-user' and attestation['snapshot_ref'] == snapshot
         assert [len(edition['passages']) for edition in attestation['editions']] == [2, 2]
-        rows = db.execute("SELECT rd.event_id,a.content FROM ready rd JOIN events ev USING(event_id) "
-                          "JOIN artifacts a ON a.hash=ev.artifact_ref").fetchall()
+        rows = db.execute(
+            "SELECT rd.event_id,a.content FROM ready rd JOIN events ev USING(event_id) "
+            "JOIN artifacts a ON a.hash=ev.artifact_ref"
+        ).fetchall()
         assert len(rows) == 4
-        assert sum(json.loads(row['content']).get('project_approval_event_id') == receipt['approval_event_id']
-                   for row in rows) == 3
+        assert (
+            sum(
+                json.loads(row['content']).get('project_approval_event_id') == receipt['approval_event_id']
+                for row in rows
+            )
+            == 3
+        )
         assert any(row['event_id'] == individual.json()['event_id'] for row in rows)
-        assert db.execute("SELECT count(*) FROM records JOIN artifacts ON artifact_ref=hash "
-                          "WHERE kind='review' AND json_extract(content,'$.reviewer_kind')='human'").fetchone()[0] == 1
+        assert (
+            db.execute(
+                "SELECT count(*) FROM records JOIN artifacts ON artifact_ref=hash "
+                "WHERE kind='review' AND json_extract(content,'$.reviewer_kind')='human'"
+            ).fetchone()[0]
+            == 1
+        )
 
     second_passage = f'/api/editions/{eid}/segments/2/ready'
     snapshots = []
     for cycle in range(2):
-        response = client.post(second_passage, headers={'X-Operation-Id': f'reopen-{cycle}'},
-                               json={'revision': 1, 'ready': False})
+        response = client.post(
+            second_passage,
+            headers={'X-Operation-Id': f'reopen-{cycle}'},
+            json={'revision': 1, 'ready': False},
+        )
         assert response.status_code == 200 and not response.json()['ready']
         snapshots.append(client.get(path).json()['snapshot_ref'])
         if cycle:
@@ -115,11 +151,21 @@ def test_project_approval_is_attributed_once_and_updates_publication_and_library
         accepted = approval(client, path, snapshots[-1], operation=f'reapprove-{cycle}')
         assert accepted.status_code == 200 and accepted.json()['ready'] == 4
 
-    draft = client.put(passage + '/draft', json={'client_id': 'editor', 'operation_id': 'later-draft',
-                      'expected_sequence': 0, 'expected_parent_revision': 1, 'text': 'A revised translation.'})
+    draft = client.put(
+        passage + '/draft',
+        json={
+            'client_id': 'editor',
+            'operation_id': 'later-draft',
+            'expected_sequence': 0,
+            'expected_parent_revision': 1,
+            'text': 'A revised translation.',
+        },
+    )
     assert draft.status_code == 200, draft.text
     assert client.get(path).json()['ready'] == 3
-    after_edit = client.post(root + '/publication-documents', headers={'X-Operation-Id': 'after-edit'}, json=publish)
+    after_edit = client.post(
+        root + '/publication-documents', headers={'X-Operation-Id': 'after-edit'}, json=publish
+    )
     assert after_edit.status_code == 409 and after_edit.json()['code'] == 'PUBLICATION_NOT_READY'
 
 
@@ -131,18 +177,34 @@ def test_pending_work_and_changed_approval_snapshot_leave_no_partial_marks(libra
     path = f'/api/projects/{pid}/ready'
     old = client.get(path).json()['snapshot_ref']
     assert old
-    individual = client.post(f'/api/editions/{eid}/segments/1/ready',
-                             headers={'X-Operation-Id': 'individual'}, json={'revision': 1})
+    individual = client.post(
+        f'/api/editions/{eid}/segments/1/ready',
+        headers={'X-Operation-Id': 'individual'},
+        json={'revision': 1},
+    )
     assert individual.status_code == 200, individual.text
     stale = approval(client, path, old)
     assert stale.status_code == 409 and stale.json()['code'] == 'REVISION_CONFLICT'
     current = client.get(path).json()['snapshot_ref']
-    thread = client.post(f'/api/projects/{pid}/threads', json={'operation_id': 'new-question', 'note_id': 'question',
-        'edition_id': eid, 'segment_id': 2, 'body': 'Check the source reading.', 'assigned_to': 'reviewer'})
+    thread = client.post(
+        f'/api/projects/{pid}/threads',
+        json={
+            'operation_id': 'new-question',
+            'note_id': 'question',
+            'edition_id': eid,
+            'segment_id': 2,
+            'body': 'Check the source reading.',
+            'assigned_to': 'reviewer',
+        },
+    )
     assert thread.status_code == 200, thread.text
     state = client.get(path).json()
-    assert {'code': 'EDITORIAL_THREADS_OPEN', 'segment_ids': [2], 'translation_edition_id': eid,
-            'message': 'Resolve the open editorial comments and research references.'} in state['blockers']
+    assert {
+        'code': 'EDITORIAL_THREADS_OPEN',
+        'segment_ids': [2],
+        'translation_edition_id': eid,
+        'message': 'Resolve the open editorial comments and research references.',
+    } in state['blockers']
     blocked = approval(client, path, current)
     assert blocked.status_code == 409 and blocked.json()['code'] == 'PROJECT_NOT_READY'
     with services.workspace.repo.connection() as db:
@@ -152,7 +214,9 @@ def test_pending_work_and_changed_approval_snapshot_leave_no_partial_marks(libra
 
 def test_agent_preparation_makes_every_passage_eligible_with_zero_human_marks(library):
     client, services, fixture = library
-    fixture.transform_result = lambda op, result: ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    )
     pid = project(library, prepare_signoff=False)['project']['project_id']
     root = f'/api/projects/{pid}'
     path = root + '/ready'
@@ -160,8 +224,11 @@ def test_agent_preparation_makes_every_passage_eligible_with_zero_human_marks(li
     assert client.get(path).json()['state'] == 'manual'
     assert not services.pipeline.run_next()
 
-    mode = client.patch(root + '/pipeline', headers=AGENT, json={
-        'operation_id': 'prepare', 'stage': 'prepare_signoff', 'enabled': True})
+    mode = client.patch(
+        root + '/pipeline',
+        headers=AGENT,
+        json={'operation_id': 'prepare', 'stage': 'prepare_signoff', 'enabled': True},
+    )
     assert mode.status_code == 200 and mode.json()['pipeline']['prepare_signoff']
     waiting = client.get(path).json()
     assert waiting['state'] == 'blocked' and waiting['snapshot_ref'] is None
@@ -173,28 +240,38 @@ def test_agent_preparation_makes_every_passage_eligible_with_zero_human_marks(li
     prepared = client.get(path).json()
     assert (prepared['state'], prepared['ready'], prepared['total']) == ('eligible', 0, 4)
     assert len(prepared['findings']) == 4
-    assert all(item['decision']['actor'] == KANAVA_AUTOMATION and item['decision']['execution_ref']
-               for item in prepared['findings'])
+    assert all(
+        item['decision']['actor'] == KANAVA_AUTOMATION and item['decision']['execution_ref']
+        for item in prepared['findings']
+    )
     assert approval(client, path, prepared['snapshot_ref'], **AGENT).status_code == 403
     receipt = approval(client, path, prepared['snapshot_ref']).json()
     assert (receipt['state'], receipt['ready'], receipt['total']) == ('ready', 4, 4)
     with services.workspace.repo.connection() as db:
-        event = db.execute("SELECT artifact_ref FROM events WHERE event_id=?", (receipt['approval_event_id'],)).fetchone()
+        event = db.execute(
+            "SELECT artifact_ref FROM events WHERE event_id=?", (receipt['approval_event_id'],)
+        ).fetchone()
         signed = services.workspace.repo.document(db, event[0])
         assert signed['actor'] == 'local-user'
-        assert all(p['signoff_decision']['outcome'] == 'keep' for e in signed['editions'] for p in e['passages'])
+        assert all(
+            p['signoff_decision']['outcome'] == 'keep' for e in signed['editions'] for p in e['passages']
+        )
         assert db.execute("SELECT count(*) FROM ready").fetchone()[0] == 4
 
 
 def test_signoff_decisions_can_be_resolved_by_an_agent_and_are_bound_to_approval(library):
     client, services, fixture = library
-    fixture.transform_result = lambda op, result: ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    )
     pid = project(library)['project']['project_id']
     root = f'/api/projects/{pid}'
     path = root + '/ready'
     findings = client.get(path).json()['findings']
-    decisions = [{'input_ref': f['input_ref'], 'outcome': 'keep', 'reason': 'Supported by the source wording.'}
-                 for f in findings]
+    decisions = [
+        {'input_ref': f['input_ref'], 'outcome': 'keep', 'reason': 'Supported by the source wording.'}
+        for f in findings
+    ]
     decisions[0]['outcome'] = 'needs_work'
     request = {'operation_id': 'initial-editorial-decisions', 'decisions': decisions}
     written = client.put(root + '/ready-decisions', headers=AGENT, json=request)
@@ -205,8 +282,16 @@ def test_signoff_decisions_can_be_resolved_by_an_agent_and_are_bound_to_approval
     assert {b['code'] for b in blocked['blockers']} == {'SIGNOFF_NEEDS_WORK'}
     assert not services.pipeline.run_next()
 
-    change = {'operation_id': 'new-editorial-decision', 'decisions': [
-        {**decisions[0], 'outcome': 'keep', 'reason': 'The passage is a heading and the source supports this reading.'}]}
+    change = {
+        'operation_id': 'new-editorial-decision',
+        'decisions': [
+            {
+                **decisions[0],
+                'outcome': 'keep',
+                'reason': 'The passage is a heading and the source supports this reading.',
+            }
+        ],
+    }
     assert client.put(root + '/ready-decisions', headers=AGENT, json=change).status_code == 200
     before = client.get(path).json()
     assert before['state'] == 'eligible' and before['ready'] == 0
@@ -254,11 +339,17 @@ def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_fini
     assert not pending['ready_for_review'] and pending['state'] == 'processing'
     assert [item['code'] for item in pending['blockers']] == ['FINAL_EDIT_PENDING']
     # Final edit applies to the readable English edition; the word-by-word edition is ready on its own.
-    assert {e['purpose']: e['ready_for_review'] for e in pending['editions']} == {'readable': False, 'close': True}
+    assert {e['purpose']: e['ready_for_review'] for e in pending['editions']} == {
+        'readable': False,
+        'close': True,
+    }
     pipeline = services.pipeline
     with pipeline.r.transaction() as db:
         pipeline.final_edits.enqueue_ready(db)
-        job_id, = [row[0] for row in db.execute("SELECT id FROM jobs WHERE project_id=? AND kind='final_edit'", (pid,))]
+        (job_id,) = [
+            row[0]
+            for row in db.execute("SELECT id FROM jobs WHERE project_id=? AND kind='final_edit'", (pid,))
+        ]
         db.execute("UPDATE jobs SET state='blocked' WHERE id=?", (job_id,))
     blocked = client.get(workflow).json()
     assert not blocked['ready_for_review'] and blocked['state'] == 'blocked'

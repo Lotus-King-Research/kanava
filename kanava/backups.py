@@ -100,7 +100,9 @@ def remove_stale_staging(directory):
     """
     removed = []
     try:
-        with folder_lock(directory, fcntl.LOCK_EX) as parent:  # no run is between creating and locking a folder
+        with folder_lock(
+            directory, fcntl.LOCK_EX
+        ) as parent:  # no run is between creating and locking a folder
             if parent is None:
                 return removed
             with os.scandir(parent) as entries:
@@ -210,8 +212,9 @@ def audit_snapshot(db):
         # The schema is read from sqlite_master before any table is queried: `metadata` must be the plain table every
         # supported version has, never a view or anything else an archive could put in its place.
         actual = {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
-        if [key for key in actual if key[1] == "metadata"] != [("table", "metadata")] or \
-                actual[("table", "metadata")] != expected_schema(SCHEMA_VERSIONS[0])[("table", "metadata")]:
+        if [key for key in actual if key[1] == "metadata"] != [("table", "metadata")] or actual[
+            ("table", "metadata")
+        ] != expected_schema(SCHEMA_VERSIONS[0])[("table", "metadata")]:
             fail("BACKUP_SCHEMA", "The archive database schema differs from its supported version.")
         version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
         schema_version = version[0] if version else None
@@ -312,11 +315,15 @@ def audit_snapshot(db):
             manifest = Manifest.model_validate(record(row[0]))
             validate_manifest(TextVersion.model_validate(record(manifest.text_version_id)), manifest)
             from .source_content import image_media
+
             for segment in manifest.segments:
                 for asset in segment.source_content.assets if segment.source_content else []:
                     raw = stored(asset.sha256)
                     if raw is None or not image_media(raw):
-                        fail("BACKUP_INTEGRITY", "A source object's retained image is missing, corrupt or active content.")
+                        fail(
+                            "BACKUP_INTEGRITY",
+                            "A source object's retained image is missing, corrupt or active content.",
+                        )
         draft_layouts = set()
         for row in db.execute("SELECT id FROM records WHERE kind='source_draft'"):
             draft = SourceDraft.model_validate(record(row[0]))
@@ -341,24 +348,60 @@ def audit_snapshot(db):
             refs(lineage.model_dump())
             child = TextVersion.model_validate(record(lineage.child_text_version_id))
             parent = TextVersion.model_validate(record(lineage.parent_text_version_id))
-            if row['scope'] != child.text_version_id or child.parent_text_version_id != parent.text_version_id:
+            if (
+                row['scope'] != child.text_version_id
+                or child.parent_text_version_id != parent.text_version_id
+            ):
                 fail('BACKUP_INTEGRITY', 'Source correspondence identifies a different version chain.')
             draft = SourceDraft.model_validate_json(stored(lineage.source_draft_ref))
             if draft.base_text_version_id != parent.text_version_id:
                 fail('BACKUP_INTEGRITY', 'Source correspondence differs from its retained draft.')
             if not draft.base_manifest_ref:
                 if lineage.entries:
-                    fail('BACKUP_INTEGRITY', 'A source draft with no passage boundaries cannot refer to passages from the prior version.')
+                    fail(
+                        'BACKUP_INTEGRITY',
+                        'A source draft with no passage boundaries cannot refer to passages from the prior version.',
+                    )
                 continue
-            parent_segments = {r[0]: r[1] for r in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=?', (parent.text_version_id,))}
-            child_segments = {r[0]: r[1] for r in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=?', (child.text_version_id,))}
+            parent_segments = {
+                r[0]: r[1]
+                for r in db.execute(
+                    'SELECT segment_id,source_text FROM segments WHERE text_version_id=?',
+                    (parent.text_version_id,),
+                )
+            }
+            child_segments = {
+                r[0]: r[1]
+                for r in db.execute(
+                    'SELECT segment_id,source_text FROM segments WHERE text_version_id=?',
+                    (child.text_version_id,),
+                )
+            }
             seen_parents, seen_children = set(), set()
             for entry in lineage.entries:
                 a, b = entry.parent_segment_ids, entry.child_segment_ids
-                if (a != sorted(set(a)) or b != sorted(set(b)) or not set(a) <= parent_segments.keys()
-                        or not set(b) <= child_segments.keys() or set(a) & seen_parents or set(b) & seen_children):
+                if (
+                    a != sorted(set(a))
+                    or b != sorted(set(b))
+                    or not set(a) <= parent_segments.keys()
+                    or not set(b) <= child_segments.keys()
+                    or set(a) & seen_parents
+                    or set(b) & seen_children
+                ):
                     fail('BACKUP_INTEGRITY', 'The source correspondence repeats or misidentifies a passage.')
-                relation = 'removed' if not b else 'split' if len(a) == 1 and len(b) > 1 else 'merged' if len(a) > 1 and len(b) == 1 else 'split_merged' if len(a)+len(b) > 2 else 'unchanged' if parent_segments[a[0]] == child_segments[b[0]] else 'edited'
+                relation = (
+                    'removed'
+                    if not b
+                    else 'split'
+                    if len(a) == 1 and len(b) > 1
+                    else 'merged'
+                    if len(a) > 1 and len(b) == 1
+                    else 'split_merged'
+                    if len(a) + len(b) > 2
+                    else 'unchanged'
+                    if parent_segments[a[0]] == child_segments[b[0]]
+                    else 'edited'
+                )
                 if entry.relation != relation:
                     fail('BACKUP_INTEGRITY', 'Source correspondence has an inconsistent relation.')
                 seen_parents.update(a)
@@ -367,12 +410,23 @@ def audit_snapshot(db):
                 fail('BACKUP_INTEGRITY', 'The source correspondence omits a passage.')
         for row in db.execute("SELECT id FROM records WHERE kind='policy_draft'"):
             draft = PolicyDraft.model_validate(record(row[0]))
-            edition_row = db.execute("SELECT data FROM entities WHERE id=? AND kind='translation_edition'", (draft.translation_edition_id,)).fetchone()
+            edition_row = db.execute(
+                "SELECT data FROM entities WHERE id=? AND kind='translation_edition'",
+                (draft.translation_edition_id,),
+            ).fetchone()
             if not edition_row or json.loads(edition_row[0])['project_id'] != draft.project_id:
-                fail('BACKUP_INTEGRITY', 'A collection draft refers to a different edition or one that is missing.')
+                fail(
+                    'BACKUP_INTEGRITY',
+                    'A collection draft refers to a different edition or one that is missing.',
+                )
             if draft.base_policy_ref:
                 base = json.loads(stored(draft.base_policy_ref))
-                if (base.get('policy_id'), base.get('revision'), base.get('scope'), base.get('scope_id')) != (draft.policy.policy_id, draft.policy.revision, draft.policy.scope, draft.policy.scope_id):
+                if (base.get('policy_id'), base.get('revision'), base.get('scope'), base.get('scope_id')) != (
+                    draft.policy.policy_id,
+                    draft.policy.revision,
+                    draft.policy.scope,
+                    draft.policy.scope_id,
+                ):
                     fail('BACKUP_INTEGRITY', 'A collection draft differs from its retained base revision.')
             elif draft.policy.revision:
                 fail('BACKUP_INTEGRITY', 'An existing collection draft requires its retained base.')
@@ -433,8 +487,10 @@ def audit_snapshot(db):
             if segments != json.loads(row[2])["segments"]:
                 fail("BACKUP_INTEGRITY", "The passage index differs from the immutable manifest.")
         from .completed_packages import audit_completed_packages
+
         audit_completed_packages(db)
         from .external_review_integrity import audit_external_reviews
+
         audit_external_reviews(db)
         counts = {
             table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -495,7 +551,11 @@ class Backups:
             fail("BACKUP_DIRECTORY", "Choose an absolute backup directory.")
         path = path.resolve()
         if getattr(self.r, "hosted_root", None) and not path.is_relative_to(self.r.hosted_root):
-            fail("BACKUP_DIRECTORY_FORBIDDEN", "Hosted backups require a destination in the account directory.", 403)
+            fail(
+                "BACKUP_DIRECTORY_FORBIDDEN",
+                "Hosted backups require a destination in the account directory.",
+                403,
+            )
         if path == self.r.directory or path.is_relative_to(self.r.directory):
             fail("BACKUP_DIRECTORY", "Backups must be outside the live library directory.")
         return path
@@ -539,7 +599,9 @@ class Backups:
             path = server_root / "git-backup-status.json"
             if path.is_file():
                 status = json.loads(path.read_bytes())
-                git_status = {key: status[key] for key in ["state", "completed_at", "commit", "error"] if key in status}
+                git_status = {
+                    key: status[key] for key in ["state", "completed_at", "commit", "error"] if key in status
+                }
             else:
                 git_status = {"state": "pending"}
         return {
@@ -583,7 +645,11 @@ class Backups:
                     fail("RESTORE_DESTINATION_INVALID", "Choose an absolute path for the new library.")
                 target = target.resolve()
                 if getattr(self.r, "hosted_root", None) and not target.is_relative_to(self.r.hosted_root):
-                    fail("RESTORE_DESTINATION_FORBIDDEN", "Hosted restores require a destination in the account directory.", 403)
+                    fail(
+                        "RESTORE_DESTINATION_FORBIDDEN",
+                        "Hosted restores require a destination in the account directory.",
+                        403,
+                    )
                 if target.exists() or target == self.r.directory or target.is_relative_to(self.r.directory):
                     fail(
                         "RESTORE_DESTINATION",
@@ -827,7 +893,10 @@ class Backups:
                 for name, path, expected in files:
                     self.check_stop()
                     if not path.is_file() or path.is_symlink():
-                        fail("BACKUP_DEPENDENCY_MISSING", f"Required file {name} is missing or is a symbolic link.")
+                        fail(
+                            "BACKUP_DEPENDENCY_MISSING",
+                            f"Required file {name} is missing or is a symbolic link.",
+                        )
                     write(name, self.file_blocks(name, path, expected, block_size, entries))
                 return BackupManifest(
                     archive_id=task.task_id,
@@ -849,6 +918,7 @@ class Backups:
             self.update(task.task_id, stage="writing_archive")
             archive = stage / "archive.kanava"
             with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+
                 def write(name, chunks):
                     with z.open(name, "w", force_zip64=True) as out:
                         for chunk in chunks:
@@ -1002,17 +1072,23 @@ class Backups:
 
             with restored.transaction() as db:
                 db.execute("UPDATE metadata SET value=? WHERE key='library_id'", (identity("library_"),))
-                for row in db.execute("SELECT id FROM jobs WHERE state IN ('running','queued','blocked')").fetchall():
+                for row in db.execute(
+                    "SELECT id FROM jobs WHERE state IN ('running','queued','blocked')"
+                ).fetchall():
                     db.execute("UPDATE jobs SET state='paused',updated_at=? WHERE id=?", (now(), row[0]))
                     restored.event(db, row[0], "restore.paused", {"archive_id": manifest.archive_id})
                 for kind in ["pipeline_run", "dictionary_task", "backup_task", "publication_task"]:
-                    states = {"running", "queued", "blocked"} if kind == "pipeline_run" else {"running", "queued"}
+                    states = (
+                        {"running", "queued", "blocked"} if kind == "pipeline_run" else {"running", "queued"}
+                    )
                     for item in restored.entities(db, kind):
                         if item.get("state") not in states:
                             continue
                         record_id = item.get("pipeline_run_id") or item.get("task_id")
                         value, version = restored.entity(db, record_id, kind=kind)
-                        value["state"] = "paused" if kind in {"pipeline_run", "publication_task"} else "cancelled"
+                        value["state"] = (
+                            "paused" if kind in {"pipeline_run", "publication_task"} else "cancelled"
+                        )
                         if kind == "publication_task":
                             value["attempt_id"] = None
                         value["updated_at"] = now()

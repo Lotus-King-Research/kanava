@@ -3,6 +3,7 @@
 All credentials below are inert fixtures. The suite-wide fixture isolates every
 test from the user's real configuration and credential environment variables.
 """
+
 import copy
 import json
 import os
@@ -31,10 +32,21 @@ GRANT_B = "agent_credential_" + "b" * 32
 
 
 def account(grant=GRANT_A, *, library="library"):
-    return {"id": ACCOUNT_A, "username": "owner", "library": library, "credential": {
-        "id": grant, "label": "Workstation agent", "kind": "agent", "library": library,
-        "created_at": 1_800_000_000.0, "last_used_at": 1_800_000_001.0,
-        "expires_at": None, "persistent": True}}
+    return {
+        "id": ACCOUNT_A,
+        "username": "owner",
+        "library": library,
+        "credential": {
+            "id": grant,
+            "label": "Workstation agent",
+            "kind": "agent",
+            "library": library,
+            "created_at": 1_800_000_000.0,
+            "last_used_at": 1_800_000_001.0,
+            "expires_at": None,
+            "persistent": True,
+        },
+    }
 
 
 def private_file(path, token=TOKEN_A):
@@ -57,8 +69,9 @@ def selection(**kwargs):
 
 @pytest.fixture
 def remote(monkeypatch):
-    state = SimpleNamespace(requests=[], identities={TOKEN_A: account(), TOKEN_B: account(GRANT_B)},
-                            override=None, revoked=set())
+    state = SimpleNamespace(
+        requests=[], identities={TOKEN_A: account(), TOKEN_B: account(GRANT_B)}, override=None, revoked=set()
+    )
     client_type = httpx.Client
 
     def respond(request):
@@ -79,23 +92,29 @@ def remote(monkeypatch):
             return httpx.Response(200, json={"status": "ok", "version": "fixture"})
         return httpx.Response(200, json={"items": [], "total": 0, "next_offset": None})
 
-    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs: client_type(
-        **kwargs, transport=httpx.MockTransport(respond)))
+    monkeypatch.setattr(
+        agent_cli.httpx,
+        "Client",
+        lambda **kwargs: client_type(**kwargs, transport=httpx.MockTransport(respond)),
+    )
     return state
 
 
 @pytest.fixture
 def saved(tmp_path, remote, capsys):
     source = private_file(tmp_path / "transfer.token")
-    code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A,
-                          "--token-file", str(source), "--default")
+    code, result = invoke(
+        capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source), "--default"
+    )
     assert code == 0 and result["authentication_checked"] is True
     remote.requests.clear()
     return SimpleNamespace(source=source, result=result, root=connections.config_directory())
 
 
 def forbid_secret_read(monkeypatch):
-    monkeypatch.setattr(connections, "_read_managed", lambda *_: pytest.fail("No managed secret may be read."))
+    monkeypatch.setattr(
+        connections, "_read_managed", lambda *_: pytest.fail("No managed secret may be read.")
+    )
 
 
 def test_import_status_and_metadata_are_private_and_truthful(saved, remote, capsys, monkeypatch):
@@ -141,13 +160,21 @@ def test_default_discovery_in_fresh_process_outside_checkout(saved, tmp_path, mo
     elsewhere.mkdir()
     environment = dict(os.environ)
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
-    code = ("import json, sys\nfrom pathlib import Path\nfrom types import SimpleNamespace\n"
-            "from unittest.mock import patch\nfrom kanava.agent_connections import resolve\n"
-            "with patch.object(Path, 'home', return_value=Path(sys.argv[1])):\n"
-            "    c=resolve(SimpleNamespace())\n"
-            "    print(json.dumps(dict(c.metadata(), has_credential=bool(c.token))))\n")
-    result = subprocess.run([sys.executable, "-c", code, str(fake_home)], cwd=elsewhere, env=environment,
-                            text=True, capture_output=True, timeout=20)
+    code = (
+        "import json, sys\nfrom pathlib import Path\nfrom types import SimpleNamespace\n"
+        "from unittest.mock import patch\nfrom kanava.agent_connections import resolve\n"
+        "with patch.object(Path, 'home', return_value=Path(sys.argv[1])):\n"
+        "    c=resolve(SimpleNamespace())\n"
+        "    print(json.dumps(dict(c.metadata(), has_credential=bool(c.token))))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(fake_home)],
+        cwd=elsewhere,
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=20,
+    )
     assert result.returncode == 0, result.stderr
     assert TOKEN_A not in result.stdout + result.stderr
     detail = json.loads(result.stdout)
@@ -157,14 +184,20 @@ def test_default_discovery_in_fresh_process_outside_checkout(saved, tmp_path, mo
 
 
 def test_native_write_keeps_exact_body_and_guards_after_identity_check(saved, remote, tmp_path, capsys):
-    body = {"operation_id": "retained-operation", "session_id": "lead", "expected_version": 7,
-            "expected_binding": "original-binding"}
+    body = {
+        "operation_id": "retained-operation",
+        "session_id": "lead",
+        "expected_version": 7,
+        "expected_binding": "original-binding",
+    }
     request_file = tmp_path / "correction.json"
     request_file.write_text(json.dumps(body))
     code, _ = invoke(capsys, "review-correct", "run", "3", "--input", str(request_file))
     assert code == 0
     assert [(r.method, r.url.path) for r in remote.requests] == [
-        ("GET", "/auth/session"), ("POST", "/api/review-runs/run/segments/3/corrections")]
+        ("GET", "/auth/session"),
+        ("POST", "/api/review-runs/run/segments/3/corrections"),
+    ]
     request = remote.requests[-1]
     assert json.loads(request.content) == body
     assert request.headers["X-Operation-Id"] == body["operation_id"]
@@ -172,7 +205,9 @@ def test_native_write_keeps_exact_body_and_guards_after_identity_check(saved, re
 
 
 @pytest.mark.parametrize("environment", [False, True])
-def test_wrong_origin_is_rejected_before_credential_read_or_network(saved, remote, monkeypatch, capsys, environment):
+def test_wrong_origin_is_rejected_before_credential_read_or_network(
+    saved, remote, monkeypatch, capsys, environment
+):
     forbid_secret_read(monkeypatch)
     arguments = ["api-get", "/api/projects"]
     if environment:
@@ -185,7 +220,9 @@ def test_wrong_origin_is_rejected_before_credential_read_or_network(saved, remot
 
 
 @pytest.mark.parametrize("variable", ["KANAVA_TOKEN", "KANAVA_TOKEN_FILE"])
-def test_profile_conflicting_environment_secret_is_never_read_or_sent(saved, remote, monkeypatch, capsys, variable):
+def test_profile_conflicting_environment_secret_is_never_read_or_sent(
+    saved, remote, monkeypatch, capsys, variable
+):
     monkeypatch.setenv(variable, "unrelated-secret-or-path")
     forbid_secret_read(monkeypatch)
     monkeypatch.setattr(connections, "_token", lambda *_: pytest.fail("No environment secret may be parsed."))
@@ -195,8 +232,12 @@ def test_profile_conflicting_environment_secret_is_never_read_or_sent(saved, rem
 
 
 def test_no_profile_ignores_default_and_does_not_open_configuration(saved, remote, monkeypatch, capsys):
-    monkeypatch.setattr(connections, "_store", lambda **_: pytest.fail("--no-profile must bypass configuration."))
-    code, result = invoke(capsys, "--no-profile", "--base-url", "http://127.0.0.1:8743", "api-get", "/api/health")
+    monkeypatch.setattr(
+        connections, "_store", lambda **_: pytest.fail("--no-profile must bypass configuration.")
+    )
+    code, result = invoke(
+        capsys, "--no-profile", "--base-url", "http://127.0.0.1:8743", "api-get", "/api/health"
+    )
     assert code == 0 and result["status"] == "ok"
     assert len(remote.requests) == 1
     assert "Authorization" not in remote.requests[0].headers
@@ -215,7 +256,9 @@ def test_no_profile_conflicts_with_explicit_environment_selection(saved, remote,
 def test_profile_and_origin_flag_precedence(saved, remote, monkeypatch, capsys):
     monkeypatch.setenv("KANAVA_PROFILE", "missing")
     monkeypatch.setenv("KANAVA_BASE_URL", ORIGIN_B)
-    code, _ = invoke(capsys, "--profile", "main", "--base-url", "https://ONE.example:443/", "api-get", "/api/projects")
+    code, _ = invoke(
+        capsys, "--profile", "main", "--base-url", "https://ONE.example:443/", "api-get", "/api/projects"
+    )
     assert code == 0 and all(r.url.host == "one.example" for r in remote.requests)
 
 
@@ -228,27 +271,39 @@ def test_explicit_unknown_or_empty_profile_never_falls_back(saved, remote, monke
 
 
 @pytest.mark.parametrize("no_profile", [False, True])
-def test_legacy_environment_requires_explicit_destination_before_secret_read(remote, monkeypatch, capsys, no_profile):
+def test_legacy_environment_requires_explicit_destination_before_secret_read(
+    remote, monkeypatch, capsys, no_profile
+):
     monkeypatch.setenv("KANAVA_TOKEN_FILE", "/never/open/this")
-    monkeypatch.setattr(connections, "_read_file", lambda *_args, **_kwargs: pytest.fail("An ambient token has no implicit destination."))
+    monkeypatch.setattr(
+        connections,
+        "_read_file",
+        lambda *_args, **_kwargs: pytest.fail("An ambient token has no implicit destination."),
+    )
     code, result = invoke(capsys, *(["--no-profile"] if no_profile else []), "api-get", "/api/projects")
     assert code == 1 and result["error"]["code"] == "CONNECTION_ORIGIN_REQUIRED"
     assert not remote.requests
 
 
 @pytest.mark.parametrize("no_profile", [False, True])
-def test_documented_legacy_token_file_precedes_token_without_profile(remote, tmp_path, monkeypatch, capsys, no_profile):
+def test_documented_legacy_token_file_precedes_token_without_profile(
+    remote, tmp_path, monkeypatch, capsys, no_profile
+):
     source = private_file(tmp_path / "legacy.token")
     monkeypatch.setenv("KANAVA_TOKEN_FILE", str(source))
     monkeypatch.setenv("KANAVA_TOKEN", TOKEN_B)
-    code, _ = invoke(capsys, *(["--no-profile"] if no_profile else []), "--base-url", ORIGIN_A, "api-get", "/api/projects")
+    code, _ = invoke(
+        capsys, *(["--no-profile"] if no_profile else []), "--base-url", ORIGIN_A, "api-get", "/api/projects"
+    )
     assert code == 0 and len(remote.requests) == 1
     assert remote.requests[0].headers["Authorization"] == "Bearer " + TOKEN_A
     assert remote.requests[0].url.path == "/api/projects"
 
 
 @pytest.mark.parametrize("invalid_file", ["", "missing", "invalid"])
-def test_invalid_higher_priority_legacy_file_never_uses_environment_token(remote, tmp_path, monkeypatch, capsys, invalid_file):
+def test_invalid_higher_priority_legacy_file_never_uses_environment_token(
+    remote, tmp_path, monkeypatch, capsys, invalid_file
+):
     path = tmp_path / "legacy.token"
     if invalid_file == "invalid":
         private_file(path, "unsafe\r\nHeader: value")
@@ -265,7 +320,9 @@ def test_legacy_status_never_claims_null_expiry_means_persistence(remote, tmp_pa
     code, result = invoke(capsys, "connection-status", "--base-url", ORIGIN_A)
     assert code == 0 and result["authenticated"] is True
     assert result["credential_lifetime"] == "unknown_legacy_expiry"
-    code, result = invoke(capsys, "connection-add", "legacy", "--base-url", ORIGIN_A, "--token-file", str(source))
+    code, result = invoke(
+        capsys, "connection-add", "legacy", "--base-url", ORIGIN_A, "--token-file", str(source)
+    )
     assert code == 1 and result["error"]["code"] == "PERSISTENT_AGENT_REQUIRED"
     assert not (connections.config_directory() / connections.CONFIG_NAME).exists()
 
@@ -301,7 +358,9 @@ def test_identity_metadata_cannot_echo_credential_on_import_or_status(remote, tm
         identity["credential"]["label"] = "Echo: " + TOKEN_A
     else:
         identity["unknown"] = {"Authorization": "Bearer " + TOKEN_A}
-    code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source))
+    code, result = invoke(
+        capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)
+    )
     assert code == 1 and result["error"]["code"] == "CONNECTION_IDENTITY_INVALID"
     assert not (connections.config_directory() / connections.CONFIG_NAME).exists()
 
@@ -315,8 +374,11 @@ def test_server_and_transport_diagnostics_never_expose_active_credential(saved, 
             raise httpx.ConnectError("Transport leaked " + TOKEN_A, request=request)
         if response == "html":
             return httpx.Response(502, text="<html>" + TOKEN_A + "</html>")
-        value = {"code": TOKEN_A, "message": "Problem with " + TOKEN_A,
-                 "diagnostics": [{TOKEN_A: ["Bearer " + TOKEN_A]}]}
+        value = {
+            "code": TOKEN_A,
+            "message": "Problem with " + TOKEN_A,
+            "diagnostics": [{TOKEN_A: ["Bearer " + TOKEN_A]}],
+        }
         return httpx.Response(409 if response == "error" else 200, json=value)
 
     remote.override = override
@@ -331,9 +393,12 @@ def test_server_and_transport_diagnostics_never_expose_active_credential(saved, 
 
 def test_import_error_is_redacted_even_before_connection_is_saved(remote, tmp_path, capsys):
     source = private_file(tmp_path / "incoming.token")
-    remote.override = lambda _: httpx.Response(403, json={
-        "code": "FORBIDDEN", "message": TOKEN_A, "diagnostics": [{"secret": TOKEN_A}]})
-    code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source))
+    remote.override = lambda _: httpx.Response(
+        403, json={"code": "FORBIDDEN", "message": TOKEN_A, "diagnostics": [{"secret": TOKEN_A}]}
+    )
+    code, result = invoke(
+        capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)
+    )
     assert code == 1 and result["error"]["message"] == "[credential redacted]"
 
 
@@ -345,10 +410,23 @@ def test_redirects_are_never_followed_or_returned_as_html(saved, remote, capsys,
     assert len(remote.requests) == 1
 
 
-@pytest.mark.parametrize("path", ["https://two.example/api/projects", "//two.example/api/projects",
-    "/auth/session", "/api/../auth/session", "/api/%2e%2e/auth/session", "/api/%252e%252e/auth/session",
-    "/api/%2e%2e%2fauth/session", "/api/projects#fragment", "/api/projects\\x", "/api/projects\n",
-    "/api/%00projects", "/api/%5cprojects"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "https://two.example/api/projects",
+        "//two.example/api/projects",
+        "/auth/session",
+        "/api/../auth/session",
+        "/api/%2e%2e/auth/session",
+        "/api/%252e%252e/auth/session",
+        "/api/%2e%2e%2fauth/session",
+        "/api/projects#fragment",
+        "/api/projects\\x",
+        "/api/projects\n",
+        "/api/%00projects",
+        "/api/%5cprojects",
+    ],
+)
 def test_api_get_invalid_paths_fail_before_credential_read(saved, remote, monkeypatch, capsys, path):
     forbid_secret_read(monkeypatch)
     code, result = invoke(capsys, "api-get", path)
@@ -386,16 +464,33 @@ def test_api_get_downloads_verified_artifact_with_saved_connection(saved, remote
     assert code == 0 and result == {"output": str(output), "sha256": checksum}
     assert output.read_bytes() == image
     assert [r.url.path for r in remote.requests] == ["/auth/session", path, "/auth/session", path]
-    assert all(r.url.host == "one.example" and r.headers["Authorization"] == "Bearer " + TOKEN_A
-               for r in remote.requests)
+    assert all(
+        r.url.host == "one.example" and r.headers["Authorization"] == "Bearer " + TOKEN_A
+        for r in remote.requests
+    )
 
 
-@pytest.mark.parametrize("base", ["http://one.example", "https://user:pass@one.example", ORIGIN_A + "/api",
-                                  ORIGIN_A + "?query", ORIGIN_A + "#fragment", "https://one.example\\x", ""])
+@pytest.mark.parametrize(
+    "base",
+    [
+        "http://one.example",
+        "https://user:pass@one.example",
+        ORIGIN_A + "/api",
+        ORIGIN_A + "?query",
+        ORIGIN_A + "#fragment",
+        "https://one.example\\x",
+        "",
+    ],
+)
 def test_import_unsafe_origin_rejected_before_source_token_open(remote, tmp_path, monkeypatch, capsys, base):
-    monkeypatch.setattr(connections, "_read_file", lambda *_args, **_kwargs: pytest.fail("Origin validation must run before credential access."))
-    code, _ = invoke(capsys, "connection-add", "main", "--base-url", base,
-                     "--token-file", str(tmp_path / "never-open"))
+    monkeypatch.setattr(
+        connections,
+        "_read_file",
+        lambda *_args, **_kwargs: pytest.fail("Origin validation must run before credential access."),
+    )
+    code, _ = invoke(
+        capsys, "connection-add", "main", "--base-url", base, "--token-file", str(tmp_path / "never-open")
+    )
     assert code == 1 and not remote.requests
 
 
@@ -410,7 +505,9 @@ def test_unsafe_source_token_is_rejected_without_network(remote, tmp_path, capsy
         source = link
     else:
         os.link(source, tmp_path / "second-link.token")
-    code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source))
+    code, result = invoke(
+        capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)
+    )
     assert code == 1 and result["error"]["code"] == "CREDENTIAL_PERMISSIONS"
     assert not remote.requests
 
@@ -433,7 +530,17 @@ def test_fifo_is_rejected_without_waiting_for_writer(tmp_path):
     assert failures == ["CREDENTIAL_PERMISSIONS"]
 
 
-@pytest.mark.parametrize("unsafe", ["config_permissions", "directory_permissions", "token_permissions", "token_symlink", "config_symlink", "invalid_config"])
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        "config_permissions",
+        "directory_permissions",
+        "token_permissions",
+        "token_symlink",
+        "config_symlink",
+        "invalid_config",
+    ],
+)
 def test_unsafe_saved_profile_never_falls_back(saved, remote, monkeypatch, capsys, unsafe):
     config = saved.root / connections.CONFIG_NAME
     token = Path(saved.result["credential_file"])
@@ -484,7 +591,9 @@ def test_owned_existing_config_directory_is_tightened_only_on_explicit_import(re
 
 def test_select_default_without_reading_credentials(saved, remote, tmp_path, capsys, monkeypatch):
     source = private_file(tmp_path / "next.token", TOKEN_B)
-    code, result = invoke(capsys, "connection-add", "other", "--base-url", ORIGIN_B, "--token-file", str(source))
+    code, result = invoke(
+        capsys, "connection-add", "other", "--base-url", ORIGIN_B, "--token-file", str(source)
+    )
     assert code == 0 and result["default"] is False
     remote.requests.clear()
     forbid_secret_read(monkeypatch)
@@ -493,11 +602,15 @@ def test_select_default_without_reading_credentials(saved, remote, tmp_path, cap
     assert result["authentication_checked"] is False and not remote.requests
 
 
-def test_replacement_repairs_missing_local_secret_and_reports_prior_unrevoked_grant(saved, remote, tmp_path, capsys):
+def test_replacement_repairs_missing_local_secret_and_reports_prior_unrevoked_grant(
+    saved, remote, tmp_path, capsys
+):
     previous = Path(saved.result["credential_file"])
     previous.unlink()
     source = private_file(tmp_path / "next.token", TOKEN_B)
-    code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source))
+    code, result = invoke(
+        capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)
+    )
     assert code == 0 and result["default"] is True
     assert result["previous_credential_id"] == GRANT_A and result["previous_grant_revoked"] is False
     assert result["credential_id"] == GRANT_B and Path(result["credential_file"]).exists()
@@ -515,11 +628,14 @@ def test_remove_optionally_revokes_the_exact_selected_grant(saved, remote, capsy
     assert saved.source.exists()
     assert remote.revoked == ({TOKEN_A} if revoke else set())
     assert [(r.method, r.url.path) for r in remote.requests] == (
-        [("GET", "/auth/session"), ("DELETE", "/auth/tokens")] if revoke else [])
+        [("GET", "/auth/session"), ("DELETE", "/auth/tokens")] if revoke else []
+    )
 
 
 def test_failed_revocation_keeps_local_connection(saved, remote, capsys):
-    remote.override = lambda request: httpx.Response(503, text=TOKEN_A) if request.method == "DELETE" else None
+    remote.override = lambda request: (
+        httpx.Response(503, text=TOKEN_A) if request.method == "DELETE" else None
+    )
     code, result = invoke(capsys, "connection-remove", "main", "--revoke")
     assert code == 1 and result["error"]["http_status"] == 503
     assert connections.resolve(selection()).token == TOKEN_A
@@ -528,7 +644,9 @@ def test_failed_revocation_keeps_local_connection(saved, remote, capsys):
 
 def test_concurrent_replacement_during_revocation_is_preserved(saved, remote, tmp_path, capsys):
     source = private_file(tmp_path / "next.token", TOKEN_B)
-    args = agent_cli._parser().parse_args(["connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)])
+    args = agent_cli._parser().parse_args(
+        ["connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)]
+    )
 
     def during_revoke(request):
         if request.method == "DELETE":
@@ -544,7 +662,9 @@ def test_concurrent_replacement_during_revocation_is_preserved(saved, remote, tm
 
 
 @pytest.mark.parametrize("failure", ["before_replace", "after_replace"])
-def test_failed_atomic_publication_keeps_a_usable_credential(saved, remote, tmp_path, monkeypatch, capsys, failure):
+def test_failed_atomic_publication_keeps_a_usable_credential(
+    saved, remote, tmp_path, monkeypatch, capsys, failure
+):
     source = private_file(tmp_path / "next.token", TOKEN_B)
     before = (saved.root / connections.CONFIG_NAME).read_bytes()
     root_inode = saved.root.stat().st_ino
@@ -568,7 +688,9 @@ def test_failed_atomic_publication_keeps_a_usable_credential(saved, remote, tmp_
                 return original(fd)
 
             patch.setattr(connections.os, "fsync", fsync)
-        code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source))
+        code, result = invoke(
+            capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)
+        )
     assert code == 1 and result["error"]["code"] == "FILE_ERROR"
     current = connections.resolve(selection())
     assert current.token == (TOKEN_A if failure == "before_replace" else TOKEN_B)
@@ -598,19 +720,28 @@ def test_concurrent_readers_never_mix_replaced_origin_identity_and_secret(saved,
         start.set()
         for index in range(8):
             base, source = (ORIGIN_B, source_b) if index % 2 == 0 else (ORIGIN_A, source_a)
-            args = agent_cli._parser().parse_args(["connection-add", "main", "--base-url", base, "--token-file", str(source)])
+            args = agent_cli._parser().parse_args(
+                ["connection-add", "main", "--base-url", base, "--token-file", str(source)]
+            )
             connections.execute(args, agent_cli.api_request)
         assert all(len(reader.result(timeout=10)) == 40 for reader in readers)
 
 
-@pytest.mark.parametrize("patch", [lambda value: value["credential"].pop("persistent"),
-    lambda value: value["credential"].update(expires_at=1_800_000_010),
-    lambda value: value["credential"].update(id="unknown"),
-    lambda value: value.update(id="unknown")])
+@pytest.mark.parametrize(
+    "patch",
+    [
+        lambda value: value["credential"].pop("persistent"),
+        lambda value: value["credential"].update(expires_at=1_800_000_010),
+        lambda value: value["credential"].update(id="unknown"),
+        lambda value: value.update(id="unknown"),
+    ],
+)
 def test_malformed_lifetime_or_identity_is_not_treated_as_persistent(remote, tmp_path, capsys, patch):
     identity = copy.deepcopy(account())
     patch(identity)
     remote.identities[TOKEN_A] = identity
     source = private_file(tmp_path / "incoming.token")
-    code, result = invoke(capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source))
+    code, result = invoke(
+        capsys, "connection-add", "main", "--base-url", ORIGIN_A, "--token-file", str(source)
+    )
     assert code == 1 and result["error"]["code"] == "CONNECTION_IDENTITY_INVALID"

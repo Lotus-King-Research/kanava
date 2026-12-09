@@ -20,12 +20,26 @@ def register_source_routes(app, services):
     def source(version_id: str):
         with r.connection() as db:
             version = w.version(db, version_id)
-            row = db.execute("SELECT artifact_ref,segment_count FROM manifests WHERE text_version_id=?", (version_id,)).fetchone()
-            return {"version": version.model_dump(), "manifest_ref": row[0] if row else None, "segment_count": row[1] if row else 0}
+            row = db.execute(
+                "SELECT artifact_ref,segment_count FROM manifests WHERE text_version_id=?", (version_id,)
+            ).fetchone()
+            return {
+                "version": version.model_dump(),
+                "manifest_ref": row[0] if row else None,
+                "segment_count": row[1] if row else 0,
+            }
 
     @app.post("/api/source-editions/{source_id}/derive")
     def derive(source_id: str, body: SourceDerive):
-        return services.projects.derive_source(source_id, body.text, body.name, body.reason, body.expected_version, body.operation_id, body.proposals)
+        return services.projects.derive_source(
+            source_id,
+            body.text,
+            body.name,
+            body.reason,
+            body.expected_version,
+            body.operation_id,
+            body.proposals,
+        )
 
     @app.post('/api/source-editions/{source_id}/drafts/open')
     def open_source_draft(source_id: str, body: SourceDraftOpen):

@@ -568,7 +568,9 @@ class Dictionaries:
                 db.execute("INSERT INTO search(search) VALUES('optimize')")
                 db.commit()
                 if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    fail("INTEGRITY_CHECK_FAILED", "The new dictionary index failed its integrity check.", 500)
+                    fail(
+                        "INTEGRITY_CHECK_FAILED", "The new dictionary index failed its integrity check.", 500
+                    )
             index_hash, index_bytes = self.files.put(index)
             return index_hash, index_bytes, count, skipped
         except (UnicodeError, csv.Error, zipfile.BadZipFile, sqlite3.Error) as exc:
@@ -724,9 +726,12 @@ class Dictionaries:
         finally:
             raw_path.unlink(missing_ok=True)
 
-    def search_in(self, db, query, *, sources=None, mode="exact", catalog_id=None, limit=50, offset=0, project_id=None):
+    def search_in(
+        self, db, query, *, sources=None, mode="exact", catalog_id=None, limit=50, offset=0, project_id=None
+    ):
         from .dictionary_access import constrain
         from .storage import AUDIT_ACTOR
+
         if project_id is not None or AUDIT_ACTOR.get() == 'agent':
             sources = constrain(self.r, db, project_id, sources)
         if mode not in {"exact", "partial", "description"} or not query.strip() or len(query) > 1000:

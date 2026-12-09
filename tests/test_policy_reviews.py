@@ -24,7 +24,9 @@ def test_dictionary_permission_changes_queue_current_review_and_preserve_accepte
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-permissions')
     save(s, 'global', SettingSave(expected_version=0, data={'sources': ['lotus_king']}))
     assert not jobs(s)  # An organization option alone grants nothing to this project.
-    save(s, project['project']['project_id'], SettingSave(expected_version=0, data={'sources': ['lotus_king']}))
+    save(
+        s, project['project']['project_id'], SettingSave(expected_version=0, data={'sources': ['lotus_king']})
+    )
     assert jobs(s)[-1]['state'] == 'queued'
     assert not s.editor.state(eid, 1)['ready']
     save(s, 'global', SettingSave(expected_version=1, data={'sources': []}))
@@ -51,7 +53,9 @@ def policy(s, project, revision=0, style="Use concise English.", entries=None):
     )["policy"]
 
 
-def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(library, person_actor):
+def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(
+    library, person_actor
+):
     s, project, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     policy(s, project)
@@ -83,13 +87,17 @@ def test_policy_change_reviews_current_instructions_without_changing_accepted_te
 def test_reenabling_auto_review_respects_a_manually_paused_review(library):
     s, project, _, _ = library
     policy(s, project)
-    original, = jobs(s)
+    (original,) = jobs(s)
     worker = Pipeline(s, FixtureCli(s))
     worker.control(original['id'], 'pause', expected_state='queued')
     project_id = project['project']['project_id']
     for enabled in (False, True):
-        s.management.update_pipeline(project_id, ProjectPipelineUpdate(
-            operation_id=f'toggle-review-{enabled}', stage='auto_review', enabled=enabled))
+        s.management.update_pipeline(
+            project_id,
+            ProjectPipelineUpdate(
+                operation_id=f'toggle-review-{enabled}', stage='auto_review', enabled=enabled
+            ),
+        )
     assert [(job['id'], job['state']) for job in jobs(s)] == [(original['id'], 'paused')]
     assert not worker.run_next()
 
@@ -217,8 +225,11 @@ def test_reselecting_same_policy_reactivates_superseded_review_without_duplicate
     s, project, eid, _ = library
     pid = project['project']['project_id']
     s.policies.select_shared(pid, [], 0, 'none')
-    s.policies.save('shared', PolicyInput(name='Shared', scope='global',
-        guidelines={'style': 'Selected instructions.'}), 'shared')
+    s.policies.save(
+        'shared',
+        PolicyInput(name='Shared', scope='global', guidelines={'style': 'Selected instructions.'}),
+        'shared',
+    )
     s.policies.select_shared(pid, ['shared'], 1, 'first-selection')
     job_id = jobs(s)[0]['id']
     fixture = FixtureCli(s)
@@ -230,7 +241,10 @@ def test_reselecting_same_policy_reactivates_superseded_review_without_duplicate
     s.policies.select_shared(pid, [], 2, 'deselection')
     assert jobs(s)[0]['state'] == 'cancelled'
     s.policies.select_shared(pid, ['shared'], 3, 'reselection')
-    assert [(job['id'], job['state']) for job in jobs(s)] == [(job_id, 'queued'), (jobs(s)[1]['id'], 'cancelled')]
+    assert [(job['id'], job['state']) for job in jobs(s)] == [
+        (job_id, 'queued'),
+        (jobs(s)[1]['id'], 'cancelled'),
+    ]
     fixture.during_call = None
     assert pipeline.run_next()
     assert jobs(s)[0]['state'] == 'completed'

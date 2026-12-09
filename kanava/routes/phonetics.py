@@ -21,9 +21,11 @@ def register_phonetic_routes(app, services):
     def phonetic_rows(source_id: str, after: int = 0, limit: int = 50):
         with r.connection() as db:
             source, _ = r.entity(db, source_id, SourceEdition, "source_edition")
-            rows = db.execute("SELECT data FROM settings WHERE scope=? AND key LIKE 'phonetic:%' "
+            rows = db.execute(
+                "SELECT data FROM settings WHERE scope=? AND key LIKE 'phonetic:%' "
                 "AND CAST(substr(key,10) AS INTEGER)>? ORDER BY CAST(substr(key,10) AS INTEGER) LIMIT ?",
-                (source.active_text_version_id, after, max(1, min(limit, 200)))).fetchall()
+                (source.active_text_version_id, after, max(1, min(limit, 200))),
+            ).fetchall()
             return [r.load(db, json.loads(row[0])["record_id"], kind="phonetic_revision") for row in rows]
 
     @app.get("/api/source-editions/{source_id}/phonetics/{segment_id}")
@@ -44,8 +46,18 @@ def register_phonetic_routes(app, services):
 
 def register_phonetic_editing_routes(app, services):
     @app.get('/api/source-editions/{source_id}/phonetics/{segment_id}/editor')
-    def phonetic_editor(source_id: str, segment_id: int, text_version_id: str, client_id: str, before: int = 0, limit: int = 20, candidate_before: int = 0):
-        return services.phonetic_editing.state(source_id, segment_id, text_version_id, client_id, before, limit, candidate_before)
+    def phonetic_editor(
+        source_id: str,
+        segment_id: int,
+        text_version_id: str,
+        client_id: str,
+        before: int = 0,
+        limit: int = 20,
+        candidate_before: int = 0,
+    ):
+        return services.phonetic_editing.state(
+            source_id, segment_id, text_version_id, client_id, before, limit, candidate_before
+        )
 
     @app.put('/api/source-editions/{source_id}/phonetics/{segment_id}/draft')
     def save_phonetic_draft(source_id: str, segment_id: int, body: PhoneticDraftSave):

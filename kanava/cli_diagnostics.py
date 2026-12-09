@@ -1,4 +1,5 @@
 """Bounded diagnostics from Codex's local rollout trace."""
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,8 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _INFERENCE_EVENTS = {"inference_started", "inference_completed", "inference_failed", "inference_cancelled"}
 _OUTPUT_ITEM = re.compile(
     rb'^[^\n]* DEBUG codex_core::stream_events_utils: Output item item_type="(reasoning|message)"'
-    rb'(?: item_id="([A-Za-z0-9_.:-]+)")?', re.MULTILINE,
+    rb'(?: item_id="([A-Za-z0-9_.:-]+)")?',
+    re.MULTILINE,
 )
 _INFERENCE_FAILURES = (
     ("selected model is at capacity", "model_capacity"),
@@ -80,18 +82,24 @@ def trace_metadata(trace_dir: Path, *, event_limit=12) -> dict:
                 if payload.get("partial_response_payload"):
                     event["partial_response"] = True
                 if kind == "inference_failed" and isinstance(error := payload.get("error"), str):
-                    event["failure"] = next((code for marker, code in _INFERENCE_FAILURES if marker in error.lower()), "other")
+                    event["failure"] = next(
+                        (code for marker, code in _INFERENCE_FAILURES if marker in error.lower()), "other"
+                    )
                 events.append(event)
     except OSError:
         return {"trace_available": False}
-    return {"trace_available": True, "trace_truncated": truncated, "thread_id": thread_id,
-            "inference_events": list(events)}
+    return {
+        "trace_available": True,
+        "trace_truncated": truncated,
+        "thread_id": thread_id,
+        "inference_events": list(events),
+    }
 
 
 def inference_usage(trace_dir: Path, thread_id: str) -> list[tuple[int, int]]:
     """Read per-request usage from a complete trace for the same CLI thread."""
     try:
-        path, = trace_dir.glob("trace-*/trace.jsonl")
+        (path,) = trace_dir.glob("trace-*/trace.jsonl")
         with path.open("rb") as stream:
             raw = stream.read(_TRACE_READ_LIMIT + 1)
         if len(raw) > _TRACE_READ_LIMIT:
@@ -107,8 +115,13 @@ def inference_usage(trace_dir: Path, thread_id: str) -> list[tuple[int, int]]:
                 continue
             call_id = payload["inference_call_id"]
             relative = payload["response_payload"]["path"]
-            if (event["schema_version"] != 2 or event["thread_id"] != thread_id or not _ID.fullmatch(call_id)
-                    or call_id in usage_by_call or not _PAYLOAD_PATH.fullmatch(relative)):
+            if (
+                event["schema_version"] != 2
+                or event["thread_id"] != thread_id
+                or not _ID.fullmatch(call_id)
+                or call_id in usage_by_call
+                or not _PAYLOAD_PATH.fullmatch(relative)
+            ):
                 return []
             response = (path.parent / relative).resolve()
             if response.parent != payloads:
@@ -129,9 +142,20 @@ def inference_usage(trace_dir: Path, thread_id: str) -> list[tuple[int, int]]:
 
 def transport_recovery_started(trace_dir: Path) -> bool:
     events = trace_metadata(trace_dir).get("inference_events", [])
-    return bool(events and events[-1]["kind"] in {"inference_started", "inference_completed"}
-                and any(event.get("failure") in {'websocket_idle_timeout', 'websocket_send_timeout',
-                    'http_stream_idle_timeout', 'stream_disconnected'} for event in events[:-1]))
+    return bool(
+        events
+        and events[-1]["kind"] in {"inference_started", "inference_completed"}
+        and any(
+            event.get("failure")
+            in {
+                'websocket_idle_timeout',
+                'websocket_send_timeout',
+                'http_stream_idle_timeout',
+                'stream_disconnected',
+            }
+            for event in events[:-1]
+        )
+    )
 
 
 def model_capacity_wait_seconds(events: list[dict], observed_at: float) -> float:

@@ -25,9 +25,18 @@ def library(tmp_path):
 
 def save(services, edition, text, marks=()):
     state = services.editor.state(edition, 1)
-    return services.editor.save(edition, 1, DraftSave(client_id='test', operation_id=identity(), text=text,
-        expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
-        expected_parent_revision=state['head']['revision'], marks=list(marks)))
+    return services.editor.save(
+        edition,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id=identity(),
+            text=text,
+            expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
+            expected_parent_revision=state['head']['revision'],
+            marks=list(marks),
+        ),
+    )
 
 
 def link_draft(services, edition, uncertainty):
@@ -39,8 +48,16 @@ def link_draft(services, edition, uncertainty):
 
 def test_readable_note_approval_requires_current_links_and_acknowledges_findings_atomically(library):
     client, services, project, readable, word = library
-    note = services.note_threads.post(project, ThreadPost(operation_id='note', note_id='readable-note',
-        edition_id=readable, segment_id=1, body='Clarify this wording.'))
+    note = services.note_threads.post(
+        project,
+        ThreadPost(
+            operation_id='note',
+            note_id='readable-note',
+            edition_id=readable,
+            segment_id=1,
+            body='Clarify this wording.',
+        ),
+    )
     assert Pipeline(services, NoteCli(services)).run_next()
     reply = services.note_threads.comments(project, note['annotation_id'])['entries'][0]
     path = f'/api/editions/{readable}/segments/1'
@@ -52,7 +69,11 @@ def test_readable_note_approval_requires_current_links_and_acknowledges_findings
     mapping = link_draft(services, readable, ['Review the proposed link.'])
     body['accept_draft']['alignment_request_id'] = mapping
     assert client.get(path).json()['ready_draft'] == {'status': 'ready', 'alignment_request_id': mapping}
-    denied = client.post(path + '/ready', json=body, headers={'X-Operation-Id': 'agent-approval', 'X-Kanava-Client': 'agent-cli'})
+    denied = client.post(
+        path + '/ready',
+        json=body,
+        headers={'X-Operation-Id': 'agent-approval', 'X-Kanava-Client': 'agent-cli'},
+    )
     assert denied.status_code == 403
     needs_review = client.post(path + '/ready', json=body, headers={'X-Operation-Id': 'inspect-ready'})
     assert needs_review.status_code == 409
@@ -98,15 +119,38 @@ def test_readable_approval_rejects_text_saved_after_the_editor_saw_the_draft(lib
 def test_readable_first_draft_can_use_word_grouping_prepared_after_autosave(library):
     client, services, _, _, _ = library
     tibetan = 'བོད་ ཡིག།'
-    project = services.projects.create(ProjectCreate(title='First draft', text=tibetan, auto_process=False), 'first-project')
+    project = services.projects.create(
+        ProjectCreate(title='First draft', text=tibetan, auto_process=False), 'first-project'
+    )
     readable = project['editions'][0]['translation_edition_id']
     version = project['source_edition']['active_text_version_id']
     with services.workspace.repo.transaction() as db:
         provenance = services.workspace.repo.artifact(db, {'actor': 'test'})
-    services.projects.segment(version, [SegmentProposal(text=tibetan, type='prose', formatting='body', list_item_id=None,
-        boundary_uncertain=False, boundary_reason=None)], provenance)
-    draft = services.editor.save(readable, 1, DraftSave(client_id='test', operation_id='first-draft',
-        expected_sequence=0, expected_parent_revision=0, text='Tibetan text.'))
+    services.projects.segment(
+        version,
+        [
+            SegmentProposal(
+                text=tibetan,
+                type='prose',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ],
+        provenance,
+    )
+    draft = services.editor.save(
+        readable,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id='first-draft',
+            expected_sequence=0,
+            expected_parent_revision=0,
+            text='Tibetan text.',
+        ),
+    )
     assert draft['source_token_snapshot_id'] is None
     services.projects.tokenize(version, 1, ['བོད་', 'ཡིག', '།'], provenance)
     mapping = link_draft(services, readable, [])

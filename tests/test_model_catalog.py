@@ -15,8 +15,12 @@ from kanava.pipeline import Pipeline
 
 
 def selection(data):
-    return dict(expected_version=data['version'], slots=data['slots'].copy(),
-                roles=data['roles'].copy(), custom=list(data['custom']))
+    return dict(
+        expected_version=data['version'],
+        slots=data['slots'].copy(),
+        roles=data['roles'].copy(),
+        custom=list(data['custom']),
+    )
 
 
 def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
@@ -28,8 +32,17 @@ def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
     def command(args, env):
         if args[0] == 'agy':
             return 'gemini-9-neon-xhigh\tGemini Next\n'
-        return json.dumps({'models': [{'slug': 'gpt-9-sol', 'context_window': 100000,
-                                      'supported_reasoning_levels': [{'effort': 'high'}, {'effort': 'max'}]}]})
+        return json.dumps(
+            {
+                'models': [
+                    {
+                        'slug': 'gpt-9-sol',
+                        'context_window': 100000,
+                        'supported_reasoning_levels': [{'effort': 'high'}, {'effort': 'max'}],
+                    }
+                ]
+            }
+        )
 
     monkeypatch.setattr(model_catalog, 'command', command)
     app = create_app(tmp_path, enable_workers=False)
@@ -40,7 +53,11 @@ def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
         assert not updated['warnings'] and len(updated['available']) == 4
         assert client.get('/api/execution/preflight').json()['code'] == 'MODEL_UNAVAILABLE'
         body = selection(updated)
-        body['slots'] = dict(primary='codex/gpt-9-sol/max', secondary='gemini/gemini-9-neon/xhigh', tertiary='codex/gpt-8-sol/high')
+        body['slots'] = dict(
+            primary='codex/gpt-9-sol/max',
+            secondary='gemini/gemini-9-neon/xhigh',
+            tertiary='codex/gpt-8-sol/high',
+        )
         body['custom'].append(dict(provider='codex', model='gpt-8-sol', reasoning='high'))
         body['roles']['research'] = 'tertiary'
         assert client.put(path, json=body).is_success
@@ -51,8 +68,12 @@ def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
         execution = '/api/settings/global/execution'
         changed = client.put(execution, json={'expected_version': 0, 'data': {'timeout_seconds': 300}})
         assert changed.json()['data']['model'] == 'gpt-9-sol'
-        assert client.put(execution, json={'expected_version': changed.json()['version'],
-                                           'data': {'model': 'override'}}).status_code == 422
+        assert (
+            client.put(
+                execution, json={'expected_version': changed.json()['version'], 'data': {'model': 'override'}}
+            ).status_code
+            == 422
+        )
         assert client.get('/api/settings/ai-review').json()['model'] == 'gemini-9-neon'
         invalid = selection(current)
         invalid['roles']['research'] = 'secondary'
@@ -139,7 +160,9 @@ def test_retry_uses_new_slot_and_keeps_the_original_request(queued):
         new_ref = attempts[-1]['execution_profile_ref']
         assert repo.document(db, new_ref)['model'] == 'gpt-9-sol'
         assert attempts[0]['execution_profile_ref'] != new_ref
-        assert not s.workspace.execution_profile_matches(db, original['execution_profile_ref'], new_ref, 'another-request')
+        assert not s.workspace.execution_profile_matches(
+            db, original['execution_profile_ref'], new_ref, 'another-request'
+        )
 
 
 def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeypatch):
@@ -149,9 +172,17 @@ def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeyp
 
     s, *_ = library
     repo = s.workspace.repo
-    blocked = [('codex', 'gpt-6.2-astra'), ('codex', 'gpt-6-luna'), ('codex', 'gpt-7-terra'),
-               ('codex', 'gpt-8-sol-astra'), ('claude', 'claude-fable-5-1'), ('claude', 'claude-FABLE'),
-               ('gemini', 'gemini-4-argon'), ('gemini', 'gemini-4-carbon-fable'), ('claude', 'gpt-6.2-astra')]
+    blocked = [
+        ('codex', 'gpt-6.2-astra'),
+        ('codex', 'gpt-6-luna'),
+        ('codex', 'gpt-7-terra'),
+        ('codex', 'gpt-8-sol-astra'),
+        ('claude', 'claude-fable-5-1'),
+        ('claude', 'claude-FABLE'),
+        ('gemini', 'gemini-4-argon'),
+        ('gemini', 'gemini-4-carbon-fable'),
+        ('claude', 'gpt-6.2-astra'),
+    ]
     with repo.transaction() as db:
         catalog, version = model_catalog.load(repo, db)
         assert catalog.slots['tertiary'] == 'claude/claude-opus-5-5/max'
@@ -169,13 +200,25 @@ def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeyp
         with pytest.raises(KanavaError, match='unavailable'):
             model_catalog.resolve(repo, db, 'research')
     monkeypatch.setattr('kanava.claude.connected', lambda _: True)
-    monkeypatch.setattr('kanava.claude.choices', lambda _: [
-        *[c for c in catalog.available if c.provider == 'claude'],
-        model_catalog.Choice(provider='claude', model='claude-opus-5-5', reasoning='max')])
-    monkeypatch.setattr(model_catalog, 'codex_choices', lambda _: [c for c in catalog.available if c.provider == 'codex'])
-    monkeypatch.setattr(model_catalog, 'gemini_choices', lambda _: [c for c in catalog.available if c.provider == 'gemini'])
+    monkeypatch.setattr(
+        'kanava.claude.choices',
+        lambda _: [
+            *[c for c in catalog.available if c.provider == 'claude'],
+            model_catalog.Choice(provider='claude', model='claude-opus-5-5', reasoning='max'),
+        ],
+    )
+    monkeypatch.setattr(
+        model_catalog, 'codex_choices', lambda _: [c for c in catalog.available if c.provider == 'codex']
+    )
+    monkeypatch.setattr(
+        model_catalog, 'gemini_choices', lambda _: [c for c in catalog.available if c.provider == 'gemini']
+    )
     refreshed = model_catalog.refresh(s.workspace, version)
-    assert {c['model'] for c in refreshed['available']} == {'gpt-6.2-sol', 'gemini-4-hydrogen', 'claude-opus-5-5'}
+    assert {c['model'] for c in refreshed['available']} == {
+        'gpt-6.2-sol',
+        'gemini-4-hydrogen',
+        'claude-opus-5-5',
+    }
     body = selection(refreshed)
     body['slots']['tertiary'] = 'claude/claude-opus-5-5/max'
     for choice in old:
@@ -184,9 +227,17 @@ def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeyp
     model_catalog.save(repo, model_catalog.SaveModels(**body))
     with repo.connection() as db:
         selected = model_catalog.resolve(repo, db, 'research')
-        assert (selected.transport, selected.model, selected.reasoning) == ('claude', 'claude-opus-5-5', 'max')
-    for provider, name in [('codex', 'gpt-10.4-sol'), ('claude', 'claude-sonnet-6'),
-                           ('gemini', 'gemini-5.1-carbon'), ('gemini', 'gemini-5-neon')]:
+        assert (selected.transport, selected.model, selected.reasoning) == (
+            'claude',
+            'claude-opus-5-5',
+            'max',
+        )
+    for provider, name in [
+        ('codex', 'gpt-10.4-sol'),
+        ('claude', 'claude-sonnet-6'),
+        ('gemini', 'gemini-5.1-carbon'),
+        ('gemini', 'gemini-5-neon'),
+    ]:
         assert model_catalog.model_allowed(provider, name)
 
 
@@ -194,13 +245,19 @@ def test_preflight_names_the_provider_it_checked_and_the_reviewer(tmp_path, monk
     """#325: a passing check says it checked the translation provider, and which provider reviews use."""
     app = create_app(tmp_path / 'library', enable_workers=False)
     checked = []
-    monkeypatch.setattr(app.state.services.pipeline.cli, 'preflight',
-                        lambda profile: checked.append(profile) or {'schema_version': 1, 'cli_version': 'codex-cli 0.170.0'})
+    monkeypatch.setattr(
+        app.state.services.pipeline.cli,
+        'preflight',
+        lambda profile: checked.append(profile) or {'schema_version': 1, 'cli_version': 'codex-cli 0.170.0'},
+    )
     repo = app.state.services.workspace.repo
     with repo.connection() as db:
         catalog, _ = model_catalog.load(repo, db)
     with TestClient(app, base_url='http://127.0.0.1') as client:
         result = client.get('/api/execution/preflight').json()
     assert result['role'] == 'translation' and result['cli_version'] == 'codex-cli 0.170.0'
-    assert result['provider'] == catalog.select('translation').provider and checked[0].model == catalog.select('translation').model
+    assert (
+        result['provider'] == catalog.select('translation').provider
+        and checked[0].model == catalog.select('translation').model
+    )
     assert result['review_provider'] == catalog.select('review').provider

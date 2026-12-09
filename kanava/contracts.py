@@ -73,6 +73,7 @@ class SourceAsset(Model):
 
 class SourceContent(Model):
     """Original object identity and presentation; never a substitute transcription."""
+
     kind: Literal["text", "image", "empty", "metadata", "graphic"]
     external_pair_id: Identity
     role: str
@@ -174,8 +175,12 @@ class ProposedAlignment(AlignmentFields):
 
 class TranslationIssue(Model):
     code: Literal[
-        "ambiguous_reading", "damaged_source", "unknown_term", "terminology_conflict",
-        "guideline_conflict", "other_uncertainty",
+        "ambiguous_reading",
+        "damaged_source",
+        "unknown_term",
+        "terminology_conflict",
+        "guideline_conflict",
+        "other_uncertainty",
     ]
     source_token_ids: list[Positive]
     note: Annotated[str, Field(min_length=1)]
@@ -382,6 +387,7 @@ class WordDraftSave(Model):
 def validate_prose_marks(text: str, marks: list[Mark]) -> None:
     """Presentation ranges are scalar offsets into exact retained plain text."""
     from urllib.parse import urlsplit
+
     for mark in marks:
         if not 0 <= mark.start < mark.end <= len(text):
             raise ValueError("A prose formatting range must lie within its exact text.")
@@ -437,7 +443,9 @@ class AnnotationInput(Model):
     reattachment_reason: str = ""
     parent_annotation_id: Identity | None = None
     state: Literal["open", "resolved", "completed", "closed"] = "open"
-    assigned_to: Literal["reviewer", "translator", "unassigned"] = Field(default="reviewer", exclude_if=lambda v: v == "reviewer")
+    assigned_to: Literal["reviewer", "translator", "unassigned"] = Field(
+        default="reviewer", exclude_if=lambda v: v == "reviewer"
+    )
     closure_reason: str = Field(default="", exclude_if=lambda v: not v)
 
 
@@ -459,7 +467,9 @@ class GlossaryEntry(Model):
     phonetic: str = ""
     mandatory: bool = True
     active: bool = True
-    prose_marks: dict[Literal["definition", "context", "rationale"], list[Mark]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    prose_marks: dict[Literal["definition", "context", "rationale"], list[Mark]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def valid_prose(self):
@@ -473,7 +483,9 @@ class Guidelines(Model):
     terminology: str = ""
     style: str = ""
     context: str = ""
-    prose_marks: dict[Literal["translation", "terminology", "style", "context"], list[Mark]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    prose_marks: dict[Literal["translation", "terminology", "style", "context"], list[Mark]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def valid_prose(self):
@@ -599,7 +611,9 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
-PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"]
+PipelineStage = Literal[
+    "auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"
+]
 
 
 class ProjectPipelineUpdate(Model):
@@ -617,7 +631,11 @@ class PassageFixInput(Model):
 
 class ProjectCreate(Model):
     reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
-    fully_automatic: bool = Field(default=False, exclude=True, description="Enable translation through Final edit and preserve the Auto-fix round limit.")
+    fully_automatic: bool = Field(
+        default=False,
+        exclude=True,
+        description="Enable translation through Final edit and preserve the Auto-fix round limit.",
+    )
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
@@ -698,8 +716,11 @@ class ExecutionProfile(ArtifactModel):
     def from_retained(cls, data: dict) -> ExecutionProfile:
         """Upgrade execution policy without rewriting immutable request/history artifacts."""
         if data.get("model") in ("gpt-6-astra", "gpt-6.1-sol"):
-            data = {**data, "model": cls.model_fields["model"].default,
-                    "reasoning": cls.model_fields["reasoning"].default}
+            data = {
+                **data,
+                "model": cls.model_fields["model"].default,
+                "reasoning": cls.model_fields["reasoning"].default,
+            }
         return cls.model_validate(data)
 
 
@@ -713,8 +734,12 @@ class GeminiReviewProfile(ArtifactModel):
 
     @classmethod
     def from_execution(cls, profile: ExecutionProfile, transport="gemini") -> GeminiReviewProfile:
-        return cls(transport=transport, timeout_seconds=profile.timeout_seconds,
-                   retry_limit=profile.retry_limit, enabled=profile.enabled)
+        return cls(
+            transport=transport,
+            timeout_seconds=profile.timeout_seconds,
+            retry_limit=profile.retry_limit,
+            enabled=profile.enabled,
+        )
 
 
 class GeminiKeyInput(Model):
@@ -839,8 +864,10 @@ class TokenUsage(Model):
 
     @model_validator(mode="after")
     def counts_within_totals(self):
-        if any(value is not None and value > self.input_tokens
-               for value in (self.cached_input_tokens, self.cache_write_input_tokens)):
+        if any(
+            value is not None and value > self.input_tokens
+            for value in (self.cached_input_tokens, self.cache_write_input_tokens)
+        ):
             raise ValueError("Cache counts cannot exceed total input tokens.")
         if self.reasoning_output_tokens is not None and self.reasoning_output_tokens > self.output_tokens:
             raise ValueError("Reasoning tokens cannot exceed total output tokens.")
@@ -899,6 +926,7 @@ class ProposalDecision(Model):
 class PointDecision(Model):
     """An answer to one of a passage's points (passage_points.py): keep the accepted wording as it is, with an optional
     reason, or withdraw that answer. Asking the translator is a note about the point (ThreadPost.point_id)."""
+
     operation_id: Identity
     outcome: Literal["keep", "reopen"]
     reason: Annotated[str, Field(max_length=2000)] = ""
@@ -1051,10 +1079,13 @@ class MemoryReuse(Model):
 
 class MemoryCarryForward(Model):
     """Carry, or resume carrying, eligible English from the parent edition across a source checkpoint."""
+
     operation_id: Identity
 
 
-ResearchOperation = Literal['keyword', 'suggest_translation', 'lookup_word', 'find_examples', 'explain_grammar']
+ResearchOperation = Literal[
+    'keyword', 'suggest_translation', 'lookup_word', 'find_examples', 'explain_grammar'
+]
 
 
 class ResearchInput(Model):
@@ -1294,7 +1325,9 @@ class AppearancePresetImport(Model):
     document: AppearancePresetFile
 
 
-PublicationLayout = Literal['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source']
+PublicationLayout = Literal[
+    'target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source'
+]
 
 
 class PublicationRequest(Model):
@@ -1393,7 +1426,9 @@ class PublicationSnapshot(ArtifactModel):
 
 class PublicationRender(Model):
     document_id: Identity
-    formats: Annotated[list[Literal['html', 'text', 'markdown', 'docx', 'pdf']], Field(min_length=1, max_length=5)] = Field(default_factory=lambda: ['html', 'text', 'markdown'])
+    formats: Annotated[
+        list[Literal['html', 'text', 'markdown', 'docx', 'pdf']], Field(min_length=1, max_length=5)
+    ] = Field(default_factory=lambda: ['html', 'text', 'markdown'])
 
 
 class ReaderPublicationRequest(Model):

@@ -79,7 +79,10 @@ def random_json(rng, depth=0):
         return None
     if kind == "list":
         return [random_json(rng, depth + 1) for _ in range(rng.randrange(6))]
-    return {rng.choice(["a", "B", "ཀ", "😀", '"q"', "key "]) + str(i): random_json(rng, depth + 1) for i in range(rng.randrange(6))}
+    return {
+        rng.choice(["a", "B", "ཀ", "😀", '"q"', "key "]) + str(i): random_json(rng, depth + 1)
+        for i in range(rng.randrange(6))
+    }
 
 
 def test_shared_artifacts_read_back_byte_exact_with_unchanged_hashes(repo):
@@ -167,13 +170,17 @@ def test_damaged_nodes_fail_reads(repo):
     value = {"whole_source": {"text": "ཀ" * 2000}, "pair": {"english": "x" * 900}}
     ref = store(repo, value)
     with repo.connection() as db:
-        child = db.execute("SELECT hash FROM artifact_nodes WHERE hash!=? ORDER BY size LIMIT 1", (ref,)).fetchone()[0]
+        child = db.execute(
+            "SELECT hash FROM artifact_nodes WHERE hash!=? ORDER BY size LIMIT 1", (ref,)
+        ).fetchone()[0]
         body = bytearray(db.execute("SELECT body FROM artifact_nodes WHERE hash=?", (child,)).fetchone()[0])
     body[-2] ^= 1
     looped = bytes((artifact_nodes.VERSION, artifact_nodes.CHILD)) + bytes.fromhex(ref)
-    for statement in [("UPDATE artifact_nodes SET body=? WHERE hash=?", (bytes(body), child)),
-                      ("DELETE FROM artifact_nodes WHERE hash=?", (child,)),
-                      ("UPDATE artifact_nodes SET body=? WHERE hash=?", (looped, ref))]:
+    for statement in [
+        ("UPDATE artifact_nodes SET body=? WHERE hash=?", (bytes(body), child)),
+        ("DELETE FROM artifact_nodes WHERE hash=?", (child,)),
+        ("UPDATE artifact_nodes SET body=? WHERE hash=?", (looped, ref)),
+    ]:
         damage(repo, statement)
         with pytest.raises(KanavaError) as error:
             read(repo, ref)
@@ -192,7 +199,10 @@ def test_artifact_size_without_reading(repo):
     raw, shared = {"n": 1}, {"context": "ཀ" * 400}
     with repo.transaction() as db:
         refs = [repo.artifact(db, raw), repo.artifact(db, shared, share=True)]
-        assert [artifact_nodes.artifact_size(db, ref) for ref in refs] == [len(json_bytes(raw)), len(json_bytes(shared))]
+        assert [artifact_nodes.artifact_size(db, ref) for ref in refs] == [
+            len(json_bytes(raw)),
+            len(json_bytes(shared)),
+        ]
         assert artifact_nodes.artifact_size(db, "0" * 64) is None
 
 
@@ -224,8 +234,10 @@ def test_audit_accepts_shared_storage_and_rejects_damage(repo):
     assert audit["counts"]["artifact_nodes"] == node_count(repo)
 
     with repo.connection() as db:
-        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
-                   ("f" * 64, 3, bytes((artifact_nodes.VERSION, artifact_nodes.LITERAL, 3)) + b"abc"))
+        db.execute(
+            "INSERT INTO artifact_nodes VALUES(?,?,?)",
+            ("f" * 64, 3, bytes((artifact_nodes.VERSION, artifact_nodes.LITERAL, 3)) + b"abc"),
+        )
     with pytest.raises(KanavaError, match="belongs to no artifact"):
         audit_database(repo.path)
     damage(repo, ("DELETE FROM artifact_nodes WHERE hash=?", ("f" * 64,)))
@@ -287,9 +299,13 @@ def test_translation_input_is_shared_and_the_workflow_reads_it_exactly(schema2, 
 
     w, _, _, translations = work
     assert w.repo.schema == 2
-    request = translations.prepare([e["translation_edition_id"] for e in segmented["editions"]], 1, "request_shared")
+    request = translations.prepare(
+        [e["translation_edition_id"] for e in segmented["editions"]], 1, "request_shared"
+    )
     with w.repo.connection() as db:
-        row = db.execute("SELECT content FROM artifacts WHERE hash=?", (request.context_snapshot_ref,)).fetchone()
+        row = db.execute(
+            "SELECT content FROM artifacts WHERE hash=?", (request.context_snapshot_ref,)
+        ).fetchone()
         context = w.repo.content(db, request.context_snapshot_ref)
     assert bytes(row[0]) == b"" and digest(context) == request.context_snapshot_ref
     assert "ཆོས།".encode() in context
@@ -318,8 +334,10 @@ def test_audit_rejects_nodes_that_only_reference_each_other(repo):
     a, b = "a" * 64, "b" * 64
     with repo.connection() as db:
         for key, other in ((a, b), (b, a)):
-            db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
-                       (key, 3, bytes((artifact_nodes.VERSION, artifact_nodes.CHILD)) + bytes.fromhex(other)))
+            db.execute(
+                "INSERT INTO artifact_nodes VALUES(?,?,?)",
+                (key, 3, bytes((artifact_nodes.VERSION, artifact_nodes.CHILD)) + bytes.fromhex(other)),
+            )
     with pytest.raises(KanavaError, match="belongs to no artifact"):
         audit_database(repo.path)
 
@@ -342,10 +360,21 @@ def test_only_pieces_matching_their_own_hash_are_cached(repo, tmp_path):
         return bytes((artifact_nodes.LITERAL,)) + artifact_nodes._uvarint(len(data)) + data
 
     # Root and child altered together: the artifact still reassembles exactly, the child does not.
-    root_body = bytes((artifact_nodes.VERSION,)) + literal(b'{"a":"') + bytes((artifact_nodes.CHILD,)) + child + literal(b"}")
-    damage(repo, ("UPDATE artifact_nodes SET body=? WHERE hash=?", (root_body, ref)),
-           ("UPDATE artifact_nodes SET body=?,size=? WHERE hash=?",
-            (bytes((artifact_nodes.VERSION,)) + literal(piece[1:]), len(piece) - 1, child.hex())))
+    root_body = (
+        bytes((artifact_nodes.VERSION,))
+        + literal(b'{"a":"')
+        + bytes((artifact_nodes.CHILD,))
+        + child
+        + literal(b"}")
+    )
+    damage(
+        repo,
+        ("UPDATE artifact_nodes SET body=? WHERE hash=?", (root_body, ref)),
+        (
+            "UPDATE artifact_nodes SET body=?,size=? WHERE hash=?",
+            (bytes((artifact_nodes.VERSION,)) + literal(piece[1:]), len(piece) - 1, child.hex()),
+        ),
+    )
     assert read(repo, ref) == json_bytes({"a": text})
     other = Repository(tmp_path / "other", schema=2)
     other_ref = store(other, {"b": text})
@@ -355,8 +384,10 @@ def test_only_pieces_matching_their_own_hash_are_cached(repo, tmp_path):
 def test_audit_requires_hashes_spelled_as_kanava_writes_them(repo):
     ref = store(repo, {"whole_source": {"text": "བོད་" * 1000}})
     with repo.connection() as db:
-        db.execute("INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
-                   (ref.upper(), b"", "application/json", "2026-12-04T00:00:00Z"))
+        db.execute(
+            "INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
+            (ref.upper(), b"", "application/json", "2026-12-04T00:00:00Z"),
+        )
     with pytest.raises(KanavaError, match="failed its SHA-256 check"):
         audit_database(repo.path)
 
@@ -366,8 +397,10 @@ def test_audit_requires_hashes_spelled_as_kanava_writes_them(repo):
     ref = store(other, {"whole_source": {"text": "ཆོས་" * 1000}})
     with other.connection() as db:
         child = db.execute("SELECT hash FROM artifact_nodes WHERE hash<>? LIMIT 1", (ref,)).fetchone()[0]
-        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
-                   (child.upper(), 3, bytes((artifact_nodes.VERSION, artifact_nodes.LITERAL, 3)) + b"abc"))
+        db.execute(
+            "INSERT INTO artifact_nodes VALUES(?,?,?)",
+            (child.upper(), 3, bytes((artifact_nodes.VERSION, artifact_nodes.LITERAL, 3)) + b"abc"),
+        )
     with pytest.raises(KanavaError, match="hash is malformed"):
         audit_database(other.path)
 
@@ -382,11 +415,19 @@ def test_audit_limits_depth_however_pieces_were_reached(repo, monkeypatch):
 
     outer = b'{"w":' + data + b"}"  # a fifth level, written by hand: the encoder would refuse it
     outer_ref = digest(outer)
-    body = bytes((artifact_nodes.VERSION,)) + literal(b'{"w":') + bytes((artifact_nodes.CHILD,)) + bytes.fromhex(inner_ref) + literal(b"}")
+    body = (
+        bytes((artifact_nodes.VERSION,))
+        + literal(b'{"w":')
+        + bytes((artifact_nodes.CHILD,))
+        + bytes.fromhex(inner_ref)
+        + literal(b"}")
+    )
     with repo.connection() as db:
         db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)", (outer_ref, len(outer), body))
-        db.execute("INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
-                   (outer_ref, b"", "application/json", "2026-12-04T00:00:00Z"))
+        db.execute(
+            "INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
+            (outer_ref, b"", "application/json", "2026-12-04T00:00:00Z"),
+        )
     audit_database(repo.path)
     monkeypatch.setattr(artifact_nodes, "MAX_DEPTH", 3)
     with repo.connection() as db:
@@ -470,7 +511,11 @@ def test_restore_reports_a_piece_named_by_anything_but_a_file_name(repo, tmp_pat
     row["body_file"] = [row["body_file"]]
     data = json_bytes(row)
     (checkpoint / name).write_bytes(data)
-    manifest["files"][name] = {**manifest["files"][name], "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    manifest["files"][name] = {
+        **manifest["files"][name],
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
     (checkpoint / "manifest.json").write_bytes(json_bytes(manifest))
     with pytest.raises(KanavaError) as error:
         restore_library(checkpoint, tmp_path / "restored")
@@ -582,10 +627,13 @@ def test_a_schema_that_is_not_an_integer_is_refused(tmp_path, schema):
     assert Repository(tmp_path / "library").schema == storage.SCHEMA_VERSION  # nothing was recorded for it
 
 
-@pytest.mark.parametrize("insert", [
-    ("INSERT INTO artifact_nodes VALUES(?,?,?)", "not a node body"),
-    ("INSERT INTO artifact_nodes VALUES(?,?,CAST(? AS TEXT))", b"\x01\xff\xfe"),  # not even UTF-8
-])
+@pytest.mark.parametrize(
+    "insert",
+    [
+        ("INSERT INTO artifact_nodes VALUES(?,?,?)", "not a node body"),
+        ("INSERT INTO artifact_nodes VALUES(?,?,CAST(? AS TEXT))", b"\x01\xff\xfe"),  # not even UTF-8
+    ],
+)
 def test_a_node_body_stored_as_text_is_a_hash_mismatch(repo, insert):
     value = {"whole_source": {"text": "བོད་" * 1000}}
     data = json_bytes(value)
@@ -615,10 +663,19 @@ def test_a_reused_node_never_takes_a_new_artifact_past_the_depth_limit(repo):
             if start == artifact_nodes.MAX_DEPTH:
                 body = literal(data[start:])
             else:
-                body = literal(data[start:start + 1]) + bytes((artifact_nodes.CHILD,)) + hashlib.sha256(data[start + 1:]).digest()
-            db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
-                       (digest(data[start:]), len(data) - start, bytes((artifact_nodes.VERSION,)) + body))
-        db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (digest(data), b"", "application/json", "2026-12-04T00:00:00Z"))
+                body = (
+                    literal(data[start : start + 1])
+                    + bytes((artifact_nodes.CHILD,))
+                    + hashlib.sha256(data[start + 1 :]).digest()
+                )
+            db.execute(
+                "INSERT INTO artifact_nodes VALUES(?,?,?)",
+                (digest(data[start:]), len(data) - start, bytes((artifact_nodes.VERSION,)) + body),
+            )
+        db.execute(
+            "INSERT INTO artifacts VALUES(?,?,?,?)",
+            (digest(data), b"", "application/json", "2026-12-04T00:00:00Z"),
+        )
     audit_database(repo.path)
     value = {"embeds": piece}
     ref = store(repo, value)
@@ -639,7 +696,11 @@ def test_restore_reports_an_artifact_row_without_its_content_file(repo, tmp_path
     del row["content_file"]
     data = json_bytes(row)
     (checkpoint / name).write_bytes(data)
-    manifest["files"][name] = {**manifest["files"][name], "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    manifest["files"][name] = {
+        **manifest["files"][name],
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
     (checkpoint / "manifest.json").write_bytes(json_bytes(manifest))
     with pytest.raises(KanavaError) as error:
         restore_library(checkpoint, tmp_path / "restored")

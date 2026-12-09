@@ -44,8 +44,11 @@ def register_policy_routes(app, services):
     @app.get("/api/policy-imports/previews/{preview_id}/report")
     def policy_import_report(preview_id: str):
         document = services.policy_imports.report(preview_id)
-        return Response(json.dumps(document, ensure_ascii=False, indent=2), media_type="application/json",
-                        headers={"Content-Disposition": 'attachment; filename="kanava-import-report.json"'})
+        return Response(
+            json.dumps(document, ensure_ascii=False, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="kanava-import-report.json"'},
+        )
 
     @app.post("/api/policy-imports/previews/{preview_id}/accept")
     def accept_policy_import(preview_id: str, body: PolicyImportAccept, x_operation_id: str = Header()):
@@ -109,7 +112,9 @@ def register_policy_routes(app, services):
 
     @app.put("/api/projects/{project_id}/shared-policies")
     def select_shared_policies(project_id: str, body: SharedPolicySelection, x_operation_id: str = Header()):
-        return services.policies.select_shared(project_id, body.collection_ids, body.expected_version, x_operation_id)
+        return services.policies.select_shared(
+            project_id, body.collection_ids, body.expected_version, x_operation_id
+        )
 
     @app.get("/api/editions/{edition_id}/policy-context")
     def policy_context(edition_id: str, summary: bool = False):
@@ -166,5 +171,13 @@ def register_policy_recovery_routes(app, services):
 
 def register_policy_impact_route(app, services):
     @app.get('/api/policies/{policy_id}/impact-page')
-    def policy_impact_page(policy_id: str, expected_revision: int, after_edition: str = '', after_segment: int = 0, limit: int = 40):
-        return services.policy_extras.impact_page(policy_id, expected_revision, after_edition, after_segment, limit)
+    def policy_impact_page(
+        policy_id: str,
+        expected_revision: int,
+        after_edition: str = '',
+        after_segment: int = 0,
+        limit: int = 40,
+    ):
+        return services.policy_extras.impact_page(
+            policy_id, expected_revision, after_edition, after_segment, limit
+        )

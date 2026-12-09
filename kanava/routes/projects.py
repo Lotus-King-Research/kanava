@@ -56,17 +56,26 @@ def register_project_routes(app, services, workflow_status):
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
             editions = r.entities(db, "translation_edition", project_id)
-            golden_versions = [row[0] for row in db.execute("""
+            golden_versions = [
+                row[0]
+                for row in db.execute(
+                    """
                 SELECT json_extract(data, '$.result.text_version_id') FROM entities
                 WHERE kind='golden_preparation' AND json_extract(data, '$.project_id')=?
                   AND json_extract(data, '$.result.text_version_id') IS NOT NULL
-            """, (project_id,))]
-            return {"project": {**p.model_dump(), "entity_version": version},
-                    "pipeline": services.projects.pipeline_settings(db, p),
-                    "source_editions": r.entities(db, "source_edition", project_id),
-                    "language_versions": r.entities(db, "language_version", project_id),
-                    "editions": editions, **({"golden_versions": golden_versions} if golden_versions else {}),
-                    **({"shared_by": owner} if (owner := request.scope.get("kanava.shared_owner")) else {})}
+            """,
+                    (project_id,),
+                )
+            ]
+            return {
+                "project": {**p.model_dump(), "entity_version": version},
+                "pipeline": services.projects.pipeline_settings(db, p),
+                "source_editions": r.entities(db, "source_edition", project_id),
+                "language_versions": r.entities(db, "language_version", project_id),
+                "editions": editions,
+                **({"golden_versions": golden_versions} if golden_versions else {}),
+                **({"shared_by": owner} if (owner := request.scope.get("kanava.shared_owner")) else {}),
+            }
 
     @app.get("/api/projects/{project_id}/translation-workflow")
     def translation_workflow(project_id: str):

@@ -185,7 +185,9 @@ class GoldenEditions:
             self._status(db, draft, "completed")
         else:
             draft["stage"] = STAGES[index + 1]
-            self._status(db, draft, "queued" if not pause and draft["stage"] in draft["automatic"] else "paused")
+            self._status(
+                db, draft, "queued" if not pause and draft["stage"] in draft["automatic"] else "paused"
+            )
         return self._save(db, draft, version)
 
     def create(self, request, operation_id):
@@ -335,7 +337,11 @@ class GoldenEditions:
             (draft["discussion_edition_id"],),
         ).fetchone()
         if draft["decisions"] or notes:
-            fail("REVISION_CONFLICT", "Recollation would change the sites used by existing decisions or Notes.", 409)
+            fail(
+                "REVISION_CONFLICT",
+                "Recollation would change the sites used by existing decisions or Notes.",
+                409,
+            )
 
     def choose(self, draft_id, request, operation_id):
         return self._mutate(draft_id, request, operation_id, self._choose)

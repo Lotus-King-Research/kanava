@@ -132,7 +132,9 @@ _HTTP_STATUS = {
 
 
 class KanavaError(Exception):
-    def __init__(self, code: str, message: str, status: int | None = None, diagnostics: list[Diagnostic] | None = None):
+    def __init__(
+        self, code: str, message: str, status: int | None = None, diagnostics: list[Diagnostic] | None = None
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
@@ -140,8 +142,11 @@ class KanavaError(Exception):
         self.diagnostics = diagnostics or []
 
     def payload(self) -> dict:
-        return {"code": self.code, "message": self.message,
-                "diagnostics": [d.model_dump() for d in self.diagnostics]}
+        return {
+            "code": self.code,
+            "message": self.message,
+            "diagnostics": [d.model_dump() for d in self.diagnostics],
+        }
 
 
 def fail(code: str, message: str, status: int | None = None) -> None:
@@ -151,5 +156,7 @@ def fail(code: str, message: str, status: int | None = None) -> None:
 def checked(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
     diagnostics.sort(key=lambda d: (d.path, d.code, d.message))
     if any(d.severity == "error" for d in diagnostics):
-        raise KanavaError("VALIDATION_FAILED", "The candidate failed structural validation.", diagnostics=diagnostics)
+        raise KanavaError(
+            "VALIDATION_FAILED", "The candidate failed structural validation.", diagnostics=diagnostics
+        )
     return diagnostics

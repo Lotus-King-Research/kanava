@@ -25,7 +25,11 @@ from kanava.token_usage import ledger
 @pytest.fixture
 def quota_cli(tmp_path, monkeypatch):
     script = tmp_path / "agy"
-    script.write_text("#!" + sys.executable + "\n" + textwrap.dedent('''\
+    script.write_text(
+        "#!"
+        + sys.executable
+        + "\n"
+        + textwrap.dedent('''\
         import json, os, sys, time
         from pathlib import Path
 
@@ -78,13 +82,28 @@ def quota_cli(tmp_path, monkeypatch):
                 "content": "Sensitive quotation: the input was <truncated " + str(state.get("truncated_bytes", 0)) + " bytes>",
                 "thinking": "Private reasoning <truncated 99999999 bytes>"}) + "\\n")
         print(json.dumps({"event": "result", "result": result}))
-        '''))
+        ''')
+    )
     script.chmod(0o700)
     marker = tmp_path / "usage-state.json"
     reset = int(time.time()) + 300
     from datetime import UTC, datetime
-    marker.write_text(json.dumps({"review_calls": 0, "usage_calls": 0, "buckets": [
-        {"window": "5h", "remaining_fraction": 0, "reset_time": datetime.fromtimestamp(reset, UTC).isoformat()}]}))
+
+    marker.write_text(
+        json.dumps(
+            {
+                "review_calls": 0,
+                "usage_calls": 0,
+                "buckets": [
+                    {
+                        "window": "5h",
+                        "remaining_fraction": 0,
+                        "reset_time": datetime.fromtimestamp(reset, UTC).isoformat(),
+                    }
+                ],
+            }
+        )
+    )
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("KANAVA_AI_REVIEW_TRANSPORT", "antigravity")
@@ -92,9 +111,10 @@ def quota_cli(tmp_path, monkeypatch):
     return marker, reset
 
 
-@pytest.mark.parametrize("remaining", [0, .5])
+@pytest.mark.parametrize("remaining", [0, 0.5])
 def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(
-        tmp_path, quota_cli, remaining, failed_attempt_cleanup):
+    tmp_path, quota_cli, remaining, failed_attempt_cleanup
+):
     marker, reset = quota_cli
     data = json.loads(marker.read_text())
     data["buckets"][0]["remaining_fraction"] = remaining
@@ -122,7 +142,6 @@ def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(
             assert quota_error({**status, "retry_at": time.time() - 1})["retry_at"] > time.time()
 
 
-
 @pytest.mark.parametrize('truncated,code', [(0, 'REVIEW_OUTPUT_MISSING'), (378653, 'REVIEW_INPUT_TRUNCATED')])
 def test_success_without_a_review_retains_input_truncation_signal(tmp_path, quota_cli, truncated, code):
     from kanava.batch_processing import BatchResponse, ReviewItem
@@ -130,12 +149,15 @@ def test_success_without_a_review_retains_input_truncation_signal(tmp_path, quot
     marker, _ = quota_cli
     state = json.loads(marker.read_text())
     state.update(successful=True, missing_output=True, truncated_bytes=truncated)
-    state['buckets'][0]['remaining_fraction'] = .5
+    state['buckets'][0]['remaining_fraction'] = 0.5
     marker.write_text(json.dumps(state))
     services = Services(tmp_path / 'library')
-    result = AntigravityReview(services.workspace).execute('request-missing-output',
-        {'context': {'items': [{'request_id': 'item-1'}]}}, BatchResponse[ReviewItem],
-        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    result = AntigravityReview(services.workspace).execute(
+        'request-missing-output',
+        {'context': {'items': [{'request_id': 'item-1'}]}},
+        BatchResponse[ReviewItem],
+        GeminiReviewProfile.from_execution(ExecutionProfile()),
+    )
     assert result.error['code'] == code
     assert not result.execution.context_verified
     with services.workspace.repo.connection() as db:
@@ -153,11 +175,14 @@ def test_invalid_review_reports_exact_contract_paths(tmp_path, quota_cli):
     marker, _ = quota_cli
     state = json.loads(marker.read_text())
     state.update(successful=True, malformed_output=True)
-    state['buckets'][0]['remaining_fraction'] = .5
+    state['buckets'][0]['remaining_fraction'] = 0.5
     marker.write_text(json.dumps(state))
-    result = AntigravityReview(Services(tmp_path / 'library').workspace).execute('request-invalid-output',
-        {'context': {'items': [{'request_id': 'item-1'}]}}, BatchResponse[ReviewItem],
-        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    result = AntigravityReview(Services(tmp_path / 'library').workspace).execute(
+        'request-invalid-output',
+        {'context': {'items': [{'request_id': 'item-1'}]}},
+        BatchResponse[ReviewItem],
+        GeminiReviewProfile.from_execution(ExecutionProfile()),
+    )
     assert result.error['code'] == 'SCHEMA_INVALID'
     assert result.error['diagnostics'][0]['path'] == 'items.0.outcome'
     assert result.error['diagnostics'][0]['code'] == 'MODEL_RESPONSE_SCHEMA'
@@ -172,10 +197,12 @@ def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkey
     fixture = FixtureCli(services)
     original = fixture.execute
     fixture.execute = lambda request, operation, *args, **kwargs: (
-        native_execute if operation == "review" else original)(request, operation, *args, **kwargs)
+        native_execute if operation == "review" else original
+    )(request, operation, *args, **kwargs)
     worker.cli = fixture
-    project = services.projects.create(ProjectCreate(text="བོད་ ཡིག།\n\nབོད་ ཡིག།",
-        processing={"mode": "batch", "batch_size": 2}), "quota-wait")
+    project = services.projects.create(
+        ProjectCreate(text="བོད་ ཡིག།\n\nབོད་ ཡིག།", processing={"mode": "batch", "batch_size": 2}), "quota-wait"
+    )
     job = project["job_id"]
     assert worker.run_next()
     blocked = worker.detail(job)
@@ -213,27 +240,38 @@ def test_malformed_usage_keeps_the_original_review_failure(tmp_path, quota_cli):
     data["buckets"][0]["reset_time"] = None
     marker.write_text(json.dumps(data))
     services = Services(tmp_path / "library")
-    result = AntigravityReview(services.workspace).execute("request-malformed", {}, ReviewResponse,
-                                                        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    result = AntigravityReview(services.workspace).execute(
+        "request-malformed", {}, ReviewResponse, GeminiReviewProfile.from_execution(ExecutionProfile())
+    )
     assert result.error["code"] == "EXECUTION_FAILED"
     with services.workspace.repo.connection() as db:
-        finished = services.workspace.repo.document(db, db.execute(
-            "SELECT artifact_ref FROM events WHERE entity_id='request-malformed' AND kind='execution.finished'").fetchone()[0])
+        finished = services.workspace.repo.document(
+            db,
+            db.execute(
+                "SELECT artifact_ref FROM events WHERE entity_id='request-malformed' AND kind='execution.finished'"
+            ).fetchone()[0],
+        )
         assert finished["error"]["code"] == "EXECUTION_FAILED"
 
 
 @pytest.mark.parametrize("large_stream", [False, True])
-@pytest.mark.parametrize("remaining", [0, .5])
-def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_path, quota_cli, large_stream, remaining):
+@pytest.mark.parametrize("remaining", [0, 0.5])
+def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(
+    tmp_path, quota_cli, large_stream, remaining
+):
     marker, _ = quota_cli
     data = json.loads(marker.read_text())
-    data.update(error="", native_error="invalid arguments:\n- at '/findings/0/target_spans/0': got array, want object",
-                large_stream=large_stream)
+    data.update(
+        error="",
+        native_error="invalid arguments:\n- at '/findings/0/target_spans/0': got array, want object",
+        large_stream=large_stream,
+    )
     data["buckets"][0]["remaining_fraction"] = remaining
     marker.write_text(json.dumps(data))
     services = Services(tmp_path / "library")
-    result = AntigravityReview(services.workspace).execute("request-native-error", {}, ReviewResponse,
-                                                        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    result = AntigravityReview(services.workspace).execute(
+        "request-native-error", {}, ReviewResponse, GeminiReviewProfile.from_execution(ExecutionProfile())
+    )
     assert result.error["code"] == ("RATE_LIMITED" if remaining == 0 else "SCHEMA_INVALID")
     assert result.error["diagnostics"][0]["message"] == data["native_error"]
     with services.workspace.repo.connection() as db:
@@ -241,28 +279,43 @@ def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_
         assert evidence["provider_errors"] == [data["native_error"]]
         assert evidence["conversation_id"] == "3c19bf01-b621-4954-b769-420b541db31b"
         assert "Private reasoning" not in json.dumps(evidence)
-        event = services.workspace.repo.document(db, db.execute(
-            "SELECT artifact_ref FROM events WHERE entity_id='request-native-error' AND kind='execution.finished'").fetchone()[0])
+        event = services.workspace.repo.document(
+            db,
+            db.execute(
+                "SELECT artifact_ref FROM events WHERE entity_id='request-native-error' AND kind='execution.finished'"
+            ).fetchone()[0],
+        )
         assert event["error"] == result.error
 
 
 def test_repeated_long_provider_errors_do_not_displace_distinct_errors(tmp_path):
     messages = ["A distinct failure", *("x" * 3000 for _ in range(5))]
-    (tmp_path / "stdout.jsonl").write_text("\n".join(
-        json.dumps({"event": "result", "result": {"status": "ERROR", "error": message}}) for message in messages))
-    assert failure_evidence(tmp_path, {"HOME": str(tmp_path)}, 1)["provider_errors"] == [messages[0], "x" * 2048]
+    (tmp_path / "stdout.jsonl").write_text(
+        "\n".join(
+            json.dumps({"event": "result", "result": {"status": "ERROR", "error": message}})
+            for message in messages
+        )
+    )
+    assert failure_evidence(tmp_path, {"HOME": str(tmp_path)}, 1)["provider_errors"] == [
+        messages[0],
+        "x" * 2048,
+    ]
 
 
 def test_repeated_native_schema_rejection_fails_before_the_execution_deadline(tmp_path, quota_cli):
     marker, _ = quota_cli
     state = json.loads(marker.read_text())
-    state.update(native_retry_loop=True, native_error="invalid arguments:\n- at '/items/0/findings/0': got null, want object")
-    state['buckets'][0]['remaining_fraction'] = .5
+    state.update(
+        native_retry_loop=True,
+        native_error="invalid arguments:\n- at '/items/0/findings/0': got null, want object",
+    )
+    state['buckets'][0]['remaining_fraction'] = 0.5
     marker.write_text(json.dumps(state))
     services = Services(tmp_path / 'library')
     started = time.monotonic()
-    result = AntigravityReview(services.workspace).execute('repeated-completion', {}, ReviewResponse,
-        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    result = AntigravityReview(services.workspace).execute(
+        'repeated-completion', {}, ReviewResponse, GeminiReviewProfile.from_execution(ExecutionProfile())
+    )
     assert time.monotonic() - started < 10
     assert result.error['code'] == 'SCHEMA_INVALID'
     assert result.error['diagnostics'][0]['message'] == state['native_error']
@@ -276,13 +329,26 @@ def test_repeated_native_schema_rejection_fails_before_the_execution_deadline(tm
 
 def test_duplicate_native_step_updates_do_not_count_as_repeated_rejections(tmp_path):
     cid = '3c19bf01-b621-4954-b769-420b541db31b'
-    (tmp_path / 'stdout.jsonl').write_text(json.dumps({'event':'init','conversation_id':cid})+'\n')
+    (tmp_path / 'stdout.jsonl').write_text(json.dumps({'event': 'init', 'conversation_id': cid}) + '\n')
     log = tmp_path / '.gemini/antigravity-cli/brain' / cid / '.system_generated/logs/transcript_full.jsonl'
     log.parent.mkdir(parents=True)
-    error = {'type':'GENERIC','status':'INVALID','step_index':1,'error':"invalid arguments:\n- at '/items': got null, want array"}
-    log.write_text(''.join(json.dumps(x)+'\n' for x in (error,error,
-        {**error,'step_index':2,'error':"invalid arguments:\n- at '/outcome': invalid value"})))
-    assert failure_evidence(tmp_path, {'HOME':str(tmp_path)}, None)['repeated_schema_rejections'] == 1
+    error = {
+        'type': 'GENERIC',
+        'status': 'INVALID',
+        'step_index': 1,
+        'error': "invalid arguments:\n- at '/items': got null, want array",
+    }
+    log.write_text(
+        ''.join(
+            json.dumps(x) + '\n'
+            for x in (
+                error,
+                error,
+                {**error, 'step_index': 2, 'error': "invalid arguments:\n- at '/outcome': invalid value"},
+            )
+        )
+    )
+    assert failure_evidence(tmp_path, {'HOME': str(tmp_path)}, None)['repeated_schema_rejections'] == 1
 
 
 def test_cancel_during_usage_refresh_never_starts_a_review(tmp_path, monkeypatch, quota_cli):
@@ -293,14 +359,21 @@ def test_cancel_during_usage_refresh_never_starts_a_review(tmp_path, monkeypatch
         repo.save_setting(db, "global", "antigravity_usage", {"exhausted": True, "retry_at": 0}, 0)
     cancelled = threading.Event()
     monkeypatch.setattr("kanava.antigravity_review.usage_status", lambda *args: cancelled.set())
-    result = AntigravityReview(services.workspace).execute("request-cancelled", {}, ReviewResponse,
-        GeminiReviewProfile.from_execution(ExecutionProfile()), cancelled)
+    result = AntigravityReview(services.workspace).execute(
+        "request-cancelled",
+        {},
+        ReviewResponse,
+        GeminiReviewProfile.from_execution(ExecutionProfile()),
+        cancelled,
+    )
     assert result.error["code"] == "EXECUTION_CANCELLED" and not result.execution.process_started
     assert json.loads(marker.read_text())["review_calls"] == 0
 
 
 @pytest.mark.parametrize("crash", [False, True])
-def test_review_wait_survives_a_crossed_deadline_or_interrupted_checkpoint(tmp_path, monkeypatch, quota_cli, crash):
+def test_review_wait_survives_a_crossed_deadline_or_interrupted_checkpoint(
+    tmp_path, monkeypatch, quota_cli, crash
+):
     marker, _ = quota_cli
     services = Services(tmp_path / "library")
     worker = services.pipeline
@@ -327,8 +400,10 @@ def test_review_wait_survives_a_crossed_deadline_or_interrupted_checkpoint(tmp_p
         assert "review_retry_at" not in json.loads(worker.detail(job)["job"]["payload"])
         worker = Pipeline(services, fixture)
         worker.recover_jobs()
+
         def no_wait(*args):
             raise AssertionError("A retained quota wait must release the worker.")
+
         monkeypatch.setattr(JobCancellation, "wait", no_wait)
     assert worker.run_next()
     blocked = worker.detail(job)
@@ -345,22 +420,29 @@ def test_review_wait_survives_a_crossed_deadline_or_interrupted_checkpoint(tmp_p
         assert worker.detail(other["job_id"])["job"]["state"] == "completed"
 
 
-@pytest.mark.parametrize(("scenario", "state", "attempts", "warnings"), [
-    ("clean", "completed", 1, 0),
-    ("denial_with_review", "completed", 1, 1),
-    ("retry", "completed", 2, 1),
-    ("soft_retry", "completed", 2, 1),
-    ("exhausted", "failed", 3, 3),
-    ("executed", "blocked", 1, 0),
-    ("unverified", "blocked", 1, 0),
-    ("wrong_agent", "blocked", 1, 0),
-])
-def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, scenario, state, attempts, warnings):
+@pytest.mark.parametrize(
+    ("scenario", "state", "attempts", "warnings"),
+    [
+        ("clean", "completed", 1, 0),
+        ("denial_with_review", "completed", 1, 1),
+        ("retry", "completed", 2, 1),
+        ("soft_retry", "completed", 2, 1),
+        ("exhausted", "failed", 3, 3),
+        ("executed", "blocked", 1, 0),
+        ("unverified", "blocked", 1, 0),
+        ("wrong_agent", "blocked", 1, 0),
+    ],
+)
+def test_retained_review_batch_switches_to_signed_in_cli(
+    tmp_path, monkeypatch, scenario, state, attempts, warnings
+):
     services = Services(tmp_path / "library")
     repo = services.workspace.repo
     worker = services.pipeline
-    project = services.projects.create(ProjectCreate(
-        text="\n\n".join(["བོད་ ཡིག།"] * 4), processing={"mode": "batch", "batch_size": 2}), "agy-fixture")
+    project = services.projects.create(
+        ProjectCreate(text="\n\n".join(["བོད་ ཡིག།"] * 4), processing={"mode": "batch", "batch_size": 2}),
+        "agy-fixture",
+    )
     fixture = FixtureCli(services)
     fixture.fail_operation = "review"
     default = fixture.execute
@@ -389,7 +471,11 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         assert repo.document(db, request["execution_profile_ref"])["transport"] == "gemini"
 
     agy = tmp_path / "agy"
-    agy.write_text("#!" + sys.executable + "\n" + textwrap.dedent('''\
+    agy.write_text(
+        "#!"
+        + sys.executable
+        + "\n"
+        + textwrap.dedent('''\
         import json, os, sys
         from pathlib import Path
 
@@ -444,7 +530,8 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         }})
         for event in events:
             print(json.dumps(event))
-        '''))
+        ''')
+    )
     agy.chmod(0o700)
     agy_home = tmp_path / "agy-home"
     monkeypatch.setenv("HOME", str(agy_home))
@@ -470,18 +557,35 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         assert execution.effective_reasoning == ("xhigh" if state == "completed" else None)
         assert execution.token_usage.reasoning_output_tokens == 20
         assert len(step["attempt_ids"]) == attempts + 1  # The original Gemini API attempt is still retained.
-        started = repo.document(db, db.execute("SELECT artifact_ref FROM events WHERE entity_id=? "
-            "AND kind='execution.started' ORDER BY sequence DESC LIMIT 1", (request_id,)).fetchone()[0])
+        started = repo.document(
+            db,
+            db.execute(
+                "SELECT artifact_ref FROM events WHERE entity_id=? "
+                "AND kind='execution.started' ORDER BY sequence DESC LIMIT 1",
+                (request_id,),
+            ).fetchone()[0],
+        )
         definition = repo.content(db, started["antigravity_agent_ref"])
         agent = execution.command[execution.command.index("--agent") + 1]
         assert f"name: {agent}\n".encode() in definition
-        finished = [repo.document(db, row[0]) for row in db.execute(
-            "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence", (request_id,))]
+        finished = [
+            repo.document(db, row[0])
+            for row in db.execute(
+                "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
+                (request_id,),
+            )
+        ]
         assert sum(bool(event.get("warnings")) for event in finished) == warnings
         if warnings:
-            assert all(event["warnings"][0]["code"] == "TOOL_PERMISSION_DENIED" for event in finished if "warnings" in event)
+            assert all(
+                event["warnings"][0]["code"] == "TOOL_PERMISSION_DENIED"
+                for event in finished
+                if "warnings" in event
+            )
         if state != "completed":
-            assert finished[-1]["error"]["code"] == ("EXECUTION_FAILED" if state == "failed" else "CONTEXT_UNVERIFIED")
+            assert finished[-1]["error"]["code"] == (
+                "EXECUTION_FAILED" if state == "failed" else "CONTEXT_UNVERIFIED"
+            )
         if scenario == "denial_with_review":
             assert b"run_command" not in repo.content(db, execution.stdout_ref)
     edition = project["editions"][0]["translation_edition_id"]

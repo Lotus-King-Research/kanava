@@ -1,4 +1,5 @@
 """Independent edition lifecycle, source comparison and portable workspace choices."""
+
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -15,19 +16,34 @@ class Management:
         self.w, self.r = services.workspace, services.workspace.repo
 
     def content_hash(self, db, edition_id):
-        heads = [tuple(row) for row in db.execute(
-            'SELECT segment_id,record_id FROM heads WHERE edition_id=? ORDER BY segment_id', (edition_id,))]
-        drafts = [tuple(row) for row in db.execute(
-            'SELECT segment_id,record_id FROM drafts WHERE edition_id=? ORDER BY segment_id', (edition_id,))]
+        heads = [
+            tuple(row)
+            for row in db.execute(
+                'SELECT segment_id,record_id FROM heads WHERE edition_id=? ORDER BY segment_id', (edition_id,)
+            )
+        ]
+        drafts = [
+            tuple(row)
+            for row in db.execute(
+                'SELECT segment_id,record_id FROM drafts WHERE edition_id=? ORDER BY segment_id',
+                (edition_id,),
+            )
+        ]
         return digest(json_bytes({'heads': heads, 'drafts': drafts}))
 
     def edition_summary(self, edition_id):
         with self.r.connection() as db:
             edition, version = self.r.entity(db, edition_id, kind='translation_edition')
-            return {'edition': {**edition, 'entity_version': version},
-                    'content_hash': self.content_hash(db, edition_id),
-                    'accepted': db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (edition_id,)).fetchone()[0],
-                    'drafts': db.execute('SELECT count(*) FROM drafts WHERE edition_id=?', (edition_id,)).fetchone()[0]}
+            return {
+                'edition': {**edition, 'entity_version': version},
+                'content_hash': self.content_hash(db, edition_id),
+                'accepted': db.execute(
+                    'SELECT count(*) FROM heads WHERE edition_id=?', (edition_id,)
+                ).fetchone()[0],
+                'drafts': db.execute(
+                    'SELECT count(*) FROM drafts WHERE edition_id=?', (edition_id,)
+                ).fetchone()[0],
+            }
 
     def update_project(self, project_id, request):
         payload = {'project_id': project_id, 'request': request.model_dump()}
@@ -76,7 +92,9 @@ class Management:
             stage, enabled = request.stage, request.enabled
             if before[stage] != enabled:
                 if stage == 'auto_fix':
-                    project.auto_fix = (project.auto_fix or AutoFixSettings()).model_copy(update={'enabled': enabled})
+                    project.auto_fix = (project.auto_fix or AutoFixSettings()).model_copy(
+                        update={'enabled': enabled}
+                    )
                 elif stage == 'final_edit':
                     project.final_edit_cycle = identity('cycle_') if enabled else None
                 elif stage == 'prepare_signoff':
@@ -90,8 +108,10 @@ class Management:
                 self.s.pipeline.final_edits.resume_restored_cycle(db, project_id, project.final_edit_cycle)
             if stage == 'prepare_signoff' and enabled:
                 self.s.pipeline.signoff.resume_restored_cycle(db, project_id, project.signoff_cycle)
-            result = {'pipeline': self.s.projects.pipeline_settings(db, project),
-                      'project': {**project.model_dump(), 'entity_version': version}}
+            result = {
+                'pipeline': self.s.projects.pipeline_settings(db, project),
+                'project': {**project.model_dump(), 'entity_version': version},
+            }
             self.r.finish_operation(db, request.operation_id, payload, result)
         if backfill:
             # The switch has committed. Its backfill continues in bounded chunks of its own.
@@ -101,7 +121,7 @@ class Management:
 
     def update_edition(self, edition_id, request, *, db=None):
         payload = {'edition_id': edition_id, 'request': request.model_dump()}
-        with (self.r.transaction() if db is None else nullcontext(db)) as db:
+        with self.r.transaction() if db is None else nullcontext(db) as db:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
@@ -114,7 +134,9 @@ class Management:
                 fail('PROJECT_OWNER_REQUIRED', 'Only the owner can archive or restore the edition.', 403)
             restored = edition.get('archived') and not request.archived
             edition.update(name=request.name.strip(), archived=request.archived)
-            saved = self.r.put_entity(db, edition_id, 'translation_edition', edition, version, edition['project_id'])
+            saved = self.r.put_entity(
+                db, edition_id, 'translation_edition', edition, version, edition['project_id']
+            )
             if restored:
                 self.s.pipeline.backfills.restored(db, edition['project_id'], edition_id)
             result = {**edition, 'entity_version': saved}
@@ -128,43 +150,94 @@ class Management:
             if prior is not None:
                 return prior
             parent, version = self.r.entity(db, edition_id, kind='translation_edition')
-            if version != request.expected_version or self.content_hash(db, edition_id) != request.expected_content_hash:
-                fail('REVISION_CONFLICT', 'The edition or its text changed after the duplication preview.', 409)
+            if (
+                version != request.expected_version
+                or self.content_hash(db, edition_id) != request.expected_content_hash
+            ):
+                fail(
+                    'REVISION_CONFLICT', 'The edition or its text changed after the duplication preview.', 409
+                )
             if not request.name.strip():
                 fail('SCHEMA_INVALID', 'The new edition needs a name.')
             # A copy can bind an older source. Never relabel it as the current source.
             new_id = identity('edition_')
-            edition = {**parent, 'translation_edition_id': new_id, 'name': request.name.strip(),
-                       'parent_edition_id': edition_id, 'archived': False, 'created_at': now()}
+            edition = {
+                **parent,
+                'translation_edition_id': new_id,
+                'name': request.name.strip(),
+                'parent_edition_id': edition_id,
+                'archived': False,
+                'created_at': now(),
+            }
             self.r.put_entity(db, new_id, 'translation_edition', edition, 0, parent['project_id'])
             self.s.projects.copy_edition_policies(db, edition_id, new_id, parent['project_id'])
             copied = 0
             if request.mode == 'drafts':
-                segments = db.execute('SELECT segment_id FROM heads WHERE edition_id=? UNION '
-                                      'SELECT segment_id FROM drafts WHERE edition_id=? ORDER BY segment_id',
-                                      (edition_id, edition_id)).fetchall()
+                segments = db.execute(
+                    'SELECT segment_id FROM heads WHERE edition_id=? UNION '
+                    'SELECT segment_id FROM drafts WHERE edition_id=? ORDER BY segment_id',
+                    (edition_id, edition_id),
+                ).fetchall()
                 for row in segments:
                     segment_id = row[0]
                     draft = self.w.draft(db, edition_id, segment_id)
                     head = self.w.head(db, edition_id, segment_id)
                     text = draft['text'] if draft else head['target_text']
                     marks = draft['marks'] if draft else self.s.editor.retained_marks(db, head)
-                    record_id = (db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
-                                           (edition_id, segment_id)).fetchone()[0] if draft else head['pair_revision_id'])
-                    provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'edition_duplication',
-                        'parent_edition_id': edition_id, 'source_record_ref': self.r.reference(db, record_id),
-                        'source_record_id': record_id, 'operation_id': request.operation_id})
-                    self.s.editor.save_in(db, new_id, segment_id, DraftSave(
-                        operation_id=identity('duplicate_draft_'), client_id=request.client_id,
-                        expected_sequence=0, expected_parent_revision=0, text=text, alignment=None,
-                        source_token_snapshot_id=(draft or head).get('source_token_snapshot_id'),
-                        marks=[Mark.model_validate(m) for m in marks], origin='memory_reuse', provenance_ref=provenance))
+                    record_id = (
+                        db.execute(
+                            'SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
+                            (edition_id, segment_id),
+                        ).fetchone()[0]
+                        if draft
+                        else head['pair_revision_id']
+                    )
+                    provenance = self.r.artifact(
+                        db,
+                        {
+                            'schema_version': 1,
+                            'kind': 'edition_duplication',
+                            'parent_edition_id': edition_id,
+                            'source_record_ref': self.r.reference(db, record_id),
+                            'source_record_id': record_id,
+                            'operation_id': request.operation_id,
+                        },
+                    )
+                    self.s.editor.save_in(
+                        db,
+                        new_id,
+                        segment_id,
+                        DraftSave(
+                            operation_id=identity('duplicate_draft_'),
+                            client_id=request.client_id,
+                            expected_sequence=0,
+                            expected_parent_revision=0,
+                            text=text,
+                            alignment=None,
+                            source_token_snapshot_id=(draft or head).get('source_token_snapshot_id'),
+                            marks=[Mark.model_validate(m) for m in marks],
+                            origin='memory_reuse',
+                            provenance_ref=provenance,
+                        ),
+                    )
                     copied += 1
-            result = {'edition': {**edition, 'entity_version': 1}, 'copied_drafts': copied,
-                      'ready_marks_copied': 0, 'accepted_revisions_copied': 0}
-            self.r.event(db, new_id, 'edition.duplicated', {
-                'parent_edition_id': edition_id, 'parent_content_hash': request.expected_content_hash,
-                'mode': request.mode, 'copied_drafts': copied})
+            result = {
+                'edition': {**edition, 'entity_version': 1},
+                'copied_drafts': copied,
+                'ready_marks_copied': 0,
+                'accepted_revisions_copied': 0,
+            }
+            self.r.event(
+                db,
+                new_id,
+                'edition.duplicated',
+                {
+                    'parent_edition_id': edition_id,
+                    'parent_content_hash': request.expected_content_hash,
+                    'mode': request.mode,
+                    'copied_drafts': copied,
+                },
+            )
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -176,22 +249,38 @@ class Management:
                 return prior
             project, _ = self.r.entity(db, project_id, Project, 'project')
             source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
-            if source.project_id != project_id or source.archived or source.active_text_version_id != request.expected_text_version_id:
+            if (
+                source.project_id != project_id
+                or source.archived
+                or source.active_text_version_id != request.expected_text_version_id
+            ):
                 fail('TARGET_STALE', 'Select this project’s current source edition.', 409)
             language = request.language.lower()
-            if db.execute("SELECT 1 FROM entities WHERE kind='language_version' AND project_id=? "
-                          "AND lower(json_extract(data,'$.language'))=?", (project_id, language)).fetchone():
-                fail('REVISION_CONFLICT', 'This language already exists. Add an edition within it instead.', 409)
+            if db.execute(
+                "SELECT 1 FROM entities WHERE kind='language_version' AND project_id=? "
+                "AND lower(json_extract(data,'$.language'))=?",
+                (project_id, language),
+            ).fetchone():
+                fail(
+                    'REVISION_CONFLICT',
+                    'This language already exists. Add an edition within it instead.',
+                    409,
+                )
             self.w.target_profile(db, language)
             editions = self.s.projects.default_editions(db, project, source, language)
-            result = {'editions': [e.model_dump() for e in editions], 'job_id': self.s.projects.enqueue_processing_in(
-                db, project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
+            result = {
+                'editions': [e.model_dump() for e in editions],
+                'job_id': self.s.projects.enqueue_processing_in(
+                    db, project_id, source.source_edition_id, [e.translation_edition_id for e in editions]
+                ),
+            }
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
     def preferences(self, project_id, request=None):
         from .completion_contracts import WorkspacePreferences
-        with (self.r.transaction() if request is not None else self.r.connection()) as db:
+
+        with self.r.transaction() if request is not None else self.r.connection() as db:
             if request is None:
                 db.execute('BEGIN')
             self.r.entity(db, project_id, Project, 'project')
@@ -231,8 +320,11 @@ class Management:
     def source_comparison(self, project_id, version_id, after=0, limit=40):
         with self.r.connection() as db:
             self.r.entity(db, project_id, Project, 'project')
-            pending = [v for row in self.r.entities(db, 'source_edition', project_id)
-                       for v in [row['active_text_version_id'], row['base_text_version_id']]]
+            pending = [
+                v
+                for row in self.r.entities(db, 'source_edition', project_id)
+                for v in [row['active_text_version_id'], row['base_text_version_id']]
+            ]
             owned = set()
             while pending:
                 value = pending.pop()
@@ -246,28 +338,45 @@ class Management:
                 fail('TARGET_MISMATCH', 'This source version belongs to another project.')
             version = self.w.version(db, version_id)
             if not version.parent_text_version_id:
-                return {'parent_text_version_id': None, 'child_text_version_id': version_id,
-                        'entries': [], 'next_after': None, 'total': 0}
+                return {
+                    'parent_text_version_id': None,
+                    'child_text_version_id': version_id,
+                    'entries': [],
+                    'next_after': None,
+                    'total': 0,
+                }
             setting, _ = self.r.setting(db, version_id, 'source_lineage', None)
             lineage = self.r.document(db, setting['lineage_ref']) if setting else None
             entries = lineage['entries'] if lineage else []
             start, count = max(0, after), max(1, min(100, limit))
             selected = []
-            for entry in entries[start:start + count]:
+            for entry in entries[start : start + count]:
                 row = {**entry, 'parent': [], 'child': []}
                 for side, source_id in [('parent', version.parent_text_version_id), ('child', version_id)]:
-                    row[side] = [self.w.segment(db, source_id, sid).model_dump() for sid in entry[side + '_segment_ids']]
+                    row[side] = [
+                        self.w.segment(db, source_id, sid).model_dump()
+                        for sid in entry[side + '_segment_ids']
+                    ]
                 selected.append(row)
             if not lineage:
                 parent = self.w.version(db, version.parent_text_version_id)
                 width = 4000
-                selected = [{'relation': 'unmapped_versions', 'source_start': start,
-                             'parent_text': parent.source_text[start:start + width],
-                             'child_text': version.source_text[start:start + width]}]
+                selected = [
+                    {
+                        'relation': 'unmapped_versions',
+                        'source_start': start,
+                        'parent_text': parent.source_text[start : start + width],
+                        'child_text': version.source_text[start : start + width],
+                    }
+                ]
                 total, end = max(len(parent.source_text), len(version.source_text)), start + width
             else:
                 total, end = len(entries), start + count
-            return {'parent_text_version_id': version.parent_text_version_id,
-                    'child_text_version_id': version_id, 'entries': selected,
-                    'total': total, 'next_after': end if end < total else None,
-                    'lineage_ref': setting['lineage_ref'] if setting else None}
+            return {
+                'parent_text_version_id': version.parent_text_version_id,
+                'child_text_version_id': version_id,
+                'entries': selected,
+                'total': total,
+                'next_after': end if end < total else None,
+                'lineage_ref': setting['lineage_ref'] if setting else None,
+            }

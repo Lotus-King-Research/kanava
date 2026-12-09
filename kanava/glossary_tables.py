@@ -1,4 +1,5 @@
 """Eight-column glossary editing; partial rows are durable, never policy authority."""
+
 from __future__ import annotations
 
 from copy import deepcopy
@@ -10,9 +11,26 @@ from .contracts import GlossaryDraftEntry, GlossaryEntry, Identity, Model, Polic
 from .errors import fail
 from .integrity import json_bytes, strict_text
 
-COLUMNS = ('Tibetan', 'English', 'Meaning and scope', 'Allowed grammatical forms',
-           'Contextual exceptions', 'Related entries', 'Rationale and sources', 'Status and open questions')
-FIELDS = ('headword', 'preferred', 'definition', 'grammatical_forms', 'context', 'related_entries', 'rationale', 'status')
+COLUMNS = (
+    'Tibetan',
+    'English',
+    'Meaning and scope',
+    'Allowed grammatical forms',
+    'Contextual exceptions',
+    'Related entries',
+    'Rationale and sources',
+    'Status and open questions',
+)
+FIELDS = (
+    'headword',
+    'preferred',
+    'definition',
+    'grammatical_forms',
+    'context',
+    'related_entries',
+    'rationale',
+    'status',
+)
 Cells = Annotated[list[str], Field(min_length=8, max_length=8)]
 
 
@@ -47,10 +65,16 @@ def table_state(services, db, policy_id):
 
 
 def _view(policy, rows, version):
-    return {'policy_id': policy['policy_id'], 'name': policy['name'], 'revision': policy['revision'],
-            'version': version, 'columns': list(COLUMNS), 'fields': list(FIELDS),
-            'rows': [{'entry_id': row['entry_id'], 'cells': cells(row)} for row in rows],
-            'incomplete': sum(not row['headword'].strip() or not row['preferred'].strip() for row in rows)}
+    return {
+        'policy_id': policy['policy_id'],
+        'name': policy['name'],
+        'revision': policy['revision'],
+        'version': version,
+        'columns': list(COLUMNS),
+        'fields': list(FIELDS),
+        'rows': [{'entry_id': row['entry_id'], 'cells': cells(row)} for row in rows],
+        'incomplete': sum(not row['headword'].strip() or not row['preferred'].strip() for row in rows),
+    }
 
 
 def read(services, policy_id):
@@ -84,12 +108,21 @@ def save(services, policy_id, request: TableSave):
                             fail('SCHEMA_INVALID', 'A glossary cell cannot contain NUL.')
             if change.before is None:
                 if existing is not None:
-                    fail('TABLE_CONFLICT', 'This row was created elsewhere. Compare the saved collection.', 409)
+                    fail(
+                        'TABLE_CONFLICT', 'This row was created elsewhere. Compare the saved collection.', 409
+                    )
                 if change.after is None:
                     fail('SCHEMA_INVALID', 'A new row needs its eight cells.')
-                existing = removed.pop(change.entry_id, None) or GlossaryDraftEntry(entry_id=change.entry_id, language=request.language).model_dump()
+                existing = (
+                    removed.pop(change.entry_id, None)
+                    or GlossaryDraftEntry(entry_id=change.entry_id, language=request.language).model_dump()
+                )
                 entries[change.entry_id] = existing
-                at = order.index(change.after_id) + 1 if change.after_id in order else (0 if change.after_id is None else len(order))
+                at = (
+                    order.index(change.after_id) + 1
+                    if change.after_id in order
+                    else (0 if change.after_id is None else len(order))
+                )
                 order.insert(at, change.entry_id)
             elif existing is None:
                 fail('TABLE_CONFLICT', 'Row removed elsewhere. Local cells retained.', 409)
@@ -103,8 +136,15 @@ def save(services, policy_id, request: TableSave):
             for index, field in enumerate(FIELDS):
                 if change.before is not None and change.before[index] == change.after[index]:
                     continue
-                if change.before is not None and current[index] not in (change.before[index], change.after[index]):
-                    fail('TABLE_CONFLICT', f'Row {order.index(change.entry_id) + 1}, {COLUMNS[index]} changed elsewhere. Compare before replacing it.', 409)
+                if change.before is not None and current[index] not in (
+                    change.before[index],
+                    change.after[index],
+                ):
+                    fail(
+                        'TABLE_CONFLICT',
+                        f'Row {order.index(change.entry_id) + 1}, {COLUMNS[index]} changed elsewhere. Compare before replacing it.',
+                        409,
+                    )
                 existing[field] = change.after[index]
                 if field in existing.get('prose_marks', {}):
                     existing['prose_marks'].pop(field)
@@ -117,16 +157,35 @@ def save(services, policy_id, request: TableSave):
         projected = [GlossaryEntry.model_validate(row) for row in valid]
         old = [GlossaryEntry.model_validate(row) for row in policy['entries']]
         if json_bytes([e.model_dump() for e in projected]) != json_bytes([e.model_dump() for e in old]):
-            body = PolicyInput.model_validate({**{k: policy[k] for k in PolicyInput.model_fields if k in policy},
-                                               'entries': projected, 'expected_revision': policy['revision']})
+            body = PolicyInput.model_validate(
+                {
+                    **{k: policy[k] for k in PolicyInput.model_fields if k in policy},
+                    'entries': projected,
+                    'expected_revision': policy['revision'],
+                }
+            )
             policy = services.policies.save_in(db, policy_id, body)['policy']
-        table = {'schema_version': 1, 'policy_revision': policy['revision'], 'order': order,
-                 'incomplete_rows': incomplete, 'removed_rows': list(removed.values())}
+        table = {
+            'schema_version': 1,
+            'policy_revision': policy['revision'],
+            'order': order,
+            'incomplete_rows': incomplete,
+            'removed_rows': list(removed.values()),
+        }
         version = r.save_setting(db, policy_id, 'glossary_table', table, version)
-        services.workspace.audit(db, policy_id, 'glossary_table.saved', {
-            'client_id': request.client_id, 'operation_id': request.operation_id,
-            'changed_rows': [p.entry_id for p in request.patches], 'row_count': len(rows),
-            'incomplete_count': len(incomplete), 'policy_revision': policy['revision']})
+        services.workspace.audit(
+            db,
+            policy_id,
+            'glossary_table.saved',
+            {
+                'client_id': request.client_id,
+                'operation_id': request.operation_id,
+                'changed_rows': [p.entry_id for p in request.patches],
+                'row_count': len(rows),
+                'incomplete_count': len(incomplete),
+                'policy_revision': policy['revision'],
+            },
+        )
         result = _view(policy, rows, version)
         r.finish_operation(db, request.operation_id, payload, result)
         return result
@@ -138,7 +197,9 @@ def apply_policy_draft(services, db, policy_id, content):
     rows = content['entries']
     complete = [row for row in rows if row['headword'].strip() and row['preferred'].strip()]
     incomplete = [row for row in rows if not row['headword'].strip() or not row['preferred'].strip()]
-    result = services.policies.save_in(db, policy_id, PolicyInput.model_validate({**content, 'entries': complete}))
+    result = services.policies.save_in(
+        db, policy_id, PolicyInput.model_validate({**content, 'entries': complete})
+    )
     table, version = r.setting(db, policy_id, 'glossary_table', {})
     partial = {row['entry_id']: row for row in table.get('incomplete_rows', [])}
     for row in rows:
@@ -148,7 +209,17 @@ def apply_policy_draft(services, db, policy_id, content):
         ids = [row['entry_id'] for row in rows]
         known = set(ids)
         ids.extend(key for key in partial if key not in known)
-        r.save_setting(db, policy_id, 'glossary_table', {
-            **table, 'schema_version': 1, 'policy_revision': result['policy']['revision'],
-            'incomplete_rows': list(partial.values()), 'order': ids}, version)
+        r.save_setting(
+            db,
+            policy_id,
+            'glossary_table',
+            {
+                **table,
+                'schema_version': 1,
+                'policy_revision': result['policy']['revision'],
+                'incomplete_rows': list(partial.values()),
+                'order': ids,
+            },
+            version,
+        )
     return result

@@ -1,4 +1,5 @@
 """Readiness is machine completion with visible findings, never human approval."""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,7 +17,9 @@ def workflow(tmp_path):
     fixture = FixtureCli(services)
     fixture.review_outcome = 'uncertain'
     pipeline = Pipeline(services, fixture)
-    project = services.projects.create(ProjectCreate(title='Workflow fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།'), 'import')
+    project = services.projects.create(
+        ProjectCreate(title='Workflow fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།'), 'import'
+    )
     return services, pipeline, fixture, project
 
 
@@ -24,13 +27,21 @@ def test_large_workflow_status_reuses_the_report_until_another_client_writes(tmp
     app = create_app(tmp_path, enable_workers=False)
     services = app.state.services
     count, passage = 20_000, 'ཆོས།'
-    project = services.projects.create(ProjectCreate(title='Long workflow', text='\n\n'.join([passage] * count),
-                                                     auto_process=False), 'import-long')
+    project = services.projects.create(
+        ProjectCreate(title='Long workflow', text='\n\n'.join([passage] * count), auto_process=False),
+        'import-long',
+    )
     pid = project['project']['project_id']
     eid = project['editions'][0]['translation_edition_id']
     version_id = project['source_edition']['active_text_version_id']
-    proposal = SegmentProposal(text=passage, type='prose', formatting='body', list_item_id=None,
-                               boundary_uncertain=False, boundary_reason=None)
+    proposal = SegmentProposal(
+        text=passage,
+        type='prose',
+        formatting='body',
+        list_item_id=None,
+        boundary_uncertain=False,
+        boundary_reason=None,
+    )
     services.projects.segment(version_id, [proposal] * count, services.workspace.segmentation_ref)
     scans = 0
 
@@ -50,11 +61,21 @@ def test_large_workflow_status_reuses_the_report_until_another_client_writes(tmp
             assert reader.get(path).raise_for_status().content == initial.content
         assert scans == 1
 
-        with TestClient(create_app(tmp_path, enable_workers=False), base_url='http://localhost',
-                        headers={'x-kanava-client': 'browser-client'}) as writer:
-            writer.put(f'/api/editions/{eid}/segments/1/draft', json={
-                'operation_id': 'draft-long', 'client_id': 'browser-client', 'expected_sequence': 0,
-                'expected_parent_revision': 0, 'text': 'A working translation.'}).raise_for_status()
+        with TestClient(
+            create_app(tmp_path, enable_workers=False),
+            base_url='http://localhost',
+            headers={'x-kanava-client': 'browser-client'},
+        ) as writer:
+            writer.put(
+                f'/api/editions/{eid}/segments/1/draft',
+                json={
+                    'operation_id': 'draft-long',
+                    'client_id': 'browser-client',
+                    'expected_sequence': 0,
+                    'expected_parent_revision': 0,
+                    'text': 'A working translation.',
+                },
+            ).raise_for_status()
         updated = reader.get(path).raise_for_status().json()
         assert updated == status(services, pid)
         assert updated['editions'][0]['uncommitted_drafts'] == 1 and scans == 2
@@ -88,7 +109,14 @@ def test_completion_requires_all_passages_but_not_human_ready(workflow, monkeypa
     assert policy_reads == len(project['editions'])
     assert len(fixture.calls) == calls
     for edition in complete['editions']:
-        assert edition['total'] == edition['translated'] == edition['reviewed'] == edition['structurally_valid'] == edition['phonetics'] == 2
+        assert (
+            edition['total']
+            == edition['translated']
+            == edition['reviewed']
+            == edition['structurally_valid']
+            == edition['phonetics']
+            == 2
+        )
         assert edition['review_outcomes'] == {outcome: 2}
         assert edition['review_findings'] == 2
         assert edition['ready_for_review']
@@ -124,8 +152,16 @@ def test_policy_change_requires_current_review_and_recovers(workflow):
     services, pipeline, _, project = workflow
     assert pipeline.run_next()
     project_id = project['project']['project_id']
-    services.policies.save('instructions', PolicyInput(name='Instructions', scope='project', scope_id=project_id,
-        guidelines={'style': 'Use concise English.'}), 'policy')
+    services.policies.save(
+        'instructions',
+        PolicyInput(
+            name='Instructions',
+            scope='project',
+            scope_id=project_id,
+            guidelines={'style': 'Use concise English.'},
+        ),
+        'policy',
+    )
     changed = status(services, project_id)
     assert changed['state'] == 'processing' and not changed['ready_for_review']
     assert all(e['reviewed'] == 0 for e in changed['editions'])
@@ -144,10 +180,22 @@ def test_missing_review_and_differing_draft_are_incomplete(workflow):
     report = status(services, project['project']['project_id'])
     assert report['state'] == 'incomplete'
     assert all(e['translated'] == 2 and e['reviewed'] == 0 for e in report['editions'])
-    assert any(b['code'] == 'AI_REVIEW_MISSING_OR_STALE' and b['segment_ids'] == [1, 2] for b in report['blockers'])
+    assert any(
+        b['code'] == 'AI_REVIEW_MISSING_OR_STALE' and b['segment_ids'] == [1, 2] for b in report['blockers']
+    )
     services.editor.on_saved = None
-    services.editor.save(eid, 1, DraftSave(client_id='test', operation_id='edit', expected_sequence=0,
-        expected_parent_revision=1, text='Changed text.', alignment=None))
+    services.editor.save(
+        eid,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id='edit',
+            expected_sequence=0,
+            expected_parent_revision=1,
+            text='Changed text.',
+            alignment=None,
+        ),
+    )
     report = status(services, project['project']['project_id'])
     assert not report['ready_for_review']
     assert any(b['code'] == 'DRAFT_UNCOMMITTED' and b['segment_ids'] == [1] for b in report['blockers'])
@@ -162,7 +210,9 @@ def test_missing_phonetics_blocks_completion(workflow):
     report = status(services, project['project']['project_id'])
     assert not report['ready_for_review']
     assert all(e['phonetics'] == 1 for e in report['editions'])
-    assert any(b['code'] == 'PHONETICS_MISSING_OR_STALE' and b['segment_ids'] == [1] for b in report['blockers'])
+    assert any(
+        b['code'] == 'PHONETICS_MISSING_OR_STALE' and b['segment_ids'] == [1] for b in report['blockers']
+    )
 
 
 def test_only_current_source_and_active_editions_count(workflow):
@@ -170,22 +220,38 @@ def test_only_current_source_and_active_editions_count(workflow):
 
     services, pipeline, _, project = workflow
     readable = project['editions'][0]
-    extra = services.projects.add_edition(project['project']['project_id'], EditionCreate(
-        name='Another reading', source_edition_id=readable['source_edition_id'],
-        text_version_id=readable['text_version_id']), 'extra-edition')
+    extra = services.projects.add_edition(
+        project['project']['project_id'],
+        EditionCreate(
+            name='Another reading',
+            source_edition_id=readable['source_edition_id'],
+            text_version_id=readable['text_version_id'],
+        ),
+        'extra-edition',
+    )
     assert pipeline.run_next()
     assert pipeline.run_next()
     eid = extra['edition']['translation_edition_id']
-    services.management.update_edition(eid, EditionUpdate(name='Archived translation', archived=True,
-        expected_version=1, operation_id='archive'))
+    services.management.update_edition(
+        eid,
+        EditionUpdate(name='Archived translation', archived=True, expected_version=1, operation_id='archive'),
+    )
     report = status(services, project['project']['project_id'])
     assert report['ready_for_review'] and len(report['editions']) == 1
-    child = services.projects.derive_source(project['source_edition']['source_edition_id'],
-        'བོད་ ཡིག།', 'Corrected source', 'New source edition', 1, 'derive')
+    child = services.projects.derive_source(
+        project['source_edition']['source_edition_id'],
+        'བོད་ ཡིག།',
+        'Corrected source',
+        'New source edition',
+        1,
+        'derive',
+    )
     report = status(services, project['project']['project_id'])
     assert not report['ready_for_review']
     assert report['text_version_id'] == child['source_edition']['active_text_version_id']
-    assert {e['translation_edition_id'] for e in report['editions']} == {e['translation_edition_id'] for e in child['editions']}
+    assert {e['translation_edition_id'] for e in report['editions']} == {
+        e['translation_edition_id'] for e in child['editions']
+    }
     assert {j['job_id'] for j in report['jobs']} == {child['job_id']}
     assert pipeline.run_next()
     assert status(services, project['project']['project_id'])['ready_for_review']
@@ -203,12 +269,18 @@ def test_material_defects_require_revision_after_complete_machine_coverage(workf
         assert edition['review_outcomes'] == {'changes_requested': 2}
         assert not edition['ready_for_review']
     assert len(report['blockers']) == 1
-    assert all(item['code'] == 'AI_REVISION_REQUIRED' and item['segment_ids'] == [1, 2]
-               for item in report['blockers'])
+    assert all(
+        item['code'] == 'AI_REVISION_REQUIRED' and item['segment_ids'] == [1, 2]
+        for item in report['blockers']
+    )
     # Work in progress and blocked execution remain distinct from a completed review requiring revision.
     with services.workspace.repo.transaction() as db:
-        job_id = services.projects.enqueue_processing_in(db, project_id, project['source_edition']['source_edition_id'],
-            [edition['translation_edition_id'] for edition in project['editions']])
+        job_id = services.projects.enqueue_processing_in(
+            db,
+            project_id,
+            project['source_edition']['source_edition_id'],
+            [edition['translation_edition_id'] for edition in project['editions']],
+        )
     assert status(services, project_id)['state'] == 'processing'
     pipeline.control(job_id, 'pause')
     assert status(services, project_id)['state'] == 'blocked'
@@ -221,8 +293,16 @@ def test_only_the_current_attributed_review_requires_revision(workflow):
     fixture.review_outcome = 'changes_requested'
     assert pipeline.run_next()
     project_id = project['project']['project_id']
-    services.policies.save('instructions', PolicyInput(name='Instructions', scope='project', scope_id=project_id,
-        guidelines={'style': 'Use concise English.'}), 'policy')
+    services.policies.save(
+        'instructions',
+        PolicyInput(
+            name='Instructions',
+            scope='project',
+            scope_id=project_id,
+            guidelines={'style': 'Use concise English.'},
+        ),
+        'policy',
+    )
     stale = status(services, project_id)
     assert stale['state'] == 'processing'
     assert any(item['code'] == 'AI_REVIEW_MISSING_OR_STALE' for item in stale['blockers'])
@@ -232,5 +312,7 @@ def test_only_the_current_attributed_review_requires_revision(workflow):
         assert pipeline.run_next()
     current = status(services, project_id)
     assert current['ready_for_review'] and current['state'] == 'ready_for_review'
-    assert all(edition['review_outcomes'] == {'uncertain': 2} and edition['review_findings'] == 2
-               for edition in current['editions'])
+    assert all(
+        edition['review_outcomes'] == {'uncertain': 2} and edition['review_findings'] == 2
+        for edition in current['editions']
+    )

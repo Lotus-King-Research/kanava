@@ -47,12 +47,20 @@ def register_frontend_routes(app, directory):
     bundled_fonts = dist / "fonts"
     fonts = directory / "fonts" if (directory / "fonts" / "manifest.json").is_file() else bundled_fonts
     if fonts.is_dir():
-        app.mount("/fonts", compressed_static(fonts, bundled_fonts=bundled_fonts if fonts != bundled_fonts else None), name="fonts")
+        app.mount(
+            "/fonts",
+            compressed_static(fonts, bundled_fonts=bundled_fonts if fonts != bundled_fonts else None),
+            name="fonts",
+        )
     # The installable window (stage 6): its icons, its manifest, the service worker that explains a stopped
     # server, and the script that opens the page in its last theme. They live beside index.html.
     if (dist / "icons").is_dir():
         app.mount("/icons", StaticFiles(directory=dist / "icons"), name="icons")
-    beside = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript", "theme.js": "text/javascript"}
+    beside = {
+        "manifest.webmanifest": "application/manifest+json",
+        "sw.js": "text/javascript",
+        "theme.js": "text/javascript",
+    }
 
     @app.get("/{path:path}")
     def frontend(path: str):
@@ -61,5 +69,8 @@ def register_frontend_routes(app, directory):
         if path in beside and (dist / path).is_file():
             return FileResponse(dist / path, media_type=beside[path], headers={"Cache-Control": "no-cache"})
         if not (dist / "index.html").is_file():
-            return JSONResponse({"message": "Build the interface with npm run build, or run npm run dev on port 4173."}, status_code=503)
+            return JSONResponse(
+                {"message": "Build the interface with npm run build, or run npm run dev on port 4173."},
+                status_code=503,
+            )
         return FileResponse(dist / "index.html")

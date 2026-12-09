@@ -18,13 +18,16 @@ RETIRED_NAMES = re.compile(
 def modules():
     return {
         path.relative_to(PACKAGE): ast.parse(path.read_bytes(), filename=str(path))
-        for path in sorted(PACKAGE.rglob("*.py")) if "vendor" not in path.relative_to(PACKAGE).parts
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if "vendor" not in path.relative_to(PACKAGE).parts
     }
 
 
 def argument(call, name, index):
-    return next((kw.value for kw in call.keywords if kw.arg == name),
-                call.args[index] if len(call.args) > index else None)
+    return next(
+        (kw.value for kw in call.keywords if kw.arg == name),
+        call.args[index] if len(call.args) > index else None,
+    )
 
 
 def call_name(call):
@@ -39,13 +42,15 @@ def test_error_code_has_one_http_status(modules):
     observed = defaultdict(lambda: defaultdict(list))
     for path, module in modules.items():
         constructors = [
-            node for node in ast.walk(module)
+            node
+            for node in ast.walk(module)
             if isinstance(node, ast.Call) and call_name(node) in {"fail", "KanavaError"}
         ]
         for cls in (node for node in ast.walk(module) if isinstance(node, ast.ClassDef)):
             if any(isinstance(base, ast.Name) and base.id == "KanavaError" for base in cls.bases):
                 constructors.extend(
-                    node for node in ast.walk(cls)
+                    node
+                    for node in ast.walk(cls)
                     if isinstance(node, ast.Call) and ast.unparse(node.func) == "super().__init__"
                 )
         for call in constructors:
@@ -67,12 +72,18 @@ def test_error_code_has_one_http_status(modules):
             body, status = argument(call, "content", 0), argument(call, "status_code", 1)
             if isinstance(body, ast.Dict) and isinstance(status, ast.Constant):
                 for key, code in zip(body.keys, body.values, strict=True):
-                    if isinstance(key, ast.Constant) and key.value == "code" and isinstance(code, ast.Constant):
+                    if (
+                        isinstance(key, ast.Constant)
+                        and key.value == "code"
+                        and isinstance(code, ast.Constant)
+                    ):
                         observed[code.value][status.value].append(f"{path}:{call.lineno}")
 
     conflicts = [
-        f"{code}: " + ", ".join(f"{status} at {' '.join(sorted(set(sites)))}" for status, sites in statuses.items())
-        for code, statuses in sorted(observed.items()) if len(statuses) > 1
+        f"{code}: "
+        + ", ".join(f"{status} at {' '.join(sorted(set(sites)))}" for status, sites in statuses.items())
+        for code, statuses in sorted(observed.items())
+        if len(statuses) > 1
     ]
     assert not conflicts, "\n".join(conflicts)
 
@@ -92,8 +103,15 @@ def message_literals(node):
 
 def test_server_messages_use_product_names(modules):
     positional_messages = {
-        "fail": 1, "KanavaError": 1, "block": 1, "pending_segment": 1, "require": 1, "reject": 1,
-        "ValueError": 0, "need": 2, "error": 2,
+        "fail": 1,
+        "KanavaError": 1,
+        "block": 1,
+        "pending_segment": 1,
+        "require": 1,
+        "reject": 1,
+        "ValueError": 0,
+        "need": 2,
+        "error": 2,
     }
     outdated = set()
     for path, module in modules.items():
@@ -102,12 +120,18 @@ def test_server_messages_use_product_names(modules):
         messages = []
         for node in ast.walk(module):
             if isinstance(node, ast.Call):
-                messages.append(argument(node, "message", positional_messages.get(call_name(node), len(node.args))))
+                messages.append(
+                    argument(node, "message", positional_messages.get(call_name(node), len(node.args)))
+                )
             elif isinstance(node, ast.Dict):
-                messages.extend(value for key, value in zip(node.keys, node.values, strict=True)
-                                if isinstance(key, ast.Constant) and key.value == "message")
-            elif isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "message"
-                                                      for target in node.targets):
+                messages.extend(
+                    value
+                    for key, value in zip(node.keys, node.values, strict=True)
+                    if isinstance(key, ast.Constant) and key.value == "message"
+                )
+            elif isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "message" for target in node.targets
+            ):
                 messages.append(node.value)
         for message in messages:
             for text in message_literals(message):

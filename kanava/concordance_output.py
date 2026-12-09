@@ -37,14 +37,19 @@ def compact_concordance(result):
             excerpt = {key: hit[key] for key in EXCERPT_FIELDS if key in hit}
             if hit["relation"] != "corpus_parallel":
                 excerpt["relation"] = hit["relation"]
-            excerpt.update(document=file_indices[identity], lines=[locator["first_line"], locator["last_line"]])
+            excerpt.update(
+                document=file_indices[identity], lines=[locator["first_line"], locator["last_line"]]
+            )
             pages = [locator["first_source_page"], locator["last_source_page"]]
             if any(pages):
                 excerpt["pages"] = pages
             if hit.get("cues"):
                 excerpt["matched_cues"] = [cue["text"] for cue in hit["cues"]]
-            focal_changes = [{"target": change["source_text"], "witness": change["corpus_text"]}
-                             for change in hit.get("changes", []) if change["touches_focus"]]
+            focal_changes = [
+                {"target": change["source_text"], "witness": change["corpus_text"]}
+                for change in hit.get("changes", [])
+                if change["touches_focus"]
+            ]
             if focal_changes:
                 excerpt["focal_changes"] = focal_changes
             excerpts.append(excerpt)

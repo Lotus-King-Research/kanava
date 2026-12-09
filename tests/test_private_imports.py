@@ -31,6 +31,9 @@ def test_docx_private_access_stays_on_word_xml_objects():
     renderer = ROOT / "kanava" / "publication_docx.py"
     tree = ast.parse(renderer.read_bytes())
     word_xml = {"table._blob", "run._r", "paragraph._p", "p._p", "picture._inline"}
-    private = {ast.unparse(node) for node in ast.walk(tree)
-               if isinstance(node, ast.Attribute) and is_private(node.attr)}
+    private = {
+        ast.unparse(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and is_private(node.attr)
+    }
     assert private <= word_xml, sorted(private - word_xml)
