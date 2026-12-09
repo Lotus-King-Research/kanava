@@ -196,7 +196,7 @@ Every edit saves itself and waits for the library's acknowledgement. A failed sa
 | Glossary and guideline collections | glossary, guidelines, collection; never policy |
 | The person and the AI roles | You for the person, everywhere (a note you wrote, a revision you made); in a shared project another person goes by their username (their notes and replies, revisions, decisions and Ready), and someone who can no longer open the project is Former collaborator; Reviewer, Translator and Editor only for the AI roles |
 | A person given access to another person's project | collaborator (Add collaborator, Former collaborator); never editor |
-| Who made a revision | Translator · AI, You (another person's username in a shared project), Agent, Imported English, Accepted suggestion; Not recorded where the library holds no record of it |
+| Who made a revision | Translator · AI, You (another person's username in a shared project), Agent, Kanava (its own Auto-fix, Align and accept and Final edit; never Agent), Imported English, Accepted suggestion; Not recorded where the library holds no record of it |
 | Counts | each count names its unit; passages where each passage of a text counts once, translations (one for each passage in each edition) where editions are summed: the Library's columns, Waiting for you and project sign-off |
 | Appearance scopes | Global, This project, Translate, Read (the modes), Publication |
 | What a review is made under | instructions: the glossary, the guidelines, the reference dictionaries and Kanava's built-in instructions; a change is Instructions changed, taken up by Review again |

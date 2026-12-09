@@ -61,6 +61,9 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   // Where the wording came from is part of the passage's story, in History (weak spots Q16).
   await page.getByRole('tab', {name: /^History/}).click();
   await expect(inspector).toContainText('supplied this English unchanged (WORK-1); word links by fixture-aligner');
+  // Kanava's own Align and accept saved what it accepted, and History names it so: Kanava, never Agent (#413, #459).
+  await expect(inspector.locator('.version-entry').filter({hasText: 'Accepted revision 1'})).toContainText('saved by Kanava');
+  await expect(inspector).not.toContainText('Not recorded');
   const jobs = await (await page.request.get(`/api/projects/${imported.project_id}/jobs`)).json();
   expect(jobs.map((item: {kind: string}) => item.kind)).toEqual(['alignment']);  // No AI review was started.
   await page.screenshot({path: 'test-results/imported-acceptance.png'});
