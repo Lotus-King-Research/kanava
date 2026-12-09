@@ -208,6 +208,12 @@ test('Publish typography goes size first, follows each change in place, is kept 
     'This project keeps its own setting for 1 control.'
   );
   await expect(typography.locator('[data-parameter="bo-size"]')).toHaveAttribute('data-project', '');
+  // The person's own panel shows their own value and names the project's; the preview keeps the project's.
+  await expect(tibetan).toHaveValue('31');
+  await expect(typography.locator('[data-parameter="bo-size"] .parameter-origin')).toHaveText(
+    'Set for all my publications · this project keeps 26px'
+  );
+  await expect(printed()).toHaveCSS('font-size', '26px');
   let layers = (
     await (await page.request.get('/api/appearance/context?project_id=' + second.project_id)).json()
   ).layers;

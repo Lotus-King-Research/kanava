@@ -200,7 +200,9 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
         ".notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}\n"
         ".provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}"
         ".provenance pre{white-space:pre-wrap}\n"
-        "@media print{article{max-width:none;padding:0}.unit{display:flow-root;break-inside:avoid-page}"
+        # On paper a passage keeps the spacing Publish's preview shows: its last line's own margin merges
+        # with the space between passages, as on screen, rather than adding to it.
+        "@media print{article{max-width:none;padding:0}.unit{break-inside:avoid-page}"
         ".provenance{display:none}a{text-decoration:none}}\n"
         "@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}\n"
     )

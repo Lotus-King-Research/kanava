@@ -449,15 +449,18 @@ export class Appearance {
       }
     if (settled) this.keepInherited(layer, changes);
   }
-  /** A publication takes the person's own publication typography over the project's appearance, then the project's exceptions. */
+  /** A publication takes the person's own publication typography over the project's appearance, then the project's exceptions.
+   * The person's own typography is theirs alone: no project's exception shows in it. */
   private order(layer: Layer): Layer[] {
     return layer === 'global'
       ? ['global']
       : layer === 'project'
         ? ['global', 'project']
-        : layer === 'house' || layer === 'publication'
-          ? ['global', 'project', 'house', 'publication']
-          : ['global', 'project', layer];
+        : layer === 'house'
+          ? ['global', 'project', 'house']
+          : layer === 'publication'
+            ? ['global', 'project', 'house', 'publication']
+            : ['global', 'project', layer];
   }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
     const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default]));
@@ -757,13 +760,13 @@ export class Appearance {
         set = Object.hasOwn(this.values, key),
         project = Object.hasOwn(own, key);
       if (project) kept++;
-      const origin = project
-        ? 'Set for this project only'
-        : !set
-          ? `Inherited · ${this.source(resolved.origins[key])}`
-          : this.publishing
-            ? `Set for ${this.editing === 'house' ? 'all my publications' : 'this project only'}`
-            : `${names[this.editing]} override${active.values[key] !== resolved.values[key] ? ` · current view uses ${active.values[key]}` : ''}`;
+      const from = !set
+        ? `Inherited · ${this.source(resolved.origins[key])}`
+        : this.publishing
+          ? `Set for ${this.editing === 'house' ? 'all my publications' : 'this project only'}`
+          : `${names[this.editing]} override${active.values[key] !== resolved.values[key] ? ` · current view uses ${active.values[key]}` : ''}`;
+      // The person's own value shows; a project that keeps another says which, as its publication uses that.
+      const origin = project ? `${from} · this project keeps ${this.shown(key, own[key])}` : from;
       const note = row.querySelector('.parameter-origin'),
         name = row.querySelector<HTMLElement>('.field-label');
       if (note && note.textContent !== origin) note.textContent = origin;
@@ -1365,6 +1368,12 @@ export class Appearance {
     row.append(name, control, reset, origin);
     this.rows.set(p.key, show);
     return row;
+  }
+  /** A value as its control shows it, with its unit. */
+  private shown(key: string, value: string | number) {
+    const p = this.parameters.find(parameter => parameter.key === key);
+    if (p?.type === 'number') return `${value}${p.unit || p.suffix || ''}`;
+    return p?.key === 'theme' ? (themeLabels[String(value)] ?? String(value)) : String(value);
   }
   /** Where an inherited value comes from, named for the panel it is read in. */
   private source(origin: string) {
