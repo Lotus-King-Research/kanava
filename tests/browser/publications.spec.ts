@@ -20,16 +20,25 @@ test('returning from Publish through another text mode restores the inspector', 
   await expect(inspector).toBeVisible();
 });
 
-test('changing edition while Publish is hidden resets the live preview page', async ({page}) => {
+test('changing edition while Publish is hidden starts the live preview again at the beginning', async ({
+  page
+}) => {
   await page.goto('/');
   await chooseProject(page, /Typography and editing fixture/);
   const starts: number[] = [];
+  // Two pages of tall passages: the second comes only as the reader nears the end of the first.
   await page.route('**/publication-preview?*', async route => {
-    const start = Number(new URL(route.request().url()).searchParams.get('start'));
-    starts.push(start);
+    const url = new URL(route.request().url()),
+      start = Number(url.searchParams.get('start'));
+    if (url.searchParams.get('limit') === '30') starts.push(start);
+    const units = Array.from(
+      {length: 30},
+      (_, index) =>
+        `<section class="unit" id="unit-${start + index + 1}">Passage ${start + index + 1}</section>`
+    ).join('');
     await route.fulfill({
       json: {
-        html: '<html><body>preview</body></html>',
+        html: `<html><head><style>.unit{height:400px}</style></head><body><article>${units}<details class="provenance"></details></article></body></html>`,
         total_units: 60,
         shown_units: 30,
         next_start: start ? null : 30,
@@ -38,8 +47,12 @@ test('changing edition while Publish is hidden resets the live preview page', as
     });
   });
   const view = await openPublish(page);
-  await view.getByRole('button', {name: 'Next preview passages', exact: true}).click();
-  await expect(view.getByText('Unsaved · passages 31–60 of 60')).toBeVisible();
+  await expect(view.getByText('Unsaved · passages 1–30 of 60', {exact: true})).toBeVisible();
+  const preview = page.frameLocator('iframe.publication-preview');
+  await preview.locator('#unit-30').scrollIntoViewIfNeeded();
+  await expect(view.getByText('Unsaved · passages 1–60 of 60', {exact: true})).toBeVisible();
+  await expect(preview.locator('#unit-60')).toBeAttached();
+  expect(starts).toEqual([0, 30]);
   await selectView(page, 'editor');
   const edition = page
     .getByRole('banner', {name: 'Application bar'})
@@ -53,8 +66,47 @@ test('changing edition while Publish is hidden resets the live preview page', as
     );
   await edition.selectOption(other);
   await openPublish(page);
-  await expect(view.getByText('Unsaved · passages 1–30 of 60')).toBeVisible();
-  expect(starts.at(-1)).toBe(0);
+  await expect(view.getByText('Unsaved · passages 1–30 of 60', {exact: true})).toBeVisible();
+  expect(starts).toEqual([0, 30, 0]);
+  await expect(preview.locator('#unit-31')).not.toBeAttached();
+  expect(
+    await preview.locator('article').evaluate(article => article.ownerDocument.defaultView!.scrollY)
+  ).toBe(0);
+});
+
+test('the live preview runs on to the end of a long text', async ({page}) => {
+  test.setTimeout(90000);
+  const fixture = await (
+    await page.request.post('/__test/long/project', {headers: {'X-Kanava-Client': 'long-fixture'}})
+  ).json();
+  const lines: string[] = fixture.lines,
+    title: string = fixture.project.title;
+  const starts: number[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/publication-preview') && url.searchParams.get('limit') === '30')
+      starts.push(Number(url.searchParams.get('start')));
+  });
+  await page.goto('/');
+  await chooseProject(page, new RegExp(title));
+  const counted = page.waitForResponse(response => response.url().endsWith('/publication-problems'));
+  const view = await openPublish(page);
+  const whole = ((await (await counted).json()).diagnostics as unknown[]).length;
+  const preview = page.frameLocator('iframe.publication-preview');
+  await expect(preview.locator('article > .unit').first()).toContainText(lines[0]);
+  // The reader scrolls on and the preview adds the next passages before they come into view, to the last.
+  await expect(async () => {
+    await preview.locator('article > .unit').last().scrollIntoViewIfNeeded();
+    await expect(view.getByText('Unsaved · passages 1–75 of 75', {exact: true})).toBeVisible({timeout: 1000});
+  }).toPass({timeout: 30000});
+  await expect(preview.locator('article > .unit')).toHaveCount(75);
+  await expect(preview.locator('article > .unit').last()).toContainText(lines[74]);
+  await expect(preview.locator('article > .provenance')).toBeAttached();
+  // The draft line counts the problems of every passage the preview holds, as Publish counts the whole text.
+  await expect(preview.locator('article > .draft-status')).toHaveText(
+    `Draft publication · ${whole} problems for a final publication in passages 1–75.`
+  );
+  expect(starts).toEqual([0, 30, 60]);
 });
 
 // Independent file rendering and the publication workbench exercise the same retained document.

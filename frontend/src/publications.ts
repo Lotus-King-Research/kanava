@@ -82,12 +82,16 @@ const formats: Record<Format, string> = {
   text: 'Text',
   markdown: 'Markdown'
 };
-/** Passages in one page of the live preview. */
+/** Passages the live preview asks for at a time: it shows the first at once and adds the next as the reader nears them. */
 const page = 30;
+/** How near the end of what the preview holds, in screens, the reader comes before the next passages are added. */
+const ahead = 3;
 /** Whether Typography was left open, so Publish opens it again. */
 const typographyOpen = 'kanava-publish-typography-open';
 /** The registry's faces, by the kind of text each sets. */
 const faces = ['bo-family', 'target-family', 'phonetic-family', 'heading-family', 'rubric-family'];
+/** A problem, as one problem: a note shown on two pages brings its problem with each. */
+const problem = (finding: Finding) => `${finding.code} ${finding.path}`;
 /** A value for an HTML attribute. */
 const attribute = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
@@ -112,7 +116,6 @@ export class Publications {
   private frame = el('iframe', 'publication-preview');
   private previewLabel = el('p', 'muted publication-preview-label');
   private liveStatus = el('p', 'muted publication-live-status');
-  private pages = el('div', 'publication-pages');
   private status = el('p', 'publish-status');
   private findings = el('div', 'publish-findings');
   /** The whole text's problems for a final publication, counted once for each setup rather than for each page (E2). */
@@ -134,10 +137,16 @@ export class Publications {
   /** The preview shows the current text with the current setup (live), or a saved publication (selected). */
   private live = true;
   private selected: string | null = null;
-  private start = 0;
   private previewEpoch = 0;
+  /** How far the live preview reaches: the passages it holds from the first, where the next start, of how many, and the
+   * problems those it holds have, each once. */
+  private reached = {loaded: 0, next: null as number | null, total: 0, problems: new Set<string>()};
+  /** The next passages on their way into the live preview: whether they were added. */
+  private extending: Promise<boolean> | null = null;
   /** Where the frame was scrolled when Publish was last hidden: a hidden frame forgets it. */
   private frameScroll = 0;
+  /** Another edition was chosen since the preview was drawn: it starts again at the beginning, not where the reader was. */
+  private restart = false;
   /** The typography on the live preview's page, by custom property, as it was drawn or last changed. */
   private applied = new Map<string, string>();
   /** The frame that holds the passage being read in place while the page glides to a new typography. */
@@ -296,10 +305,9 @@ export class Publications {
     this.result.append(el('h3', '', 'Preview'));
     titles.append(this.result, this.previewLabel, this.liveStatus);
     tools.append(
-      this.pages,
       button('Refresh preview', () => {
         this.problemsFor = '';
-        return this.live ? this.preview(this.start, true) : this.preview();
+        return this.live ? this.preview(true) : this.preview();
       })
     );
     header.append(titles, tools);
@@ -325,7 +333,7 @@ export class Publications {
     if (this.disposed || this.shown) return;
     this.shown = true;
     this.root.hidden = false;
-    const scroll = this.frameScroll;
+    const scroll = this.restart ? 0 : this.frameScroll;
     if (scroll) requestAnimationFrame(() => this.frame.contentWindow?.scrollTo(0, scroll));
     clearInterval(this.poll);
     this.poll = window.setInterval(() => {
@@ -336,7 +344,7 @@ export class Publications {
     // The text may have changed meanwhile: its problems are counted again.
     if (this.live && !this.pending && this.shown) {
       this.problemsFor = '';
-      this.schedulePreview(0, this.start, true);
+      this.schedulePreview(0, true);
     }
     try {
       await this.refresh();
@@ -377,9 +385,9 @@ export class Publications {
       : edition.source_edition_id;
     if (moved) this.edition.value = '';
     this.editions(moved ? edition.translation_edition_id : undefined);
-    if (moved && this.live) {
-      this.start = 0;
-      this.schedulePreview();
+    if (moved) {
+      this.restart = true;
+      if (this.live) this.schedulePreview();
     }
   }
   /** Opens the typography section, as Settings › Appearance does for a publication. */
@@ -501,14 +509,23 @@ export class Publications {
     }
   }
 
-  /** A change of what is published starts the preview at its first page; returning to Publish, Refresh or a typography
-   * change keeps the page and the place in it. */
-  private schedulePreview(delay = 300, start = 0, keep = false) {
+  /** A change of what is published starts the preview at the beginning of the text; returning to Publish, Refresh or a
+   * typography change keeps the place in it. */
+  private schedulePreview(delay = 300, keep = false) {
     clearTimeout(this.previewTimer);
-    if (this.shown) this.previewTimer = window.setTimeout(() => void this.preview(start, keep), delay);
+    if (this.shown) this.previewTimer = window.setTimeout(() => void this.preview(keep), delay);
   }
-  /** The live preview: one page of the current text as it would be published now, saving nothing. */
-  private async preview(start = 0, keep = false) {
+  /** One page of the live preview's passages, from `start`. */
+  private previewPage(request: unknown, start: number, limit = page) {
+    return api<Preview>(
+      `/projects/${this.projectId}/publication-preview?start=${start}&limit=${limit}&workbench_fonts=true`,
+      'POST',
+      request
+    );
+  }
+  /** The live preview: the current text as it would be published now, saving nothing. It shows the first passages at once
+   * and adds the next as the reader nears them, so the text runs on to its end in one page. */
+  private async preview(keep = false) {
     clearTimeout(this.previewTimer);
     if (this.pending || this.disposed || !this.shown) return;
     const ticket = ++this.previewEpoch,
@@ -522,24 +539,17 @@ export class Publications {
       await this.flush();
       const setup = JSON.stringify(request);
       if (setup !== this.problemsFor) void this.countProblems(request, setup);
-      const result = await api<Preview>(
-        `/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`,
-        'POST',
-        request
-      );
+      const result = await this.previewPage(request, 0);
       if (ticket !== this.previewEpoch || this.pending || this.disposed || !this.live) return;
-      // The same page keeps its place in the frame when the preview is drawn again.
+      // Drawn again, the preview keeps its place in the text: it reaches as far as it did, then scrolls back there.
       let place = 0;
       try {
         place =
-          keep && !returning && start === this.start
-            ? this.frame.contentWindow?.scrollY || this.frameScroll
-            : 0;
+          keep && !returning && !this.restart ? this.frame.contentWindow?.scrollY || this.frameScroll : 0;
       } catch {
         place = 0;
       }
-      if (place)
-        this.frame.addEventListener('load', () => this.frame.contentWindow?.scrollTo(0, place), {once: true});
+      this.frame.addEventListener('load', () => void this.reach(ticket, request, place), {once: true});
       // The page is drawn in the typography as it stands here, saved or not, so it never shows an older one first.
       const values = this.typographyHere(),
         bindings = values ? this.bindings(values) : [];
@@ -553,25 +563,116 @@ export class Publications {
       this.frame.removeAttribute('src');
       this.frame.srcdoc = html;
       this.frameScroll = 0;
-      this.start = start;
+      this.restart = false;
       this.frame.hidden = false;
       this.result.replaceChildren(
         el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout]}`)
       );
       this.result.append(this.problems);
-      this.previewLabel.textContent = `Unsaved · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}`;
+      this.extending = null;
+      this.reached = {
+        loaded: result.shown_units,
+        next: result.next_start,
+        total: result.total_units,
+        problems: new Set(result.diagnostics.map(problem))
+      };
+      this.tellReach();
       this.liveStatus.textContent = '';
-      this.pages.replaceChildren();
-      if (start)
-        this.pages.append(
-          button('Previous preview passages', () => this.preview(Math.max(0, start - page)), 'quiet')
-        );
-      if (result.next_start !== null)
-        this.pages.append(button('Next preview passages', () => this.preview(result.next_start!), 'quiet'));
     } catch (error) {
       if (ticket === this.previewEpoch)
         this.liveStatus.textContent = error instanceof Error ? error.message : 'Preview failed.';
     }
+  }
+  /** Once the page is drawn, the preview follows the reader: it reaches back to where they were, then adds the next
+   * passages before they come into view. */
+  private async reach(ticket: number, request: unknown, place: number) {
+    const view = this.frame.contentWindow,
+      document = this.frameDocument();
+    if (!view || !document || ticket !== this.previewEpoch) return;
+    while (
+      place &&
+      ticket === this.previewEpoch &&
+      this.reached.next !== null &&
+      document.documentElement.scrollHeight < place + view.innerHeight
+    )
+      if (!(await this.extend(ticket, request))) break;
+    if (ticket !== this.previewEpoch) return;
+    if (place) view.scrollTo(0, place);
+    for (const event of ['scroll', 'resize'])
+      view.addEventListener(event, () => this.onward(ticket, request), {passive: true});
+    this.onward(ticket, request);
+  }
+  /** Adds the next passages when the reader comes within a few screens of the last the preview holds. */
+  private onward(ticket: number, request: unknown) {
+    const view = this.frame.contentWindow,
+      document = this.frameDocument();
+    if (!view || !document || ticket !== this.previewEpoch || this.extending || this.reached.next === null)
+      return;
+    if (view.scrollY + view.innerHeight * (1 + ahead) < document.documentElement.scrollHeight) return;
+    void this.extend(ticket, request).then(added => {
+      if (added) this.onward(ticket, request);
+    });
+  }
+  /** Adds the next page of passages to the end of the preview, in place: its passages after the last, and its notes among
+   * the notes in their numbers' order (notes are numbered over the whole text; a note on the whole project comes with
+   * every page, and is kept once). Says how far the preview now reaches, and whether it added them. */
+  private extend(ticket: number, request: unknown): Promise<boolean> {
+    const start = this.reached.next;
+    // A hidden Publish draws nothing: it draws the preview again when it is back.
+    if (this.extending || start === null || !this.shown) return Promise.resolve(false);
+    const added = (async () => {
+      try {
+        const result = await this.previewPage(request, start),
+          document = this.frameDocument();
+        if (ticket !== this.previewEpoch || !this.live || !document || start !== this.reached.next)
+          return false;
+        const incoming = new DOMParser().parseFromString(result.html, 'text/html'),
+          article = document.querySelector('article')!,
+          notes = article.querySelector(':scope > .notes'),
+          provenance = article.querySelector(':scope > .provenance');
+        for (const node of incoming.querySelectorAll('article > .source-wrapper-heading, article > .unit'))
+          article.insertBefore(document.importNode(node, true), notes ?? provenance);
+        const more = incoming.querySelector('article > .notes'),
+          list = notes?.querySelector('ol');
+        if (more && list)
+          for (const item of more.querySelectorAll<HTMLLIElement>('ol > li')) {
+            if (document.getElementById(item.id)) continue;
+            const after = [...list.children].find(held => Number(held.getAttribute('value')) > item.value);
+            list.insertBefore(document.importNode(item, true), after ?? null);
+          }
+        else if (more) article.insertBefore(document.importNode(more, true), provenance);
+        for (const finding of result.diagnostics) this.reached.problems.add(problem(finding));
+        this.reached.loaded += result.shown_units;
+        this.reached.next = result.next_start;
+        this.reached.total = result.total_units;
+        this.tellReach(document);
+        // A page that failed earlier has come now: its error is gone.
+        this.liveStatus.textContent = '';
+        return true;
+      } catch (error) {
+        if (ticket === this.previewEpoch)
+          this.liveStatus.textContent = error instanceof Error ? error.message : 'Preview failed.';
+        return false;
+      }
+    })();
+    this.extending = added;
+    void added.finally(() => {
+      if (this.extending === added) this.extending = null;
+    });
+    return added;
+  }
+  /** Says how far the live preview reaches, above it and, once it holds more than its first passages, in its draft line
+   * (draft_status() in publication_content.py words the first). */
+  private tellReach(document?: Document) {
+    const {loaded, total} = this.reached,
+      problems = this.reached.problems.size;
+    this.previewLabel.textContent = `Unsaved · passages 1–${loaded} of ${total}`;
+    const line = document?.querySelector('article > .draft-status');
+    if (line)
+      line.textContent =
+        'Draft publication · ' +
+        (problems ? `${problems} problem${problems === 1 ? '' : 's'}` : 'no problems') +
+        ` for a final publication in passages 1–${loaded}.`;
   }
 
   /** The publication typography of this project as Typography holds it, or nothing while appearance follows another project. */
@@ -650,26 +751,15 @@ export class Publications {
     if (this.facing === wanted) return;
     const ticket = ++this.facesEpoch,
       drawn = this.previewEpoch,
-      start = this.start,
       request = this.request();
     this.facing = wanted;
     try {
       await this.flush();
-      const result = await api<Preview>(
-        `/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`,
-        'POST',
-        request
-      );
+      // Only the stylesheet is wanted, and every page carries the whole of it.
+      const result = await this.previewPage(request, 0, 1);
       const current = this.frameDocument(),
         sheet = new DOMParser().parseFromString(result.html, 'text/html').querySelector('head > style');
-      if (
-        ticket !== this.facesEpoch ||
-        drawn !== this.previewEpoch ||
-        !this.live ||
-        start !== this.start ||
-        !current ||
-        !sheet
-      )
+      if (ticket !== this.facesEpoch || drawn !== this.previewEpoch || !this.live || !current || !sheet)
         return;
       const style = current.querySelector('head > style');
       if (style) style.textContent = sheet.textContent;
@@ -999,7 +1089,6 @@ export class Publications {
     this.previewEpoch++;
     clearTimeout(this.previewTimer);
     this.liveStatus.textContent = '';
-    this.pages.replaceChildren();
     this.frameScroll = 0;
     this.frame.removeAttribute('srcdoc');
     this.previewLabel.textContent = 'Saved publication · fixed text, typography and fonts';

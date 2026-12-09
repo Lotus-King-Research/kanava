@@ -47,7 +47,7 @@
   .publish-preview-titles { min-width: 0; }
   .publish-preview-titles > p { margin: var(--space-1) 0 0; }
   .publish-preview-titles > p:empty { display: none; }
-  .publish-preview-tools, .publication-pages { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .publish-preview-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .publication-result h3 { margin: 0; font-size: var(--text-md); }
   .publication-result > p { margin: var(--space-1) 0 0; }
   .publication-preview { flex: 1; width: 100%; min-height: 15rem; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--ground); }

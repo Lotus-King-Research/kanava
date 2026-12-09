@@ -364,6 +364,45 @@ def rhythm(services):
     return project
 
 
+# Seventy-five one-line passages without translations: a text longer than the thirty passages the live
+# preview asks for at a time.
+LONG = 75
+
+
+def long_text(services):
+    digits = '༠༡༢༣༤༥༦༧༨༩'
+    lines = [f"ཚིག་རྐང་{''.join(digits[int(d)] for d in str(number))}།" for number in range(1, LONG + 1)]
+    project = services.projects.create(
+        ProjectCreate(
+            title=identity('Long preview fixture '),
+            author='Synthetic long text fixture',
+            text='\n\n'.join(lines),
+        ),
+        identity('long-fixture_'),
+    )
+    version_id = project['source_edition']['active_text_version_id']
+    with services.workspace.repo.transaction() as db:
+        provenance = services.workspace.repo.artifact(
+            db, {'schema_version': 1, 'actor': 'browser-test fixture'}
+        )
+    services.projects.segment(
+        version_id,
+        [
+            SegmentProposal(
+                text=line,
+                type='verse',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+            for line in lines
+        ],
+        provenance,
+    )
+    return {**project, 'lines': lines}
+
+
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='kanava-browser-test-') as temp:
         app = create_app(
@@ -472,6 +511,10 @@ if __name__ == '__main__':
         @app.post('/__test/rhythm/project')
         def create_rhythm_fixture():
             return rhythm(app.state.services)
+
+        @app.post('/__test/long/project')
+        def create_long_fixture():
+            return long_text(app.state.services)
 
         @app.post('/__test/jobs/block/{project_id}')
         def block_jobs(project_id: str):
