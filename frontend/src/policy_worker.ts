@@ -136,6 +136,7 @@ async function checkpoint(key: string, update?: Update) {
     throw error;
   }
 }
+// biome-ignore lint/suspicious/noExplicitAny: each command reads its own fields from the message.
 async function execute(message: any): Promise<unknown> {
   const {key, command} = message;
   if (command === 'seed') {
@@ -225,7 +226,7 @@ async function execute(message: any): Promise<unknown> {
     });
     return {
       items: selected.slice(0, message.limit),
-      next: selected.length > message.limit ? (selected[message.limit - 1] as any).key : null
+      next: selected.length > message.limit ? (selected[message.limit - 1] as {key: string}).key : null
     };
   }
   throw new Error('Unknown glossary worker operation.');

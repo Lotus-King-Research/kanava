@@ -246,19 +246,16 @@ test('dialogs use one type scale and the 4 px grid', async ({page}) => {
   test.setTimeout(120000);
   const seen = new Map<string, number[]>();
   await open(page);
-  // New project from the menu, in each of its three ways; the places and the Publish mode are audited with the views.
-  {
-    await dialogOf(page, () => menuCommand(page, 'New project…'));
-    await audit(page, 'New project', seen);
-    for (const way of ['Golden Edition', 'Completed work']) {
-      await page
-        .getByRole('dialog', {name: 'New project', exact: true})
-        .getByRole('button', {name: way, exact: true})
-        .click();
-      await audit(page, 'New project · ' + way, seen);
-    }
-    await dismiss(page);
+  await dialogOf(page, () => menuCommand(page, 'New project…'));
+  await audit(page, 'New project', seen);
+  for (const way of ['Golden Edition', 'Completed work']) {
+    await page
+      .getByRole('dialog', {name: 'New project', exact: true})
+      .getByRole('button', {name: way, exact: true})
+      .click();
+    await audit(page, 'New project · ' + way, seen);
   }
+  await dismiss(page);
   // Everything else is in Search, which is itself a dialog; ⌘P opens the same one.
   const command = async (name: string) => {
     await page.keyboard.press('ControlOrMeta+k');

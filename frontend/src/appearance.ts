@@ -480,8 +480,7 @@ export class Appearance {
         ? range.startContainer
         : range?.startContainer.parentElement
     )?.closest<HTMLElement>('[data-side]');
-    if (!range || !range.startContainer.isConnected || !range.endContainer.isConnected || !surface)
-      return false;
+    if (!range?.startContainer.isConnected || !range.endContainer.isConnected || !surface) return false;
     if (!surface.hasAttribute('contenteditable')) surface.tabIndex = -1;
     surface.focus({preventScroll: true});
     const selection = getSelection();
@@ -510,13 +509,13 @@ export class Appearance {
    * takes effect in this view. The display changes at once; the layer is saved once the changes stop. */
   adjust(key: string, value: number) {
     const parameter = this.parameters.find(p => p.key === key);
-    if (!parameter || parameter.type !== 'number' || !Number.isFinite(value)) return;
+    if (parameter?.type !== 'number' || !Number.isFinite(value)) return;
     this.write(key, Math.min(parameter.maximum, Math.max(parameter.minimum, value)));
   }
   /** Chooses an option, such as the theme, where its value comes from, as adjust() does for numbers. */
   choose(key: string, value: string) {
     const parameter = this.parameters.find(p => p.key === key);
-    if (!parameter || parameter.type !== 'select' || !parameter.options?.includes(value)) return;
+    if (parameter?.type !== 'select' || !parameter.options?.includes(value)) return;
     this.write(key, value);
   }
   private write(key: string, value: number | string) {

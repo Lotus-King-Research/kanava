@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
+import {chooseProject, openSettings} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 function tsv(rows: string[][]) {

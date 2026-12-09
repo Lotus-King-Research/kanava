@@ -1,4 +1,4 @@
-import {test, expect} from '@playwright/test';
+import {test, expect, type APIResponse, type Response} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {chooseProject, goToPassage, showRail, menuCommand, newProject} from './navigation_helpers';
 import {openPublish} from './view_helpers';
@@ -19,7 +19,7 @@ for (const actual of [false, true]) {
         'utf8'
       )
     );
-    let response;
+    let response: APIResponse | Response;
     if (actual) {
       // Exercise the real prepared file through the normal Library dialog, without route mocks.
       await page.goto('/');

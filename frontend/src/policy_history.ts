@@ -64,6 +64,7 @@ function changedEntry(policy: Policy, id: string) {
 }
 
 export function policyAt(policy: Policy, path: PolicyPath): unknown {
+  // biome-ignore lint/suspicious/noExplicitAny: a policy path can lead to any field of the policy.
   let node: any = policy;
   let keys = path;
   if (keys[0] === 'entries' && keys.length > 1) {
@@ -90,6 +91,7 @@ function assign(policy: Policy, patch: PolicyPatch, value: unknown) {
     entryIndexes.delete(policy);
     return;
   }
+  // biome-ignore lint/suspicious/noExplicitAny: a policy path can lead to any field of the policy.
   let node: any = policy;
   let keys = path;
   if (keys[0] === 'entries') {
@@ -202,7 +204,12 @@ export function mergedPolicyPatches(before: Policy, after: Policy): PolicyPatch[
   return patches;
 }
 
-export function applyPolicyProseChoice(policy: Policy, path: PolicyPath, chosen: any) {
+export function applyPolicyProseChoice(
+  policy: Policy,
+  path: PolicyPath,
+  chosen: {text: string; marks: unknown[]}
+) {
+  // biome-ignore lint/suspicious/noExplicitAny: the guidelines and an entry both keep prose and marks by field name.
   const container: any =
     path[0] === 'guidelines' ? policy.guidelines : policy.entries.find(entry => entry.entry_id === path[1]);
   if (!container) throw new Error('The prose field no longer exists in this comparison.');

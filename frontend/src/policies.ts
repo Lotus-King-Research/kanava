@@ -1233,7 +1233,7 @@ export class PolicyPane {
                 'Copy draft into this window',
                 async () => {
                   await this.draft?.flush();
-                  let policy = structuredClone(retained.policy);
+                  const policy = structuredClone(retained.policy);
                   let copied: PolicyDraft | undefined;
                   if (local?.pendingApply) {
                     const result = await api<{policy: Policy}>(
@@ -1369,7 +1369,8 @@ export class PolicyPane {
         const chosen = choices[c.conflict_id];
         if (!chosen) continue;
         const value = structuredClone(chosen === 'local' ? c.local : c.current);
-        if (c.path.at(-1) === '__prose__') applyPolicyProseChoice(candidate, c.path, value);
+        if (c.path.at(-1) === '__prose__')
+          applyPolicyProseChoice(candidate, c.path, value as {text: string; marks: unknown[]});
         else if (c.path[0] === 'guidelines')
           candidate.guidelines[c.path[1] as keyof Policy['guidelines']] = value as string;
         else if (c.path[0] === 'entries') {

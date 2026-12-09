@@ -167,9 +167,9 @@ export function clipboardGrid(data: DataTransfer): string[][] | null {
   return null;
 }
 export function csvText(rows: GridRow[]): string {
-  const escape = (value: string) => '"' + value.replaceAll('"', '""') + '"';
+  const quoted = (value: string) => '"' + value.replaceAll('"', '""') + '"';
   return (
-    [Array.from(glossaryColumns), ...rows.map(r => r.cells)].map(r => r.map(escape).join(',')).join('\r\n') +
+    [Array.from(glossaryColumns), ...rows.map(r => r.cells)].map(r => r.map(quoted).join(',')).join('\r\n') +
     '\r\n'
   );
 }

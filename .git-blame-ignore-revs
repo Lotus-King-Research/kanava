@@ -1,0 +1,5 @@
+# Mechanical reformats that git blame skips. GitHub reads this file; locally, run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format the TypeScript with Biome (#472)
+531af24a8ce59557ed1dfd359845aea0d9e85ce7

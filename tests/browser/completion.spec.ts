@@ -326,7 +326,6 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   page
 }) => {
   const p = await open(page);
-  const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page

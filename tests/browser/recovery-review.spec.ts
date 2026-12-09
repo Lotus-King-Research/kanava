@@ -1,9 +1,8 @@
-import {test, expect, type Locator, type Page} from '@playwright/test';
+import {test, expect, type Locator} from '@playwright/test';
 import {chooseProject, openProjectSettings, openSettings} from './navigation_helpers';
 import {
   headers,
   save,
-  fixture,
   project,
   openText,
   restart,
