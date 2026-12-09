@@ -162,6 +162,10 @@ export function apart<T extends HTMLElement>(action: T): T { action.dataset.apar
 /** Where a place's own work stands, for its header's save line: Unsaved changes, Draft · not applied, Unsaved preview. */
 export interface PlaceSave {text: string; state: 'saved' | 'saving' | 'draft' | 'failed' | 'conflict' | 'unsaved'}
 /** Tells the place a node is in where its own work stands; an empty text clears the save line. */
+/** Says where a place's own work stands, in its header's save line; nothing when there is nothing to say. */
+export function placeSave(save: HTMLElement | undefined, text: string, state: PlaceSave['state'] = 'saved') {
+  if (!save) return; save.textContent = text; save.dataset.state = state; save.hidden = !text;
+}
 export function announceSave(node: Element, text: string, state: PlaceSave['state'] = 'saved') {
   node.dispatchEvent(new CustomEvent<PlaceSave>('kanava:place-save', {bubbles: true, detail: {text, state}}));
 }

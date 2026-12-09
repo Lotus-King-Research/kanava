@@ -37,18 +37,18 @@ HUMAN_CALLERS = {
     ('GET', '/api/editions/{edition_id}/carry-forward'): 'passage_conversation.ts:MEMORY_REASONS',
     ('GET', '/api/editions/{edition_id}/editing-position'): 'viewport.ts:mount',
     ('GET', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedStatus',
-    ('GET', '/api/editions/{edition_id}/note-counts'): 'main.ts:refreshNoteCounts',
+    ('GET', '/api/editions/{edition_id}/note-counts'): 'workbench_inspector.ts:refreshNoteCounts',
     ('GET', '/api/editions/{edition_id}/policy-context'): 'library_details.ts:load',
     ('GET', '/api/editions/{edition_id}/policy-drafts'): 'glossary_pane.ts:mount',
     ('GET', '/api/editions/{edition_id}/policy-recovery-history'): 'policy_extras.ts:load',
-    ('GET', '/api/editions/{edition_id}/reading-index'): 'main.ts:loadRows',
+    ('GET', '/api/editions/{edition_id}/reading-index'): 'workbench_text.ts:loadRows',
     ('GET', '/api/editions/{edition_id}/reading-position'): 'viewport.ts:mount',
     # The reading index lists the same passages.
-    ('GET', '/api/editions/{edition_id}/segments'): 'main.ts:loadRows',
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}'): 'main.ts:renderRow',
+    ('GET', '/api/editions/{edition_id}/segments'): 'workbench_text.ts:loadRows',
+    ('GET', '/api/editions/{edition_id}/segments/{segment_id}'): 'workbench_text.ts:renderRow',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals'): 'alignment_proposals.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/external-reviews'): 'external_reviews.ts:load',
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history'): 'main.ts:events',
+    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history'): 'workbench_inspector.ts:events',
     # The passage's History lists the same revisions.
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history-page'): 'translation_versions.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/source-evidence'): 'golden_edition.ts:showSourceEvidence',
@@ -56,7 +56,7 @@ HUMAN_CALLERS = {
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison'): 'translation_versions.ts:card',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/word-draft'): 'passage_conversation.ts:wordDraftControl',
     ('GET', '/api/editions/{edition_id}/summary'): 'management.ts:duplicate',
-    ('GET', '/api/editions/{edition_id}/unresolved'): 'main.ts:moveFinding',
+    ('GET', '/api/editions/{edition_id}/unresolved'): 'workbench_text.ts:moveFinding',
     ('GET', '/api/execution/preflight'): 'main.ts:renderChipPanel',
     ('GET', '/api/golden-editions'): 'golden_edition.ts:start',
     ('GET', '/api/golden-editions/{preparation_id}'): 'golden_edition.ts:load',
@@ -101,7 +101,7 @@ HUMAN_CALLERS = {
     ('GET', '/api/projects/{project_id}/editorial/notes/{annotation_id}'): 'main.ts:projectMatch',
     ('GET', '/api/projects/{project_id}/editorial/resources/{kind}'): 'editorial.ts:load',
     ('GET', '/api/projects/{project_id}/editorial/{entity_id}/history'): 'editorial.ts:load',
-    ('GET', '/api/projects/{project_id}/glossary'): 'main.ts:addTerm',
+    ('GET', '/api/projects/{project_id}/glossary'): 'workbench_inspector.ts:addTerm',
     ('GET', '/api/projects/{project_id}/glossary/search'): 'main.ts:terms',
     # Processing lists the same runs, a page at a time.
     ('GET', '/api/projects/{project_id}/jobs'): 'processing_history.ts:processingHistory',
@@ -142,7 +142,7 @@ HUMAN_CALLERS = {
     ('GET', '/api/review-runs/{run_id}/status'): 'external_reviews.ts:load',
     # Words shows the glossary terms that apply to each passage; Review raises the glossary checks.
     ('GET', '/api/review-runs/{run_id}/terminology'): 'words.ts:passageTerms',
-    ('GET', '/api/settings/ai-review'): 'main.ts:aiReviewPanel',
+    ('GET', '/api/settings/ai-review'): 'places/settings.ts:aiReviewPanel',
     ('GET', '/api/settings/models'): 'model_catalog.ts:modelsPanel',
     # Each setting is read in the section that changes it, as Dictionaries reads its preferences.
     ('GET', '/api/settings/{scope}/{key}'): 'dictionaries.ts:mount',
@@ -170,7 +170,7 @@ HUMAN_CALLERS = {
     ('PATCH', '/api/projects/{project_id}/pipeline'): 'main.ts:setPipeline',
     ('PATCH', '/api/projects/{project_id}/threads/{note_id}'): 'note_threads.ts:changeNote',
     ('PATCH', '/api/source-editions/{source_id}'): 'management.ts:sources',
-    ('POST', '/api/alignment-proposals/{request_id}/decide'): 'main.ts:alignmentPanel',
+    ('POST', '/api/alignment-proposals/{request_id}/decide'): 'workbench_inspector.ts:alignmentPanel',
     ('POST', '/api/appearance/presets'): 'appearance.ts:presetDialog',
     ('POST', '/api/appearance/presets/import'): 'appearance.ts:panel',
     ('POST', '/api/appearance/presets/{preset_id}/apply'): 'appearance.ts:panel',
@@ -197,16 +197,16 @@ HUMAN_CALLERS = {
     ('POST', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedPanel',
     ('POST', '/api/editions/{edition_id}/reading-window'): 'viewport.ts:readWindow',
     ('POST', '/api/editions/{edition_id}/review-again'): 'main.ts:reviewAgain',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals'): 'main.ts:footerReady',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/commit'): 'main.ts:alignmentPanel',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'main.ts:requestFix',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions'): 'main.ts:useMemorySuggestion',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals'): 'workbench_inspector.ts:footerReady',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/commit'): 'workbench_inspector.ts:alignmentPanel',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'workbench_inspector.ts:requestFix',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions'): 'workbench_inspector.ts:useMemorySuggestion',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}'): 'passage_conversation.ts:decidePoint',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/ready'): 'passage_ready.ts:once',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}'): 'main.ts:restoreRevision',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/reuse'): 'main.ts:researchPanel',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens'): 'main.ts:editWordBoundaries',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt'): 'main.ts:alignmentPanel',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}'): 'workbench_inspector.ts:restoreRevision',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/reuse'): 'workbench_inspector.ts:researchPanel',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens'): 'workbench_text.ts:editWordBoundaries',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt'): 'workbench_inspector.ts:alignmentPanel',
     # A person settles a translator's questions with Keep the wording on their point in Review (#416); an agent's
     # resolution also keeps its investigation as a source note.
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve'): 'passage_conversation.ts:decidePoint',
@@ -227,7 +227,7 @@ HUMAN_CALLERS = {
     ('POST', '/api/policy-imports/previews'): 'policy_imports.ts:mapping',
     ('POST', '/api/policy-imports/previews/{preview_id}/accept'): 'policy_imports.ts:mapping',
     ('POST', '/api/policy-imports/sources'): 'policy_imports.ts:importPolicies',
-    ('POST', '/api/projects'): 'main.ts:newProject',
+    ('POST', '/api/projects'): 'places/library.ts:newProject',
     # New project, then Import collection with the same JSON file and Use for this project.
     ('POST', '/api/projects/policy-setup'): 'policy_imports.ts:importPolicies',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/reattach'): 'editorial.ts:reattach',
@@ -245,23 +245,23 @@ HUMAN_CALLERS = {
     ('POST', '/api/projects/{project_id}/publication-tasks'): 'publications.ts:publish',
     # Publish queues the same render operation.
     ('POST', '/api/projects/{project_id}/publications'): 'publications.ts:publish',
-    ('POST', '/api/projects/{project_id}/research'): 'main.ts:researchPanel',
+    ('POST', '/api/projects/{project_id}/research'): 'workbench_inspector.ts:researchPanel',
     # Review again reviews every passage of the edition; a person reviews in each passage's Review.
     ('POST', '/api/projects/{project_id}/review-runs'): 'main.ts:reviewAgain',
     # Import collection and Use for this project, then Translate untranslated passages in Processing.
     ('POST', '/api/projects/{project_id}/start'): 'processing_history.ts:processingHistory',
     ('POST', '/api/projects/{project_id}/threads'): 'thread_composer.ts:submit',
     ('POST', '/api/projects/{project_id}/threads/{note_id}/retry'): 'note_threads.ts:retryNote',
-    ('POST', '/api/proposals/decide'): 'main.ts:decideSuggestion',
+    ('POST', '/api/proposals/decide'): 'workbench_inspector.ts:decideSuggestion',
     ('POST', '/api/publication-tasks/{task_id}/control'): 'publications.ts:loadTasks',
     ('POST', '/api/publications/{publication_id}/reader'): 'publications.ts:publishToReader',
     ('POST', '/api/research/{result_id}/pin'): 'research.ts:result',
     # Translate shows the passage's Tibetan among its neighbours, with its notes and references.
-    ('POST', '/api/review-contexts/{context_id}/pages'): 'main.ts:renderRow',
+    ('POST', '/api/review-contexts/{context_id}/pages'): 'workbench_text.ts:renderRow',
     # A person's own reading of the Tibetan is kept as a note on the passage.
     ('POST', '/api/review-contexts/{context_id}/reading'): 'thread_composer.ts:submit',
     # Translate shows the passage's Tibetan among its neighbours, with its notes and references.
-    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/contexts'): 'main.ts:renderRow',
+    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/contexts'): 'workbench_text.ts:renderRow',
     # A person corrects the English in the passage; accepting it makes the revision.
     ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/corrections'): 'drafts.ts:flush',
     # Another person checks the passage in Review: Keep the wording or Ask the translator.
@@ -274,13 +274,13 @@ HUMAN_CALLERS = {
     ('POST', '/api/source-drafts/{draft_id}/window'): 'viewport.ts:readWindow',
     # Edit source, then Finish and translate, derives the corrected source edition.
     ('POST', '/api/source-editions/{source_id}/derive'): 'source_editor.ts:preview',
-    ('POST', '/api/source-editions/{source_id}/drafts/open'): 'main.ts:sourceDraft',
+    ('POST', '/api/source-editions/{source_id}/drafts/open'): 'places/source.ts:sourceDraft',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/candidates/accept'): 'phonetic_editing.ts:phoneticEditor',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/accept'): 'phonetic_editing.ts:accept',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/recover'): 'phonetic_editing.ts:load',
     ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/generate'): 'phonetic_editing.ts:phoneticEditor',
     # Word boundaries shows the passage's word grouping and saves a corrected one.
-    ('POST', '/api/sources/{version_id}/segments/{segment_id}/tokenize'): 'main.ts:editWordBoundaries',
+    ('POST', '/api/sources/{version_id}/segments/{segment_id}/tokenize'): 'workbench_text.ts:editWordBoundaries',
     ('PUT', '/api/account/library'): 'backups.ts:renderStatus',
     ('PUT', '/api/appearance/preferences'): 'appearance.ts:writeLayer',
     ('PUT', '/api/appearance/presets/{preset_id}'): 'appearance.ts:presetDialog',
@@ -304,7 +304,7 @@ HUMAN_CALLERS = {
     ('PUT', '/api/projects/{project_id}/workspace'): 'workspace_preferences.ts:saveWorkspace',
     # A person decides each point in Review: Keep the wording or Ask the translator.
     ('PUT', '/api/review-runs/{run_id}/segments/{segment_id}/review'): 'passage_conversation.ts:decidePoint',
-    ('PUT', '/api/settings/ai-review'): 'main.ts:aiReviewPanel',
+    ('PUT', '/api/settings/ai-review'): 'places/settings.ts:aiReviewPanel',
     ('PUT', '/api/settings/models'): 'model_catalog.ts:update',
     ('PUT', '/api/settings/{scope}/{key}'): 'dictionaries.ts:savePreferences',
     ('PUT', '/api/source-drafts/{draft_id}'): 'source_editor.ts:flush',
@@ -313,7 +313,7 @@ HUMAN_CALLERS = {
     # The editor saves through phonetic draft acceptance.
     ('PUT', '/api/source-editions/{source_id}/phonetics/{segment_id}'): 'phonetic_editing.ts:accept',
     ('PUT', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft'): 'phonetic_editing.ts:flushDraft',
-    ('PUT', '/api/sources/{version_id}/segments/{segment_id}/formatting'): 'main.ts:changeFormatting',
+    ('PUT', '/api/sources/{version_id}/segments/{segment_id}/formatting'): 'workbench_text.ts:changeFormatting',
 }
 
 OWNER_EXCEPTIONS = {
