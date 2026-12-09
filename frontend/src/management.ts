@@ -72,19 +72,20 @@ interface Host {
   current(projectId: string): Edition | null;
 }
 
-/** One project's settings, the one place for how a project is configured: its names, its processing, its sources and
- * editions, and archiving. The workbench's other surfaces show this state and link here. */
-/** A name as the library keeps it: Python's str.strip(), which also removes U+001C-U+001F and U+0085 but, unlike
- * JavaScript's trim(), keeps U+FEFF (#285). */
 /** The one roster read in flight, whichever Access section asked: a section replaced while its read is pending cancels
  * it, so a late failure of a read nobody shows never says the library is offline. */
 let rosterRead: AbortController | null = null;
+/** A name as the library keeps it: Python's str.strip(), which also removes U+001C-U+001F and U+0085 but, unlike
+ * JavaScript's trim(), keeps U+FEFF (#285). */
 const libraryName = (name: string) =>
   name.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: str.strip() removes U+001C-U+001F as well.
     /^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g,
     ''
   );
 
+/** One project's settings, the one place for how a project is configured: its names, its processing, its sources and
+ * editions, and archiving. The workbench's other surfaces show this state and link here. */
 export class ProjectSettings {
   private saves: Autosave[] = [];
   private sections = new Map<ProjectSection, HTMLElement>();

@@ -18,10 +18,6 @@ async function open(page: Page) {
   return p;
 }
 const row = (page: Page, id: number) => page.locator(`.pair-row[data-segment="${id}"]`);
-const settle = (page: Page) =>
-  page.evaluate(async () => {
-    await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));
-  });
 // Park the pointer on the chrome, away from every passage.
 const rest = async (page: Page) => {
   await page.mouse.move(700, 20);

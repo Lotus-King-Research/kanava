@@ -4,7 +4,6 @@ import {
   goToPassage,
   menuCommand,
   openSettings,
-  showRail,
   openProjectSettings,
   readingCommand
 } from './navigation_helpers';

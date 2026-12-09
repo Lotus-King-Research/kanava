@@ -32,7 +32,46 @@
       "quoteProperties": "preserve"
     }
   },
-  "linter": { "enabled": false },
+  // Biome's recommended rules. Each rule turned off says why.
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": {
+        // `!` marks what the code has just built or checked, such as its own elements; a check would change what a
+        // missing one does.
+        "noNonNullAssertion": "off",
+        // Strings joined with + read as clearly as templates at these lengths.
+        "useTemplate": "off"
+      },
+      "suspicious": {
+        // Keeping and using a value in one step is deliberate here, always in parentheses: `(this.panel = …)`,
+        // `(cache ??= …)`, `while ((node = walker.nextNode()))`.
+        "noAssignInExpressions": "off",
+        // forEach runs its callback for the effect, so an arrow that returns the effect's value is no mistake; map,
+        // filter and the rest are still checked.
+        "useIterableCallbackReturn": { "level": "on", "options": { "checkForEach": false } }
+      }
+    }
+  },
+  "overrides": [
+    {
+      // The app is no Playwright test: its describe() is its own.
+      "includes": ["frontend/**"],
+      "linter": { "domains": { "playwright": "none" } }
+    },
+    {
+      "includes": ["tests/browser/**", "tests/scale/**"],
+      "linter": {
+        "rules": {
+          // Specs read the API's JSON, which has no types, and tsc does not check them.
+          "suspicious": { "noExplicitAny": "off" },
+          // Specs check the text a person sees, which is what innerText gives.
+          "performance": { "useDomNodeTextContent": "off" }
+        }
+      }
+    }
+  ],
   // Sorting imports would change the order modules run in.
   "assist": { "enabled": false }
 }

@@ -102,7 +102,7 @@ jobs:
         run: docker run --rm kanava-ci python -m kanava serve --help
 
   typescript:
-    name: TypeScript format
+    name: TypeScript format and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -113,8 +113,8 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
-      # The files and rules are in biome.jsonc.
-      - run: npx biome ci --reporter=github
+      # The files and rules are in biome.jsonc; a warning fails the check too.
+      - run: npx biome ci --reporter=github --error-on-warnings
 
   required:
     name: Kanava tests

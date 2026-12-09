@@ -64,12 +64,12 @@ Supply a native `PolicyInput` JSON file containing the exact glossary and full g
 uv run pytest
 uv run ruff check kanava tests scripts
 npm run build
-npx biome ci
+npx biome ci --error-on-warnings
 npx playwright install chromium
 npm run test:e2e
 ```
 
-`npx biome ci` checks the TypeScript and JavaScript format (`biome.jsonc`); `npm run format` applies it.
+`npx biome ci --error-on-warnings` checks the TypeScript and JavaScript format and lint rules (`biome.jsonc`); `npm run format` applies the format.
 
 PR CI gives the Python and browser shards and the Reader scale test six minutes each. The glossary scale test has eight minutes. New tests enter the shards through normal discovery. Use the job timings to rebalance the suite as a shard approaches the budget.
 

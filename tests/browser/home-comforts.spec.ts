@@ -33,7 +33,7 @@ async function run(page: Page, title: string) {
   await field.press('Enter');
   await expect(field).toHaveCount(0);
 }
-const topInText = (page: Page, row: Locator) =>
+const topInText = (row: Locator) =>
   row.evaluate(node =>
     Math.round(node.getBoundingClientRect().top - node.closest('.text-scroll')!.getBoundingClientRect().top)
   );
@@ -331,7 +331,7 @@ test('focus mode hides the chrome, holds the active passage on one line and dims
   page,
   context
 }) => {
-  const p = await rhythm(page);
+  await rhythm(page);
   const row = (id: number) => page.locator(`.pair-row[data-segment="${id}"]`),
     save = bar(page).locator('.bar-save');
   await goToPassage(page, 3);
@@ -344,7 +344,7 @@ test('focus mode hides the chrome, holds the active passage on one line and dims
   await expect(page.locator('.outline-rail')).toBeHidden();
   await expect(page.locator('#passage-inspector')).toBeHidden();
   const line = await focusLine(page);
-  await expect.poll(async () => Math.abs((await topInText(page, row(3))) - line)).toBeLessThanOrEqual(2);
+  await expect.poll(async () => Math.abs((await topInText(row(3))) - line)).toBeLessThanOrEqual(2);
   await expect(row(3)).toHaveClass(/active/);
   await expect(row(3)).toHaveCSS('opacity', '1');
   await expect(row(4)).toHaveCSS('opacity', '0.3');
@@ -358,7 +358,7 @@ test('focus mode hides the chrome, holds the active passage on one line and dims
   await expect(row(3)).toBeFocused();
   await page.keyboard.press('j');
   await expect(row(4)).toHaveClass(/active/);
-  await expect.poll(async () => Math.abs((await topInText(page, row(4))) - line)).toBeLessThanOrEqual(2);
+  await expect.poll(async () => Math.abs((await topInText(row(4))) - line)).toBeLessThanOrEqual(2);
   await expect(row(3)).toHaveCSS('opacity', '0.3');
   // Deciding: R marks it Ready; F opens its review in the inspector, and Esc closes it without leaving focus mode.
   await page.keyboard.press('r');

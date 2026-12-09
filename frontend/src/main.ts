@@ -1,13 +1,19 @@
 import {hostedAccount, recoveryStorage} from './account';
 import {startHosted, signOut} from './hosted';
-import {NoteTools, type Note} from './editorial';
+import type {NoteTools, Note} from './editorial';
 import type {GoldenPreparationOptions} from './golden_edition';
 import type {ThreadPane} from './note_threads';
-import {TranslationVersionsPane} from './translation_versions';
+import type {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput, threadComposing, type NoteAnchor} from './thread_composer';
 import type {ProjectSettings} from './management';
 import {pipelineStages, type PipelineStage} from './project_pipeline';
-import {excerptLine, matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
+import {
+  excerptLine,
+  matchPlace,
+  type ProjectSearch,
+  type ProjectMatch,
+  type ProjectQuery
+} from './project_search';
 import {flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
 import {
   loadWorkspace,
@@ -20,7 +26,7 @@ import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
 import {clearAlignmentHighlight} from './alignment_selection';
 import {Commands, groups, mac, type Command, type Group} from './commands';
 import {QuickOpen, score, settled, type Entry, type Source} from './quick_open';
-import {FindBar, scopes, type Find} from './find_bar';
+import {type FindBar, scopes, type Find} from './find_bar';
 import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
 import {
@@ -33,18 +39,18 @@ import {
   type TextStatus
 } from './processing_status';
 import {OutlineRail, type Earlier} from './outline_rail';
-import {PassageConversation, type PassageSummary} from './passage_conversation';
+import type {PassageConversation, PassageSummary} from './passage_conversation';
 import {PassageReady} from './passage_ready';
-import {wordBoundaries} from './token_boundaries';
+import type {wordBoundaries} from './token_boundaries';
 import './styles/index.css';
 import type {LibraryBrowser} from './library_browser';
 import {projectURL, readProjectLink, type ProjectLink} from './project_links';
 import {FloatingPanel} from './floating_panel';
 import {iconButton} from './navigation_icons';
 import {passageFilters, passageStyles, wordLinks} from './passage_state';
-import {PairDisclosure, InspectorMotion} from './surface_motion';
+import {type PairDisclosure, InspectorMotion} from './surface_motion';
 import {PaneLayout} from './pane_layout';
-import {selectionAnswers} from './words';
+import type {selectionAnswers} from './words';
 import {Appearance} from './appearance';
 import {themeLabels} from './theme';
 import {watchTibetan} from './tibetan';
@@ -53,7 +59,7 @@ import type {GlossaryPane} from './glossary_pane';
 import {installTooltips} from './tooltips';
 import type {GlossaryTable} from './glossary_table';
 import type {Publications} from './publications';
-import {layouts, readIndexForOpening, TextViewport, type Item, type ReadingPosition} from './viewport';
+import {layouts, readIndexForOpening, type TextViewport, type Item, type ReadingPosition} from './viewport';
 import type {SourceEditor, SourceDraftState} from './source_editor';
 import {
   api,
@@ -74,7 +80,7 @@ import {
 } from './client';
 import {passageLabel} from './labels';
 import {motion} from './motion';
-import {DraftSession, pendingDrafts, undoPassage} from './drafts';
+import {type DraftSession, pendingDrafts, undoPassage} from './drafts';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import type {Edition, Phonetic, Project, ProjectDetail, SegmentState} from './types';
 import {WorkbenchText} from './workbench_text';
@@ -255,6 +261,7 @@ const modKey = mac ? '⌘' : 'Ctrl+';
 /** Workbench's text and its passage inspector live in modules of their own (workbench_text.ts, workbench_inspector.ts);
  * their methods join the class below, which holds the state they share (#442). */
 export interface Workbench extends WorkbenchText, WorkbenchInspector {}
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: the parts' methods join Workbench.prototype below.
 export class Workbench {
   notesTools: NoteTools | null = null;
   noteToolsFor = '';
@@ -785,7 +792,7 @@ export class Workbench {
       this.syncToolbar();
       if (!node || selection?.isCollapsed) return;
       const captured = capture(node);
-      if (captured && captured.text) {
+      if (captured?.text) {
         this.selected = captured;
         this.selectedSide = node.dataset.side as 'source' | 'target';
         this.selectionSegment = Number(node.closest<HTMLElement>('[data-segment]')?.dataset.segment);
@@ -808,7 +815,7 @@ export class Workbench {
     if (!link && entry) opening = Workbench.readProject(entry);
     this.appearance.load(await initialAppearance);
     void Promise.all([
-      document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'),
+      document.fonts.load('24px "Noto Serif Tibetan"', 'བོད་'),
       document.fonts.load('19px Lora', 'Translation')
     ])
       .then(fonts => {
