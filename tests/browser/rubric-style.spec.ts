@@ -132,6 +132,7 @@ test('the rubric controls sit with their kind in Settings › Appearance and in 
     ['rubric-weight', 'Typefaces'],
     ['rubric-emphasis', 'Emphasis']
   ];
+  await expect(settings.locator('[data-parameter^="rubric-"]')).toHaveCount(placed.length);
   expect(await kinds(settings)).toEqual(placed);
   await expect(settings.locator('.appearance-preview .sample-rubric')).toHaveCSS('font-style', 'italic');
   const saved = () =>
@@ -169,6 +170,8 @@ test('the rubric controls sit with their kind in Settings › Appearance and in 
   await expect(printed).toHaveCSS('font-family', /^"?EB Garamond/);
   await view.getByText('Typography', {exact: true}).click();
   const typography = view.locator('.publish-typography');
+  // The panel draws its controls once it opens: wait for them before reading where they sit.
+  await expect(typography.locator('[data-parameter^="rubric-"]')).toHaveCount(placed.length);
   expect(await kinds(typography)).toEqual(placed);
   await typography.getByRole('button', {name: 'This project only', exact: true}).click();
   await group(typography, 'Typefaces').locator('summary').click();
