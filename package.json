@@ -10,6 +10,7 @@
     "format": "biome format --write",
     "lint:css": "stylelint \"frontend/src/**/*.css\"",
     "test:e2e": "playwright test",
+    "test:unit": "vitest run",
     "prebuild": "uv run --quiet python scripts/export_contracts.py"
   },
   "devDependencies": {
@@ -18,7 +19,8 @@
     "@types/node": "25.3.3",
     "stylelint": "17.15.0",
     "typescript": "5.9.3",
-    "vite": "7.3.6"
+    "vite": "7.3.6",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "playwright": "1.58.2"
