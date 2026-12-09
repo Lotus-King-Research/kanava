@@ -47,11 +47,14 @@ describe('connectionMessage', () => {
     );
   });
   it('never takes a missing review connection as covered (#386)', () => {
+    const uncovered =
+      'The review connection is unknown or unavailable, so this check does not cover reviews.';
     expect(connectionMessage({cli_version: '0.9', provider: 'local', review_provider: null})).toBe(
-      'The translation AI is connected: local (0.9). The review connection is unknown or unavailable, so this check does not cover reviews.'
+      `The translation AI is connected: local (0.9). ${uncovered}`
     );
-    expect(connectionMessage({cli_version: '0.9'})).toMatch(
-      /^The translation AI is connected: the AI \(0\.9\)\./
+    // With neither connection named, the missing review connection still never counts as the same one.
+    expect(connectionMessage({cli_version: '0.9'})).toBe(
+      `The translation AI is connected: the AI (0.9). ${uncovered}`
     );
   });
 });
