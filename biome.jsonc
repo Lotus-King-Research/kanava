@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  // The app, its browser specs and the TypeScript and JavaScript that configure and support them. Stylelint keeps the
+  // CSS; kanava/ is the backend's.
+  "files": {
+    "includes": [
+      "frontend/src/**/*.ts",
+      "frontend/public/*.js",
+      "tests/browser/**/*.ts",
+      "tests/scale/**/*.ts",
+      "scripts/*.mjs",
+      "vite.config.ts",
+      "playwright.config.ts",
+      "playwright.policy-scale.config.ts"
+    ]
+  },
+  // Python's line length (pyproject.toml), and the quotes, semicolons and spacing the code already uses.
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110,
+    "lineEnding": "lf"
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "none",
+      "arrowParentheses": "asNeeded",
+      "bracketSpacing": false,
+      "quoteProperties": "preserve"
+    }
+  },
+  "linter": { "enabled": false },
+  // Sorting imports would change the order modules run in.
+  "assist": { "enabled": false }
+}

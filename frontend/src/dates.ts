@@ -10,20 +10,27 @@ const relative = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
 const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
 export function when(value: string | number | Date, now = new Date()) {
-  const date = new Date(value); if (Number.isNaN(date.getTime())) return String(value);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
   const days = Math.round((midnight(now) - midnight(date)) / 86_400_000);
   if (days === 0) return clock.format(date);
   if (days === 1) return relative.format(-1, 'day');
   return (date.getFullYear() === now.getFullYear() ? day : dated).format(date);
 }
 export function exactly(value: string | number | Date) {
-  const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value) : precise.format(date);
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : precise.format(date);
 }
 /** A <time> showing the short form, with the exact time on hover and the original value in datetime. */
 export function timestamp(value: string, className = '') {
-  const node = el('time', className, when(value)); node.dateTime = value; node.title = exactly(value); return node;
+  const node = el('time', className, when(value));
+  node.dateTime = value;
+  node.title = exactly(value);
+  return node;
 }
 /** Appends the timestamp to a label, e.g. "AI review · " + "16:03". */
 export function stamped<T extends HTMLElement>(node: T, value: string, suffix = '') {
-  node.append(timestamp(value)); if (suffix) node.append(suffix); return node;
+  node.append(timestamp(value));
+  if (suffix) node.append(suffix);
+  return node;
 }
