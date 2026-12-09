@@ -65,7 +65,9 @@ def build(source_root, policy_repo, adapter, *, resolve_local_lfs=False):
                         "git_commit": revision,
                         "sha256": hashlib.sha256(original).hexdigest(),
                         "bytes": len(original),
-                        "reason": "Redundant generated reader; current authored chapters and aggregate retained.",
+                        "reason": (
+                            "Redundant generated reader; current authored chapters and aggregate retained."
+                        ),
                     }
                 )
             else:

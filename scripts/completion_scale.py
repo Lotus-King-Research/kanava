@@ -80,7 +80,10 @@ def main():
     report = {
         'fixture': {**p['scale'], 'retained_translations': 22000, 'synthetic': True},
         'machine': {'platform': platform.platform(), 'processor': platform.processor()},
-        'conditions': 'Warm local storage after explicit index construction; three serial trials per query; no model calls.',
+        'conditions': (
+            'Warm local storage after explicit index construction; three serial trials per query; no model '
+            'calls.'
+        ),
         'fixture_seconds': cold - started,
         'initial_index_seconds': indexed - cold,
         'queries': results,

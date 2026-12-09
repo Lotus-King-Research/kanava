@@ -36,7 +36,7 @@ for event in prompt.get('events',[]): print(json.dumps(event))
 if prompt.get('tool'): print(json.dumps({'type':'item.completed','item':{'type':'command_execution','command':'unwanted'}}))
 print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':text}}))
 print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'cached_input_tokens':25,'output_tokens':20,'reasoning_output_tokens':10}}))
-''')
+''')  # noqa: E501
     script.chmod(0o755)
     return {
         'schema_version': 1,
@@ -370,7 +370,10 @@ def test_cli_timeout_distinguishes_slot_wait_from_provider_execution(timed_cli):
             },
         }
         (trace / 'trace.jsonl').write_text(json.dumps(event) + '\n' + json.dumps(failed) + '\n{"unfinished":')
-        line = b'timestamp DEBUG codex_core::stream_events_utils: Output item item_type="reasoning" item_id="rs_one"\n'
+        line = (
+            b'timestamp DEBUG codex_core::stream_events_utils: Output item item_type="reasoning" '
+            b'item_id="rs_one"\n'
+        )
         stderr.write(line * 2)
         stderr.flush()
 
@@ -813,7 +816,9 @@ def test_request_timeout_recovery_is_verified_only_after_same_turn_completes(wor
                 'type': 'item.completed',
                 'item': {
                     'type': 'error',
-                    'message': 'Falling back from WebSockets to HTTPS transport. request timed out: unknown error',
+                    'message': (
+                        'Falling back from WebSockets to HTTPS transport. request timed out: unknown error'
+                    ),
                 },
             },
             'CONTEXT_UNVERIFIED',

@@ -77,7 +77,8 @@ class Alignment:
         if not matched or 2 * matched / (len(base.syllables) + len(witness.syllables)) < 0.6:
             fail(
                 "WITNESS_ALIGNMENT",
-                f"{witness.witness_id} does not align reliably with the base. Check its extent and recension.",
+                f"{witness.witness_id} does not align reliably with the base. "
+                "Check its extent and recension.",
             )
         return cls(witness, before, after, changed)
 

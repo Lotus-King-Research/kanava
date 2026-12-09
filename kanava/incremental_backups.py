@@ -44,7 +44,8 @@ def connect(path, *, write=False, recover=False):
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("CREATE TABLE IF NOT EXISTS blocks(hash TEXT PRIMARY KEY, data BLOB NOT NULL)")
                 db.execute(
-                    "CREATE TABLE IF NOT EXISTS snapshots(id TEXT PRIMARY KEY, data BLOB, sha TEXT, added INTEGER, created TEXT)"
+                    "CREATE TABLE IF NOT EXISTS snapshots(id TEXT PRIMARY KEY, data BLOB, sha TEXT, "
+                    "added INTEGER, created TEXT)"
                 )
             yield db
     except (sqlite3.DatabaseError, zlib.error, ValueError, KeyError, TypeError) as exc:

@@ -480,8 +480,11 @@ def test_only_node_backed_artifacts_count_as_shared(tmp_path):
 
 # Review follow-up for #249 (#250).
 def test_a_resumed_rebuild_shares_what_an_earlier_pass_staged_whole(tmp_path):
-    """An earlier pass copies an artifact whole when nothing names it for sharing yet (or when an older build did not
-    know the name); the finished rebuild still shares it as the live writer does."""
+    (
+        """An earlier pass copies an artifact whole when nothing names it for sharing yet (or when an """
+        "older build did not\n"
+        "know the name); the finished rebuild still shares it as the live writer does."
+    )
     source = Repository(tmp_path / "library", schema=1)
     big = {"whole_source": {"text": "བོད་" * 300}}
     with source.transaction() as db:

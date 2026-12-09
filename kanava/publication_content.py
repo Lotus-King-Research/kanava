@@ -6,8 +6,11 @@ SOURCE_AT_IMPORT = Path(__file__).read_bytes()
 
 
 def draft_status(document, scope=None):
-    """What keeps a draft from being final, in the word Publish uses: problems (weak spots E2). `scope` says which
-    passages a preview page counts."""
+    (
+        """What keeps a draft from being final, in the word Publish uses: problems (weak spots E2). """
+        "`scope` says which\n"
+        "passages a preview page counts."
+    )
     count = len(document.diagnostics)
     problems = f"{count} problem{'' if count == 1 else 's'}" if count else "no problems"
     return f"{problems} for a final publication{' ' + scope if scope else ''}."

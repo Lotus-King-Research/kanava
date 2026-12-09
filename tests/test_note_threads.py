@@ -411,7 +411,9 @@ def test_backup_restore_keeps_thread_history_ai_provenance_and_draft(notes, tmp_
 
 
 def test_notes_list_filters_by_kind_from_one_store(notes):
-    """Editorial comments, research references and Pedurma apparatus are one store; Notes filters it by kind."""
+    """
+    Editorial comments, research references and Pedurma apparatus are one store; Notes filters it by kind.
+    """
     from kanava.contracts import AnnotationInput, AnnotationSave
 
     s, pid, eid, _ = notes

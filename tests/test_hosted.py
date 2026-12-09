@@ -245,7 +245,8 @@ def test_origin_paths_executable_and_recovery_are_account_bound(hosted):
         assert (
             'account_id'
             in db.execute(
-                "SELECT content FROM events JOIN artifacts ON artifact_ref=hash ORDER BY sequence DESC LIMIT 1"
+                "SELECT content FROM events JOIN artifacts ON artifact_ref=hash ORDER BY sequence DESC "
+                "LIMIT 1"
             )
             .fetchone()[0]
             .decode()

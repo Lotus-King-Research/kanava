@@ -64,10 +64,14 @@ def package():
     ]
     source = "---\nschema: paired-text/2\ntext-id: WORK\nedition: fixed\nlanguage: bo\n---\n\n"
     source += "".join(
-        f"<!-- pair: {p['id']} | golden: {p['golden'][0]} | role: {p['role']} | format: {p['format']} -->\n{p['source']}\n\n"
+        f"<!-- pair: {p['id']} | golden: {p['golden'][0]} | role: {p['role']} "
+        f"| format: {p['format']} -->\n{p['source']}\n\n"
         for p in plan
     )
-    target = "---\nschema: paired-text/2\ntext-id: WORK\nsource-edition: fixed\ntranslation-edition: working\nlanguage: en\n---\n\n"
+    target = (
+        "---\nschema: paired-text/2\ntext-id: WORK\nsource-edition: fixed\ntranslation-edition: "
+        "working\nlanguage: en\n---\n\n"
+    )
     target += "".join(f"<!-- pair: {pid} -->\n{e}\n\n" for pid, e in zip(ids, eng, strict=True))
     coverage = [
         {
@@ -493,7 +497,8 @@ def test_native_backup_audit_rejects_missing_package_note_mapping(client, packag
     copy_path = tmp_path / "corrupted.sqlite3"
     with r.connection() as source, sqlite3.connect(copy_path) as target:
         source.backup(target)
-    # Entities are mutable projections. Deleting a note must not make its imported identity disappear silently.
+    # Entities are mutable projections. Deleting a note must not make its imported identity disappear
+    # silently.
     with sqlite3.connect(copy_path) as db:
         db.execute("DELETE FROM entities WHERE id=?", (result["note_mappings"][0]["annotation_id"],))
     with pytest.raises(KanavaError, match="imported native note is missing"):

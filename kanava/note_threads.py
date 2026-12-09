@@ -135,9 +135,15 @@ class NoteThreads:
                 self.w.segment(db, edition.text_version_id, segment_id)
                 clauses.extend(
                     [
-                        "(json_extract(e.data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(e.data,'$.additional_segments') WHERE value=?))",
+                        (
+                            "(json_extract(e.data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(e.data,"
+                            "'$.additional_segments') WHERE value=?))"
+                        ),
                         "json_extract(e.data,'$.text_version_id')=?",
-                        "(json_extract(e.data,'$.translation_edition_id') IS NULL OR json_extract(e.data,'$.translation_edition_id')=?)",
+                        (
+                            "(json_extract(e.data,'$.translation_edition_id') IS NULL OR json_extract(e.data,"
+                            "'$.translation_edition_id')=?)"
+                        ),
                     ]
                 )
                 args.extend([segment_id, segment_id, edition.text_version_id, edition_id])
@@ -172,11 +178,15 @@ class NoteThreads:
                     args.append(state)
             db.create_function('unicode_fold', 1, lambda v: (v or '').casefold(), deterministic=True)
             if query:
-                clauses.append("""e.id IN (WITH RECURSIVE matches(id,parent) AS (
-                    SELECT id,json_extract(data,'$.parent_annotation_id') FROM entities WHERE kind='annotation' AND project_id=?
-                    AND instr(unicode_fold(json_extract(data,'$.body')),?)>0 UNION
-                    SELECT p.id,json_extract(p.data,'$.parent_annotation_id') FROM entities p JOIN matches m ON p.id=m.parent)
-                    SELECT id FROM matches)""")
+                clauses.append(
+                    "e.id IN (WITH RECURSIVE matches(id,parent) AS (\n"
+                    "                    SELECT id,json_extract(data,'$.parent_annotation_id') FROM entities "
+                    "WHERE kind='annotation' AND project_id=?\n"
+                    "                    AND instr(unicode_fold(json_extract(data,'$.body')),?)>0 UNION\n"
+                    "                    SELECT p.id,json_extract(p.data,'$.parent_annotation_id') FROM "
+                    "entities p JOIN matches m ON p.id=m.parent)\n"
+                    "                    SELECT id FROM matches)"
+                )
                 args.extend([project_id, query.casefold()])
             where = ' AND '.join(clauses)
             total = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
@@ -253,7 +263,8 @@ class NoteThreads:
                     start=anchor.start, end=anchor.end, anchor_text=anchor.text, tags=['golden-edition']
                 )
             if request.anchor:
-                # A note made from a selection is anchored from the start, under the same exact-range rules as a reattachment.
+                # A note made from a selection is anchored from the start, under the same exact-range rules as
+                # a reattachment.
                 if request.segment_id is None or request.parent_id or request.source_anchor:
                     fail('TARGET_MISMATCH', 'Words selected for a note belong to one passage, on a new note.')
                 anchor = request.anchor
@@ -266,7 +277,8 @@ class NoteThreads:
                     draft_sequence=anchor.draft_sequence if anchor.side == 'target' else None,
                 )
             if request.point_id:
-                # A note about one of the passage's points joins that point's conversation (passage_points.py).
+                # A note about one of the passage's points joins that point's conversation
+                # (passage_points.py).
                 if request.segment_id is None or request.parent_id or request.source_anchor:
                     fail('TARGET_MISMATCH', 'A note about a point belongs to its passage, on a new note.')
                 value['tags'] = [*value.get('tags', []), f'point:{request.point_id}']
@@ -284,7 +296,8 @@ class NoteThreads:
                 actor=AUDIT_ACTOR.get(),
             )
             if request.point_id:
-                # Asking the translator is the point's answer until it replies; a reply to no one decides nothing.
+                # Asking the translator is the point's answer until it replies; a reply to no one decides
+                # nothing.
                 self.s.editor.answer_point(
                     db,
                     edition,
@@ -375,14 +388,19 @@ class NoteThreads:
         return result
 
     def settle_point_in(self, db, project_id, point_id, state, note_ids=None):
-        """The notes about a point, in the caller's transaction: keeping the point's wording resolves the open ones, and
-        reopening the point opens again those it resolved (note_ids). Returns the notes it changed."""
+        (
+            """The notes about a point, in the caller's transaction: keeping the point's wording resolves """
+            "the open ones, and\n"
+            "reopening the point opens again those it resolved (note_ids). Returns the notes it changed."
+        )
         if note_ids is None:
             note_ids = [
                 row[0]
                 for row in db.execute(
-                    "SELECT id FROM entities WHERE kind='annotation' AND project_id=? AND json_extract(data,'$.parent_annotation_id') IS NULL "
-                    "AND EXISTS (SELECT 1 FROM json_each(entities.data,'$.tags') WHERE value=?) ORDER BY rowid",
+                    "SELECT id FROM entities WHERE kind='annotation' AND project_id=? AND json_extract(data,"
+                    "'$.parent_annotation_id') IS NULL "
+                    "AND EXISTS (SELECT 1 FROM json_each(entities.data,'$.tags') WHERE value=?) ORDER BY "
+                    "rowid",
                     (project_id, f'point:{point_id}'),
                 )
             ]
@@ -411,14 +429,21 @@ class NoteThreads:
             db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             rows = db.execute(
-                """WITH notes AS (SELECT data FROM entities WHERE kind='annotation'
-                AND project_id=? AND json_extract(data,'$.text_version_id')=?
-                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
-                AND json_extract(data,'$.parent_annotation_id') IS NULL AND json_extract(data,'$.segment_id') IS NOT NULL
-                ), sites AS (SELECT json_extract(data,'$.segment_id') segment_id,data FROM notes
-                UNION ALL SELECT j.value segment_id,n.data FROM notes n,json_each(n.data,'$.additional_segments') j)
-                SELECT segment_id,count(*) total,sum(json_extract(data,'$.state')='open') open FROM sites
-                GROUP BY segment_id""",
+                (
+                    "WITH notes AS (SELECT data FROM entities WHERE kind='annotation'\n"
+                    "                AND project_id=? AND json_extract(data,'$.text_version_id')=?\n"
+                    "                AND (json_extract(data,'$.translation_edition_id') IS NULL OR "
+                    "json_extract(data,'$.translation_edition_id')=?)\n"
+                    "                AND json_extract(data,'$.parent_annotation_id') IS NULL AND "
+                    "json_extract(data,'$.segment_id') IS NOT NULL\n"
+                    "                ), sites AS (SELECT json_extract(data,'$.segment_id') segment_id,data "
+                    "FROM notes\n"
+                    "                UNION ALL SELECT j.value segment_id,n.data FROM notes n,"
+                    "json_each(n.data,'$.additional_segments') j)\n"
+                    "                SELECT segment_id,count(*) total,sum(json_extract(data,'$.state')"
+                    "='open') open FROM sites\n"
+                    "                GROUP BY segment_id"
+                ),
                 (edition.project_id, edition.text_version_id, edition_id),
             ).fetchall()
             return {'counts': [dict(row) for row in rows]}

@@ -82,7 +82,7 @@ def quota_cli(tmp_path, monkeypatch):
                 "content": "Sensitive quotation: the input was <truncated " + str(state.get("truncated_bytes", 0)) + " bytes>",
                 "thinking": "Private reasoning <truncated 99999999 bytes>"}) + "\\n")
         print(json.dumps({"event": "result", "result": result}))
-        ''')
+        ''')  # noqa: E501
     )
     script.chmod(0o700)
     marker = tmp_path / "usage-state.json"
@@ -248,7 +248,8 @@ def test_malformed_usage_keeps_the_original_review_failure(tmp_path, quota_cli):
         finished = services.workspace.repo.document(
             db,
             db.execute(
-                "SELECT artifact_ref FROM events WHERE entity_id='request-malformed' AND kind='execution.finished'"
+                "SELECT artifact_ref FROM events WHERE entity_id='request-malformed' AND "
+                "kind='execution.finished'"
             ).fetchone()[0],
         )
         assert finished["error"]["code"] == "EXECUTION_FAILED"
@@ -282,7 +283,8 @@ def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(
         event = services.workspace.repo.document(
             db,
             db.execute(
-                "SELECT artifact_ref FROM events WHERE entity_id='request-native-error' AND kind='execution.finished'"
+                "SELECT artifact_ref FROM events WHERE entity_id='request-native-error' AND "
+                "kind='execution.finished'"
             ).fetchone()[0],
         )
         assert event["error"] == result.error
@@ -530,7 +532,7 @@ def test_retained_review_batch_switches_to_signed_in_cli(
         }})
         for event in events:
             print(json.dumps(event))
-        ''')
+        ''')  # noqa: E501
     )
     agy.chmod(0o700)
     agy_home = tmp_path / "agy-home"
@@ -571,7 +573,10 @@ def test_retained_review_batch_switches_to_signed_in_cli(
         finished = [
             repo.document(db, row[0])
             for row in db.execute(
-                "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
+                (
+                    "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER "
+                    "BY sequence"
+                ),
                 (request_id,),
             )
         ]

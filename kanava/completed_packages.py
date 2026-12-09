@@ -140,7 +140,10 @@ class CompletedPackages:
                     if retained["package_sha256"] != fingerprint:
                         fail(
                             "COMPLETED_DUPLICATE_CHANGED",
-                            "This pinned work was already imported with different package content or passage links.",
+                            (
+                                "This pinned work was already imported with different package content or "
+                                "passage links."
+                            ),
                             409,
                         )
                     result = retained["result"]
@@ -179,9 +182,15 @@ class CompletedPackages:
                             "profile": "paired-text/2",
                             "package_ref": provenance,
                             "projection": (
-                                "golden texts remove one terminal LF; join LF within pairs; blank line between pairs"
+                                (
+                                    "golden texts remove one terminal LF; join LF within pairs; blank line "
+                                    "between pairs"
+                                )
                                 if m.adapter == "blazing-v1"
-                                else "exact adapter source payloads, including empty/whitespace objects; blank line between pairs"
+                                else (
+                                    "exact adapter source payloads, including empty/whitespace objects; "
+                                    "blank line between pairs"
+                                )
                             ),
                             "source_container_ref": refs[m.source],
                         },
@@ -205,7 +214,9 @@ class CompletedPackages:
                     title=m.title,
                     original_import_id=original.import_id,
                     selected_source_edition_id=source_id,
-                    description="Imported reviewed working text; fine alignment and native review not performed.",
+                    description=(
+                        "Imported reviewed working text; fine alignment and native review not performed."
+                    ),
                     created_at=now(),
                     updated_at=now(),
                 )
@@ -219,7 +230,10 @@ class CompletedPackages:
                     if any(policy.get(k) != v for k, v in expected.items()):
                         fail(
                             "COMPLETED_POLICY_CHANGED",
-                            "The imported glossary or guidelines changed. Select the new collection revision.",
+                            (
+                                "The imported glossary or guidelines changed. Select the new collection "
+                                "revision."
+                            ),
                             409,
                         )
                 else:

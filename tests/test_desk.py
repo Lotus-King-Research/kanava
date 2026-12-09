@@ -313,8 +313,9 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     # A warm poll compares nothing again: each Ready passage's verdict is kept, not only the glossary change.
     assert edition(desk.status(s, pid), 'readable')['ready'] == 3
     assert (len(calls), len(verdicts)) == (1, 3)
-    # A full cache evicts its oldest inputs without disturbing the answer. The other text has a Ready mark, so its poll
-    # inserts an entry of its own, which evicts this text's: the next poll here compares its passages again.
+    # A full cache evicts its oldest inputs without disturbing the answer. The other text has a Ready mark, so
+    # its poll inserts an entry of its own, which evicts this text's: the next poll here compares its passages
+    # again.
     monkeypatch.setattr(passages, 'CURRENT_POLICY_LIMIT', 1)
     other = seed(s, 'Another text', 'another-big')['project']['project_id']
     other_edition = edition(desk.status(s, other), 'readable')['translation_edition_id']
@@ -325,8 +326,12 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
 
 
 def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatch, person_actor):
-    """A reading-index scan fills the verdict cache with every draft and accepted passage; the Ready marks keep their
-    own, so status polls compare nothing again. Even a verdict that does not fit never reloads the policies (#226)."""
+    (
+        """A reading-index scan fills the verdict cache with every draft and accepted passage; the Ready """
+        "marks keep their\n"
+        "own, so status polls compare nothing again. Even a verdict that does not fit never reloads the "
+        "policies (#226)."
+    )
     from kanava import passages
 
     s = Services(tmp_path / 'library')
@@ -366,7 +371,8 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
     for _ in range(2):
         assert edition(desk.status(s, pid), 'readable')['ready'] == 3
     assert (calls, verdicts) == ([], [])
-    # With no room for any verdict, each poll compares the passages again, but against the change it already knows.
+    # With no room for any verdict, each poll compares the passages again, but against the change it already
+    # knows.
     passages.CURRENT_POLICY.clear()
     monkeypatch.setattr(passages, 'VERDICT_LIMIT', 0)
     for _ in range(2):
@@ -375,8 +381,11 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
 
 
 def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_path, monkeypatch, person_actor):
-    """More retained snapshots than the shared cache holds, interleaved passage by passage: a cold poll still reads
-    and compares each snapshot's change once, not once per passage (#256)."""
+    (
+        """More retained snapshots than the shared cache holds, interleaved passage by passage: a cold """
+        "poll still reads\n"
+        "and compares each snapshot's change once, not once per passage (#256)."
+    )
     from kanava import passages
 
     s = Services(tmp_path / 'library')
@@ -728,9 +737,13 @@ def test_unsegmented_status_tracks_the_requested_source(tmp_path):
         # Another source in the same project can be running while this source remains paused.
         with app.state.services.workspace.repo.transaction() as db:
             db.execute(
-                """INSERT INTO jobs
-                SELECT 'other-job', project_id, NULL, kind, json_set(payload,'$.text_version_id','other-version'),
-                       'running', NULL, NULL, created_at, updated_at FROM jobs WHERE id=?""",
+                (
+                    "INSERT INTO jobs\n"
+                    "                SELECT 'other-job', project_id, NULL, kind, json_set(payload,"
+                    "'$.text_version_id','other-version'),\n"
+                    "                       'running', NULL, NULL, created_at, updated_at FROM jobs WHERE "
+                    "id=?"
+                ),
                 (created['job_id'],),
             )
         status_url = f'/api/projects/{pid}/status'
@@ -762,8 +775,9 @@ def test_attention_phrases_agree_with_their_numbers():
 
 
 def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path, person_actor):
-    # Coherence review W4: the Library's "Waiting for you" is what each passage's inspector calls Waiting for you:
-    # findings that are yours, and not Ready. Passage 9 of the rhythm fixture has a translator's question in each edition.
+    # Coherence review W4: the Library's "Waiting for you" is what each passage's inspector calls Waiting for
+    # you: findings that are yours, and not Ready. Passage 9 of the rhythm fixture has a translator's question
+    # in each edition.
     services = Services(tmp_path / 'library')
     project = rhythm(services)
     pid = project['project']['project_id']
@@ -782,8 +796,8 @@ def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_read
 
 
 def test_waiting_reads_findings_and_ready_marks_without_comparing_the_glossary(tmp_path, monkeypatch):
-    # The Library's band stays cheap on a large glossary (the 100,001-term scale fixture): it never compiles the
-    # current glossary and guidelines, which only a passage's policy update needs.
+    # The Library's band stays cheap on a large glossary (the 100,001-term scale fixture): it never compiles
+    # the current glossary and guidelines, which only a passage's policy update needs.
     services = Services(tmp_path / 'library')
     project = rhythm(services)
 
@@ -799,8 +813,8 @@ def test_waiting_reads_findings_and_ready_marks_without_comparing_the_glossary(t
 
 
 def test_waiting_agrees_with_what_the_index_marks_as_findings_and_not_ready(tmp_path):
-    # Waiting for you reads accepted revisions only; on a text without glossary changes it counts what the passage
-    # index marks as having findings and not being Ready, and starts where the first of them is.
+    # Waiting for you reads accepted revisions only; on a text without glossary changes it counts what the
+    # passage index marks as having findings and not being Ready, and starts where the first of them is.
     services = Services(tmp_path / 'library')
     project = rhythm(services)
     passages = Passages(services)
@@ -820,8 +834,8 @@ def test_waiting_agrees_with_what_the_index_marks_as_findings_and_not_ready(tmp_
 
 
 def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_path, person_actor):
-    # The Library's Waiting for you (one view, 5 Dec 2026): the strip's totals, the Show choice and each row's column
-    # all count what a passage's inspector calls Waiting for you.
+    # The Library's Waiting for you (one view, 5 Dec 2026): the strip's totals, the Show choice and each row's
+    # column all count what a passage's inspector calls Waiting for you.
     from kanava.contracts import ProjectCreate
     from kanava.library import browse
 

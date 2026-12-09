@@ -108,8 +108,8 @@ def validate_ranges(segments: list[IndexedSegmentProposal], first: int, last: in
         if segment.first_atom != expected or segment.last_atom < expected or segment.last_atom > last:
             fail(
                 'PARTITION_INVALID',
-                f'The passage’s source atom range {segment.first_atom}–{segment.last_atom} must start at {expected} '
-                f'and end between {expected} and {last}.',
+                f'The passage’s source atom range {segment.first_atom}–{segment.last_atom} '
+                f'must start at {expected} and end between {expected} and {last}.',
             )
         expected = segment.last_atom + 1
     if expected != last + 1:

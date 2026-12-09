@@ -694,7 +694,10 @@ def _register_write(parser, operation):
 def _parser():
     parser = Parser(
         prog="kanava agent",
-        description="Operate Kanava through its native API; output is JSON. Saved connections work across projects and sessions.",
+        description=(
+            "Operate Kanava through its native API; output is JSON. Saved connections work across projects "
+            "and sessions."
+        ),
     )
     parser.add_argument(
         "--base-url", help="Exact server origin; defaults to the selected profile, then loopback."
@@ -785,7 +788,10 @@ def _parser():
     )
     imported_accept = commands.add_parser(
         "imported-accept",
-        help="Align imported English with the alignment model and accept it unchanged; no translation, AI review or Ready.",
+        help=(
+            "Align imported English with the alignment model and accept it unchanged; no translation, AI "
+            "review or Ready."
+        ),
     )
     for command in (imported_status, imported_accept):
         command.add_argument("edition_id")
@@ -955,7 +961,10 @@ def _parser():
     carry.add_argument("--limit", type=int, default=100)
     carry_run = commands.add_parser(
         "carry-forward-run",
-        help="Carry, or resume carrying, eligible English from the parent edition; edited passages are never overwritten.",
+        help=(
+            "Carry, or resume carrying, eligible English from the parent edition; edited passages are never "
+            "overwritten."
+        ),
     )
     carry_run.add_argument("edition_id")
     carry_run.add_argument("--operation-id", required=True)
@@ -1054,13 +1063,19 @@ def _response(client, path, response, *, raw=False):
     if response.is_redirect:
         raise AgentError(
             "API_REDIRECT_REFUSED",
-            "Kanava returned a redirect. Configure the final exact origin explicitly; no redirect was followed.",
+            (
+                "Kanava returned a redirect. Configure the final exact origin explicitly; no redirect was "
+                "followed."
+            ),
             http_status=response.status_code,
         )
     if response.status_code == 401:
         raise AgentError(
             "AUTHENTICATION_REQUIRED",
-            "Kanava requires a valid credential. The selected grant may be revoked, expired or disabled; check connection-status or reconfigure it explicitly.",
+            (
+                "Kanava requires a valid credential. The selected grant may be revoked, expired or disabled; "
+                "check connection-status or reconfigure it explicitly."
+            ),
             http_status=401,
         )
     if raw and response.is_success:
@@ -1681,7 +1696,10 @@ def main(argv=None):
     except (httpx.RequestError, httpx.InvalidURL):
         error = {
             "code": "API_UNAVAILABLE",
-            "message": "Kanava could not be reached at the selected origin. Check connection-status and the server's availability.",
+            "message": (
+                "Kanava could not be reached at the selected origin. Check connection-status and the "
+                "server's availability."
+            ),
         }
     except (KeyError, TypeError, ValueError):
         error = {

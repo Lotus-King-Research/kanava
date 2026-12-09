@@ -46,7 +46,9 @@ def _keep_object(segment, text, split_offsets):
 
 
 def _partition(version, pieces):
-    """Segments at their exact composed ranges; an unchanged or corrected object keeps its original identity."""
+    """
+    Segments at their exact composed ranges; an unchanged or corrected object keeps its original identity.
+    """
     segments, parts, cursor = [], [], 0
     for segment_id, piece in enumerate(pieces, 1):
         if piece['start'] > cursor:
@@ -398,7 +400,8 @@ class SourceEditing:
             ):
                 fail('SCHEMA_INVALID', 'Correct the Tibetan and say why before finishing.')
             text, pieces, _, _, base = self._compose(db, draft)
-            # A correction keeps the source's fixed-line segmentation choice for the passages still to be segmented.
+            # A correction keeps the source's fixed-line segmentation choice for the passages still to be
+            # segmented.
             fixed_lines = self.w.version(db, draft.base_text_version_id).preserve_source_lines
             version, imported = self.projects.create_source_in(
                 db,
@@ -478,7 +481,8 @@ class SourceEditing:
                         db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id
                     )
                     editions.append(edition)
-                    # Unchanged passages keep their English; only changed or unproven ones are translated again.
+                    # Unchanged passages keep their English; only changed or unproven ones are translated
+                    # again.
                     if self.carry_forward is not None and lineage['entries']:
                         carried.append(
                             self.carry_forward.apply(
@@ -569,7 +573,8 @@ class SourceEditing:
                         'type': s.type,
                         'formatting': s.initial_formatting,
                         'heading': '',
-                        # An original source object keeps its boundaries (_keep_object, save): the editor offers no split or join.
+                        # An original source object keeps its boundaries (_keep_object, save): the editor
+                        # offers no split or join.
                         **({'fixed_boundaries': True} if s.source_content else {}),
                     }
                     for s in segments

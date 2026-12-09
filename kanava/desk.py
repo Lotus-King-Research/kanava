@@ -18,7 +18,10 @@ from .storage import now
 ACTIVE = ('running', 'queued', 'paused', 'blocked', 'failed')
 # The job that best describes what is happening now: work under way, then work that needs you.
 PURPOSES = {'readable': 0, 'close': 1, 'custom': 2}
-FIRST = "CASE state WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'failed' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END"
+FIRST = (
+    "CASE state WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'failed' THEN 2 WHEN 'paused' THEN 3 ELSE 4 "
+    "END"
+)
 
 
 def _error(text):
@@ -93,18 +96,24 @@ def processing(services, db, project_id, text_version_id=None):
 
 
 def _title(db, edition_id, text_version_id):
-    """The edition's translation of the text's title: its first Heading 1 near the start, else its first heading."""
+    """
+    The edition's translation of the text's title: its first Heading 1 near the start, else its first heading.
+    """
     rows = db.execute(
-        """
-        SELECT COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,'$.initial_formatting')) AS formatting,
-          COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target
-        FROM segments s
-        LEFT JOIN settings f ON f.scope=s.text_version_id AND f.key='formatting:'||s.segment_id
-        LEFT JOIN heads h ON h.edition_id=? AND h.segment_id=s.segment_id
-        LEFT JOIN revisions v ON v.id=h.record_id
-        LEFT JOIN drafts d ON d.edition_id=? AND d.segment_id=s.segment_id
-        WHERE s.text_version_id=? AND s.segment_id<=20 ORDER BY s.segment_id
-    """,
+        (
+            "\n"
+            "        SELECT COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,"
+            "'$.initial_formatting')) AS formatting,\n"
+            "          COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target\n"
+            "        FROM segments s\n"
+            "        LEFT JOIN settings f ON f.scope=s.text_version_id AND "
+            "f.key='formatting:'||s.segment_id\n"
+            "        LEFT JOIN heads h ON h.edition_id=? AND h.segment_id=s.segment_id\n"
+            "        LEFT JOIN revisions v ON v.id=h.record_id\n"
+            "        LEFT JOIN drafts d ON d.edition_id=? AND d.segment_id=s.segment_id\n"
+            "        WHERE s.text_version_id=? AND s.segment_id<=20 ORDER BY s.segment_id\n"
+            "    "
+        ),
         (edition_id, edition_id, text_version_id),
     ).fetchall()
     headings = [
@@ -207,7 +216,8 @@ def status(services, project_id, text_version_id=None):
                     if total is None
                     else None,
                 }
-                # Phonetics and passage styles change no translation count, so an idle Reader needs its own signal (#345).
+                # Phonetics and passage styles change no translation count, so an idle Reader needs its own
+                # signal (#345).
                 summary['text_revision'] = sum(
                     db.execute(
                         "SELECT coalesce(sum(version),0) FROM settings WHERE scope=? AND key>=? AND key<?",
@@ -406,11 +416,17 @@ def desk(services, project_ids, overview=False):
 
 
 def waiting(services, limit=8, read=16):
-    """Waiting for you, across the library (coherence review W4): each current edition of a text that is not archived
-    with passages that are not Ready and have findings, as a passage's inspector foot calls Waiting for you: how many,
-    and the first, where the Library's band opens the text. Editions are read most recently active first, until `limit`
-    with passages waiting are found or `read` have been read, so the band costs no more than a page of the Library's
-    table; `complete` says whether every current edition was read."""
+    (
+        """Waiting for you, across the library (coherence review W4): each current edition of a text that """
+        "is not archived\n"
+        "with passages that are not Ready and have findings, as a passage's inspector foot calls Waiting for "
+        "you: how many,\n"
+        "and the first, where the Library's band opens the text. Editions are read most recently active "
+        "first, until `limit`\n"
+        "with passages waiting are found or `read` have been read, so the band costs no more than a page of "
+        "the Library's\n"
+        "table; `complete` says whether every current edition was read."
+    )
     r = services.workspace.repo
     passages = Passages(services)
     with r.connection() as db:
@@ -424,9 +440,12 @@ def waiting(services, limit=8, read=16):
             for row in db.execute("SELECT id,data FROM entities WHERE kind='source_edition'")
         }
         current = []
-        for row in db.execute("""SELECT e.id,e.project_id,e.data,
-                (SELECT ev.created_at FROM events ev WHERE ev.entity_id=e.id ORDER BY ev.sequence DESC LIMIT 1) AS last
-                FROM entities e WHERE e.kind='translation_edition'"""):
+        for row in db.execute(
+            "SELECT e.id,e.project_id,e.data,\n"
+            "                (SELECT ev.created_at FROM events ev WHERE ev.entity_id=e.id ORDER BY "
+            "ev.sequence DESC LIMIT 1) AS last\n"
+            "                FROM entities e WHERE e.kind='translation_edition'"
+        ):
             edition, project = json.loads(row['data']), projects.get(row['project_id'])
             if (
                 not project

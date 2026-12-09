@@ -118,7 +118,10 @@ def test_an_edition_archived_before_processing_is_neither_translated_nor_reviewe
 
 
 def test_an_edition_archived_during_its_model_call_receives_nothing(library):
-    """The generation in flight never reaches the archived edition; its sibling keeps it as proposals, never a partial commit."""
+    (
+        """The generation in flight never reaches the archived edition; its sibling keeps it as proposals, """
+        "never a partial commit."
+    )
     s, created, fixture = library
     archived, active = [e['translation_edition_id'] for e in created['editions']]
     calls = []
@@ -131,7 +134,8 @@ def test_an_edition_archived_during_its_model_call_receives_nothing(library):
     fixture.during_call = archive_once
     assert s.pipeline.run_next()
     assert written(s, archived) == (0, 0, 0)
-    # The passage in flight waits as a proposal for the active edition; the next one is translated for it alone.
+    # The passage in flight waits as a proposal for the active edition; the next one is translated for it
+    # alone.
     first, second = s.editor.state(active, 1), s.editor.state(active, 2)
     assert first['head'] is None and [p['state'] for p in first['proposals']] == ['pending']
     assert first['proposals'][0]['new_text']

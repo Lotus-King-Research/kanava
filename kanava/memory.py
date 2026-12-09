@@ -22,17 +22,24 @@ class Memory:
         self._compiled_policies = OrderedDict()
         self._compiled_lock = RLock()
         with self.r.connection() as db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS memory_index(
-                  record_id TEXT PRIMARY KEY REFERENCES records(id), kind TEXT NOT NULL,
-                  edition_id TEXT NOT NULL, version_id TEXT NOT NULL, segment_id INTEGER NOT NULL,
-                  source_text TEXT NOT NULL, target_text TEXT NOT NULL, search_text TEXT NOT NULL);
-                CREATE INDEX IF NOT EXISTS memory_edition ON memory_index(edition_id,segment_id);
-                CREATE TABLE IF NOT EXISTS memory_rank_index(
-                  record_id TEXT PRIMARY KEY REFERENCES records(id), policy_ref TEXT, created_at TEXT NOT NULL);
-
-                CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(search_text, tokenize='trigram');
-            ''')
+            db.executescript(
+                '\n'
+                '                CREATE TABLE IF NOT EXISTS memory_index(\n'
+                '                  record_id TEXT PRIMARY KEY REFERENCES records(id), kind TEXT NOT NULL,\n'
+                '                  edition_id TEXT NOT NULL, version_id TEXT NOT NULL, segment_id INTEGER '
+                'NOT NULL,\n'
+                '                  source_text TEXT NOT NULL, target_text TEXT NOT NULL, search_text TEXT '
+                'NOT NULL);\n'
+                '                CREATE INDEX IF NOT EXISTS memory_edition ON memory_index(edition_id,'
+                'segment_id);\n'
+                '                CREATE TABLE IF NOT EXISTS memory_rank_index(\n'
+                '                  record_id TEXT PRIMARY KEY REFERENCES records(id), policy_ref TEXT, '
+                'created_at TEXT NOT NULL);\n'
+                '\n'
+                '                CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(search_text, '
+                'tokenize=\'trigram\');\n'
+                '            '
+            )
 
         from .translation_versions import install_schema
 
@@ -81,7 +88,10 @@ class Memory:
                 ).fetchone()[0]
                 db.execute('INSERT INTO memory_search(rowid,search_text) VALUES(?,?)', (memory_row, search))
         db.execute(
-            "INSERT INTO metadata VALUES('memory_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (
+                "INSERT INTO metadata VALUES('memory_cursor',?) ON CONFLICT(key) DO UPDATE SET "
+                "value=excluded.value"
+            ),
             (str(through),),
         )
 
@@ -93,15 +103,22 @@ class Memory:
         rank_through = db.execute('SELECT coalesce(max(rowid),0) FROM memory_index').fetchone()[0]
         if rank_through > rank_after:
             db.execute(
-                """INSERT OR IGNORE INTO memory_rank_index
-                SELECT m.record_id,json_extract(a.content,'$.policy_snapshot_ref'),
-                coalesce(json_extract(a.content,'$.created_at'),json_extract(a.content,'$.updated_at'),'')
-                FROM memory_index m JOIN records r ON r.id=m.record_id JOIN artifacts a ON a.hash=r.artifact_ref
-                WHERE m.rowid>? AND m.rowid<=?""",
+                (
+                    "INSERT OR IGNORE INTO memory_rank_index\n"
+                    "                SELECT m.record_id,json_extract(a.content,'$.policy_snapshot_ref'),\n"
+                    "                coalesce(json_extract(a.content,'$.created_at'),json_extract(a.content,"
+                    "'$.updated_at'),'')\n"
+                    "                FROM memory_index m JOIN records r ON r.id=m.record_id JOIN artifacts a "
+                    "ON a.hash=r.artifact_ref\n"
+                    "                WHERE m.rowid>? AND m.rowid<=?"
+                ),
                 (rank_after, rank_through),
             )
             db.execute(
-                "INSERT INTO metadata VALUES('memory_rank_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (
+                    "INSERT INTO metadata VALUES('memory_rank_cursor',?) ON CONFLICT(key) DO UPDATE SET "
+                    "value=excluded.value"
+                ),
                 (str(rank_through),),
             )
 
@@ -187,7 +204,8 @@ class Memory:
         if row['kind'] == 'pair_revision':
             event = db.execute(
                 "SELECT ev.artifact_ref FROM events ev JOIN artifacts a ON a.hash=ev.artifact_ref "
-                "WHERE ev.entity_id=? AND ev.kind='ready.changed' AND json_extract(a.content,'$.segment_id')=? "
+                "WHERE ev.entity_id=? AND ev.kind='ready.changed' AND json_extract(a.content,"
+                "'$.segment_id')=? "
                 "AND json_extract(a.content,'$.revision')=? AND json_extract(a.content,'$.ready')=1 LIMIT 1",
                 (row['edition_id'], row['segment_id'], value['revision']),
             ).fetchone()
@@ -287,18 +305,23 @@ class Memory:
         # authorities only for the returned page. No fixed candidate cap hides
         # older work, and repeated policy/source combinations are checked once.
         limit, offset = max(1, min(limit, 100)), max(0, offset)
-        sql = """SELECT m.record_id,m.kind,m.edition_id,m.segment_id,m.source_text,m.target_text,
-            h.record_id head_id,h.revision head_revision,hr.target_text head_text,d.record_id draft_id,
-            ready.ready ready_value,ready.revision ready_revision,ready.policy_ref ready_policy_ref,
-            rank.policy_ref,rank.created_at,
-            EXISTS(SELECT 1 FROM events ev WHERE ev.entity_id=m.record_id AND ev.kind='review.created') reviewed
-            FROM memory_index m JOIN entities e ON e.id=m.edition_id
-            JOIN memory_rank_index rank ON rank.record_id=m.record_id
-            LEFT JOIN heads h ON h.edition_id=m.edition_id AND h.segment_id=m.segment_id
-            LEFT JOIN revisions hr ON hr.id=h.record_id
-            LEFT JOIN drafts d ON d.edition_id=m.edition_id AND d.segment_id=m.segment_id
-            LEFT JOIN ready ON ready.edition_id=m.edition_id AND ready.segment_id=m.segment_id
-            WHERE """ + ' AND '.join(clauses)
+        sql = (
+            "SELECT m.record_id,m.kind,m.edition_id,m.segment_id,m.source_text,m.target_text,\n"
+            "            h.record_id head_id,h.revision head_revision,hr.target_text head_text,d.record_id "
+            "draft_id,\n"
+            "            ready.ready ready_value,ready.revision ready_revision,ready.policy_ref "
+            "ready_policy_ref,\n"
+            "            rank.policy_ref,rank.created_at,\n"
+            "            EXISTS(SELECT 1 FROM events ev WHERE ev.entity_id=m.record_id AND "
+            "ev.kind='review.created') reviewed\n"
+            "            FROM memory_index m JOIN entities e ON e.id=m.edition_id\n"
+            "            JOIN memory_rank_index rank ON rank.record_id=m.record_id\n"
+            "            LEFT JOIN heads h ON h.edition_id=m.edition_id AND h.segment_id=m.segment_id\n"
+            "            LEFT JOIN revisions hr ON hr.id=h.record_id\n"
+            "            LEFT JOIN drafts d ON d.edition_id=m.edition_id AND d.segment_id=m.segment_id\n"
+            "            LEFT JOIN ready ON ready.edition_id=m.edition_id AND ready.segment_id=m.segment_id\n"
+            "            WHERE "
+        ) + ' AND '.join(clauses)
         ready_sql, ready_args = 'SELECT 1 FROM ready WHERE ready=1', []
         if edition_id:
             ready_sql += ' AND edition_id=?'
@@ -324,8 +347,11 @@ class Memory:
                 coalesce(CASE WHEN kind='draft' THEN draft_id=record_id ELSE head_id=record_id END,0) DESC,
                 created_at DESC,record_id DESC"""
             scored = (
-                """SELECT *,CASE WHEN unicode_fold(source_text)=? OR unicode_fold(target_text)=? THEN 1.0 ELSE 0.95 END score
-                FROM ("""
+                (
+                    "SELECT *,CASE WHEN unicode_fold(source_text)=? OR unicode_fold(target_text)=? THEN 1.0 "
+                    "ELSE 0.95 END score\n"
+                    "                FROM ("
+                )
                 + sql
                 + ')'
             )
@@ -470,7 +496,8 @@ class Memory:
                     if offset <= matched < offset + limit:
                         segment_row = db.execute(
                             'SELECT segment_id,data FROM segments WHERE text_version_id=? '
-                            "AND json_extract(data,'$.source_start')<=? AND json_extract(data,'$.source_end')>=? LIMIT 1",
+                            "AND json_extract(data,'$.source_start')<=? AND json_extract(data,"
+                            "'$.source_end')>=? LIMIT 1",
                             (version_id, position, position + len(query)),
                         ).fetchone()
                         hits.append(

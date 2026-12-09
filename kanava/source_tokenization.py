@@ -86,6 +86,8 @@ def retain_profile(repo, db, dictionary):
             "options": OPTIONS,
             "dictionary_release": "https://github.com/Esukhia/botok-data/releases/tag/v0.0.1",
             "dictionary_ref": repo.artifact(db, dictionary, "application/zip"),
-            "projection": "Exact scalar spans with outer whitespace and unclaimed punctuation retained separately.",
+            "projection": (
+                "Exact scalar spans with outer whitespace and unclaimed punctuation retained separately."
+            ),
         },
     )

@@ -1,4 +1,6 @@
-"""Switching Auto-fix or Auto-review on commits at once; finding the passages it takes up runs in bounded chunks."""
+"""
+Switching Auto-fix or Auto-review on commits at once; finding the passages it takes up runs in bounded chunks.
+"""
 
 import json
 import threading
@@ -208,7 +210,8 @@ def test_auto_review_switch_on_resumes_from_its_cursor_after_the_worker_dies(app
     with pytest.raises(SystemExit):
         pipeline.backfills.run_next()
     monkeypatch.setattr(pipeline, 'queue_review', queue_review)
-    # The interrupted chunk left nothing behind: its transaction rolled back with the cursor, the job still running.
+    # The interrupted chunk left nothing behind: its transaction rolled back with the cursor, the job still
+    # running.
     assert len(jobs(services, pid, 'review')) == 8
     (backfill,) = jobs(services, pid, 'backfill')
     assert backfill['state'] == 'running' and backfill['payload']['checked'] == 8
@@ -378,7 +381,10 @@ def test_a_lock_held_too_long_leaves_the_backfill_to_try_again(app, monkeypatch)
 
 
 def test_an_archive_blocks_the_backfill_in_the_transaction_that_saw_it(app, monkeypatch):
-    """Restoring and resuming the project right after a chunk found it archived leaves no backfill blocked behind it."""
+    (
+        """Restoring and resuming the project right after a chunk found it archived leaves no backfill """
+        "blocked behind it."
+    )
     from kanava import desk
 
     client, services = app
@@ -412,7 +418,9 @@ def test_an_archive_blocks_the_backfill_in_the_transaction_that_saw_it(app, monk
 
 
 def test_a_chunk_reads_at_most_its_heads_however_few_the_stage_can_take_up(app, monkeypatch):
-    """No passage has an AI review, so Auto-fix can take up none: each chunk still reads only CHUNK_HEADS heads."""
+    """
+    No passage has an AI review, so Auto-fix can take up none: each chunk still reads only CHUNK_HEADS heads.
+    """
     client, services = app
     pipeline = services.pipeline
     project = create(client, 14, auto_review=False)

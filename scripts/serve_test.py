@@ -89,7 +89,10 @@ def translate(services, project, version_id, segment_id, words, text, operation_
 
 
 def review_fixture(services, edition_id, segment_id, outcome='changes_requested', findings=None):
-    """Retain a synthetic AI review of the passage's accepted revision, as a review job would; no model is called."""
+    (
+        """Retain a synthetic AI review of the passage's accepted revision, as a review job would; no """
+        "model is called."
+    )
     from kanava.contracts import ExecutionProfile, PairRevision, ReviewResponse
 
     r = services.workspace.repo
@@ -172,8 +175,12 @@ AGENTS = {'grant-first': {'account_id': 'person-first', 'label': 'Research agent
 
 
 def as_person(app):
-    """Hosted routing names the account behind each request (hosted.py); here the cookie kanava-test-person does, and
-    the header X-Kanava-Test-Agent makes the request one of that account's agents, as its bearer grant would."""
+    (
+        """Hosted routing names the account behind each request (hosted.py); here the cookie kanava-test-"""
+        "person does, and\n"
+        "the header X-Kanava-Test-Agent makes the request one of that account's agents, as its bearer grant "
+        "would."
+    )
     from http.cookies import CookieError, SimpleCookie
 
     async def routed(scope, receive, send):
@@ -261,7 +268,10 @@ RHYTHM = [
         'prose',
         'body',
         None,
-        'A practitioner who wishes to cultivate the nonconceptual wisdom of the nature of mind should master four key points:',
+        (
+            'A practitioner who wishes to cultivate the nonconceptual wisdom of the nature of mind should '
+            'master four key points:'
+        ),
     ),
     *[
         (bo, 'prose', 'body', f'l1-{i}', en)
@@ -525,7 +535,8 @@ if __name__ == '__main__':
 
         @app.post('/__test/carry/project')
         def create_carry_fixture():
-            # Five translated verse lines, so a correction of line 3 keeps lines 1 and 5 (translation memory, #47).
+            # Five translated verse lines, so a correction of line 3 keeps lines 1 and 5 (translation memory,
+            # #47).
             s = app.state.services
             lines = [
                 ('བོད་ ཡིག།', ['བོད་', 'ཡིག', '།'], 'Tibetan script.'),
@@ -694,7 +705,10 @@ if __name__ == '__main__':
 
         @app.post('/__test/final-edit/{edition_id}/{segment_id}')
         def final_edit_fixture(edition_id: str, segment_id: int):
-            """The editor's final pass as it is retained: a query as an editorial note and a wording as a suggestion. No model call."""
+            (
+                """The editor's final pass as it is retained: a query as an editorial note and a wording """
+                "as a suggestion. No model call."
+            )
             from kanava.contracts import AnnotationInput, AnnotationSave, Proposal
             from kanava.integrity import digest
 
@@ -714,7 +728,9 @@ if __name__ == '__main__':
                         expected_revision=0,
                         annotation=AnnotationInput(
                             type='editorial',
-                            body='“Tibetan”\n\nKeep the language name, or say “written Tibetan” as elsewhere?',
+                            body=(
+                                '“Tibetan”\n\nKeep the language name, or say “written Tibetan” as elsewhere?'
+                            ),
                             tags=['Final edit'],
                             text_version_id=head['text_version_id'],
                             translation_edition_id=edition_id,
@@ -761,7 +777,10 @@ if __name__ == '__main__':
                         'sections': [
                             {
                                 'heading': 'Rendering',
-                                'text': 'This fixture demonstrates selection-bound suggestions. It is not live AI output.',
+                                'text': (
+                                    'This fixture demonstrates selection-bound suggestions. It is not live '
+                                    'AI output.'
+                                ),
                                 'reference_ids': [],
                             }
                         ],
@@ -856,7 +875,8 @@ if __name__ == '__main__':
             return project
 
         # Two people on one shared project, as hosted Kanava names them (#400): a request with the cookie
-        # kanava-test-person acts as that account, and both can open every project here. Without it, nothing changes.
+        # kanava-test-person acts as that account, and both can open every project here. Without it, nothing
+        # changes.
         app.state.services.workspace.repo.project_people = lambda project_id: PEOPLE
         app.state.services.workspace.repo.agent_grant = AGENTS.get
         # Only publication work is enabled in this temporary fixture library.

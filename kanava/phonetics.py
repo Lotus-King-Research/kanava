@@ -52,8 +52,12 @@ def retain_profiles(repository, db) -> tuple[str, str, str]:
         'commit': provenance['commit'],
         'unknownSyllableMarker': True,
         'resources': files,
-        'word_matching': 'Exact retained lexical groups; exception matching permits trailing tsheg/space removal only.',
-        'punctuation': 'tsheg→space; shad→period; decorative head marks→empty; explicit source spans retained',
+        'word_matching': (
+            'Exact retained lexical groups; exception matching permits trailing tsheg/space removal only.'
+        ),
+        'punctuation': (
+            'tsheg→space; shad→period; decorative head marks→empty; explicit source spans retained'
+        ),
         'unknowns': 'Source-linked unresolved marker; never silently omitted.',
     }
     legacy = provenance['legacy']
@@ -69,7 +73,9 @@ def retain_profiles(repository, db) -> tuple[str, str, str]:
                 **legacy_common,
                 'profile_id': 'kvp-bophono-0c7872d',
                 'schema': 'KVP',
-                'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.',
+                'guide_differences': (
+                    'Maintained engine retains selected ü/é; user exceptions are separate revisions.'
+                ),
             }
         )
     )
@@ -117,7 +123,8 @@ class Phonetics:
 
     def exceptions(self, db, project_id: str, source_id: str):
         # The same collections and entries govern phonetics as the project's translation policy. Source
-        # phonetics are shared by every translation edition, so an edition's own collection never supplies them.
+        # phonetics are shared by every translation edition, so an edition's own collection never supplies
+        # them.
         shared, chosen, choosing = selection(self.r, db, project_id)
         candidates = {}
         for p in self.r.entities(db, 'policy'):
@@ -277,7 +284,8 @@ class Phonetics:
                 change_reason='Generate from pinned word grouping, engine and exceptions',
                 created_at=now(),
             )
-            # A person's or an agent's explicit correction stays current; the new reading waits as a candidate.
+            # A person's or an agent's explicit correction stays current; the new reading waits as a
+            # candidate.
             self.store_in(db, revision, promote=not current or current.origin == 'engine')
             self.r.put_entity(
                 db,

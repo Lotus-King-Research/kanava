@@ -11,8 +11,8 @@ from kanava.storage import identity, now
 
 class AlignCli:
     def __init__(self, s, broken=(), edition=None):
-        # ``broken`` passages fail validation; with ``edition`` only that edition's passages do, so a shared queue's
-        # other runs are never failed by passage number alone.
+        # ``broken`` passages fail validation; with ``edition`` only that edition's passages do, so a shared
+        # queue's other runs are never failed by passage number alone.
         self.s, self.broken, self.edition, self.calls = s, set(broken), edition, []
 
     def preflight(self, _profile):

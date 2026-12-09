@@ -5,7 +5,11 @@ from kanava.errors import KanavaError
 from kanava.imports import extract_lotsawa, fetch_lotsawa, lotsawa_url
 
 URL = "https://www.lotsawahouse.org/bo/tibetan-masters/example"
-HTML = '<div id="content"><h1>Title</h1><nav>Not source</nav><div class="TibetanVerse MDFile"><h2>མགོ།</h2>\n<p>བོད་ <em>ཡིག</em><br>།<sup>1</sup></p><div class="footnotes" id="fn1">Research note</div></div></div>'
+HTML = (
+    '<div id="content"><h1>Title</h1><nav>Not source</nav><div class="TibetanVerse MDFile"><h2>མགོ།</'
+    'h2>\n<p>བོད་ <em>ཡིག</em><br>།<sup>1</sup></p><div class="footnotes" id="fn1">Research note</div></div></'
+    'div>'
+)
 
 
 def test_extraction_retains_html_blocks_and_notes_separately():

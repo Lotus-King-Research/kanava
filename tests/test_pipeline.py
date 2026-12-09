@@ -1158,7 +1158,8 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
             return False
         if interrupt and not interrupted:
             interrupted = True
-            worker.stopping.set()  # Stop after the executor retained its evidence, before the step handles the result.
+            # Stop after the executor retained its evidence, before the step handles the result.
+            worker.stopping.set()
         return True
 
     fixture.fail_request = fails

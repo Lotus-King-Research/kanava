@@ -15,12 +15,12 @@ from .passage_points import to_review
 
 FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
 # Each edition's current policy reference by policy inputs, with each retained snapshot's verdict per passage.
-# The bar polls Ready progress, so a large glossary is read and compared again only after a policy or selection
-# changes. Verdicts, not the changed terms (possibly a whole glossary), are kept between requests.
+# The bar polls Ready progress, so a large glossary is read and compared again only after a policy or
+# selection changes. Verdicts, not the changed terms (possibly a whole glossary), are kept between requests.
 CURRENT_POLICY: OrderedDict[str, dict] = OrderedDict()
 CURRENT_POLICY_LIMIT = 32
-# Request threads share the cache: one lock makes finding, inserting and evicting an entry one step, so two requests
-# never both evict for the same overflow.
+# Request threads share the cache: one lock makes finding, inserting and evicting an entry one step, so two
+# requests never both evict for the same overflow.
 CURRENT_POLICY_LOCK = threading.Lock()
 VERDICT_LIMIT = 25_000
 DELTA_LIMIT = 64
@@ -42,12 +42,15 @@ AI_REVIEW = """SELECT ar.content FROM events ev
       AND json_extract(ar.content,'$.reviewer_kind')='ai'
     ORDER BY ev.sequence DESC LIMIT 1"""
 # An unaccepted draft that differs from the accepted head: the editor's Draft, which withholds Ready.
-DIRTY = """(d.record_id IS NOT NULL AND (h.record_id IS NULL OR
-    json_extract(d.data,'$.text') IS NOT v.target_text OR
-    COALESCE(json_extract(d.data,'$.alignment_valid'),0) != 1 OR
-    json_extract(d.data,'$.source_token_snapshot_id') IS NOT json_extract(ha.content,'$.source_token_snapshot_id') OR
-    json_extract(d.data,'$.alignment') IS NOT json_extract(ha.content,'$.alignment') OR
-    COALESCE(json_extract(d.data,'$.marks'),'[]') != COALESCE(json_extract(ma.content,'$.marks'),'[]')))"""
+DIRTY = (
+    "(d.record_id IS NOT NULL AND (h.record_id IS NULL OR\n"
+    "    json_extract(d.data,'$.text') IS NOT v.target_text OR\n"
+    "    COALESCE(json_extract(d.data,'$.alignment_valid'),0) != 1 OR\n"
+    "    json_extract(d.data,'$.source_token_snapshot_id') IS NOT json_extract(ha.content,"
+    "'$.source_token_snapshot_id') OR\n"
+    "    json_extract(d.data,'$.alignment') IS NOT json_extract(ha.content,'$.alignment') OR\n"
+    "    COALESCE(json_extract(d.data,'$.marks'),'[]') != COALESCE(json_extract(ma.content,'$.marks'),'[]')))"
+)
 # The passages of one edition that carry a Ready mark on their current accepted revision.
 READY_MARKS = (
     """
@@ -72,9 +75,10 @@ READY_MARKS = (
 )
 
 
-# What Ready asks a person to acknowledge on a revision, counted where the passage is marked (coherence review V5):
-# its validation diagnostics, and the glossary and guideline checks retained when it was reviewed. A check against a
-# glossary that changed since is the passage's policy update, which the policy_updates flag carries.
+# What Ready asks a person to acknowledge on a revision, counted where the passage is marked (coherence review
+# V5): its validation diagnostics, and the glossary and guideline checks retained when it was reviewed. A
+# check against a glossary that changed since is the passage's policy update, which the policy_updates flag
+# carries.
 VALIDATION_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(va.content,'$.diagnostics')),0)
     FROM records vr JOIN artifacts va ON va.hash=vr.artifact_ref WHERE vr.id={validation})"""
 TERM_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(pa.content,'$.findings')),0)
@@ -82,8 +86,12 @@ TERM_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(pa.content,'$
 
 
 def finding_count(issues, review, checks=0):
-    """Findings on a revision: its translation issues, the latest AI review's findings, and `checks`, its validation
-    diagnostics and retained glossary checks. A review that did not pass without naming a finding still counts as one."""
+    (
+        """Findings on a revision: its translation issues, the latest AI review's findings, and `checks`, """
+        "its validation\n"
+        "diagnostics and retained glossary checks. A review that did not pass without naming a finding still "
+        "counts as one."
+    )
     if not review:
         return issues + checks
     return (
@@ -95,8 +103,12 @@ def finding_count(issues, review, checks=0):
 
 
 def ai_findings(db, head, answered=None):
-    """The finding count for one head revision, as the passage filter, the gutter and Contents count it: everything
-    Ready asks to acknowledge as a finding, and once someone answered the passage's points, those still open."""
+    (
+        """The finding count for one head revision, as the passage filter, the gutter and Contents count """
+        "it: everything\n"
+        "Ready asks to acknowledge as a finding, and once someone answered the passage's points, those still "
+        "open."
+    )
     if not head:
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
@@ -139,7 +151,8 @@ def human_ready(row, edition_id):
     )
 
 
-# What a policy says to every passage, as Policies.fingerprint compares it; the glossary is compared term by term.
+# What a policy says to every passage, as Policies.fingerprint compares it; the glossary is compared term by
+# term.
 COMMON_PARTS = {
     'baseline': lambda value: value['baseline'],
     'language': lambda value: value['target_language'],
@@ -153,8 +166,11 @@ CHANGE_ORDER = ('glossary', 'guidelines', 'dictionaries', 'baseline', 'language'
 
 
 def policy_parts(before, after):
-    """Which instructions for every passage differ between two policies: the baseline rules, the target language, the
-    reference dictionaries or the guidelines."""
+    (
+        """Which instructions for every passage differ between two policies: the baseline rules, the """
+        "target language, the\n"
+        "reference dictionaries or the guidelines."
+    )
     return [
         part for part, value in COMMON_PARTS.items() if json_bytes(value(before)) != json_bytes(value(after))
     ]
@@ -190,9 +206,13 @@ def policy_delta(before, after):
 
 
 def policy_change(before, after, source):
-    """What changed for one passage between the policy a decision was made under and the current one (weak spots T6):
-    the instructions for every passage, and the changed glossary terms that occur in its Tibetan. Only the terms are
-    the passage's own; the rest is the same for every passage of the edition, which says it once."""
+    (
+        """What changed for one passage between the policy a decision was made under and the current one """
+        "(weak spots T6):\n"
+        "the instructions for every passage, and the changed glossary terms that occur in its Tibetan. Only "
+        "the terms are\n"
+        "the passage's own; the rest is the same for every passage of the edition, which says it once."
+    )
     return {
         'parts': policy_parts(before, after),
         'terms': sorted(term for term in changed_terms(before, after) if term in source),
@@ -213,7 +233,8 @@ class Passages:
             edition = self.w.edition(db, edition_id)
             outdated = self._outdated(db, edition)
             answered = answered_points(db, edition_id)
-            # English matches in any case, Tibetan exactly (#404): each text is read for the needle as `read` gives it.
+            # English matches in any case, Tibetan exactly (#404): each text is read for the needle as `read`
+            # gives it.
             needle, read = matcher(query)
 
             note_matches = set()
@@ -239,15 +260,22 @@ class Passages:
                         note_matches.update(note.get('additional_segments', []))
 
             rows = db.execute(
-                """
-                SELECT s.segment_id,s.source_text, json_extract(s.data,'$.type') AS type,
-                  json_extract(s.data,'$.list_item_id') AS list_item_id,
-                  json_extract(s.data,'$.source_content') AS source_content,
-                  COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,'$.initial_formatting')) AS formatting,
-                  COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target_text,
-                  h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
-                  COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
-                  COALESCE("""
+                (
+                    "\n"
+                    "                SELECT s.segment_id,s.source_text, json_extract(s.data,'$.type') AS "
+                    "type,\n"
+                    "                  json_extract(s.data,'$.list_item_id') AS list_item_id,\n"
+                    "                  json_extract(s.data,'$.source_content') AS source_content,\n"
+                    "                  COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,"
+                    "'$.initial_formatting')) AS formatting,\n"
+                    "                  COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS "
+                    "target_text,\n"
+                    "                  h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,"
+                    "v.policy_ref AS head_policy,\n"
+                    "                  COALESCE(json_array_length(json_extract(ha.content,"
+                    "'$.translation_issues')),0) AS translation_findings,\n"
+                    "                  COALESCE("
+                )
                 + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')")
                 + """,0)
                     + COALESCE("""
@@ -256,11 +284,16 @@ class Passages:
                   json_extract(d.data,'$.policy_snapshot_ref') AS draft_policy,
                   """
                 + DIRTY
-                + """ AS dirty,
-                  CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,
-                  rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
-                  re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event,
-                  ("""
+                + (
+                    " AS dirty,\n"
+                    "                  CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,"
+                    "'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,\n"
+                    "                  rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,"
+                    "\n"
+                    "                  re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS "
+                    "ready_event,\n"
+                    "                  ("
+                )
                 + AI_REVIEW.format(revision='h.record_id')
                 + """) AS ai_review
                 FROM segments s
@@ -308,8 +341,9 @@ class Passages:
                 )
                 ready = authority and not row['dirty'] and not policy_changed
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
-                # A latest review made under earlier instructions, which the edition says once (weak spots T6). A review
-                # recorded before reviews kept their own policy was made under its revision's, as a translation run's is.
+                # A latest review made under earlier instructions, which the edition says once (weak spots
+                # T6). A review recorded before reviews kept their own policy was made under its revision's,
+                # as a translation run's is.
                 reviewed_before += bool(review) and outdated(
                     review.get('policy_snapshot_ref') or row['head_policy'],
                     row['segment_id'],
@@ -338,8 +372,8 @@ class Passages:
                 if not include_items or status != 'all' and not flags[status]:
                     continue
                 content = json.loads(row['source_content']) if row['source_content'] else None
-                # Where Find's words occur in the passage, for its marks and its "n of N" (coherence review W2): the
-                # Tibetan's occurrences first, then the translation's, as the editor marks them.
+                # Where Find's words occur in the passage, for its marks and its "n of N" (coherence review
+                # W2): the Tibetan's occurrences first, then the translation's, as the editor marks them.
                 matches = (
                     (
                         (read_source.count(needle) if scope in {'all', 'source'} else 0)
@@ -362,8 +396,8 @@ class Passages:
                         'statuses': [key for key, value in flags.items() if value],
                     }
                 )
-            # The passages whose latest review was made under earlier instructions, and what changed since, said once
-            # for the edition (weak spots T6).
+            # The passages whose latest review was made under earlier instructions, and what changed since,
+            # said once for the edition (weak spots T6).
             return {
                 'text_version_id': edition.text_version_id,
                 'total': len(rows),
@@ -377,15 +411,25 @@ class Passages:
             }
 
     def waiting(self, edition_id, db):
-        """Waiting for you on one edition (coherence review W4): its passages with findings and no Ready mark on the
-        version shown, which is what a passage's inspector foot calls Waiting for you (a passage marked Ready stays Ready
-        there after a glossary or guideline change: that is its policy update, not a finding). Findings live on accepted
-        revisions, so only those are read: an untranslated text costs nothing, and no glossary is compared."""
+        (
+            """Waiting for you on one edition (coherence review W4): its passages with findings and no """
+            "Ready mark on the\n"
+            "version shown, which is what a passage's inspector foot calls Waiting for you (a passage marked "
+            "Ready stays Ready\n"
+            "there after a glossary or guideline change: that is its policy update, not a finding). Findings "
+            "live on accepted\n"
+            "revisions, so only those are read: an untranslated text costs nothing, and no glossary is "
+            "compared."
+        )
         rows = db.execute(
-            """
-            SELECT h.segment_id,h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,
-              COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
-              COALESCE("""
+            (
+                "\n"
+                "            SELECT h.segment_id,h.record_id AS head_id,h.revision,hr.artifact_ref AS "
+                "head_ref,\n"
+                "              COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0)"
+                " AS translation_findings,\n"
+                "              COALESCE("
+            )
             + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')")
             + """,0)
                 + COALESCE("""
@@ -448,16 +492,16 @@ class Passages:
             while len(CURRENT_POLICY) > CURRENT_POLICY_LIMIT:
                 CURRENT_POLICY.popitem(last=False)
 
-        # This scan's own changes, unbounded for its lifetime: however many snapshots interleave, each is read and
-        # compared once per scan, even when the shared cache has evicted it. The reviews it finds made under earlier
-        # instructions, with their passages' Tibetan, tell the edition's notice what changed.
+        # This scan's own changes, unbounded for its lifetime: however many snapshots interleave, each is read
+        # and compared once per scan, even when the shared cache has evicted it. The reviews it finds made
+        # under earlier instructions, with their passages' Tibetan, tell the edition's notice what changed.
         scanned, flagged = {}, {}
 
         def outdated(ref, segment_id, source, ready=False, told=False):
-            # A passage's source and a retained snapshot never change, so their verdict is kept for these inputs.
-            # Ready marks keep theirs apart, so a scan of every passage's drafts and heads cannot crowd them out of
-            # the status poll; each snapshot's change against the current policy is kept too, so even a verdict that
-            # does not fit never reloads the policies.
+            # A passage's source and a retained snapshot never change, so their verdict is kept for these
+            # inputs. Ready marks keep theirs apart, so a scan of every passage's drafts and heads cannot
+            # crowd them out of the status poll; each snapshot's change against the current policy is kept
+            # too, so even a verdict that does not fit never reloads the policies.
             nonlocal policy
             if not ref or ref == current['ref']:
                 return False
@@ -481,8 +525,11 @@ class Passages:
             return verdict
 
         def changes():
-            """What changed since the reviews this scan was told about, in CHANGE_ORDER: the instructions for every
-            passage, and the glossary where changed terms occur in those passages."""
+            (
+                """What changed since the reviews this scan was told about, in CHANGE_ORDER: the """
+                "instructions for every\n"
+                "passage, and the glossary where changed terms occur in those passages."
+            )
             nonlocal policy
             found = set()
             for ref, sources in flagged.items():

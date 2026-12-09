@@ -36,7 +36,10 @@ class AppearanceSettings:
         data, version = self.r.setting(db, scope, "appearance", {})
         document = appearance.migrate(data, check_layout=False)
         row = db.execute(
-            "SELECT artifact_ref FROM settings JOIN records ON record_id=records.id WHERE scope=? AND key='appearance'",
+            (
+                "SELECT artifact_ref FROM settings JOIN records ON record_id=records.id WHERE scope=? AND "
+                "key='appearance'"
+            ),
             (scope,),
         ).fetchone()
         return {

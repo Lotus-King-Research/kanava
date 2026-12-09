@@ -37,8 +37,8 @@ class StatusCache:
             self.observer = sqlite3.connect(
                 self.path.as_uri() + '?mode=ro', uri=True, check_same_thread=False
             )
-        # SQLite compares data_version across reads of the same connection. It observes commits by every writer,
-        # including a second workbench, even when a write did not create an audit event.
+        # SQLite compares data_version across reads of the same connection. It observes commits by every
+        # writer, including a second workbench, even when a write did not create an audit event.
         version = self.observer.execute('PRAGMA data_version').fetchone()[0]
         if version != self.version:
             self.responses.clear()
@@ -282,7 +282,10 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 if not reviewed:
                     pending_segment(
                         'AI_REVIEW_MISSING_OR_STALE',
-                        'Review the exact accepted revision under current instructions and attached editorial notes.',
+                        (
+                            'Review the exact accepted revision under current instructions and attached '
+                            'editorial notes.'
+                        ),
                         sid,
                     )
                 elif latest['outcome'] == 'changes_requested':
@@ -296,7 +299,10 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     if (approval_checks and not acknowledged) or (not approval_checks and not capped):
                         pending_segment(
                             'AI_REVISION_REQUIRED',
-                            'Resolve the material defects identified by the current AI review, then review the revised translation.',
+                            (
+                                'Resolve the material defects identified by the current AI review, then '
+                                'review the revised translation.'
+                            ),
                             sid,
                         )
                 elif (
@@ -371,7 +377,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 )
 
         edition_ids = {e.translation_edition_id for e in editions}
-        # An enabled final edit is part of the work, for agents as for approval: pending or blocked, it is not done.
+        # An enabled final edit is part of the work, for agents as for approval: pending or blocked, it is not
+        # done.
         job_kinds = _JOB_KINDS | {'final_edit', 'signoff'}
         signoff_refs = {finding['input_ref'] for finding in signoff_findings}
         signoff_pending = {
@@ -387,7 +394,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
         ):
             payload = json.loads(row['payload'])
             if row['kind'] == 'backfill':
-                # Completed checks show their scope. Pending checks affect the editions their cursor has yet to finish.
+                # Completed checks show their scope. Pending checks affect the editions their cursor has yet
+                # to finish.
                 after = payload.get('after') if row['state'] != 'completed' else None
                 targets = edition_ids
                 if 'editions' in payload:
@@ -478,7 +486,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                         if item['translation_edition_id'] == edition.translation_edition_id:
                             item['ready_for_review'] = False
         blocked = any(j['state'] in {'blocked', 'paused', 'failed'} for j in jobs)
-        # Everything else done and the enabled final edit still to come: it starts on its own, so the run is processing.
+        # Everything else done and the enabled final edit still to come: it starts on its own, so the run is
+        # processing.
         next_stage_pending = bool(blockers) and all(
             item['code'] in {'FINAL_EDIT_PENDING', 'SIGNOFF_PREPARATION_PENDING'} for item in blockers
         )

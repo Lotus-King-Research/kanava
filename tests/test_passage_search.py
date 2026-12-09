@@ -199,8 +199,8 @@ def test_latest_ai_review_is_separate_from_human_ready_and_never_transfers_revis
     ai_review(s, pair)
     assert ids(s, eid, 'ai_findings') == [1] and ids(s, eid, 'ready') == []
     ready(published)
-    # Ready keeps the wording: the review's point is recorded as kept by that Ready, so nothing on the passage is left to
-    # review. The review itself stays as it was, and a newer review is a new point.
+    # Ready keeps the wording: the review's point is recorded as kept by that Ready, so nothing on the passage
+    # is left to review. The review itself stays as it was, and a newer review is a new point.
     kept = [point['decision'] for point in s.editor.state(eid, 1)['points']]
     assert [(d['outcome'], bool(d['ready_event_id'])) for d in kept] == [('keep', True)]
     assert ids(s, eid, 'ai_findings') == [] and ids(s, eid, 'ready') == [1, 2]
@@ -246,13 +246,14 @@ def test_finding_count_is_the_ai_findings_filter_as_a_number():
         finding_count(0, silent),
         finding_count(1, named),
     ] == [0, 2, 1, 1, 3]
-    # Validation diagnostics and retained glossary checks count too: what Ready asks to acknowledge is what is marked.
+    # Validation diagnostics and retained glossary checks count too: what Ready asks to acknowledge is what is
+    # marked.
     assert [finding_count(0, None, 2), finding_count(1, passing, 1)] == [2, 2]
 
 
 def test_retained_glossary_checks_mark_the_passage_where_ready_asks_about_them(published):
-    # Coherence review V5: a passage Ready stops on carries a mark. A glossary check retained with its revision counts
-    # in the window (the gutter), the filter and Contents alike.
+    # Coherence review V5: a passage Ready stops on carries a mark. A glossary check retained with its
+    # revision counts in the window (the gutter), the filter and Contents alike.
     s, _, request = published
     eid = request.translation_edition_id
     pair = s.editor.state(eid, 1)['head']
@@ -315,7 +316,10 @@ def test_ready_projection_cannot_borrow_another_edition_human_event(published, p
     s.editor.ready(other, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
     with s.workspace.repo.transaction() as db:
         db.execute(
-            'UPDATE ready SET event_id=(SELECT event_id FROM ready WHERE edition_id=? AND segment_id=1) WHERE edition_id=? AND segment_id=1',
+            (
+                'UPDATE ready SET event_id=(SELECT event_id FROM ready WHERE edition_id=? AND segment_id=1) '
+                'WHERE edition_id=? AND segment_id=1'
+            ),
             (other, eid),
         )
     assert ids(s, eid, 'ready') == [2] and ids(s, other, 'ready') == [1]
@@ -357,8 +361,11 @@ def test_annotation_search_is_literal_and_bound_to_source_and_edition(published)
 
 
 def test_find_ignores_case_in_english_and_keeps_tibetan_exact(published):
-    """Find's index (#404): an English word is found in any case, at the start of a sentence too, and counted where it
-    occurs; a Tibetan query matches only the same characters, tsheg included."""
+    (
+        """Find's index (#404): an English word is found in any case, at the start of a sentence too, and """
+        "counted where it\n"
+        "occurs; a Tibetan query matches only the same characters, tsheg included."
+    )
     s, _, request = published
     eid = request.translation_edition_id
     s.editor.save(

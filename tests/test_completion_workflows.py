@@ -504,8 +504,12 @@ def test_project_search_exact_occurrences_drafts_notes_and_stale_cursor(project)
 
 
 def test_project_search_ignores_case_in_english_and_keeps_tibetan_exact(project):
-    """Project search and ⌘P (#404): an English word is found in any case, at the start of a sentence too, and each
-    match is the span of the text itself; a Tibetan query matches only the same characters, tsheg included."""
+    (
+        """Project search and ⌘P (#404): an English word is found in any case, at the start of a sentence """
+        "too, and each\n"
+        "match is the span of the text itself; a Tibetan query matches only the same characters, tsheg "
+        "included."
+    )
     s, p, pid, eid = project
     s.editor.save(
         eid,
@@ -724,7 +728,8 @@ def test_project_search_notes_index_again_once_for_new_fields(project):
     s.project_search.sync()
     with s.workspace.repo.transaction() as db:  # a library indexed before tags were searchable
         db.execute(
-            "DELETE FROM memory_document_search WHERE rowid IN (SELECT rowid FROM memory_document_index WHERE doc_key LIKE 'annotation:older:tags')"
+            "DELETE FROM memory_document_search WHERE rowid IN (SELECT rowid FROM memory_document_index "
+            "WHERE doc_key LIKE 'annotation:older:tags')"
         )
         db.execute("DELETE FROM memory_document_index WHERE doc_key LIKE 'annotation:older:tags'")
         db.execute("DELETE FROM metadata WHERE key='memory_project_note_fields'")

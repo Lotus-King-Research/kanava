@@ -151,8 +151,10 @@ def test_failed_attempts_remain_visible_when_the_step_changes_state(fixture, sta
 
 
 def test_a_run_line_names_its_editions_and_the_passage_it_was_about(fixture):
-    """Processing says which run was which (coherence review W5): the editions by name, and for a run about one
-    passage (a review by its pair revision, a fix by its passage), that passage."""
+    """
+    Processing says which run was which (coherence review W5): the editions by name, and for a run about one
+    passage (a review by its pair revision, a fix by its passage), that passage.
+    """
     app, p, history = fixture
     s, pid, edition = app.state.services, p['project']['project_id'], p['editions'][0]
     eid = edition['translation_edition_id']

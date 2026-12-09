@@ -71,9 +71,12 @@ class Workspace:
         if (
             request_id
             and db.execute(
-                """SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
-            WHERE e.entity_id=? AND e.kind='execution.routed'
-              AND json_extract(a.content,'$.requested_ref')=? AND json_extract(a.content,'$.profile_ref')=?""",
+                (
+                    "SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref\n"
+                    "            WHERE e.entity_id=? AND e.kind='execution.routed'\n"
+                    "              AND json_extract(a.content,'$.requested_ref')=? AND "
+                    "json_extract(a.content,'$.profile_ref')=?"
+                ),
                 (request_id, requested_ref, actual_ref),
             ).fetchone()
         ):
@@ -144,7 +147,10 @@ class Workspace:
                 return existing[0]
             fail(
                 "BOUNDARY_FROZEN",
-                "Accepted passage boundaries cannot change. To change them, edit the Tibetan in a new source edition.",
+                (
+                    "Accepted passage boundaries cannot change. To change them, edit the Tibetan in a new "
+                    "source edition."
+                ),
                 409,
             )
         record_id = identity("manifest_")
@@ -217,7 +223,10 @@ class Workspace:
         if selection:
             return self.load_snapshot(db, selection["snapshot_id"], version_id, segment_id, "source")
         row = db.execute(
-            "SELECT id FROM token_index WHERE text_version_id=? AND segment_id=? AND side='source' ORDER BY rowid DESC LIMIT 1",
+            (
+                "SELECT id FROM token_index WHERE text_version_id=? AND segment_id=? AND side='source' ORDER "
+                "BY rowid DESC LIMIT 1"
+            ),
             (version_id, segment_id),
         ).fetchone()
         return self.load_snapshot(db, row[0], version_id, segment_id, "source") if row else None

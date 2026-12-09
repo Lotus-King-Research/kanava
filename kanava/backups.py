@@ -90,14 +90,20 @@ def staging_folder(directory):
 
 
 def remove_stale_staging(directory):
-    """Remove staging folders, each a full database copy, that runs killed mid-backup left in a directory.
-
-    A run marks its folder and holds its lock until the folder is gone; the kernel releases a killed run's lock.
-    So only an unlocked, marked `.kanava-backup-*` folder directly in this directory, holding nothing but
-    regular files, is removed, file by file. A live run's folder, a library or any other folder that merely
-    shares the name is never touched, nor what an older release left unmarked. Where the file system cannot
-    lock, nothing is removed. Never raises.
-    """
+    (
+        """Remove staging folders, each a full database copy, that runs killed mid-backup left in a """
+        "directory.\n"
+        "\n"
+        "A run marks its folder and holds its lock until the folder is gone; the kernel releases a killed "
+        "run's lock.\n"
+        "So only an unlocked, marked `.kanava-backup-*` folder directly in this directory, holding nothing "
+        "but\n"
+        "regular files, is removed, file by file. A live run's folder, a library or any other folder that "
+        "merely\n"
+        "shares the name is never touched, nor what an older release left unmarked. Where the file system "
+        "cannot\n"
+        "lock, nothing is removed. Never raises."
+    )
     removed = []
     try:
         with folder_lock(
@@ -209,8 +215,8 @@ def audit_snapshot(db):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA trusted_schema=OFF")
-        # The schema is read from sqlite_master before any table is queried: `metadata` must be the plain table every
-        # supported version has, never a view or anything else an archive could put in its place.
+        # The schema is read from sqlite_master before any table is queried: `metadata` must be the plain
+        # table every supported version has, never a view or anything else an archive could put in its place.
         actual = {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
         if [key for key in actual if key[1] == "metadata"] != [("table", "metadata")] or actual[
             ("table", "metadata")
@@ -360,7 +366,10 @@ def audit_snapshot(db):
                 if lineage.entries:
                     fail(
                         'BACKUP_INTEGRITY',
-                        'A source draft with no passage boundaries cannot refer to passages from the prior version.',
+                        (
+                            'A source draft with no passage boundaries cannot refer to passages from the '
+                            'prior version.'
+                        ),
                     )
                 continue
             parent_segments = {
@@ -459,22 +468,26 @@ def audit_snapshot(db):
             validate_accepted_alignment(db, pair, source.tokens, target.tokens, hashes)
         for table in ["entities", "drafts"]:
             for row in db.execute(
-                f"SELECT data,content FROM {table} JOIN records ON record_id=records.id JOIN artifacts ON artifact_ref=hash"
+                f"SELECT data,content FROM {table} "
+                "JOIN records ON record_id=records.id JOIN artifacts ON artifact_ref=hash"
             ):
                 if json.loads(row[0]) != json.loads(row[1]):
                     fail("BACKUP_INTEGRITY", f"{table} projection differs from immutable history.")
         for row in db.execute(
-            "SELECT settings.scope,settings.key,settings.data,content FROM settings JOIN records ON record_id=records.id JOIN artifacts ON artifact_ref=hash"
+            "SELECT settings.scope,settings.key,settings.data,content FROM settings JOIN records ON "
+            "record_id=records.id JOIN artifacts ON artifact_ref=hash"
         ):
             value = json.loads(row[3])
             if (row[0], row[1], json.loads(row[2])) != (value["scope"], value["key"], value["data"]):
                 fail("BACKUP_INTEGRITY", "A preference projection differs from immutable history.")
         if db.execute(
-            "SELECT 1 FROM heads h JOIN revisions r ON h.record_id=r.id WHERE h.edition_id!=r.edition_id OR h.segment_id!=r.segment_id OR h.revision!=r.revision"
+            "SELECT 1 FROM heads h JOIN revisions r ON h.record_id=r.id WHERE h.edition_id!=r.edition_id "
+            "OR h.segment_id!=r.segment_id OR h.revision!=r.revision"
         ).fetchone():
             fail("BACKUP_INTEGRITY", "An accepted head identifies a different revision.")
         for row in db.execute(
-            "SELECT text_version_id,manifests.artifact_ref,content FROM manifests JOIN records ON record_id=records.id JOIN artifacts ON records.artifact_ref=hash"
+            "SELECT text_version_id,manifests.artifact_ref,content FROM manifests JOIN records ON "
+            "record_id=records.id JOIN artifacts ON records.artifact_ref=hash"
         ):
             if digest(bytes(row[2])) != row[1]:
                 fail("BACKUP_INTEGRITY", "A manifest projection differs from immutable history.")
@@ -561,8 +574,8 @@ class Backups:
         return path
 
     def save_preferences(self, data, expected_version, operation_id=None):
-        # A save sent again with its operation, after its answer was lost, is applied once (#120), and gets that answer
-        # before its directory is checked again (#221).
+        # A save sent again with its operation, after its answer was lost, is applied once (#120), and gets
+        # that answer before its directory is checked again (#221).
         payload = {"data": data, "expected_version": expected_version}
         with self.r.transaction() as db:
             prior = self.r.operation(db, operation_id, payload) if operation_id else None

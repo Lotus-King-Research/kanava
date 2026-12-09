@@ -49,7 +49,8 @@ def test_restoration_retains_history_and_does_not_rewrite_translation(work, segm
     assert editor.state(eid, 1)["ready"]  # Applicable instructions match the retained human decision again.
     with w.repo.connection() as db:
         event = db.execute(
-            "SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref WHERE e.kind='policy.restored'"
+            "SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref WHERE "
+            "e.kind='policy.restored'"
         ).fetchone()
         provenance = json.loads(event[0])
         assert provenance["actor"] == "local-user"

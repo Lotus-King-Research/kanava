@@ -115,7 +115,8 @@ class ProjectPolicy:
             state = db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()[0]
             key, payload = operation_key(operation_id, 'setup'), {'job_id': job_id}
             if self.r.operation(db, key, payload) is None:
-                # Older imports can be missing a setup receipt. Respect any controls already applied to their job.
+                # Older imports can be missing a setup receipt. Respect any controls already applied to their
+                # job.
                 controlled = db.execute(
                     "SELECT 1 FROM events WHERE entity_id=? AND kind IN "
                     "('pipeline.controlled', 'pipeline.automation_changed') LIMIT 1",
@@ -224,9 +225,12 @@ class ProjectPolicy:
     def _cancel_superseded(self, db, project_id, job_id, created_at, context):
         covered = set(context['edition_ids'])
         for other in db.execute(
-            """SELECT id, payload FROM jobs WHERE project_id=? AND id!=? AND kind='pipeline'
-                AND state IN ('paused','blocked','failed','interrupted') AND created_at<=?
-                AND json_extract(payload,'$.source_edition_id')=? AND json_extract(payload,'$.text_version_id')=?""",
+            (
+                "SELECT id, payload FROM jobs WHERE project_id=? AND id!=? AND kind='pipeline'\n"
+                "                AND state IN ('paused','blocked','failed','interrupted') AND created_at<=?\n"
+                "                AND json_extract(payload,'$.source_edition_id')=? AND json_extract(payload,"
+                "'$.text_version_id')=?"
+            ),
             (project_id, job_id, created_at, context['source_edition_id'], context['text_version_id']),
         ).fetchall():
             editions = json.loads(other['payload']).get('edition_ids')

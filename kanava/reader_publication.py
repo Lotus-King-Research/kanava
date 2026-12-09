@@ -270,7 +270,10 @@ def publish(document, publication_id, assets, restricted, token):
                     'base': 'main',
                     'head': branch,
                     'title': title,
-                    'body': f'Publishes the paired Tibetan and English from final Kanava publication {publication_id}.',
+                    'body': (
+                        'Publishes the paired Tibetan and English from final Kanava '
+                        f'publication {publication_id}.'
+                    ),
                     'draft': False,
                 },
             )

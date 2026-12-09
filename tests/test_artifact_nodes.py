@@ -533,7 +533,8 @@ def test_libraries_created_at_once_keep_the_tables_of_their_recorded_schema(tmp_
 
     for attempt in range(12):
         directory, barrier, outcomes = tmp_path / f"library{attempt}", threading.Barrier(2), {}
-        # An empty database already in WAL mode: both openers find no recorded version, and only the version races.
+        # An empty database already in WAL mode: both openers find no recorded version, and only the version
+        # races.
         directory.mkdir()
         sqlite3.connect(directory / "kanava.sqlite3").execute("PRAGMA journal_mode=WAL").connection.close()
 
@@ -572,7 +573,9 @@ def test_a_damaged_node_already_stored_under_a_hash_is_never_reused(repo):
 
 # Review follow-up for #249 (#250).
 def test_an_artifact_larger_than_any_node_may_declare_stays_whole(repo, monkeypatch):
-    """The reader refuses a node declaring more than MAX_NODE_BYTES, so the writer never shares such an artifact."""
+    """
+    The reader refuses a node declaring more than MAX_NODE_BYTES, so the writer never shares such an artifact.
+    """
     monkeypatch.setattr(artifact_nodes, "MAX_NODE_BYTES", 4096)
     value = {"pieces": ["ཀ" * 600, "ཁ" * 600, "ག" * 600]}  # each piece fits a node; the whole does not
     ref = store(repo, value)
@@ -650,14 +653,18 @@ def test_a_node_body_stored_as_text_is_a_hash_mismatch(repo, insert):
 
 
 def test_a_reused_node_never_takes_a_new_artifact_past_the_depth_limit(repo):
-    """A stored node verified on its own may already be as deep as reads allow: one more parent would be too deep."""
+    (
+        """A stored node verified on its own may already be as deep as reads allow: one more parent would """
+        "be too deep."
+    )
     piece = "a" * 600
     data = json.dumps(piece).encode()
 
     def literal(run):
         return bytes((artifact_nodes.LITERAL,)) + artifact_nodes._uvarint(len(run)) + run
 
-    # The piece as a chain of MAX_DEPTH + 1 nodes, each one byte and a reference to the rest: valid, at the limit.
+    # The piece as a chain of MAX_DEPTH + 1 nodes, each one byte and a reference to the rest: valid, at the
+    # limit.
     with repo.transaction() as db:
         for start in range(artifact_nodes.MAX_DEPTH, -1, -1):
             if start == artifact_nodes.MAX_DEPTH:

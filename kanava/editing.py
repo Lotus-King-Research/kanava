@@ -776,7 +776,10 @@ class Editor:
                 with self.r.transaction() as db:
                     for pid in request.proposal_ids:
                         db.execute(
-                            "UPDATE proposal_state SET state='conflicted',updated_at=? WHERE proposal_id=? AND state='pending'",
+                            (
+                                "UPDATE proposal_state SET state='conflicted',updated_at=? WHERE "
+                                "proposal_id=? AND state='pending'"
+                            ),
                             (now(), pid),
                         )
             raise
@@ -794,7 +797,10 @@ class Editor:
         """Offer again suggestions a kept point declined, when that point is reopened."""
         for proposal_id in proposal_ids:
             if db.execute(
-                "UPDATE proposal_state SET state='pending',updated_at=? WHERE proposal_id=? AND state='declined'",
+                (
+                    "UPDATE proposal_state SET state='pending',updated_at=? WHERE proposal_id=? AND "
+                    "state='declined'"
+                ),
                 (now(), proposal_id),
             ).rowcount:
                 self.w.audit(db, edition_id, "proposal.reopened", {"proposal_id": proposal_id})
@@ -859,7 +865,10 @@ class Editor:
             ):
                 fail(
                     "PROPOSAL_STALE",
-                    "The passage changed since this suggestion was generated. Regenerate it against the current text.",
+                    (
+                        "The passage changed since this suggestion was generated. Regenerate it against the "
+                        "current text."
+                    ),
                     409,
                 )
             ordered = sorted(proposals, key=lambda p: (p.start, p.end, p.proposal_id))
@@ -1143,7 +1152,8 @@ class Editor:
                 if retained
                 else None
             )
-            # What changed: the passage's own glossary terms, or instructions the edition says once (weak spots T6).
+            # What changed: the passage's own glossary terms, or instructions the edition says once (weak
+            # spots T6).
             review['policy_change'] = (
                 policy_change(retained, current, source) if review['policy_outdated'] else None
             )
@@ -1152,7 +1162,8 @@ class Editor:
                 if retained
                 else []
             )
-        # Only the latest review of each kind is current; an earlier one is history, readable but no longer owed.
+        # Only the latest review of each kind is current; an earlier one is history, readable but no longer
+        # owed.
         latest = {review['reviewer_kind']: review['review_event_id'] for review in reviews}
         for review in reviews:
             review['superseded'] = latest[review['reviewer_kind']] != review['review_event_id']
@@ -1292,7 +1303,8 @@ class Editor:
                 ready=request.ready,
                 acknowledge_findings=request.acknowledge_findings,
             )
-            # Ready keeps the wording: what is still open is recorded as kept by it, and withdrawing Ready withdraws that.
+            # Ready keeps the wording: what is still open is recorded as kept by it, and withdrawing Ready
+            # withdraws that.
             kept = []
             basis = self._basis(db, head)
             if request.ready:
@@ -1367,7 +1379,10 @@ class Editor:
         policy=None,
         proposals=None,
     ):
-        """The passage's points about its accepted wording, each with the decision recorded on it (passage_points.py)."""
+        (
+            """The passage's points about its accepted wording, each with the decision recorded on it """
+            "(passage_points.py)."
+        )
         if not head:
             return []
         if proposals is None:
@@ -1474,8 +1489,12 @@ class Editor:
             return result
 
     def answer_point(self, db, edition, segment_id, point_id, *, note_id, ask, strict=True):
-        """A note about a point, in the caller's transaction: asking the translator is recorded as the point's answer. A
-        note sent to the translator later asks about its point only while that point is current (strict=False)."""
+        (
+            """A note about a point, in the caller's transaction: asking the translator is recorded as the """
+            "point's answer. A\n"
+            "note sent to the translator later asks about its point only while that point is current "
+            "(strict=False)."
+        )
         head = self.w.head(db, edition.translation_edition_id, segment_id)
         current = self.points_in(db, edition, segment_id, head)
         if not any(point["point_id"] == point_id for point in current):
@@ -1502,7 +1521,9 @@ class Editor:
             )
 
     def withdraw_ready_points(self, db, edition, segment_id, head):
-        """Open again the points Ready kept, when something other than a person withdrawing Ready clears it."""
+        """
+        Open again the points Ready kept, when something other than a person withdrawing Ready clears it.
+        """
         if head:
             passage_points.withdraw_ready(
                 self.r,
@@ -1577,7 +1598,10 @@ class Editor:
                 )
             proposals = []
             for p in db.execute(
-                "SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid",
+                (
+                    "SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER "
+                    "BY rowid"
+                ),
                 (edition_id, segment_id),
             ):
                 proposal = self.r.load(db, p[0], kind="proposal")
@@ -1636,13 +1660,15 @@ class Editor:
                 "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy)
                 if self.fix_status
                 else None,
-                # Translation memory carried across a source checkpoint, and the earlier English offered instead.
+                # Translation memory carried across a source checkpoint, and the earlier English offered
+                # instead.
                 "memory": self.memory_status(db, edition, segment, head, draft)
                 if self.memory_status
                 else None,
                 "proposals": proposals,
                 "reviews": reviews,
-                # What the review, the translator and the checks raise about the accepted wording, each answerable.
+                # What the review, the translator and the checks raise about the accepted wording, each
+                # answerable.
                 "points": self.points_in(
                     db,
                     edition,
@@ -1693,7 +1719,9 @@ class Editor:
         return self._actor(change)
 
     def _suggestion_takers(self, db, edition_id, segment_id, draft):
-        """Who took each accepted suggestion of a passage, from the acceptances its draft and revisions retain."""
+        """
+        Who took each accepted suggestion of a passage, from the acceptances its draft and revisions retain.
+        """
         refs = [draft.get("provenance_ref")] if draft and draft.get("origin") == "accepted_suggestion" else []
         for (record_id,) in db.execute(
             "SELECT id FROM revisions WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)

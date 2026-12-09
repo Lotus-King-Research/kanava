@@ -142,7 +142,8 @@ def save(services, policy_id, request: TableSave):
                 ):
                     fail(
                         'TABLE_CONFLICT',
-                        f'Row {order.index(change.entry_id) + 1}, {COLUMNS[index]} changed elsewhere. Compare before replacing it.',
+                        f'Row {order.index(change.entry_id) + 1}, {COLUMNS[index]} changed elsewhere. '
+                        'Compare before replacing it.',
                         409,
                     )
                 existing[field] = change.after[index]

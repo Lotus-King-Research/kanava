@@ -65,13 +65,14 @@ def build_package(count=5):
         for i, (pid, s) in enumerate(zip(ids, src, strict=True), 1)
     ]
     source = '---\nschema: paired-text/2\ntext-id: WORK\nedition: fixed\nlanguage: bo\n---\n\n' + ''.join(
-        f"<!-- pair: {p['id']} | golden: {p['golden'][0]} | role: {p['role']} | format: {p['format']} -->\n{p['source']}\n\n"
+        f"<!-- pair: {p['id']} | golden: {p['golden'][0]} | role: {p['role']} "
+        f"| format: {p['format']} -->\n{p['source']}\n\n"
         for p in plan
     )
     target = (
-        '---\nschema: paired-text/2\ntext-id: WORK\nsource-edition: fixed\ntranslation-edition: working\nlanguage: en\n---\n\n'
-        + ''.join(f'<!-- pair: {pid} -->\n{e}\n\n' for pid, e in zip(ids, eng, strict=True))
-    )
+        '---\nschema: paired-text/2\ntext-id: WORK\nsource-edition: fixed\ntranslation-edition: '
+        'working\nlanguage: en\n---\n\n'
+    ) + ''.join(f'<!-- pair: {pid} -->\n{e}\n\n' for pid, e in zip(ids, eng, strict=True))
     coverage = [
         {
             'pair': p['id'],

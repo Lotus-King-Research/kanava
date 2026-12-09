@@ -113,12 +113,18 @@ def register_auth_routes(app, accounts, authenticated):
         styles = sorted((DIST / 'assets').glob('*.css')) if (DIST / 'assets').is_dir() else []
         links = ''.join(f'<link rel="stylesheet" href="/assets/{p.name}">' for p in styles)
         notice = '<p role="alert">The username or password is incorrect.</p>' if error else ''
-        return HTMLResponse(f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>Sign in · Kanava</title>{links}<body><main style="max-width:24rem;margin:15vh auto;padding:24px">
-            <h1>Kanava</h1><form action="/auth/login" method="post">{notice}
-            <label class="field">Username<input name="username" autocomplete="username" required autofocus></label>
-            <label class="field">Password<input type="password" name="password" autocomplete="current-password" required></label>
-            <button class="primary" type="submit">Sign in</button></form></main></body></html>''')
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+            f'            <title>Sign in · Kanava</title>{links}<body>'
+            '<main style="max-width:24rem;margin:15vh auto;padding:24px">\n'
+            f'            <h1>Kanava</h1><form action="/auth/login" method="post">{notice}\n'
+            '            <label class="field">Username'
+            '<input name="username" autocomplete="username" required autofocus></label>\n'
+            '            <label class="field">Password<input type="password" name="password" '
+            'autocomplete="current-password" required></label>\n'
+            '            <button class="primary" type="submit">Sign in</button></form></main></body></html>'
+        )
 
     @app.post('/auth/login')
     async def login(request: Request):

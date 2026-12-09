@@ -56,7 +56,8 @@ def register_passage_routes(app, services):
                     install_folding(db)
                     source, target = f'kanava_fold({source})', f'kanava_fold({target})'
                 sql += (
-                    f" AND (instr({source},?)>0 OR segment_id IN (SELECT heads.segment_id FROM heads JOIN revisions ON heads.record_id=revisions.id"
+                    f" AND (instr({source},?)>0 OR segment_id IN (SELECT heads.segment_id "
+                    "FROM heads JOIN revisions ON heads.record_id=revisions.id"
                     f" WHERE heads.edition_id=? AND instr({target},?)>0))"
                 )
                 args += [needle, edition_id, needle]

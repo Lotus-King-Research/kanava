@@ -222,7 +222,9 @@ def context(work, sid=1, who="lead", purpose="review", radius=0):
         opened["context_id"],
         ReviewInitialReading(
             operation_id=key(),
-            initial_analysis=f"Synthetic source inspection for segment {sid}; this tests retention, not Tibetan accuracy.",
+            initial_analysis=(
+                f"Synthetic source inspection for segment {sid}; this tests retention, not Tibetan accuracy."
+            ),
             prior_exposure="both",
         ),
     )

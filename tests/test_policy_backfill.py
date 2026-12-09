@@ -15,7 +15,8 @@ from kanava.storage import identity
 from tests.test_switch_backfill import WAIT, create, head_checks, jobs, settle, toggle
 from tests.test_switch_backfill import app as app
 
-COST = 0.08  # Seconds to check one head: a little over the 60 ms a large hosted book took, so main overruns WAIT.
+# Seconds to check one head: a little over the 60 ms a large hosted book took, so main overruns WAIT.
+COST = 0.08
 TERMS = 'བོད་ ཡིག།', 'ཆོས་ ཡིག།'  # Passages with the glossary terms བོད and ཆོས.
 
 
@@ -200,7 +201,8 @@ def test_a_newer_change_while_one_is_pending_neither_loses_nor_repeats_reviews(a
     assert reviewed(services, pid) == {(record[1], first), (record[3], first)}
     change(client, pid, terms=['བོད', 'ཆོས'], revision=1)
     second = policy_ref(services, eid)
-    # The pending check handed over the passages it had not reached; the new one starts from the first passage.
+    # The pending check handed over the passages it had not reached; the new one starts from the first
+    # passage.
     stopped, pending = checking(services, pid)
     assert stopped['state'] == 'cancelled' and pending['state'] == 'queued'
     assert pending['payload']['editions'] == [

@@ -182,7 +182,8 @@ class PublicationTasks:
                 # also stop them after parent death; retries get a new attempt ID.
                 with self.r.transaction() as db:
                     for row in db.execute(
-                        "SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='running'"
+                        "SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,"
+                        "'$.state')='running'"
                     ).fetchall():
                         task, version = self._get(db, row['id'])
                         task.update(
@@ -211,7 +212,8 @@ class PublicationTasks:
     def run_next(self):
         with self.r.transaction() as db:
             row = db.execute(
-                "SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='queued' ORDER BY rowid LIMIT 1"
+                "SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,"
+                "'$.state')='queued' ORDER BY rowid LIMIT 1"
             ).fetchone()
             if not row:
                 return False

@@ -159,7 +159,8 @@ def test_named_presets_create_rename_duplicate_and_apply_frozen_values(appearanc
         revisions = [
             json.loads(row[0])
             for row in db.execute(
-                "SELECT content FROM records JOIN artifacts ON artifact_ref=hash WHERE records.kind='appearance_preset'"
+                "SELECT content FROM records JOIN artifacts ON artifact_ref=hash WHERE "
+                "records.kind='appearance_preset'"
             )
         ]
     assert any(p["name"] == old["name"] for p in revisions)

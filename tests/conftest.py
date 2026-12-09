@@ -139,7 +139,10 @@ def response_for(request, text="Tibetan text."):
                             "source_token_ids": [4],
                             "target_spans": [],
                             "kind": "punctuation",
-                            "reason": "Tibetan terminal shad represented by target punctuation attached to the lexical group.",
+                            "reason": (
+                                "Tibetan terminal shad represented by target punctuation attached to the "
+                                "lexical group."
+                            ),
                             "transliteration_tag": None,
                             "transliteration_profile_ref": None,
                         },

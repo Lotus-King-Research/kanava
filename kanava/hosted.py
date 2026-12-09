@@ -66,11 +66,13 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 repo.account_id = aid
                 repo.hosted_root = account_root
                 repo.hosted_server_root = root
-                # Usernames of the people who can open one of its projects, to name their work there (people.py).
+                # Usernames of the people who can open one of its projects, to name their work there
+                # (people.py).
                 repo.project_people = lambda project_id, aid=aid, name=name: accounts.project_people(
                     aid, name, project_id
                 )
-                # Which agent a hosted grant is, by its label, to say which agent reopened a passage (people.py).
+                # Which agent a hosted grant is, by its label, to say which agent reopened a passage
+                # (people.py).
                 repo.agent_grant = accounts.agent_grant
                 inner.state.services.pipeline.cli.slots = slots
                 inner.state.services.pipeline.cli.review_slots = review_slots
@@ -133,7 +135,10 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers.setdefault(
             'Content-Security-Policy',
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;"
+                " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            ),
         )
         return response
 

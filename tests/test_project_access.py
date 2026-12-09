@@ -359,8 +359,11 @@ def test_library_pages_shared_and_owned_projects_by_recency(hosted):
 
 
 def test_library_search_shows_each_project_as_it_matched(hosted, monkeypatch):
-    """A library's matches are ranked and read in one snapshot: a rename between the two still shows the project as it
-    matched, never as a project that does not match (#205)."""
+    (
+        """A library's matches are ranked and read in one snapshot: a rename between the two still shows """
+        "the project as it\n"
+        "matched, never as a project that does not match (#205)."
+    )
     app, owner, first, second = hosted
     login(owner)
     editor = editor_client(app, second)
@@ -392,8 +395,11 @@ def test_library_search_shows_each_project_as_it_matched(hosted, monkeypatch):
 
 
 def test_a_library_page_reads_only_its_own_projects(hosted, monkeypatch):
-    """Paging owned and shared projects reads only the projects on the page, however deep, and each library's search
-    index is brought up to date once (#205); a page past the last match reads none."""
+    (
+        """Paging owned and shared projects reads only the projects on the page, however deep, and each """
+        "library's search\n"
+        "index is brought up to date once (#205); a page past the last match reads none."
+    )
     app, owner, first, second = hosted
     login(owner)
     editor = editor_client(app, second)
@@ -417,7 +423,8 @@ def test_a_library_page_reads_only_its_own_projects(hosted, monkeypatch):
         None,
         {'active': 7, 'archived': 0, 'all': 7},
     )
-    # The largest offset SQLite can hold is past every match too; it is never added to the page size in a query.
+    # The largest offset SQLite can hold is past every match too; it is never added to the page size in a
+    # query.
     edge = editor.get('/api/library', params={'offset': 2**63 - 1, 'limit': 40})
     assert edge.status_code == 200, edge.text
     assert (edge.json()['entries'], edge.json()['next_offset']) == ([], None)

@@ -68,7 +68,8 @@ def _backup(root: Path, checkout: Path):
                 path.name: export_library(path, checkout / 'accounts' / account['id'] / path.name)
                 for path in libraries
             }
-        # Access to an owner library that no longer exists has nothing to restore and would invalidate the checkpoint.
+        # Access to an owner library that no longer exists has nothing to restore and would invalidate the
+        # checkpoint.
         exported = {(account['id'], name) for account in entries for name in account['libraries']}
         project_editors = [
             grant for grant in project_editors if (grant['owner_id'], grant['owner_library']) in exported

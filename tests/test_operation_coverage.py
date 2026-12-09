@@ -19,7 +19,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/artifacts/{ref}'): 'source_content.ts:sourceObject',
     ('GET', '/api/backups'): 'backups.ts:mount',
     ('GET', '/api/backups/{task_id}/download'): 'backups.ts:renderStatus',
-    # Import answers with the same receipt and opens the work; Processing › Imported English names its package.
+    # Import answers with the same receipt and opens the work; Processing › Imported English names its
+    # package.
     ('GET', '/api/completed-packages/{package_id}'): 'completed_import.ts:completedImportForm',
     # Processing › Imported English: Download the imported package.
     ('GET', '/api/completed-packages/{package_id}/export'): 'imported_acceptance.ts:importedPanel',
@@ -33,7 +34,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/dictionaries'): 'dictionaries.ts:mount',
     ('GET', '/api/dictionaries/access'): 'dictionary_access.ts:mountDictionaryAccess',
     ('GET', '/api/dictionaries/lookup'): 'words.ts:lookUp',
-    # Finish and translate reports what was kept; each passage's Review says whether its English was carried, or why not.
+    # Finish and translate reports what was kept; each passage's Review says whether its English was carried,
+    # or why not.
     ('GET', '/api/editions/{edition_id}/carry-forward'): 'passage_conversation.ts:MEMORY_REASONS',
     ('GET', '/api/editions/{edition_id}/editing-position'): 'viewport.ts:mount',
     ('GET', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedStatus',
@@ -90,7 +92,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/library/token-usage'): 'model_catalog.ts:modelsPanel',
     ('GET', '/api/library/waiting'): 'library_browser.ts:loadWaiting',
     ('GET', '/api/memory'): 'words.ts:selectionAnswers',
-    # The app sends a write again with its operation ID and gets the retained receipt (as Mark project Ready does).
+    # The app sends a write again with its operation ID and gets the retained receipt (as Mark project Ready
+    # does).
     ('GET', '/api/operations/{operation_id}'): 'project_ready.ts:approve',
     ('GET', '/api/phonetic-drafts/{draft_id}'): 'phonetic_editing.ts:load',
     ('GET', '/api/policies'): 'policies.ts:sharedCollections',
@@ -130,8 +133,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/projects/{project_id}/publications'): 'publications.ts:refresh',
     ('GET', '/api/projects/{project_id}/ready'): 'project_ready.ts:check',
     ('GET', '/api/projects/{project_id}/research'): 'research.ts:refresh',
-    # External review (the review-* protocol) is how an agent reviews a draft; a person uses the app's own review.
-    # Each passage's Review shows the external review records of every run.
+    # External review (the review-* protocol) is how an agent reviews a draft; a person uses the app's own
+    # review. Each passage's Review shows the external review records of every run.
     ('GET', '/api/projects/{project_id}/review-runs'): 'external_reviews.ts:load',
     ('GET', '/api/projects/{project_id}/search'): 'main.ts:passages',
     ('GET', '/api/projects/{project_id}/source-drafts'): 'editorial.ts:variant',
@@ -249,8 +252,8 @@ HUMAN_CALLERS = {
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt',
     ): 'workbench_inspector.ts:alignmentPanel',
-    # A person settles a translator's questions with Keep the wording on their point in Review (#416); an agent's
-    # resolution also keeps its investigation as a source note.
+    # A person settles a translator's questions with Keep the wording on their point in Review (#416); an
+    # agent's resolution also keeps its investigation as a source note.
     (
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve',
@@ -280,7 +283,8 @@ HUMAN_CALLERS = {
     ('POST', '/api/projects/policy-setup'): 'policy_imports.ts:importPolicies',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/reattach'): 'editorial.ts:reattach',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/variant-draft'): 'editorial.ts:variant',
-    # A person attaches a source's reading to a passage as a Research reference note with its bibliography reference.
+    # A person attaches a source's reading to a passage as a Research reference note with its bibliography
+    # reference.
     ('POST', '/api/projects/{project_id}/concordance/records'): 'thread_composer.ts:submit',
     ('POST', '/api/projects/{project_id}/editions'): 'management.ts:addEdition',
     ('POST', '/api/projects/{project_id}/glossary/collections'): 'glossary_pane.ts:create',

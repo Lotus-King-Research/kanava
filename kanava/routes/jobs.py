@@ -20,7 +20,10 @@ def register_job_routes(app, services):
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT id,run_id,kind,state,error,created_at,updated_at FROM jobs WHERE project_id=? ORDER BY created_at DESC",
+                    (
+                        "SELECT id,run_id,kind,state,error,created_at,updated_at FROM jobs WHERE "
+                        "project_id=? ORDER BY created_at DESC"
+                    ),
                     (project_id,),
                 )
             ]

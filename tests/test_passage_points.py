@@ -1,5 +1,8 @@
-"""Answerable points (Q13), merged doubts (T5) and honest Ready (Q14): one decision record per point, attributed and
-bound to the revision and evidence it answered. See docs/history/WEAK-SPOTS-20261207.md."""
+(
+    """Answerable points (Q13), merged doubts (T5) and honest Ready (Q14): one decision record per point, """
+    "attributed and\n"
+    "bound to the revision and evidence it answered. See docs/history/WEAK-SPOTS-20261207.md."
+)
 
 import pytest
 from fastapi.testclient import TestClient
@@ -96,7 +99,9 @@ def test_merge_joins_overlapping_words_and_keeps_points_about_no_words_apart():
 
 
 def test_a_check_about_aligned_words_joins_the_finding_about_them():
-    """A check that names words is a point about them like any other (T5, #393); one about none stays apart."""
+    """
+    A check that names words is a point about them like any other (T5, #393); one about none stays apart.
+    """
 
     def voice(kind, tokens=(), spans=()):
         return {
@@ -165,7 +170,8 @@ def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_
     finding = points(s, eid)[0]
     decide(s, eid, finding['point_id'], 'keep', 'As it is.')
     check = next(point for point in points(s, eid) if point['voices'][0].get('headword') == 'script')
-    # An answer on the check recorded under its id from before #393, which named the check's place among the checks.
+    # An answer on the check recorded under its id from before #393, which named the check's place among the
+    # checks.
     repo = s.workspace.repo
     with repo.transaction() as db:
         data, version = repo.setting(db, eid, KEY.format(1), {})
@@ -200,8 +206,11 @@ def test_an_answer_recorded_before_checks_lost_their_place_in_the_id_stays_with_
 def test_an_answer_recorded_at_another_place_of_a_check_stays_with_it(
     passage, monkeypatch, checks, term, place
 ):
-    """Before #393 a check's place among the checks named its point; an answer recorded at another place of the same
-    check is still its answer (#396)."""
+    (
+        """Before #393 a check's place among the checks named its point; an answer recorded at another """
+        "place of the same\n"
+        "check is still its answer (#396)."
+    )
     s, _, eid = passage
     glossary_checks(monkeypatch, s, *checks)
     finding = points(s, eid)[0]

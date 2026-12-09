@@ -193,13 +193,20 @@ def _copy_artifacts(
 
 
 def _share_staged(db, start: int, classification) -> int:
-    """Share what an earlier pass copied whole (rowid <= start) because nothing named it for sharing yet, or because an
-    older build did not know the name, so a resumed rebuild ends as a fresh one would. Returns how many it shared."""
+    (
+        """Share what an earlier pass copied whole (rowid <= start) because nothing named it for sharing """
+        "yet, or because an\n"
+        "older build did not know the name, so a resumed rebuild ends as a fresh one would. Returns how many "
+        "it shared."
+    )
     shared, receipts, _ = classification
     count = 0
     for ref in sorted(shared | receipts):
         row = db.execute(
-            "SELECT rowid,content,media_type FROM dst.artifacts WHERE hash=? AND rowid<=? AND length(content)>=?",
+            (
+                "SELECT rowid,content,media_type FROM dst.artifacts WHERE hash=? AND rowid<=? AND "
+                "length(content)>=?"
+            ),
             (ref, start, artifact_nodes.THRESHOLD),
         ).fetchone()
         if row is None:
@@ -243,8 +250,10 @@ def _finish(db, schema: int, start: int) -> dict:
     if (
         schema >= 2
         and db.execute(
-            "SELECT 1 FROM dst.artifacts a WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM dst.artifact_nodes) "
-            "AND a.hash IN (SELECT artifact_ref FROM main.records UNION SELECT artifact_ref FROM main.events) LIMIT 1"
+            "SELECT 1 FROM dst.artifacts a WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM "
+            "dst.artifact_nodes) "
+            "AND a.hash IN (SELECT artifact_ref FROM main.records UNION SELECT artifact_ref FROM "
+            "main.events) LIMIT 1"
         ).fetchone()
     ):
         fail(
@@ -268,7 +277,8 @@ def _finish(db, schema: int, start: int) -> dict:
         columns = _columns(db, "dst", table)
         db.execute(f'DELETE FROM dst."{table}"')
         db.execute(
-            f'INSERT INTO dst."{table}"(rowid,{columns}) SELECT rowid,{columns} FROM main."{table}" ORDER BY rowid'
+            f'INSERT INTO dst."{table}"(rowid,{columns}) '
+            f'SELECT rowid,{columns} FROM main."{table}" ORDER BY rowid'
         )
     db.execute("DELETE FROM dst.metadata")
     for key, value in db.execute("SELECT key,value FROM main.metadata").fetchall():
@@ -432,7 +442,8 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
                 and db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
             )
             if exclusive:
-                # Another connection may still take a lock before this one does: that, too, is a library in use.
+                # Another connection may still take a lock before this one does: that, too, is a library in
+                # use.
                 db.execute("PRAGMA main.locking_mode=EXCLUSIVE")
                 db.execute("BEGIN EXCLUSIVE")
                 db.execute("COMMIT")  # the exclusive lock stays until this connection closes

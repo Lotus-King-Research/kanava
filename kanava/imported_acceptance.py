@@ -250,7 +250,10 @@ class ImportedAcceptance:
             if self.owns(db, edition_id):
                 fail(
                     'ALREADY_RUNNING',
-                    'This imported English is already being aligned. Resume or cancel that run in Processing.',
+                    (
+                        'This imported English is already being aligned. Resume or cancel that run in '
+                        'Processing.'
+                    ),
                     409,
                 )
             settings, _ = self.r.setting(db, 'global', 'execution', {})
@@ -417,7 +420,8 @@ class ImportedAcceptance:
                         failure = failure or exc
                 run = pipeline.update_run(run, **self._progress(context))
                 if failure is None and groups and self._interactive_waiting():
-                    groups.clear()  # Research and thread replies take their turn; this run resumes from saved progress.
+                    # Research and thread replies take their turn; this run resumes from saved progress.
+                    groups.clear()
                     failure = Interrupted()
             if failure is not None:
                 if isinstance(failure, Interrupted) and not cancel.is_set():
@@ -460,8 +464,10 @@ class ImportedAcceptance:
         return {'completed_segments': accepted, 'failed_segments': failed}
 
     def _groups(self, context, segment_ids):
-        """Unchanged imported drafts in fixed blocks of ``batch_size`` consecutive passages, so a batch's source
-        window stays bounded even when only scattered passages still wait."""
+        """
+        Unchanged imported drafts in fixed blocks of ``batch_size`` consecutive passages, so a batch's source
+        window stays bounded even when only scattered passages still wait.
+        """
         edition, mappings, size = context['edition'], context['mappings'], context['settings']['batch_size']
         blocks = {}
         with self.r.connection() as db:
@@ -485,9 +491,13 @@ class ImportedAcceptance:
         return 'alignment_' + digest(f"{context['run'].job_id}:{segment_id}")[:32]
 
     def _members(self, context, group):
-        """One retained mapping request per passage that still holds the imported English, owned by this run.
-        Each carries its own exact source neighbourhood, so a split batch or a single-passage repair never carries
-        another passage's window. A draft an editor changed since grouping is never sent to the model."""
+        (
+            """One retained mapping request per passage that still holds the imported English, owned by """
+            "this run.\n"
+            "Each carries its own exact source neighbourhood, so a split batch or a single-passage repair "
+            "never carries\n"
+            "another passage's window. A draft an editor changed since grouping is never sent to the model."
+        )
         edition, run, mappings = context['edition'], context['run'], context['mappings']
         with self.r.connection() as db:
             count = db.execute(
@@ -677,7 +687,8 @@ class ImportedAcceptance:
             {
                 'error': batch_error,
                 'candidate': None,
-                'instruction': 'The batch did not supply a valid unique alignment for this passage. Return only this '
+                'instruction': 'The batch did not supply a valid unique alignment for this passage. Return '
+                'only this '
                 'passage alignment using its exact retained context and response schema.',
             }
             if batch_error

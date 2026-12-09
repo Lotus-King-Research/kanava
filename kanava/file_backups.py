@@ -143,7 +143,8 @@ def restore_library(source: Path, destination: Path):
         fail('RESTORE_DESTINATION', 'Restore requires a new, empty destination.', 409)
     manifest = load_manifest(source)
     version = manifest.get('schema_version')
-    # Decoded JSON may hold any type: only an integer can name a format (an array or object cannot even be looked up).
+    # Decoded JSON may hold any type: only an integer can name a format (an array or object cannot even be
+    # looked up).
     if type(version) is not int or version not in FORMATS or manifest.get('format') != FORMATS[version]:
         fail('BACKUP_SCHEMA', 'Unsupported individual-file backup format.')
     schemas = expected_schema(version)
@@ -178,7 +179,8 @@ def restore_library(source: Path, destination: Path):
                         fail('BACKUP_INTEGRITY', 'A table row is not included in the checkpoint.')
                     value = json.loads((source / name).read_bytes())
                     if table == 'artifacts':
-                        # A row without the key names no file at all; None (schema 2) means shared pieces hold it.
+                        # A row without the key names no file at all; None (schema 2) means shared pieces hold
+                        # it.
                         content_name = value.pop('content_file', False)
                         if content_name is None and version >= 2:
                             value['content'] = b''

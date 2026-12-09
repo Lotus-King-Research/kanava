@@ -123,3 +123,5 @@ jobs:
           require-checksums: true
       - name: Lint Python
         run: uv run --locked --extra dev ruff check kanava tests scripts
+      - name: Check Python formatting
+        run: uv run --locked --extra dev ruff format --check kanava tests scripts

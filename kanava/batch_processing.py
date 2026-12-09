@@ -95,12 +95,15 @@ MEMBER_VALIDATION_ERRORS = {
 
 # A policy change or a switch-on check can still replace queued policy reviews. Keep them waiting
 # while that check is unfinished, including when it needs a retry.
-REVIEW_JOB_AVAILABLE = f"""NOT EXISTS(SELECT 1 FROM jobs owner
-    WHERE owner.id=json_extract(j.payload,'$.batch_owner_job_id')
-      AND owner.state NOT IN ('completed','cancelled'))
-    AND (json_extract(j.payload,'$.reason') IS NOT 'policy_change' OR j.project_id NOT IN (
-      SELECT project_id FROM jobs WHERE state IN ('queued','running','paused','blocked','failed') AND kind='backfill'
-        AND json_extract(payload,'$.stage') IN ('auto_review','{POLICY}') AND project_id IS NOT NULL))"""
+REVIEW_JOB_AVAILABLE = (
+    "NOT EXISTS(SELECT 1 FROM jobs owner\n"
+    "    WHERE owner.id=json_extract(j.payload,'$.batch_owner_job_id')\n"
+    "      AND owner.state NOT IN ('completed','cancelled'))\n"
+    "    AND (json_extract(j.payload,'$.reason') IS NOT 'policy_change' OR j.project_id NOT IN (\n"
+    "      SELECT project_id FROM jobs "
+    "WHERE state IN ('queued','running','paused','blocked','failed') AND kind='backfill'\n"
+    f"        AND json_extract(payload,'$.stage') IN ('auto_review','{POLICY}') AND project_id IS NOT NULL))"
+)
 
 
 def compact_context(items):
@@ -316,7 +319,8 @@ class BatchProcessing:
                         {**batch_context["shared"], **binding["context"]}["pair"]["translation_edition_id"],
                     )
                 ):
-                    # An edition archived while its review ran receives none; the batch's other passages still do.
+                    # An edition archived while its review ran receives none; the batch's other passages still
+                    # do.
                     stopped[member_id] = {
                         "code": "EDITION_ARCHIVED",
                         "message": "The translation edition was archived before this review was accepted.",
@@ -330,8 +334,8 @@ class BatchProcessing:
                         for target in self.r.load(db, member_id)["edition_targets"]
                     )
                 ):
-                    # Every edition this passage was requested for was archived while the batch ran: none receives
-                    # it, and the batch's other passages still do.
+                    # Every edition this passage was requested for was archived while the batch ran: none
+                    # receives it, and the batch's other passages still do.
                     continue
                 item = outputs[member_id]
                 if operation == "review":
@@ -377,7 +381,8 @@ class BatchProcessing:
                         if error := committed.get("alignment_error"):
                             failure = failure or KanavaError(
                                 error["code"],
-                                f"Batch item {member_id} (passage {binding['target_segment_id']}): {error['message']}",
+                                f"Batch item {member_id} (passage {binding['target_segment_id']}): "
+                                f"{error['message']}",
                                 diagnostics=[
                                     Diagnostic.model_validate(item) for item in error["diagnostics"]
                                 ],
@@ -553,8 +558,10 @@ class BatchProcessing:
                         initial_repair={
                             'error': result.get('batch_error'),
                             'candidate': None,
-                            'instruction': 'The batch could not supply a valid unique review for this request. '
-                            'Return only this passage review using its exact retained context and response schema.',
+                            'instruction': 'The batch could not supply a valid unique review for this '
+                            'request. '
+                            'Return only this passage review using its exact retained context and response '
+                            'schema.',
                         },
                     )
                 except KanavaError as exc:
@@ -675,7 +682,8 @@ class BatchProcessing:
                 # them in queue order so an equivalent earlier result can be reused.
                 seen = {pair.segment_id}
                 rows = db.execute(
-                    f"""SELECT j.id, j.run_id, j.payload, v.id AS pair_id, v.segment_id, v.policy_ref FROM jobs j
+                    "SELECT j.id, j.run_id, j.payload, v.id AS pair_id, "
+                    f"""v.segment_id, v.policy_ref FROM jobs j
                     JOIN revisions v ON v.id=json_extract(j.payload,'$.pair_revision_id')
                     WHERE j.project_id=? AND j.kind='review' AND j.state='queued'
                       AND {REVIEW_JOB_AVAILABLE}

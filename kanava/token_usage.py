@@ -154,14 +154,18 @@ def ledger(repo, project_id, offset, limit):
             )
 
         for row in db.execute(
-            """SELECT ev.artifact_ref, ev.created_at, ev.entity_id AS request_id,
-                    json_extract(qa.content,'$.project_id') AS project_id
-                FROM events ev JOIN artifacts a ON a.hash=ev.artifact_ref
-                LEFT JOIN records q ON q.id=ev.entity_id AND q.kind IN ('model_request','translation_request')
-                LEFT JOIN artifacts qa ON qa.hash=q.artifact_ref
-                WHERE ev.kind='execution.started'
-                  AND (? IS NULL OR json_extract(qa.content,'$.project_id')=?)
-                  AND NOT EXISTS (SELECT 1 FROM records e WHERE e.id=json_extract(a.content,'$.attempt_id'))""",
+            (
+                "SELECT ev.artifact_ref, ev.created_at, ev.entity_id AS request_id,\n"
+                "                    json_extract(qa.content,'$.project_id') AS project_id\n"
+                "                FROM events ev JOIN artifacts a ON a.hash=ev.artifact_ref\n"
+                "                LEFT JOIN records q ON q.id=ev.entity_id AND q.kind IN ('model_request',"
+                "'translation_request')\n"
+                "                LEFT JOIN artifacts qa ON qa.hash=q.artifact_ref\n"
+                "                WHERE ev.kind='execution.started'\n"
+                "                  AND (? IS NULL OR json_extract(qa.content,'$.project_id')=?)\n"
+                "                  AND NOT EXISTS (SELECT 1 FROM records e WHERE e.id=json_extract(a.content,"
+                "'$.attempt_id'))"
+            ),
             scope,
         ):
             attempt = repo.document(db, row["artifact_ref"])
@@ -191,9 +195,13 @@ def ledger(repo, project_id, offset, limit):
         ):
             purposes.setdefault(row[0], []).append(row[1])
         for row in db.execute(
-            """SELECT s.artifact_ref, s.created_at, r.project_id FROM records s
-                JOIN artifacts a ON a.hash=s.artifact_ref JOIN entities r ON r.id=json_extract(a.content,'$.run_id')
-                WHERE s.kind='external_review_session' AND r.kind='review_run' AND (? IS NULL OR r.project_id=?)""",
+            (
+                "SELECT s.artifact_ref, s.created_at, r.project_id FROM records s\n"
+                "                JOIN artifacts a ON a.hash=s.artifact_ref JOIN entities r ON "
+                "r.id=json_extract(a.content,'$.run_id')\n"
+                "                WHERE s.kind='external_review_session' AND r.kind='review_run' AND (? IS "
+                "NULL OR r.project_id=?)"
+            ),
             scope,
         ):
             session = repo.document(db, row["artifact_ref"])

@@ -480,7 +480,10 @@ class Projects:
             return result
 
     def copy_edition_policies(self, db, parent_id: str, edition_id: str, project_id: str):
-        """Give a new edition exact copies of its parent edition's own collections, each linked to the copied revision."""
+        (
+            """Give a new edition exact copies of its parent edition's own collections, each linked to the """
+            "copied revision."
+        )
         for policy in self.r.entities(db, "policy", project_id):
             if policy["scope"] == "edition" and policy["scope_id"] == parent_id:
                 parent_ref = self.r.reference(

@@ -37,7 +37,10 @@ def register_dispatch_routes(app, library, shared, authenticated):
                     (DIST / 'sw.js')
                     .read_text()
                     .replace(
-                        'Start it on this computer, for example with <code>uv run kanava</code> in its folder.',
+                        (
+                            'Start it on this computer, for example with <code>uv run kanava</code> in its '
+                            'folder.'
+                        ),
                         'The server cannot be reached.',
                     )
                 )

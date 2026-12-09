@@ -111,7 +111,10 @@ def _claim(repo, origin, sender, admin, recipient, at):
                     'from': sender,
                     'to': [address],
                     'subject': 'Kanava translation needs attention',
-                    'text': f"Translation exhausted its retries ({alert['code']}). Open Processing history: {link}",
+                    'text': (
+                        f"Translation exhausted its retries ({alert['code']}). "
+                        f"Open Processing history: {link}"
+                    ),
                 }
                 for address in recipients
             ]

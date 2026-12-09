@@ -37,9 +37,9 @@ MAX_DEPTH = 64
 VERSION, LITERAL, CHILD = 1, 0, 1
 JSON_MEDIA = {"application/json", "application/schema+json"}
 CACHE_BYTES = 32 * 1024**2
-# The most bytes one node may expand to: SQLite's default limit for one stored value, which bounds every artifact the
-# writer could also have stored whole. The encoder leaves anything larger whole, so a larger declared size marks a
-# damaged node, never one to assemble.
+# The most bytes one node may expand to: SQLite's default limit for one stored value, which bounds every
+# artifact the writer could also have stored whole. The encoder leaves anything larger whole, so a larger
+# declared size marks a damaged node, never one to assemble.
 MAX_NODE_BYTES = 1_000_000_000
 
 
@@ -205,8 +205,11 @@ _cache = _Cache(CACHE_BYTES)
 
 
 def _node(db, key: bytes, budget: int | None = None):
-    """A node's (size, body). The body is read only when it is stored as bytes and the node declares at most `budget`
-    bytes (default MAX_NODE_BYTES); otherwise it comes back as None, unread."""
+    (
+        """A node's (size, body). The body is read only when it is stored as bytes and the node declares """
+        "at most `budget`\n"
+        "bytes (default MAX_NODE_BYTES); otherwise it comes back as None, unread."
+    )
     budget = MAX_NODE_BYTES if budget is None else budget
     try:
         return db.execute(
@@ -221,8 +224,11 @@ def _node(db, key: bytes, budget: int | None = None):
 
 
 def _declared(row, budget: int | None = None) -> int:
-    """A node's declared size. A child declaring more than its parent has left (`budget`) is refused before its body
-    is read or expanded."""
+    (
+        """A node's declared size. A child declaring more than its parent has left (`budget`) is refused """
+        "before its body\n"
+        "is read or expanded."
+    )
     size = row[0]
     if type(size) is not int or not 0 <= size <= MAX_NODE_BYTES:
         raise DamagedNode("a node's declared size is out of range")
@@ -232,8 +238,10 @@ def _declared(row, budget: int | None = None) -> int:
 
 
 class _Parts(list):
-    """A node's pieces, refused as soon as they outgrow its declared size, so a damaged node never assembles more
-    bytes than it declares."""
+    """
+    A node's pieces, refused as soon as they outgrow its declared size, so a damaged node never assembles more
+    bytes than it declares.
+    """
 
     def __init__(self, size: int):
         super().__init__()

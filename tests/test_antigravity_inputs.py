@@ -147,7 +147,7 @@ def file_cli(tmp_path, monkeypatch):
             print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid}}))
             raise SystemExit(0)
         print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid,'structured_output':response}}))
-        ''')
+        ''')  # noqa: E501
     )
     script.chmod(0o700)
     state = tmp_path / 'file-review-state.json'

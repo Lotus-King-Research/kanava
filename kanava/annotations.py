@@ -23,13 +23,16 @@ ANCHOR_FIELDS = (
 )
 
 
-# Lists an omitted value keeps (other passages; marks while the body is unchanged) and an explicitly empty one clears.
+# Lists an omitted value keeps (other passages; marks while the body is unchanged) and an explicitly empty one
+# clears.
 CLEARABLE = ('additional_segments', 'body_marks')
 
 
 def attachment_fingerprint(payload, annotation):
-    """An explicitly emptied list differs from an omitted one, which keeps the old values; the serialized request
-    leaves both out, so the operation fingerprint names each explicit clear."""
+    """
+    An explicitly emptied list differs from an omitted one, which keeps the old values; the serialized request
+    leaves both out, so the operation fingerprint names each explicit clear.
+    """
     for field in CLEARABLE:
         if (
             field in type(annotation).model_fields
@@ -40,16 +43,22 @@ def attachment_fingerprint(payload, annotation):
     return payload
 
 
-# When each explicit clear entered the fingerprint: #224 named other passages, #252 named body marks (both merged
-# 4 December 2026; these times follow their deploys). An operation recorded since cannot have left its clear unnamed.
+# When each explicit clear entered the fingerprint: #224 named other passages, #252 named body marks (both
+# merged 4 December 2026; these times follow their deploys). An operation recorded since cannot have left its
+# clear unnamed.
 NAMED_SINCE = {'additional_segments': '2026-12-04T13:00:00.000Z', 'body_marks': '2026-12-04T22:00:00.000Z'}
 
 
 def previous_operation(repo, db, operation_id, payload):
-    """The receipt of an operation already applied. One recorded before its explicit clears were named has a fingerprint
-    that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it when the list it clears is
-    empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep. An operation recorded since is held
-    to its exact fingerprint, so a keep saved today never answers a clear that reuses its ID."""
+    (
+        """The receipt of an operation already applied. One recorded before its explicit clears were named """
+        "has a fingerprint\n"
+        "that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it when the list "
+        "it clears is\n"
+        "empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep. An operation "
+        "recorded since is held\n"
+        "to its exact fingerprint, so a keep saved today never answers a clear that reuses its ID."
+    )
     try:
         return repo.operation(db, operation_id, payload)
     except KanavaError as error:
@@ -158,7 +167,10 @@ class Annotations:
             old
             and old['type'] != a.type
             and db.execute(
-                "SELECT 1 FROM entities WHERE kind='annotation' AND json_extract(data,'$.parent_annotation_id')=? LIMIT 1",
+                (
+                    "SELECT 1 FROM entities WHERE kind='annotation' AND json_extract(data,"
+                    "'$.parent_annotation_id')=? LIMIT 1"
+                ),
                 (annotation_id,),
             ).fetchone()
         ):
@@ -369,15 +381,22 @@ class Annotations:
         )
         if scope not in cache:
             rows = db.execute(
-                """WITH RECURSIVE selected(id) AS (
-                SELECT id FROM entities WHERE project_id=:project_id AND kind='annotation'
-                AND json_extract(data,'$.type') IN ('editorial','research','pedurma')
-                AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=:text_version_id)
-                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=:translation_edition_id)
-                UNION
-                SELECT e.id FROM entities e JOIN selected p ON json_extract(e.data,'$.parent_annotation_id')=p.id
-                WHERE e.project_id=:project_id AND e.kind='annotation'
-            ) SELECT e.record_id,e.version FROM selected JOIN entities e USING(id) ORDER BY e.id""",
+                (
+                    "WITH RECURSIVE selected(id) AS (\n"
+                    "                SELECT id FROM entities WHERE project_id=:project_id AND "
+                    "kind='annotation'\n"
+                    "                AND json_extract(data,'$.type') IN ('editorial','research','pedurma')\n"
+                    "                AND (json_extract(data,'$.text_version_id') IS NULL OR "
+                    "json_extract(data,'$.text_version_id')=:text_version_id)\n"
+                    "                AND (json_extract(data,'$.translation_edition_id') IS NULL OR "
+                    "json_extract(data,'$.translation_edition_id')=:translation_edition_id)\n"
+                    "                UNION\n"
+                    "                SELECT e.id FROM entities e JOIN selected p ON json_extract(e.data,"
+                    "'$.parent_annotation_id')=p.id\n"
+                    "                WHERE e.project_id=:project_id AND e.kind='annotation'\n"
+                    "            ) SELECT e.record_id,e.version FROM selected JOIN entities e USING(id) "
+                    "ORDER BY e.id"
+                ),
                 pair,
             )
             cache[scope] = []
@@ -520,10 +539,16 @@ class Annotations:
                 [project_id],
             )
             if edition_id:
-                sql += " AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"
+                sql += (
+                    " AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,"
+                    "'$.translation_edition_id')=?)"
+                )
                 args.append(edition_id)
             if segment_id is not None:
-                sql += " AND (json_extract(data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value=?))"
+                sql += (
+                    " AND (json_extract(data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(data,"
+                    "'$.additional_segments') WHERE value=?))"
+                )
                 args.extend([segment_id, segment_id])
             results = []
             for row in db.execute(sql + ' ORDER BY updated_at DESC,id', args):

@@ -58,11 +58,13 @@ _ALLOWED_EVENTS = {
 # Codex emits these transport notifications as errors even when the same turn eventually succeeds.
 # Keep the allowlist narrow: an arbitrary error or warning is not proof of successful recovery.
 _RECONNECT_NOTICE = re.compile(
-    r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \((?:stream disconnected before completion: [^\r\n]+|request timed out)\)"
+    r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \((?:stream disconnected before completion: "
+    r"[^\r\n]+|request timed out)\)"
     r"|waiting for network \(Connection failed: error sending request[^\r\n]*\))"
 )
 _TRANSPORT_FALLBACK = re.compile(
-    r"Falling back from WebSockets to HTTPS transport\. (?:stream disconnected before completion: [^\r\n]+|request timed out)"
+    r"Falling back from WebSockets to HTTPS transport\. (?:stream disconnected before completion: "
+    r"[^\r\n]+|request timed out)"
 )
 _ALLOWED_ITEMS = {"agent_message", "reasoning", "todo_list"}
 
@@ -169,7 +171,8 @@ class Cli:
         ]:
             fail(
                 "MODEL_UNAVAILABLE",
-                f"The installed Codex catalog does not support {profile.model} at {profile.reasoning} reasoning.",
+                f"The installed Codex catalog does not support {profile.model} "
+                f"at {profile.reasoning} reasoning.",
                 409,
             )
         window = model.get("context_window")
@@ -305,7 +308,10 @@ class Cli:
                 if not isinstance(item.get("type"), str) or item["type"] not in _ALLOWED_ITEMS:
                     fail(
                         "CONTEXT_UNVERIFIED",
-                        "The model attempted an unsupported operation or compaction during a text-only request.",
+                        (
+                            "The model attempted an unsupported operation or compaction during a text-only "
+                            "request."
+                        ),
                     )
                 if item.get("type") == "agent_message" and kind == "item.completed":
                     if not isinstance(item.get("text"), str):
@@ -341,7 +347,8 @@ class Cli:
             ):
                 fail("CONTEXT_UNVERIFIED", "Reported CLI usage exceeds the retained context bound.")
         usage_evidence = (
-            f"Traced usage for {len(per_request)} requests matches the CLI total and each request fits the budget."
+            f"Traced usage for {len(per_request)} requests matches the CLI total "
+            "and each request fits the budget."
             if per_request
             else "Reported input/output fit the retained context budget."
         )
@@ -351,10 +358,14 @@ class Cli:
             "events": len(events),
             "transport_notices": notices,
             "inference_usage": [{"input_tokens": i, "output_tokens": o} for i, o in per_request],
-            "context_evidence": "New session for one request. The prompt covered the whole source within the context limit. No tools or compaction were used. "
+            "context_evidence": (
+                "New session for one request. The prompt covered the whole source within the context limit. "
+                "No tools or compaction were used. "
+            )
             + usage_evidence
             + (
-                f" {len(notices)} retained transport notices preceded successful completion of that same turn."
+                f" {len(notices)} retained transport notices preceded successful completion "
+                "of that same turn."
                 if notices
                 else ""
             ),
@@ -701,7 +712,8 @@ class Cli:
                                 and model_capacity_wait
                                 and process.poll() == 0
                             ):
-                                continue  # Recompute from the recorded finish if the retry exited during observation.
+                                # Recompute from the recorded finish if the retry exited during observation.
+                                continue
                             if capacity_expired:
                                 error = {
                                     "code": "EXECUTION_TIMEOUT",
@@ -714,7 +726,8 @@ class Cli:
                                     and not recovery_seconds
                                     and transport_recovery_started(trace_dir)
                                 ):
-                                    # Preserve Codex's in-flight retry instead of paying for another fresh turn.
+                                    # Preserve Codex's in-flight retry instead of paying for another fresh
+                                    # turn.
                                     recovery_seconds = min(timeout, MAX_TRANSPORT_RECOVERY_SECONDS)
                                     if (
                                         checked_at if completion else time.monotonic()
@@ -888,7 +901,10 @@ class Cli:
                     effective_model=None,
                     effective_reasoning=None,
                     context_verified=False,
-                    context_evidence="Service interrupted before the execution outcome was committed; original inputs and available logs recovered.",
+                    context_evidence=(
+                        "Service interrupted before the execution outcome was committed; original inputs and "
+                        "available logs recovered."
+                    ),
                     exit_code=None,
                     status="interrupted",
                     started_at=event.get("started_at", now()),

@@ -549,8 +549,11 @@ def prove(args, report):
                     'external_session_id': execution_id,
                     'tool': 'scripts/external_review_proof.py (Python process)',
                     'model': None,
-                    'execution_evidence': f'{INITIAL_READING} Process ID {process_id}; Python {sys.version.split()[0]}; '
-                    f'started {started}. This deterministic script invokes no model and asserts no human review.',
+                    'execution_evidence': (
+                        f'{INITIAL_READING} Process ID {process_id}; Python {sys.version.split()[0]}; '
+                        f'started {started}. This deterministic script invokes no model and '
+                        'asserts no human review.'
+                    ),
                 },
             )
             status, inventory, status_pages = inventory_pages(probe, run_id, 'review-status')
@@ -822,11 +825,17 @@ def main(argv=None):
         'schema_version': 1,
         'proof': 'tashi_external_review_software_delivery',
         'status': 'running',
-        'scope': 'isolated temporary libraries; actual pinned Tashi input; API and agent adapter exercised in process',
+        'scope': (
+            'isolated temporary libraries; actual pinned Tashi input; API and agent adapter exercised in '
+            'process'
+        ),
         'limitations': [
             'No substantive Tibetan reading or translation accuracy is asserted.',
             'No four-part review, correction, independent verification or human approval was submitted.',
-            'Artifact and image bytes were received and hash checked; consultation or image interpretation is not asserted.',
+            (
+                'Artifact and image bytes were received and hash checked; consultation or image '
+                'interpretation is not asserted.'
+            ),
             'No production library, deployed server or network service was used.',
         ],
     }

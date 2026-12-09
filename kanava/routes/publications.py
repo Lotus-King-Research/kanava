@@ -51,7 +51,10 @@ def register_publication_routes(app, services):
             content,
             media_type='text/html',
             headers={
-                'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
+                'Content-Security-Policy': (
+                    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-"
+                    "ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin"
+                ),
                 'ETag': '"' + content_ref + '"',
             },
         )

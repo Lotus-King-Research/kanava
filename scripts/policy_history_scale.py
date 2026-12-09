@@ -210,7 +210,10 @@ def main():
         'machine': platform.platform(),
         'fixture_seconds': fixture_seconds,
         'queries': results,
-        'conditions': 'Warm database/index. First-use and three repeated-query costs are recorded separately; no other verification process ran concurrently.',
+        'conditions': (
+            'Warm database/index. First-use and three repeated-query costs are recorded separately; no other '
+            'verification process ran concurrently.'
+        ),
         'cache_limits': {
             'compiled_snapshots': 4,
             'source_fingerprints_per_snapshot': 32768,

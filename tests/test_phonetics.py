@@ -224,7 +224,10 @@ def test_an_unselected_shared_glossary_never_governs_phonetics(work, segmented):
 
 
 def test_a_chosen_glossary_alone_supplies_project_phonetics(work, segmented):
-    """Once a project chooses its glossary, other collections' entries govern neither its translation nor its phonetics."""
+    (
+        """Once a project chooses its glossary, other collections' entries govern neither its translation """
+        "nor its phonetics."
+    )
     w, _, policies, _ = work
     phonetics = Phonetics(w)
     source_id = segmented['source_edition']['source_edition_id']

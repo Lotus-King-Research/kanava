@@ -72,7 +72,8 @@ def render(html: bytes):
                 passage = metadata['oversized_pair']
                 fail(
                     'PUBLICATION_PAIR_TOO_TALL',
-                    f'Passage {passage} cannot fit on one PDF page. Increase the paper size or reduce the text size or spacing.',
+                    f'Passage {passage} cannot fit on one PDF page. '
+                    'Increase the paper size or reduce the text size or spacing.',
                 )
             content = output.read_bytes()
         except (OSError, ValueError):

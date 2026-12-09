@@ -60,7 +60,10 @@ def terminology_inventory(review, run_id, offset=0, limit=50):
                 {
                     "category": "alignment",
                     "code": code,
-                    "message": "Fine source-to-target alignment has not been established for this frozen review input; no occurrence-level lexical verdict is asserted.",
+                    "message": (
+                        "Fine source-to-target alignment has not been established for this frozen review "
+                        "input; no occurrence-level lexical verdict is asserted."
+                    ),
                 }
             ]
             candidates = review.s.policies.checks(policy, segment["source_text"], target) if current else []

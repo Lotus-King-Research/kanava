@@ -217,7 +217,10 @@ def search(services, project_id, edition_id, query='', collection='all', offset=
                     clause = (
                         '1'
                         if not query
-                        else '(instr(fold(headword),?)>0 OR instr(fold(headword),?)>0 OR instr(fold(definition),?)>0)'
+                        else (
+                            '(instr(fold(headword),?)>0 OR instr(fold(headword),?)>0 OR '
+                            'instr(fold(definition),?)>0)'
+                        )
                     )
                     args = [] if not query else [folded, normalized, folded]
                     count = source_db.execute(

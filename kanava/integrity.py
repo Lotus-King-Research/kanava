@@ -259,10 +259,12 @@ def tokens_from_chunks(text: str, chunks: list[str], profile: CharacterProfile) 
         if start < 0 or any(c not in WHITESPACE for c in text[cursor:start]):
             fail(
                 "TOKEN_SNAPSHOT_INVALID",
-                f"Proposed token {index} starts {json.dumps(chunk[:64], ensure_ascii=True)} and changed or omitted "
-                f"non-whitespace source at scalar {cursor}. Exact next source (up to 64 scalars): "
+                f"Proposed token {index} starts {json.dumps(chunk[:64], ensure_ascii=True)} "
+                f"and changed or omitted non-whitespace source at scalar {cursor}. "
+                "Exact next source (up to 64 scalars): "
                 f"{json.dumps(text[cursor : cursor + 64], ensure_ascii=True)}. "
-                "Copy exact source chunks; omit whitespace-only chunks because the application restores them.",
+                "Copy exact source chunks; omit whitespace-only chunks because "
+                "the application restores them.",
             )
         if start > cursor:
             tokens.append(

@@ -1,9 +1,13 @@
-"""A shared project names another person's work by username and keeps You for the person asking (#400).
-
-Each answer gains a `<role>_username` only where some other person acted: their username while they can open the
-project, null once they cannot. No account id leaves the server, an agent's work is never a person's, and local
-Kanava names no one.
-"""
+(
+    """A shared project names another person's work by username and keeps You for the person asking (#400)"""
+    ".\n"
+    "\n"
+    "Each answer gains a `<role>_username` only where some other person acted: their username while they can "
+    "open the\n"
+    "project, null once they cannot. No account id leaves the server, an agent's work is never a person's, "
+    "and local\n"
+    "Kanava names no one."
+)
 
 from fastapi.testclient import TestClient
 
@@ -200,7 +204,8 @@ def test_shared_work_names_the_other_person_and_keeps_you_for_the_asker(hosted):
     assert names(versions[own[0]], 'author', 'saved_by') == {}
     assert ready == [[(True, 'human', {'by': None}, None)]] * 2
 
-    # An agent may reopen a person's Ready (#399): that is the agent's, never a person's, named by its grant's label.
+    # An agent may reopen a person's Ready (#399): that is the agent's, never a person's, named by its grant's
+    # label.
     reopened = owner.post(
         passage + '/ready',
         json={'revision': 2, 'ready': False},

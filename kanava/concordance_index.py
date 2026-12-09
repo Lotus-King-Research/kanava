@@ -204,7 +204,10 @@ def _index_document(db, root, path, document, delta):
         metadata["botok_word_only_lines"] = word_only
         metadata["botok_surface_only_lines"] = surface_only
     document_id = db.execute(
-        "INSERT INTO documents(path,sha,metadata,work_id,source_id,collection,first_line,body) VALUES (?,?,?,?,?,?,?,?)",
+        (
+            "INSERT INTO documents(path,sha,metadata,work_id,source_id,collection,first_line,body) VALUES (?,"
+            "?,?,?,?,?,?,?)"
+        ),
         (
             relative,
             sha,

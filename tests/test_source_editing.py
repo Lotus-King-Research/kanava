@@ -355,7 +355,9 @@ def test_source_checkpoint_copies_edition_policy_but_not_ready_or_heads(edits, w
 
 
 def test_direct_derivation_copies_edition_glossary_and_guidelines(work, segmented):
-    """A derived source's editions keep their edition's own glossary terms and guidelines, as Finish does (#121)."""
+    """
+    A derived source's editions keep their edition's own glossary terms and guidelines, as Finish does (#121).
+    """
     w, projects, policies, _ = work
     from kanava.contracts import GlossaryEntry, SegmentProposal
 

@@ -63,87 +63,101 @@ def operation_scope_id(key: str) -> str:
     return "operation_scope_" + digest(key)
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS artifacts(
- hash TEXT PRIMARY KEY, content BLOB NOT NULL, media_type TEXT NOT NULL, created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS records(
- id TEXT PRIMARY KEY, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
-CREATE TABLE IF NOT EXISTS entities(
- id TEXT PRIMARY KEY, kind TEXT NOT NULL, project_id TEXT, version INTEGER NOT NULL,
- record_id TEXT NOT NULL REFERENCES records(id), data TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS entity_project ON entities(project_id,kind);
-CREATE INDEX IF NOT EXISTS translation_edition_project_order ON entities(project_id,id) WHERE kind='translation_edition';
-CREATE INDEX IF NOT EXISTS alignment_request_target ON entities(
- json_extract(data,'$.translation_edition_id'),json_extract(data,'$.segment_id')) WHERE kind='alignment_request';
-CREATE INDEX IF NOT EXISTS annotation_thread_parent ON entities(json_extract(data,'$.parent_annotation_id')) WHERE kind='annotation';
-CREATE INDEX IF NOT EXISTS annotation_pair ON entities(project_id,json_extract(data,'$.text_version_id'),json_extract(data,'$.segment_id')) WHERE kind='annotation';
-CREATE TABLE IF NOT EXISTS events(
- sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,
- entity_id TEXT NOT NULL, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_entity ON events(entity_id,sequence);
-CREATE INDEX IF NOT EXISTS events_concordance ON events(sequence) WHERE kind='concordance.queried';
-CREATE TABLE IF NOT EXISTS manifests(
- text_version_id TEXT PRIMARY KEY REFERENCES records(id), record_id TEXT NOT NULL REFERENCES records(id),
- artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), segment_count INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS segments(
- text_version_id TEXT NOT NULL REFERENCES manifests(text_version_id), segment_id INTEGER NOT NULL,
- source_text TEXT NOT NULL, data TEXT NOT NULL,
- PRIMARY KEY(text_version_id,segment_id)
-);
-CREATE TABLE IF NOT EXISTS token_index(
- id TEXT PRIMARY KEY REFERENCES records(id), text_version_id TEXT NOT NULL,
- segment_id INTEGER NOT NULL, side TEXT NOT NULL, text_hash TEXT NOT NULL, created_at TEXT NOT NULL,
- FOREIGN KEY(text_version_id,segment_id) REFERENCES segments(text_version_id,segment_id)
-);
-CREATE INDEX IF NOT EXISTS token_lookup ON token_index(text_version_id,segment_id,side,created_at DESC);
-CREATE TABLE IF NOT EXISTS revisions(
- id TEXT PRIMARY KEY REFERENCES records(id), edition_id TEXT NOT NULL REFERENCES entities(id),
- text_version_id TEXT NOT NULL, segment_id INTEGER NOT NULL, revision INTEGER NOT NULL,
- target_text TEXT NOT NULL, policy_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL,
- UNIQUE(edition_id,segment_id,revision),
- FOREIGN KEY(text_version_id,segment_id) REFERENCES segments(text_version_id,segment_id)
-);
-CREATE TABLE IF NOT EXISTS heads(
- edition_id TEXT NOT NULL REFERENCES entities(id), segment_id INTEGER NOT NULL,
- revision INTEGER NOT NULL, record_id TEXT NOT NULL REFERENCES revisions(id), PRIMARY KEY(edition_id,segment_id)
-);
-CREATE TABLE IF NOT EXISTS drafts(
- edition_id TEXT NOT NULL REFERENCES entities(id), segment_id INTEGER NOT NULL, sequence INTEGER NOT NULL,
- base_revision INTEGER NOT NULL, data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id),
- PRIMARY KEY(edition_id,segment_id)
-);
-CREATE TABLE IF NOT EXISTS operations(
- idempotency_key TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, result_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS ready(
- edition_id TEXT NOT NULL, segment_id INTEGER NOT NULL, revision INTEGER NOT NULL,
- policy_ref TEXT NOT NULL REFERENCES artifacts(hash), ready INTEGER NOT NULL, event_id TEXT NOT NULL,
- PRIMARY KEY(edition_id,segment_id), FOREIGN KEY(edition_id,segment_id) REFERENCES heads(edition_id,segment_id)
-);
-CREATE TABLE IF NOT EXISTS proposal_state(
- proposal_id TEXT PRIMARY KEY REFERENCES records(id), edition_id TEXT NOT NULL,
- segment_id INTEGER NOT NULL, state TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS proposals_target ON proposal_state(edition_id,segment_id,state);
-CREATE TABLE IF NOT EXISTS jobs(
- id TEXT PRIMARY KEY, project_id TEXT, run_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL,
- state TEXT NOT NULL, result_ref TEXT REFERENCES artifacts(hash), error TEXT,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_at);
-CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project_id,created_at);
-CREATE TABLE IF NOT EXISTS settings(
- scope TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL,
- data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id), PRIMARY KEY(scope,key)
-);
-"""
+_SCHEMA = (
+    "\n"
+    "CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);\n"
+    "CREATE TABLE IF NOT EXISTS artifacts(\n"
+    " hash TEXT PRIMARY KEY, content BLOB NOT NULL, media_type TEXT NOT NULL, created_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS records(\n"
+    " id TEXT PRIMARY KEY, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), "
+    "created_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS records_kind ON records(kind);\n"
+    "CREATE TABLE IF NOT EXISTS entities(\n"
+    " id TEXT PRIMARY KEY, kind TEXT NOT NULL, project_id TEXT, version INTEGER NOT NULL,\n"
+    " record_id TEXT NOT NULL REFERENCES records(id), data TEXT NOT NULL, updated_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS entity_project ON entities(project_id,kind);\n"
+    "CREATE INDEX IF NOT EXISTS translation_edition_project_order ON entities(project_id,id) WHERE "
+    "kind='translation_edition';\n"
+    "CREATE INDEX IF NOT EXISTS alignment_request_target ON entities(\n"
+    " json_extract(data,'$.translation_edition_id'),json_extract(data,'$.segment_id')) WHERE "
+    "kind='alignment_request';\n"
+    "CREATE INDEX IF NOT EXISTS annotation_thread_parent ON entities(json_extract(data,"
+    "'$.parent_annotation_id')) WHERE kind='annotation';\n"
+    "CREATE INDEX IF NOT EXISTS annotation_pair ON entities(project_id,json_extract(data,'$.text_version_id')"
+    ",json_extract(data,'$.segment_id')) WHERE kind='annotation';\n"
+    "CREATE TABLE IF NOT EXISTS events(\n"
+    " sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,\n"
+    " entity_id TEXT NOT NULL, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), "
+    "created_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS events_entity ON events(entity_id,sequence);\n"
+    "CREATE INDEX IF NOT EXISTS events_concordance ON events(sequence) WHERE kind='concordance.queried';\n"
+    "CREATE TABLE IF NOT EXISTS manifests(\n"
+    " text_version_id TEXT PRIMARY KEY REFERENCES records(id), record_id TEXT NOT NULL REFERENCES records(id)"
+    ",\n"
+    " artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), segment_count INTEGER NOT NULL\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS segments(\n"
+    " text_version_id TEXT NOT NULL REFERENCES manifests(text_version_id), segment_id INTEGER NOT NULL,\n"
+    " source_text TEXT NOT NULL, data TEXT NOT NULL,\n"
+    " PRIMARY KEY(text_version_id,segment_id)\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS token_index(\n"
+    " id TEXT PRIMARY KEY REFERENCES records(id), text_version_id TEXT NOT NULL,\n"
+    " segment_id INTEGER NOT NULL, side TEXT NOT NULL, text_hash TEXT NOT NULL, created_at TEXT NOT NULL,\n"
+    " FOREIGN KEY(text_version_id,segment_id) REFERENCES segments(text_version_id,segment_id)\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS token_lookup ON token_index(text_version_id,segment_id,side,created_at DESC);"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS revisions(\n"
+    " id TEXT PRIMARY KEY REFERENCES records(id), edition_id TEXT NOT NULL REFERENCES entities(id),\n"
+    " text_version_id TEXT NOT NULL, segment_id INTEGER NOT NULL, revision INTEGER NOT NULL,\n"
+    " target_text TEXT NOT NULL, policy_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT "
+    "NULL,\n"
+    " UNIQUE(edition_id,segment_id,revision),\n"
+    " FOREIGN KEY(text_version_id,segment_id) REFERENCES segments(text_version_id,segment_id)\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS heads(\n"
+    " edition_id TEXT NOT NULL REFERENCES entities(id), segment_id INTEGER NOT NULL,\n"
+    " revision INTEGER NOT NULL, record_id TEXT NOT NULL REFERENCES revisions(id), PRIMARY KEY(edition_id,"
+    "segment_id)\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS drafts(\n"
+    " edition_id TEXT NOT NULL REFERENCES entities(id), segment_id INTEGER NOT NULL, sequence INTEGER NOT "
+    "NULL,\n"
+    " base_revision INTEGER NOT NULL, data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id),\n"
+    " PRIMARY KEY(edition_id,segment_id)\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS operations(\n"
+    " idempotency_key TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, result_ref TEXT NOT NULL REFERENCES "
+    "artifacts(hash), created_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS ready(\n"
+    " edition_id TEXT NOT NULL, segment_id INTEGER NOT NULL, revision INTEGER NOT NULL,\n"
+    " policy_ref TEXT NOT NULL REFERENCES artifacts(hash), ready INTEGER NOT NULL, event_id TEXT NOT NULL,\n"
+    " PRIMARY KEY(edition_id,segment_id), FOREIGN KEY(edition_id,segment_id) REFERENCES heads(edition_id,"
+    "segment_id)\n"
+    ");\n"
+    "CREATE TABLE IF NOT EXISTS proposal_state(\n"
+    " proposal_id TEXT PRIMARY KEY REFERENCES records(id), edition_id TEXT NOT NULL,\n"
+    " segment_id INTEGER NOT NULL, state TEXT NOT NULL, updated_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS proposals_target ON proposal_state(edition_id,segment_id,state);\n"
+    "CREATE TABLE IF NOT EXISTS jobs(\n"
+    " id TEXT PRIMARY KEY, project_id TEXT, run_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL,\n"
+    " state TEXT NOT NULL, result_ref TEXT REFERENCES artifacts(hash), error TEXT,\n"
+    " created_at TEXT NOT NULL, updated_at TEXT NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_at);\n"
+    "CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project_id,created_at);\n"
+    "CREATE TABLE IF NOT EXISTS settings(\n"
+    " scope TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL,\n"
+    " data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id), PRIMARY KEY(scope,key)\n"
+    ");\n"
+)
 # Created first and alone, so the version is recorded before any table that depends on it.
 _METADATA = "CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
 assert _METADATA in _SCHEMA
@@ -163,11 +177,14 @@ IMMUTABLE_TABLES = (
 
 
 def immutable_trigger(table: str, action: str, schema: str = "") -> str:
-    """The trigger that refuses `action` (UPDATE or DELETE) on a history table, in `schema` (an attached database) or the
-    main one. SQLite stores the same definition either way."""
+    (
+        """The trigger that refuses `action` (UPDATE or DELETE) on a history table, in `schema` (an """
+        "attached database) or the\n"
+        "main one. SQLite stores the same definition either way."
+    )
     return (
-        f"CREATE TRIGGER IF NOT EXISTS {schema + '.' if schema else ''}immutable_{table}_{action} BEFORE {action} "
-        f"ON {table} BEGIN SELECT RAISE(ABORT, 'immutable history'); END"
+        f"CREATE TRIGGER IF NOT EXISTS {schema + '.' if schema else ''}immutable_{table}_{action} "
+        f"BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'immutable history'); END"
     )
 
 
@@ -181,8 +198,8 @@ class Repository:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "kanava.sqlite3"
         with self.connection() as db:
-            # One opener at a time reads or records the version, and the tables follow the version recorded: two
-            # creating a library at once never leave schema-2 tables under metadata that says schema 1.
+            # One opener at a time reads or records the version, and the tables follow the version recorded:
+            # two creating a library at once never leave schema-2 tables under metadata that says schema 1.
             db.execute("BEGIN IMMEDIATE")
             try:
                 db.execute(_METADATA)
@@ -311,15 +328,21 @@ class Repository:
 
     @staticmethod
     def _nodes(db: sqlite3.Connection, nodes: dict[str, tuple[int, bytes]]) -> bool:
-        """Store an artifact's nodes (children first, the root last), or return False when it must stay whole.
-
-        A node already stored under a hash is reused only when it is the same node, or verifies from its own bytes: a
-        damaged one would let the artifact commit and then fail its first read. A verified node can be deeper than the
-        one encoded here, so the artifact is shared only while reads still reach its deepest node."""
+        (
+            """Store an artifact's nodes (children first, the root last), or return False when it must """
+            "stay whole.\n"
+            "\n"
+            "A node already stored under a hash is reused only when it is the same node, or verifies from "
+            "its own bytes: a\n"
+            "damaged one would let the artifact commit and then fail its first read. A verified node can be "
+            "deeper than the\n"
+            "one encoded here, so the artifact is shared only while reads still reach its deepest node."
+        )
         keys, existing = list(nodes), {}
         for start in range(0, len(keys), 500):
             chunk = keys[start : start + 500]
-            # A body stored as anything but bytes comes back as None, so it differs and is verified (and refused).
+            # A body stored as anything but bytes comes back as None, so it differs and is verified (and
+            # refused).
             existing.update(
                 {
                     row[0]: (row[1], row[2])

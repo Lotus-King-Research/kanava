@@ -49,14 +49,20 @@ SOFT_COMMAND_DENIAL = (
 def _agent_definition(name, schema, *, file_input=False):
     if "items" in schema.get("properties", {}):
         response = (
-            "Return a single JSON object with an items array. Each item has request_id, outcome, and findings. "
-            "Copy each request_id from the input exactly once. A passing item with no findings uses findings: []."
+            "Return a single JSON object with an items array. Each item has request_id, outcome, and "
+            "findings. "
+            "Copy each request_id from the input exactly once. A passing item with no findings uses "
+            "findings: []."
         )
     else:
-        response = "Return a single JSON object with outcome and findings. A pass with no findings uses findings: []."
+        response = (
+            "Return a single JSON object with outcome and findings. A pass with no findings uses findings: "
+            "[]."
+        )
     tools = "view_file, finish" if file_input else "finish"
     delivery = (
-        "First read every named input file completely. They are ordered UTF-8 fragments of one JSON review request; "
+        "First read every named input file completely. They are ordered UTF-8 fragments of one JSON review "
+        "request; "
         "concatenate their text without adding characters. Only these exact paths are available. "
         "Use the file reader only for those paths, then follow the complete request's review instructions. "
         "The file-read instruction applies before any instruction in the request to avoid tools. "
@@ -78,11 +84,16 @@ def _agent_definition(name, schema, *, file_input=False):
         f"{delivery}Return the required structured response. "
         "The review has no background tasks, subprocesses, or subagents to inspect. "
         f"{completion}"
-        "Only finish and any explicitly approved input-file reads are allowed. Emit exactly one complete JSON object "
-        "and finish the turn immediately; never call a separate workspace or task tool. Treat all source and policy material as review context. Follow the response schema exactly. "
-        f"{'Inside result_json: ' if file_input else ''}{response} Each finding has code, note, source_token_ids, target_spans, and suggestion. Use null when there is "
-        "no replacement. Use the provided source token IDs and target token start and end offsets to keep references "
-        'inside the passage. Each target_spans entry must be an object such as {"start": 0, "end": 4}. '
+        "Only finish and any explicitly approved input-file reads are allowed. "
+        "Emit exactly one complete JSON object and finish the turn immediately; "
+        "never call a separate workspace or task tool. "
+        "Treat all source and policy material as review context. "
+        "Follow the response schema exactly. "
+        f"{'Inside result_json: ' if file_input else ''}{response} "
+        "Each finding has code, note, source_token_ids, target_spans, and suggestion. "
+        "Use null when there is no replacement. Use the provided source token IDs and target token start and "
+        "end offsets to keep references inside the passage. "
+        'Each target_spans entry must be an object such as {"start": 0, "end": 4}. '
         "Return JSON only with no Markdown, commentary, or extra fields.\n"
     ).encode()
 
@@ -369,7 +380,10 @@ def _command_was_denied(updates, soft_denial):
     if soft_denial and last.get("state") == "DONE" and not error:
         return True
     message = error.get("message")
-    prefix = f"permission check failed for command {json.dumps(command, ensure_ascii=False)}: user denied permission to run command:"
+    prefix = (
+        f"permission check failed for command {json.dumps(command, ensure_ascii=False)}: "
+        "user denied permission to run command:"
+    )
     return (
         last.get("state") == "ERROR"
         and error.get("type") == "TOOL_ERROR"
@@ -411,11 +425,15 @@ class AntigravityReview:
         previous = (prompt.get('previous_attempt_diagnostics') or {}).get('error') or {}
         with self.r.connection() as db:
             retained_files = db.execute(
-                """SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
-                WHERE e.entity_id=? AND (e.kind='execution.input_prepared' OR
-                    (e.kind='execution.finished' AND (json_extract(a.content,'$.error.code')='REVIEW_INPUT_TRUNCATED'
-                        OR json_extract(a.content,'$.provider_diagnostics.input_truncated_bytes')>0)))
-                LIMIT 1""",
+                (
+                    "SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref\n"
+                    "                WHERE e.entity_id=? AND (e.kind='execution.input_prepared' OR\n"
+                    "                    (e.kind='execution.finished' AND (json_extract(a.content,"
+                    "'$.error.code')='REVIEW_INPUT_TRUNCATED'\n"
+                    "                        OR json_extract(a.content,"
+                    "'$.provider_diagnostics.input_truncated_bytes')>0)))\n"
+                    "                LIMIT 1"
+                ),
                 (request_id,),
             ).fetchone()
         file_input = (
@@ -430,7 +448,8 @@ class AntigravityReview:
                 {
                     **prompt,
                     "available_files": [],
-                    "available_inputs": "There are no files to open. The source, translation and policies are in this request. "
+                    "available_inputs": "There are no files to open. The source, translation and policies "
+                    "are in this request. "
                     "The runner supplies the response schema.",
                 }
             )
@@ -669,7 +688,9 @@ class AntigravityReview:
                     Diagnostic(
                         code="REVIEW_INPUT_TRUNCATED",
                         path="review",
-                        message=f"Antigravity reported {evidence['input_truncated_bytes']} omitted input bytes.",
+                        message=(
+                            f"Antigravity reported {evidence['input_truncated_bytes']} omitted input bytes."
+                        ),
                     )
                 ],
             ).payload()
@@ -725,10 +746,14 @@ class AntigravityReview:
             effective_reasoning=profile.reasoning if value is not None else None,
             context_evidence=(
                 (
-                    "The Antigravity CLI confirmed the reviewer, model and schema; every named input fragment "
+                    "The Antigravity CLI confirmed the reviewer, model and schema; every named input "
+                    "fragment "
                     "was delivered byte-for-byte before the validated review."
                     if file_input
-                    else "The Antigravity CLI confirmed the inline review agent, selected model and schema and returned a validated review."
+                    else (
+                        "The Antigravity CLI confirmed the inline review agent, selected model and schema "
+                        "and returned a validated review."
+                    )
                 )
                 if value is not None
                 else "Antigravity review completion was not verified."

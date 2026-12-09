@@ -1,5 +1,9 @@
-"""Weak spots T6: a change of instructions is said once for the edition, with the way to review its passages again;
-a passage says it only when its own glossary terms changed. The rule for when a review is current is unchanged."""
+(
+    """Weak spots T6: a change of instructions is said once for the edition, with the way to review its """
+    "passages again;\n"
+    "a passage says it only when its own glossary terms changed. The rule for when a review is current is "
+    "unchanged."
+)
 
 from uuid import uuid4
 
@@ -71,8 +75,9 @@ def test_instructions_changed_without_a_save_are_told_once_and_review_again_take
     settle(services.pipeline)
     assert services.editor.state(eid, 1)['reviews'], 'The fixture reviews each translated passage.'
     assert (index(client, eid)['reviewed_before'], index(client, eid)['policy_changes']) == (0, [])
-    # A new default changes the instructions for every passage, and no save starts a check of its own: the case the
-    # weak spots review found, where every passage showed the same warning and none could be sent back.
+    # A new default changes the instructions for every passage, and no save starts a check of its own: the
+    # case the weak spots review found, where every passage showed the same warning and none could be sent
+    # back.
     monkeypatch.setattr('kanava.policies.BASELINE', 'Preserve the meaning; prefer plain English.')
     seen = index(client, eid)
     assert (seen['reviewed_before'], seen['policy_changes']) == (2, ['baseline'])
@@ -85,7 +90,8 @@ def test_instructions_changed_without_a_save_are_told_once_and_review_again_take
     ) == (2, ['baseline'], seen['counts'])
     review = services.editor.state(eid, 1)['reviews'][-1]
     assert review['policy_outdated'] and review['policy_change'] == {'parts': ['baseline'], 'terms': []}
-    # Review again starts the same check a glossary or guidelines save does; asked twice, it queues nothing twice.
+    # Review again starts the same check a glossary or guidelines save does; asked twice, it queues nothing
+    # twice.
     operation = str(uuid4())
     first = review_again(client, eid, operation)
     assert first.status_code == 200, first.text

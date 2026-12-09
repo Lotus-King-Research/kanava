@@ -101,7 +101,10 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
             if name == 'NotoSerifTibetan.ttf':
                 src = 'url("/fonts/NotoSerifTibetan.woff2") format("woff2"), ' + src
         else:
-            src = f'url(data:font/ttf;base64,{base64.b64encode(fonts[name]).decode("ascii")}) format("truetype")'
+            src = (
+                f'url(data:font/ttf;base64,{base64.b64encode(fonts[name]).decode("ascii")}) '
+                'format("truetype")'
+            )
         css.append(
             f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:{src};font-display:block}}'
         )
@@ -114,35 +117,64 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
             value = '"' + value + '"'
         bindings.append(f"{parameter.css}:{value}")
     css.append(":root{" + ";".join(bindings) + "}")
-    css.append("""
-*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}html{background:var(--background);color:var(--foreground)}
-body{margin:0;font-family:var(--target-family),"Noto Serif Tibetan",serif;font-weight:var(--target-weight);font-size:var(--target-size);line-height:var(--target-leading)}
-a{color:inherit;text-decoration:underline}a:focus-visible{outline:var(--focus-ring) solid currentColor;outline-offset:3px}
-article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) var(--margin-right) var(--margin-bottom) var(--margin-left)}
-.title{font-family:var(--heading-family),"Noto Serif Tibetan",serif;font-weight:var(--heading-weight);font-size:calc(var(--target-size) * var(--heading-scale) * var(--h1-ratio));line-height:var(--heading-leading);margin:0 0 var(--heading-after);overflow-wrap:anywhere}
-.meta,.draft-status,.preview-note{font-size:var(--note-size);margin:0 0 var(--target-spacing);white-space:pre-wrap}
-.draft-status{border:1px solid currentColor;padding:var(--pair-spacing)}
-.unit{margin:0 0 var(--publication-unit-spacing);break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere}
-.unit p,.unit h1,.unit h2,.unit h3,.unit h4,.unit h5{margin:0;white-space:pre-wrap;hyphens:none;orphans:2;widows:2}
-.unit .source{font-family:var(--bo-family),serif;font-weight:var(--bo-weight);font-size:var(--bo-size);line-height:var(--bo-leading);letter-spacing:var(--bo-tracking);margin-bottom:var(--bo-spacing)}
-.unit .target{font-family:var(--target-family),"Noto Serif Tibetan",serif;font-weight:var(--target-weight);font-size:var(--target-size);line-height:var(--target-leading);letter-spacing:var(--target-tracking);word-spacing:var(--target-word-spacing);margin-bottom:var(--target-spacing)}
-.unit .phonetic{font-family:var(--phonetic-family),"Noto Serif Tibetan",serif;font-weight:var(--phonetic-weight);font-size:var(--phonetic-size);line-height:var(--phonetic-leading);margin-bottom:var(--phonetic-spacing);color:color-mix(in srgb,var(--foreground) calc(var(--phonetic-emphasis) * 100%),var(--background))}
-.unit>*+*{margin-top:var(--pair-spacing)}
-.source-object-identity{font-size:var(--note-size)}.source-wrapper-heading{font-family:var(--heading-family);font-weight:var(--heading-weight);font-size:calc(var(--target-size) * var(--heading-scale) * var(--h2-ratio));line-height:var(--heading-leading);margin:var(--heading-before) 0 var(--heading-after)}
-.source-facsimile{margin:0}.source-facsimile img{max-width:100%;height:auto}
-.unit[data-type=verse]{margin-bottom:calc(var(--publication-unit-spacing) * var(--verse-rhythm))}
-.unit[data-type=prose]{margin-bottom:calc(var(--publication-unit-spacing) * var(--paragraph-rhythm))}
-.unit[data-format^=h]{margin-top:var(--heading-before);margin-bottom:var(--heading-after);break-after:avoid-page}
-.unit[data-format^=h] .target{font-family:var(--heading-family),"Noto Serif Tibetan",serif;font-weight:var(--heading-weight);line-height:var(--heading-leading);letter-spacing:var(--heading-tracking)}
-.unit[data-format^=h] .source{font-weight:var(--heading-weight)}
-.unit[data-format=citation]{padding-inline-start:var(--pair-spacing);border-inline-start:1px solid currentColor}
-.unit[data-format=colophon] .target{font-style:italic}
-.note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-leading);margin-top:var(--heading-before)}
-.notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}
-.provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}.provenance pre{white-space:pre-wrap}
-@media print{article{max-width:none;padding:0}.unit{display:flow-root;break-inside:avoid-page}.provenance{display:none}a{text-decoration:none}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
-""")
+    css.append(
+        "\n"
+        "*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}"
+        "html{background:var(--background);color:var(--foreground)}\n"
+        "body{margin:0;font-family:var(--target-family),\"Noto Serif Tibetan\",serif;font-"
+        "weight:var(--target-weight);font-size:var(--target-size);line-height:var(--target-leading)}\n"
+        "a{color:inherit;text-decoration:underline}a:focus-visible{outline:var(--focus-ring) solid "
+        "currentColor;outline-offset:3px}\n"
+        "article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) var(--margin-right) "
+        "var(--margin-bottom) var(--margin-left)}\n"
+        ".title{font-family:var(--heading-family),\"Noto Serif Tibetan\",serif;font-weight:var(--heading-"
+        "weight);font-size:calc(var(--target-size) * var(--heading-scale) * var(--h1-ratio));line-"
+        "height:var(--heading-leading);margin:0 0 var(--heading-after);overflow-wrap:anywhere}\n"
+        ".meta,.draft-status,.preview-note{font-size:var(--note-size);margin:0 0 var(--target-spacing);white-"
+        "space:pre-wrap}\n"
+        ".draft-status{border:1px solid currentColor;padding:var(--pair-spacing)}\n"
+        ".unit{margin:0 0 var(--publication-unit-spacing);break-inside:avoid;page-break-inside:avoid;"
+        "overflow-wrap:anywhere}\n"
+        ".unit p,.unit h1,.unit h2,.unit h3,.unit h4,.unit h5{margin:0;white-space:pre-wrap;hyphens:none;"
+        "orphans:2;widows:2}\n"
+        ".unit .source{font-family:var(--bo-family),serif;font-weight:var(--bo-weight);font-size:var(--bo-"
+        "size);line-height:var(--bo-leading);letter-spacing:var(--bo-tracking);margin-bottom:var(--bo-"
+        "spacing)}\n"
+        ".unit .target{font-family:var(--target-family),\"Noto Serif Tibetan\",serif;font-"
+        "weight:var(--target-weight);font-size:var(--target-size);line-height:var(--target-leading);letter-"
+        "spacing:var(--target-tracking);word-spacing:var(--target-word-spacing);margin-bottom:var(--target-"
+        "spacing)}\n"
+        ".unit .phonetic{font-family:var(--phonetic-family),\"Noto Serif Tibetan\",serif;font-"
+        "weight:var(--phonetic-weight);font-size:var(--phonetic-size);line-height:var(--phonetic-leading);"
+        "margin-bottom:var(--phonetic-spacing);color:color-mix(in srgb,var(--foreground) calc(var(--phonetic-"
+        "emphasis) * 100%),var(--background))}\n"
+        ".unit>*+*{margin-top:var(--pair-spacing)}\n"
+        ".source-object-identity{font-size:var(--note-size)}.source-wrapper-heading{font-"
+        "family:var(--heading-family);font-weight:var(--heading-weight);font-size:calc(var(--target-size) * "
+        "var(--heading-scale) * var(--h2-ratio));line-height:var(--heading-leading);margin:var(--heading-"
+        "before) 0 var(--heading-after)}\n"
+        ".source-facsimile{margin:0}.source-facsimile img{max-width:100%;height:auto}\n"
+        ".unit[data-type=verse]{margin-bottom:calc(var(--publication-unit-spacing) * var(--verse-rhythm))}\n"
+        ".unit[data-type=prose]{margin-bottom:calc(var(--publication-unit-spacing) * var(--paragraph-rhythm))"
+        "}\n"
+        ".unit[data-format^=h]{margin-top:var(--heading-before);margin-bottom:var(--heading-after);break-"
+        "after:avoid-page}\n"
+        ".unit[data-format^=h] .target{font-family:var(--heading-family),\"Noto Serif Tibetan\",serif;font-"
+        "weight:var(--heading-weight);line-height:var(--heading-leading);letter-spacing:var(--heading-"
+        "tracking)}\n"
+        ".unit[data-format^=h] .source{font-weight:var(--heading-weight)}\n"
+        ".unit[data-format=citation]{padding-inline-start:var(--pair-spacing);border-inline-start:1px solid "
+        "currentColor}\n"
+        ".unit[data-format=colophon] .target{font-style:italic}\n"
+        ".note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-"
+        "leading);margin-top:var(--heading-before)}\n"
+        ".notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}\n"
+        ".provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}"
+        ".provenance pre{white-space:pre-wrap}\n"
+        "@media print{article{max-width:none;padding:0}.unit{display:flow-root;break-inside:avoid-page}"
+        ".provenance{display:none}a{text-decoration:none}}\n"
+        "@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}\n"
+    )
     for rank in range(1, 6):
         for role, size in [("target", "target-size"), ("source", "bo-size")]:
             css.append(
@@ -153,7 +185,8 @@ article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) 
                 + str(rank)
                 + "-ratio))}"
             )
-    # Physical page settings use the same validated registry values; renderers can use these numeric fields directly.
+    # Physical page settings use the same validated registry values; renderers can use these numeric fields
+    # directly.
     css.append(
         "@page{size:"
         + str(values["paper-width"])
@@ -245,7 +278,9 @@ def render_html(
         + escape(document.target_language or "bo", quote=True)
         + '"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        f'<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src {font_sources}; img-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
+        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; '
+        f'style-src &#39;unsafe-inline&#39;; font-src {font_sources}; img-src data:; '
+        'base-uri &#39;none&#39;; form-action &#39;none&#39;">',
         "<title>"
         + escape(document.title)
         + "</title><style>"
@@ -281,7 +316,8 @@ def render_html(
                 '<h2 class="source-wrapper-heading">' + escape(unit.source_content.heading) + '</h2>'
             )
         parts.append(
-            f'<section class="unit" id="unit-{unit.segment_id}" data-segment="{unit.segment_id}" data-type="{unit.type}" data-format="{unit.formatting}">'
+            f'<section class="unit" id="unit-{unit.segment_id}" data-segment="{unit.segment_id}" '
+            f'data-type="{unit.type}" data-format="{unit.formatting}">'
         )
         if unit.source_content:
             parts.append(
@@ -312,7 +348,8 @@ def render_html(
             number = numbers[annotation.annotation_id]
             status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
             parts.append(
-                f'<li id="note-{number}" value="{number}"><strong>{escape(note_label(annotation, numbers) + status)}</strong>\n'
+                f'<li id="note-{number}" value="{number}">'
+                f'<strong>{escape(note_label(annotation, numbers) + status)}</strong>\n'
                 + marked_html(
                     note_text(annotation),
                     [Mark.model_validate(m) for m in annotation.data.get("body_marks", [])],

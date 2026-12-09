@@ -1,6 +1,11 @@
-"""Draws Kanava's app icon: the letter ཀ with its tsheg, from the bundled Noto Serif Tibetan (SIL OFL 1.1) at its bold
-weight, in the three palette colours. Writes the SVG sources in frontend/public/icons; scripts/app_icons.mjs renders
-the PNGs from them. Needs fontTools, without adding it to the project: uvx --from fonttools python scripts/app_icon_svgs.py"""
+(
+    """Draws Kanava's app icon: the letter ཀ with its tsheg, from the bundled Noto Serif Tibetan (SIL OFL """
+    "1.1) at its bold\n"
+    "weight, in the three palette colours. Writes the SVG sources in frontend/public/icons; scripts/"
+    "app_icons.mjs renders\n"
+    "the PNGs from them. Needs fontTools, without adding it to the project: uvx --from fonttools python "
+    "scripts/app_icon_svgs.py"
+)
 
 from pathlib import Path
 
@@ -33,13 +38,16 @@ def mark(height, centre=256.0):
     x = centre - (right - left) * scale / 2 - left * scale
     y = centre - height / 2 + top * scale
     return (
-        f'<path fill="{ink}" transform="translate({x:.2f} {y:.2f}) scale({scale:.4f} {-scale:.4f})" d="{ka["d"]}"/>'
-        f'<path fill="{accent}" transform="translate({x + ka["advance"] * scale:.2f} {y:.2f}) scale({scale:.4f} {-scale:.4f})" d="{tsheg["d"]}"/>'
+        f'<path fill="{ink}" transform="translate({x:.2f} {y:.2f}) '
+        f'scale({scale:.4f} {-scale:.4f})" d="{ka["d"]}"/>'
+        f'<path fill="{accent}" transform="translate({x + ka["advance"] * scale:.2f} {y:.2f}) '
+        f'scale({scale:.4f} {-scale:.4f})" d="{tsheg["d"]}"/>'
     )
 
 
 head = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!-- ཀ་ from Noto Serif Tibetan (SIL OFL 1.1), '
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!-- ཀ་ from Noto Serif Tibetan (SIL OFL '
+    '1.1), '
     'drawn by scripts/app_icon_svgs.py --><title>Kanava</title>'
 )
 out = root / 'frontend/public/icons'

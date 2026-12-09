@@ -98,7 +98,9 @@ def test_note_change_requires_fresh_native_review_and_retains_exact_evidence(
     assert [item for item in stale['blockers'] if item['code'] == 'AI_REVIEW_MISSING_OR_STALE'] == [
         {
             'code': 'AI_REVIEW_MISSING_OR_STALE',
-            'message': 'Review the exact accepted revision under current instructions and attached editorial notes.',
+            'message': (
+                'Review the exact accepted revision under current instructions and attached editorial notes.'
+            ),
             'translation_edition_id': eid,
             'segment_ids': [1],
         }

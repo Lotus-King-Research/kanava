@@ -436,7 +436,9 @@ def _source_draft(s, project_id, operation):
 
 
 def test_finishing_a_source_edit_keeps_every_original_object(client, mapped):
-    """A one-character correction keeps images, empty and graphic objects and every object's identity (#121)."""
+    """
+    A one-character correction keeps images, empty and graphic objects and every object's identity (#121).
+    """
     from kanava.contracts import SourceDraftAction, SourceDraftSave, SourcePassageEdit
 
     package, checked = mapped
@@ -507,7 +509,10 @@ def test_source_edits_that_would_break_an_original_object_are_refused(client, ma
 
 
 def test_the_source_draft_index_marks_each_original_object_as_fixed(client, mapped):
-    """The editor offers no split or join of an original object; its draft index says which passages are objects (#222)."""
+    (
+        """The editor offers no split or join of an original object; its draft index says which passages """
+        "are objects (#222)."
+    )
     package, _ = mapped
     result = imported(client, package)
     s = client.app.state.services

@@ -224,7 +224,10 @@ def create_app(
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;"
+                " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            ),
         )
         return response
 

@@ -76,7 +76,9 @@ class ConcordanceQuery(Model):
     complementary_tests: list[ConcordanceTest] = Field(
         default_factory=list,
         max_length=3,
-        description="Alternative evidence searches that can add up to two distinct hits to the shared result budget.",
+        description=(
+            "Alternative evidence searches that can add up to two distinct hits to the shared result budget."
+        ),
     )
     limit: Annotated[int, Field(ge=1, le=5)] = 5
     prefer_independent_usage: bool = Field(

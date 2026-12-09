@@ -161,20 +161,24 @@ async def request_keys(app, request):
 
 
 # A source can be an ancestor of an active edition and still belong to the same project.
-_SOURCE_VERSIONS = """
-    WITH RECURSIVE versions(id,project_id) AS (
-        SELECT json_extract(e.data,'$.active_text_version_id'),e.project_id FROM entities e
-        WHERE e.kind='source_edition' AND (:projects IS NULL OR e.project_id IN (SELECT value FROM json_each(:projects)))
-        UNION SELECT json_extract(e.data,'$.base_text_version_id'),e.project_id FROM entities e
-        WHERE e.kind='source_edition' AND (:projects IS NULL OR e.project_id IN (SELECT value FROM json_each(:projects)))
-        UNION SELECT json_extract(e.data,'$.text_version_id'),e.project_id FROM entities e
-        WHERE e.kind='translation_edition' AND (:projects IS NULL OR e.project_id IN (SELECT value FROM json_each(:projects)))
-        UNION SELECT json_extract(a.content,'$.parent_text_version_id'),v.project_id
-        FROM versions v JOIN records r ON r.id=v.id AND r.kind='text_version'
-        JOIN artifacts a ON a.hash=r.artifact_ref
-        WHERE json_extract(a.content,'$.parent_text_version_id') IS NOT NULL
-    )
-"""
+_SOURCE_VERSIONS = (
+    "\n"
+    "    WITH RECURSIVE versions(id,project_id) AS (\n"
+    "        SELECT json_extract(e.data,'$.active_text_version_id'),e.project_id FROM entities e\n"
+    "        WHERE e.kind='source_edition' AND (:projects IS NULL OR e.project_id IN (SELECT value FROM "
+    "json_each(:projects)))\n"
+    "        UNION SELECT json_extract(e.data,'$.base_text_version_id'),e.project_id FROM entities e\n"
+    "        WHERE e.kind='source_edition' AND (:projects IS NULL OR e.project_id IN (SELECT value FROM "
+    "json_each(:projects)))\n"
+    "        UNION SELECT json_extract(e.data,'$.text_version_id'),e.project_id FROM entities e\n"
+    "        WHERE e.kind='translation_edition' AND (:projects IS NULL OR e.project_id IN (SELECT value FROM "
+    "json_each(:projects)))\n"
+    "        UNION SELECT json_extract(a.content,'$.parent_text_version_id'),v.project_id\n"
+    "        FROM versions v JOIN records r ON r.id=v.id AND r.kind='text_version'\n"
+    "        JOIN artifacts a ON a.hash=r.artifact_ref\n"
+    "        WHERE json_extract(a.content,'$.parent_text_version_id') IS NOT NULL\n"
+    "    )\n"
+)
 
 
 def _project_ids(db, group, key, projects=None):
@@ -216,11 +220,15 @@ def _project_ids(db, group, key, projects=None):
             # Older draft and accepted-revision receipts have the exact same
             # artifact as their retained, typed passage record.
             rows = db.execute(
-                """SELECT DISTINCT e.project_id FROM operations o
-                JOIN records r ON r.artifact_ref=o.result_ref AND r.kind IN ('draft','pair_revision')
-                JOIN artifacts a ON a.hash=r.artifact_ref
-                JOIN entities e ON e.id=json_extract(a.content,'$.translation_edition_id') AND e.kind='translation_edition'
-                WHERE o.idempotency_key=?""",
+                (
+                    "SELECT DISTINCT e.project_id FROM operations o\n"
+                    "                JOIN records r ON r.artifact_ref=o.result_ref AND r.kind IN ('draft',"
+                    "'pair_revision')\n"
+                    "                JOIN artifacts a ON a.hash=r.artifact_ref\n"
+                    "                JOIN entities e ON e.id=json_extract(a.content,"
+                    "'$.translation_edition_id') AND e.kind='translation_edition'\n"
+                    "                WHERE o.idempotency_key=?"
+                ),
                 (key,),
             )
     elif group == 'proposals':
@@ -417,7 +425,8 @@ class SharedProjects:
             return await asyncio.to_thread(
                 partial(library.browse, own, query, offset, limit, order=order, show=show)
             )
-        # Owned and shared matches are paged together in one thread, each library read in one snapshot (library.page).
+        # Owned and shared matches are paged together in one thread, each library read in one snapshot
+        # (library.page).
         return await asyncio.to_thread(
             partial(library.page, [(own, None), *shared], query, offset, limit, order=order, show=show)
         )

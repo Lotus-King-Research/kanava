@@ -121,8 +121,11 @@ def test_final_layout_components_and_human_ready_requirement(published, layout):
 
 
 def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(published, monkeypatch):
-    """Weak spots E2: Publish counts what keeps the whole text from a final publication, not one preview page, and
-    says it in one word everywhere."""
+    (
+        """Weak spots E2: Publish counts what keeps the whole text from a final publication, not one """
+        "preview page, and\n"
+        "says it in one word everywhere."
+    )
     services, project, request = published
     pid, repo, final = (
         project['project']['project_id'],
@@ -149,7 +152,8 @@ def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(
         ('NOT_READY', 'segments.1', 'Not Ready under the current instructions.'),
         ('NOT_READY', 'segments.2', 'Not Ready under the current instructions.'),
     ]
-    # The problems a final publication is refused for, over the whole text, where a preview page holds one passage.
+    # The problems a final publication is refused for, over the whole text, where a preview page holds one
+    # passage.
     with pytest.raises(KanavaError) as refused:
         capture(published, 'not-ready', mode='final')
     assert refused.value.message == 'Final publication blocked. Resolve the listed problems for this layout.'

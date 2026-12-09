@@ -756,7 +756,8 @@ class Project(ArtifactModel):
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for them.
+    # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for
+    # them.
     word_matching: bool = Field(default=True, exclude_if=lambda value: value is True)
     project_id: Identity
     title: str
@@ -924,8 +925,12 @@ class ProposalDecision(Model):
 
 
 class PointDecision(Model):
-    """An answer to one of a passage's points (passage_points.py): keep the accepted wording as it is, with an optional
-    reason, or withdraw that answer. Asking the translator is a note about the point (ThreadPost.point_id)."""
+    (
+        """An answer to one of a passage's points (passage_points.py): keep the accepted wording as it is, """
+        "with an optional\n"
+        "reason, or withdraw that answer. Asking the translator is a note about the point "
+        "(ThreadPost.point_id)."
+    )
 
     operation_id: Identity
     outcome: Literal["keep", "reopen"]

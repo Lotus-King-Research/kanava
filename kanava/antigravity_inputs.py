@@ -37,12 +37,16 @@ def prepare(directory: Path, payload: bytes):
                 'sha256': digest(part['data']),
                 'byte_start': part['start'],
                 'byte_end': part['end'],
-                'description': 'Ordered UTF-8 fragment of the complete JSON review request: Tibetan, translation, policy and evidence.',
+                'description': (
+                    'Ordered UTF-8 fragment of the complete JSON review request: Tibetan, translation, '
+                    'policy and evidence.'
+                ),
             }
             for index, (path, part) in enumerate(files.items(), 1)
         ],
         'available_inputs': 'These are all available inputs. Read every named file completely, in order. '
-        'They are consecutive fragments of one JSON request; concatenate their text without adding characters. '
+        'They are consecutive fragments of one JSON request; concatenate their text without adding '
+        'characters. '
         'Then follow that request’s review instructions and return its structured verdict with finish. '
         'Use only the named file reads and finish; do not search for other files.',
     }

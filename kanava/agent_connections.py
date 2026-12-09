@@ -153,7 +153,10 @@ def _name(value):
     if not isinstance(value, str) or not PROFILE_NAME.fullmatch(value):
         _fail(
             "CONNECTION_NAME_INVALID",
-            "Use a connection name of 1–64 letters, digits, underscores or hyphens, starting with a letter or digit.",
+            (
+                "Use a connection name of 1–64 letters, digits, underscores or hyphens, starting with a "
+                "letter or digit."
+            ),
         )
     return value
 
@@ -168,7 +171,10 @@ def _check_file(fd):
     ):
         _fail(
             "CREDENTIAL_PERMISSIONS",
-            "Connection files must be owned private regular files (mode 0600), without symlinks or hard links.",
+            (
+                "Connection files must be owned private regular files (mode 0600), without symlinks or hard "
+                "links."
+            ),
         )
 
 
@@ -178,12 +184,18 @@ def _read_file(path, *, directory=None, limit=4096):
     except FileNotFoundError:
         _fail(
             "CREDENTIAL_MISSING",
-            "The selected connection file is missing. Reconfigure that connection; another credential will not be substituted.",
+            (
+                "The selected connection file is missing. Reconfigure that connection; another credential "
+                "will not be substituted."
+            ),
         )
     except OSError:
         _fail(
             "CREDENTIAL_PERMISSIONS",
-            "The selected connection file cannot be opened safely. Check its ownership, permissions and symlinks.",
+            (
+                "The selected connection file cannot be opened safely. Check its ownership, permissions and "
+                "symlinks."
+            ),
         )
     try:
         _check_file(fd)
@@ -233,7 +245,10 @@ def _directory(path, *, parent=None, create=False):
             else:
                 _fail(
                     "CREDENTIAL_PERMISSIONS",
-                    "Make the Kanava connection directory private (chmod 700) before using saved connections.",
+                    (
+                        "Make the Kanava connection directory private (chmod 700) before using saved "
+                        "connections."
+                    ),
                 )
         return fd
     except BaseException:
@@ -257,7 +272,10 @@ def _store(*, write=False):
             # turn its command into an anonymous request to the local service.
             _fail(
                 "CREDENTIAL_PERMISSIONS",
-                "The saved connection configuration cannot be inspected safely. Check its directory permissions; no fallback connection was used.",
+                (
+                    "The saved connection configuration cannot be inspected safely. Check its directory "
+                    "permissions; no fallback connection was used."
+                ),
             )
     directory = _directory(root, create=write)
     lock = None
@@ -423,13 +441,19 @@ def resolve(args, *, name=None):
                 if target != profile["base_url"]:
                     _fail(
                         "CONNECTION_ORIGIN_MISMATCH",
-                        "The requested origin differs from the saved connection. Choose another profile or use --no-profile explicitly.",
+                        (
+                            "The requested origin differs from the saved connection. Choose another profile "
+                            "or use --no-profile explicitly."
+                        ),
                         **{"profile": selected, "base_url": target},
                     )
                 if any(key in os.environ for key in LEGACY_ENV):
                     _fail(
                         "CREDENTIAL_CONFLICT",
-                        "A saved profile cannot be mixed with KANAVA_TOKEN or KANAVA_TOKEN_FILE. Unset those variables, or use --no-profile with the intended origin.",
+                        (
+                            "A saved profile cannot be mixed with KANAVA_TOKEN or KANAVA_TOKEN_FILE. Unset "
+                            "those variables, or use --no-profile with the intended origin."
+                        ),
                     )
                 return Connection(target, _read_managed(directory, profile), "profile", selected, profile)
     target = base if base is not None else "http://127.0.0.1:8743"
@@ -504,7 +528,10 @@ def _identity(value, token, *, persistent=False):
     elif persistent:
         _fail(
             "PERSISTENT_AGENT_REQUIRED",
-            "Use a named persistent agent grant issued with the operator issue-agent command. Legacy 30-day tokens remain available through the documented environment interface.",
+            (
+                "Use a named persistent agent grant issued with the operator issue-agent command. Legacy 30-"
+                "day tokens remain available through the documented environment interface."
+            ),
         )
     return result
 
@@ -519,7 +546,10 @@ def verify(client, connection, request):
         if actual != (expected["account_id"], expected["library"], expected["credential_id"]):
             _fail(
                 "CONNECTION_IDENTITY_MISMATCH",
-                "The selected credential identifies a different account, library or grant. Reconfigure explicitly; no workflow operation was sent.",
+                (
+                    "The selected credential identifies a different account, library or grant. Reconfigure "
+                    "explicitly; no workflow operation was sent."
+                ),
             )
     return account
 
@@ -715,7 +745,10 @@ def register(commands):
     use.add_argument("name")
     status = commands.add_parser(
         "connection-status",
-        help="Check the selected origin, actual account, fixed library and agent grant without showing credentials.",
+        help=(
+            "Check the selected origin, actual account, fixed library and agent grant without showing "
+            "credentials."
+        ),
     )
     status.add_argument("name", nargs="?")
     status.add_argument("--base-url", default=argparse.SUPPRESS)

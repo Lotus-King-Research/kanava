@@ -262,7 +262,8 @@ class CarryForward:
                 else:
                     head, draft = plan['head'], plan['draft']
                     # The checkpoint must not change the passage's governing instructions. English made under
-                    # earlier instructions remains as outdated as it already was; it is never made current here.
+                    # earlier instructions remains as outdated as it already was; it is never made current
+                    # here.
                     preserved = parent_policy.equivalent(destination, segment.source_text)
                     head_current = bool(
                         head
@@ -553,7 +554,9 @@ class CarryForward:
                     Diagnostic(
                         code='ALIGNMENT_INCOMPLETE',
                         path='alignment',
-                        message='The earlier alignment could not be carried forward. Align this passage again.',
+                        message=(
+                            'The earlier alignment could not be carried forward. Align this passage again.'
+                        ),
                     )
                 ]
         return marks, source, alignment, diagnostics
@@ -635,7 +638,9 @@ class CarryForward:
         return record_id
 
     def apply(self, db, parent_id, child_id, lineage_ref, operation_id):
-        """Carry eligible English into a child edition inside the caller's transaction and retain the report."""
+        """
+        Carry eligible English into a child edition inside the caller's transaction and retain the report.
+        """
         parent, child = self.w.edition(db, parent_id), self.w.edition(db, child_id)
         lineage = self.r.document(db, lineage_ref)
         if (
@@ -678,7 +683,8 @@ class CarryForward:
             if prior.get(sid, {}).get('outcome') == 'carried':
                 entry = prior[sid]  # A retry or resumed run never carries the same passage twice.
             elif self.w.head(db, child_id, sid) or self._draft(db, child_id, sid)[0]:
-                # Never overwrite destination work. Native translation treats it like any passage holding a draft.
+                # Never overwrite destination work. Native translation treats it like any passage holding a
+                # draft.
                 entry.update(outcome='kept', reason='destination_edited')
             elif plan['reason'] is None:
                 # Every check precedes the first write, so a passage is carried completely or not at all.
@@ -775,7 +781,9 @@ class CarryForward:
         }
 
     def run(self, edition_id, request: MemoryCarryForward):
-        """Carry (or resume carrying) eligible English into an existing child edition. Idempotent per operation."""
+        """
+        Carry (or resume carrying) eligible English into an existing child edition. Idempotent per operation.
+        """
         payload = {'edition_id': edition_id, 'request': request.model_dump()}
         with self.r.transaction() as db:
             prior = self.r.operation(db, request.operation_id, payload)
@@ -803,8 +811,9 @@ class CarryForward:
         provenance = self.r.document(db, provenance_ref)
         origin = provenance['origin']
         edition = self.w.edition(db, origin['translation_edition_id'])
-        # Whether the carried English matches the edition's glossary and guidelines as they are now: a later edit to
-        # them makes it outdated, whatever the checkpoint found. The checkpoint's own finding stays as history.
+        # Whether the carried English matches the edition's glossary and guidelines as they are now: a later
+        # edit to them makes it outdated, whatever the checkpoint found. The checkpoint's own finding stays as
+        # history.
         policy_current = self._equivalent(
             db, value.get('policy_snapshot_ref'), destination, segment.source_text, matchers
         )
@@ -905,8 +914,8 @@ class CarryForward:
     def use(self, edition_id, segment_id, request: MemoryReuse):
         """Apply one offered suggestion through native memory reuse; its draft guards protect newer work."""
         with self.r.connection() as db:
-            # A retry of an operation already applied gets its answer from native reuse, even once a later report
-            # no longer offers the wording.
+            # A retry of an operation already applied gets its answer from native reuse, even once a later
+            # report no longer offers the wording.
             retried = db.execute(
                 'SELECT 1 FROM operations WHERE idempotency_key=?', (request.operation_id,)
             ).fetchone()

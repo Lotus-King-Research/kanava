@@ -14,7 +14,10 @@ from .integrity import digest, json_bytes
 from .policy_prose import semantic_entry
 from .storage import SHARED_PROJECT, editor_actor, now
 
-BASELINE = "Preserve the source's meaning, qualifications, negation and uncertainty. Use modern, readable language. User style is otherwise unspecified."
+BASELINE = (
+    "Preserve the source's meaning, qualifications, negation and uncertainty. Use modern, readable language. "
+    "User style is otherwise unspecified."
+)
 
 
 def selection(r, db, project_id):
@@ -306,10 +309,15 @@ class Policies:
             return {"policy_id": policy_id, "active": policy['active'], "editions": items}
 
     def inputs(self, db, edition: TranslationEdition) -> str:
-        """Identify everything effective() reads for an edition, without reading the collections. Only shared
-        collections and those of the edition's own project can apply to it, and both are indexed by project.
-        Policies and settings change only by retaining a new record, so equal record ids give an equal effective
-        policy. Keep this in step with effective() and the reference dictionary policy it includes."""
+        (
+            """Identify everything effective() reads for an edition, without reading the collections. Only """
+            "shared\n"
+            "collections and those of the edition's own project can apply to it, and both are indexed by "
+            "project.\n"
+            "Policies and settings change only by retaining a new record, so equal record ids give an equal "
+            "effective\n"
+            "policy. Keep this in step with effective() and the reference dictionary policy it includes."
+        )
         from .dictionary_access import KEY as DICTIONARIES
 
         policies = db.execute(
@@ -388,7 +396,8 @@ class Policies:
                 and shared is not None
                 and collection["policy_id"] not in shared
             ):
-                sections = {}  # A glossary-only choice does not enable otherwise excluded shared instructions.
+                # A glossary-only choice does not enable otherwise excluded shared instructions.
+                sections = {}
             if sections:
                 guides.append(
                     {"collection_id": collection["policy_id"], "precedence": rank, "sections": sections}
@@ -489,8 +498,11 @@ class Policies:
         }
 
     def checks(self, snapshot: dict, source: str, target: str, *, forms: bool = False) -> list[dict]:
-        """Glossary checks of a translation. With forms, each also names the rendering it is about, for the Review tab
-        (weak spots T9); what model requests and retained records hold is unchanged."""
+        (
+            """Glossary checks of a translation. With forms, each also names the rendering it is about, """
+            "for the Review tab\n"
+            "(weak spots T9); what model requests and retained records hold is unchanged."
+        )
         findings = []
         folded = target.casefold()
 
@@ -512,7 +524,10 @@ class Policies:
                         "entry_id": entry["entry_id"],
                         "headword": entry["headword"],
                         **({"form": entry["preferred"]} if forms else {}),
-                        "message": f"Preferred rendering '{entry['preferred']}' was not found; review context and inflection.",
+                        "message": (
+                            f"Preferred rendering '{entry['preferred']}' was not found; "
+                            "review context and inflection."
+                        ),
                     }
                 )
             for form in entry["discouraged"]:
@@ -569,7 +584,9 @@ class Policies:
                         'entity_version': row['version'],
                     }
                     for row in db.execute(
-                        "SELECT json_remove(data,'$.entries') data,json_array_length(data,'$.entries') entry_count,version FROM entities WHERE kind='policy' ORDER BY updated_at DESC,id"
+                        "SELECT json_remove(data,'$.entries') data,json_array_length(data,'$.entries') "
+                        "entry_count,version FROM entities WHERE kind='policy' ORDER BY updated_at DESC,"
+                        "id"
                     )
                 ]
             return self.r.entities(db, "policy")

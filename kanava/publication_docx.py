@@ -462,6 +462,7 @@ def render(document, style, fonts, assets=None):
                 or value in {0xFFFE, 0xFFFF}
             ):
                 raise UnrepresentableText(
-                    f"Word cannot represent U+{value:04X}. The original text is retained; use Text or Markdown for an exact export."
+                    f"Word cannot represent U+{value:04X}. The original text is retained; "
+                    "use Text or Markdown for an exact export."
                 )
     return Writer(document, style["values"], fonts, assets).render()

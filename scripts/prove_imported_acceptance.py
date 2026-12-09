@@ -1,10 +1,13 @@
-"""Browser-free evidence for accepting imported English, read only through the supported local API.
-
-    snapshot  BASE_URL EDITION_ID OUTPUT.json   exact English, marks, source objects and mappings, before a run
-    report    BASE_URL EDITION_ID BEFORE.json OUTPUT.json   compare after a run; model calls and token usage
-
-Run it against an isolated local library (``kanava --library NEW_DIR``). It never writes to the library.
-"""
+(
+    """Browser-free evidence for accepting imported English, read only through the supported local API.\n"""
+    "\n"
+    "    snapshot  BASE_URL EDITION_ID OUTPUT.json   exact English, marks, source objects and mappings, "
+    "before a run\n"
+    "    report    BASE_URL EDITION_ID BEFORE.json OUTPUT.json   compare after a run; model calls and token "
+    "usage\n"
+    "\n"
+    "Run it against an isolated local library (``kanava --library NEW_DIR``). It never writes to the library."
+)
 
 import hashlib
 import json
@@ -72,8 +75,11 @@ def passages(client, edition_id, total):
 
 
 def notes(client, project_id):
-    """Imported notes keep their importer attribution, identity, state and exact body. Native notes an editor adds
-    later are not imported notes, so they never count here."""
+    (
+        """Imported notes keep their importer attribution, identity, state and exact body. Native notes an """
+        "editor adds\n"
+        "later are not imported notes, so they never count here."
+    )
     return sorted(
         [
             item['annotation_id'],
@@ -246,7 +252,8 @@ def report(base_url, edition_id, before_path, output):
                 'created_at': d['job']['created_at'],
                 'updated_at': d['job']['updated_at'],
                 'stage': (d['run'] or {}).get('current_stage'),
-                # Alignment time: first model step to the last step's settlement (a queued run waits its turn).
+                # Alignment time: first model step to the last step's settlement (a queued run waits its
+                # turn).
                 'first_step_at': min((s['created_at'] for s in d['steps']), default=None),
                 'last_step_at': max((s['updated_at'] for s in d['steps']), default=None),
             }

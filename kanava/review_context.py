@@ -364,7 +364,10 @@ class ReviewContext:
 
         resources = {}
         for row in db.execute(
-            "SELECT id,kind,record_id FROM entities WHERE project_id=? AND kind IN ('bibliography','witness') ORDER BY kind,id",
+            (
+                "SELECT id,kind,record_id FROM entities WHERE project_id=? AND kind IN ('bibliography',"
+                "'witness') ORDER BY kind,id"
+            ),
             (edition.project_id,),
         ):
             value, _ = self.r.entity(db, row['id'], kind=row['kind'])
@@ -624,8 +627,13 @@ class ReviewContext:
                 'unavailable': unavailable,
                 'image_bytes_supplied': False,
                 'reference_urls_fetched': False,
-                'project_resources_scope': 'all active project bibliography/witnesses plus exact note-linked versions',
-                'comparison_attribution': 'Structured bibliography authors use stable aliases; exact audit refs and locators remain available. Titles and prose may identify a source; blindness is not asserted.',
+                'project_resources_scope': (
+                    'all active project bibliography/witnesses plus exact note-linked versions'
+                ),
+                'comparison_attribution': (
+                    'Structured bibliography authors use stable aliases; exact audit refs and locators '
+                    'remain available. Titles and prose may identify a source; blindness is not asserted.'
+                ),
             },
         }
 

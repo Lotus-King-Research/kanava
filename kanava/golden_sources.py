@@ -61,7 +61,8 @@ class WitnessInput(Model):
             and not (self.extract and self.facsimile_url)
         ):
             raise ValueError(
-                "An included witness needs Unicode text, an e-text URL, or a facsimile selected for extraction."
+                "An included witness needs Unicode text, an e-text URL, or a facsimile selected for "
+                "extraction."
             )
         return self
 

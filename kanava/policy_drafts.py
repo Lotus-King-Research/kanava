@@ -124,11 +124,16 @@ class PolicyDrafts:
         with self.r.connection() as db:
             edition = self.w.edition(db, edition_id)
             rows = db.execute(
-                """SELECT rowid,id,version,updated_at,json_extract(data,'$.client_id') client_id,
-                json_extract(data,'$.policy.policy_id') policy_id,json_extract(data,'$.policy.name') name,
-                json_extract(data,'$.policy.revision') base_revision,json_array_length(json_extract(data,'$.policy.entries')) entry_count
-                FROM entities WHERE kind='policy_draft' AND json_extract(data,'$.state')='active'
-                AND """
+                (
+                    "SELECT rowid,id,version,updated_at,json_extract(data,'$.client_id') client_id,\n"
+                    "                json_extract(data,'$.policy.policy_id') policy_id,json_extract(data,"
+                    "'$.policy.name') name,\n"
+                    "                json_extract(data,'$.policy.revision') base_revision,"
+                    "json_array_length(json_extract(data,'$.policy.entries')) entry_count\n"
+                    "                FROM entities WHERE kind='policy_draft' AND json_extract(data,'$.state')"
+                    "='active'\n"
+                    "                AND "
+                )
                 + DRAFT_SCOPE
                 + """
                 AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?""",

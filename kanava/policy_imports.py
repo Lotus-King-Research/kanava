@@ -147,7 +147,8 @@ class PolicyImports:
                     'selections': [
                         dict(row)
                         for row in db.execute(
-                            "SELECT scope,version,data FROM settings WHERE key='shared_policies' ORDER BY scope"
+                            "SELECT scope,version,data FROM settings WHERE key='shared_policies' ORDER "
+                            "BY scope"
                         )
                     ],
                 }
@@ -249,7 +250,8 @@ class PolicyImports:
                         continue
                     if entry['entry_id'] in ids:
                         raise ValueError(
-                            'Entry ID is repeated. Skip identical entries, or leave Entry ID unmapped to generate distinct IDs.'
+                            'Entry ID is repeated. Skip identical entries, or leave Entry ID unmapped to '
+                            'generate distinct IDs.'
                         )
                     ids.add(entry['entry_id'])
                     entries.append(entry)

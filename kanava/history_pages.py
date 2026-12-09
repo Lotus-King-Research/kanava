@@ -88,7 +88,8 @@ class HistoryPages:
                     attempts = []
                     for (ref,) in db.execute(
                         "SELECT artifact_ref FROM events WHERE entity_id=? "
-                        "AND kind IN ('execution.finished','execution.recovered') ORDER BY sequence DESC LIMIT 6",
+                        "AND kind IN ('execution.finished','execution.recovered') ORDER BY sequence DESC "
+                        "LIMIT 6",
                         (step['request_id'],),
                     ):
                         event = self.r.document(db, ref)
@@ -130,9 +131,13 @@ class HistoryPages:
             }
 
     def _scope(self, db, job):
-        """What a run worked on, from its payload: the editions by name and, for a run about one passage (a review,
-        a fix, an alignment, a note reply), that passage, so each Processing line says which run was which
-        (coherence review W5)."""
+        (
+            """What a run worked on, from its payload: the editions by name and, for a run about one """
+            "passage (a review,\n"
+            "a fix, an alignment, a note reply), that passage, so each Processing line says which run was "
+            "which\n"
+            "(coherence review W5)."
+        )
         try:
             payload = json.loads(job['payload'] or '{}')
         except (TypeError, ValueError):

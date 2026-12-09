@@ -401,8 +401,8 @@ class PassageFixes:
     @staticmethod
     def backfill_heads(db, project_id, after, limit, edition_id):
         """The next current heads with an AI review, in key order: what switching Auto-fix on can take up."""
-        # Every current head is returned, `reviewed` saying whether an AI review exists to start from: a sparsely
-        # reviewed project then costs a chunk its heads, never a scan for the next reviewed one.
+        # Every current head is returned, `reviewed` saying whether an AI review exists to start from: a
+        # sparsely reviewed project then costs a chunk its heads, never a scan for the next reviewed one.
         editions = switch_editions(db, project_id, after, edition_id)
         return next_heads(
             db,
@@ -643,8 +643,11 @@ class PassageFixes:
         if execution.attempt_id not in step.attempt_ids:
             step.attempt_ids.append(execution.attempt_id)
         if not db.execute(
-            """SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
-                WHERE e.entity_id=? AND e.kind='execution.finished' AND json_extract(a.content,'$.attempt_id')=?""",
+            (
+                "SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref\n"
+                "                WHERE e.entity_id=? AND e.kind='execution.finished' AND "
+                "json_extract(a.content,'$.attempt_id')=?"
+            ),
             (step.request_id, execution.attempt_id),
         ).fetchone():
             self.w.audit(
@@ -665,7 +668,8 @@ class PassageFixes:
         current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
         if current.state != 'completed':
             if execution is not None:
-                # The job history shows the member's attempt and why it stopped, as for an unbatched correction.
+                # The job history shows the member's attempt and why it stopped, as for an unbatched
+                # correction.
                 self._member_attempt(db, current, execution)
                 # A pause is not a failed attempt: resuming applies the same saved response.
                 if error.code != 'EXECUTION_CANCELLED':
@@ -727,21 +731,27 @@ class PassageFixes:
             # Match the exact child request in saved batch inputs, independent of
             # which passages are claimed together after a restart or settings change.
             retained = db.execute(
-                """SELECT json_extract(response.content,'$.attempt_id') AS attempt_id,
-                    parent_step.id AS step_id, receipt.result_ref AS receipt
-                FROM jobs j JOIN entities parent_step ON parent_step.project_id=j.run_id AND parent_step.kind='run_step'
-                JOIN records request ON request.id=json_extract(parent_step.data,'$.request_id')
-                JOIN artifacts input ON input.hash=request.artifact_ref
-                JOIN artifacts context ON context.hash=json_extract(input.content,'$.context_ref')
-                JOIN events done ON done.entity_id=request.id AND done.kind='execution.finished'
-                JOIN artifacts response ON response.hash=done.artifact_ref
-                LEFT JOIN operations receipt ON receipt.idempotency_key=request.id
-                WHERE j.project_id=? AND j.kind='passage_fix'
-                  AND json_extract(parent_step.data,'$.key') LIKE ?
-                  AND json_extract(response.content,'$.status')='completed'
-                  AND EXISTS (SELECT 1 FROM json_each(context.content,'$.items') m
-                              WHERE json_extract(m.value,'$.request_id')=?)
-                ORDER BY done.sequence DESC LIMIT 1""",
+                (
+                    "SELECT json_extract(response.content,'$.attempt_id') AS attempt_id,\n"
+                    "                    parent_step.id AS step_id, receipt.result_ref AS receipt\n"
+                    "                FROM jobs j JOIN entities parent_step ON "
+                    "parent_step.project_id=j.run_id AND parent_step.kind='run_step'\n"
+                    "                JOIN records request ON request.id=json_extract(parent_step.data,"
+                    "'$.request_id')\n"
+                    "                JOIN artifacts input ON input.hash=request.artifact_ref\n"
+                    "                JOIN artifacts context ON context.hash=json_extract(input.content,"
+                    "'$.context_ref')\n"
+                    "                JOIN events done ON done.entity_id=request.id AND "
+                    "done.kind='execution.finished'\n"
+                    "                JOIN artifacts response ON response.hash=done.artifact_ref\n"
+                    "                LEFT JOIN operations receipt ON receipt.idempotency_key=request.id\n"
+                    "                WHERE j.project_id=? AND j.kind='passage_fix'\n"
+                    "                  AND json_extract(parent_step.data,'$.key') LIKE ?\n"
+                    "                  AND json_extract(response.content,'$.status')='completed'\n"
+                    "                  AND EXISTS (SELECT 1 FROM json_each(context.content,'$.items') m\n"
+                    "                              WHERE json_extract(m.value,'$.request_id')=?)\n"
+                    "                ORDER BY done.sequence DESC LIMIT 1"
+                ),
                 (action.run.project_id, f'{step.operation}:fix:batch:%', step.request_id),
             ).fetchone()
             if not retained:
@@ -870,7 +880,10 @@ class PassageFixes:
                     ).fetchone()[0]
                     if retry_at is not None:
                         db.executemany(
-                            "UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=? AND state='running'",
+                            (
+                                "UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=? "
+                                "AND state='running'"
+                            ),
                             ((retry_at, action.run.job_id) for action, _, _ in prepared.values()),
                         )
             return runnable, {action.run.job_id: error for action, _, _ in prepared.values()}

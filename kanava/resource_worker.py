@@ -154,7 +154,8 @@ class ResourceWorker:
     def run_next(self):
         with self.r.transaction() as db:
             row = db.execute(
-                "SELECT id FROM entities WHERE kind='dictionary_task' AND json_extract(data,'$.state')='queued' ORDER BY updated_at,id LIMIT 1"
+                "SELECT id FROM entities WHERE kind='dictionary_task' AND json_extract(data,"
+                "'$.state')='queued' ORDER BY updated_at,id LIMIT 1"
             ).fetchone()
             if not row:
                 return False
@@ -229,7 +230,9 @@ class ResourceWorker:
                 error=Diagnostic(
                     code="RESOURCE_FAILURES",
                     path="sources",
-                    message=f"{len(failures)} dictionaries need attention. Retry preserves installed sources.",
+                    message=(
+                        f"{len(failures)} dictionaries need attention. Retry preserves installed sources."
+                    ),
                 )
                 if failures
                 else None,

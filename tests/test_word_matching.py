@@ -1,9 +1,12 @@
-"""Word matching is the project's own setting, chosen at setup and switchable later.
-
-Off: a passage is accepted, marked Ready (by a human) and carried across a source checkpoint without word links,
-translation is asked for none, and imported English is accepted without any model call. On is the default, and
-every existing project keeps it.
-"""
+(
+    """Word matching is the project's own setting, chosen at setup and switchable later.\n"""
+    "\n"
+    "Off: a passage is accepted, marked Ready (by a human) and carried across a source checkpoint without "
+    "word links,\n"
+    "translation is asked for none, and imported English is accepted without any model call. On is the "
+    "default, and\n"
+    "every existing project keeps it."
+)
 
 import json
 
@@ -248,7 +251,10 @@ def test_switching_off_settles_waiting_word_linking_without_a_model_call(library
     [waiting] = jobs(s, 'alignment')
     with s.workspace.repo.transaction() as db:  # Due now rather than after the editor's short pause.
         db.execute(
-            "UPDATE jobs SET payload=json_set(payload,'$.available_at','2000-01-01T00:00:00.000Z') WHERE id=?",
+            (
+                "UPDATE jobs SET payload=json_set(payload,'$.available_at','2000-01-01T00:00:00.000Z') WHERE "
+                "id=?"
+            ),
             (waiting['id'],),
         )
     switch(s, p['project']['project_id'], False)

@@ -96,7 +96,10 @@ def test_policy_cache_is_bounded_without_truncating_matching():
 
 
 def test_glossary_checks_name_their_rendering_only_when_asked(library):
-    """The Review tab asks which rendering a check is about; model requests and retained records keep their shape (#393)."""
+    (
+        """The Review tab asks which rendering a check is about; model requests and retained records keep """
+        "their shape (#393)."
+    )
     s, _, _, _ = library
     entries = [
         {

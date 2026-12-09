@@ -1,11 +1,19 @@
-"""A passage's points: what the current review, the translator and Kanava's checks raise about its accepted wording.
-
-Every point can be answered the same way (Q13 in docs/history/WEAK-SPOTS-20261207.md): its suggested wording used, the
-wording kept as it is (with an optional reason), the translator asked, or a reply written. Points that name the same
-words merge into one point with every voice, answered once (T5). A decision is recorded per point and attributed to
-whoever made it. It is bound to the accepted revision and to the exact evidence it answered, so a new revision or a new
-review makes new points and an old decision never carries over to them. Marking Ready keeps what is still open and
-records it so; withdrawing Ready withdraws those records and nothing else (Q14)."""
+(
+    """A passage's points: what the current review, the translator and Kanava's checks raise about its """
+    "accepted wording.\n"
+    "\n"
+    "Every point can be answered the same way (Q13 in docs/history/WEAK-SPOTS-20261207.md): its suggested "
+    "wording used, the\n"
+    "wording kept as it is (with an optional reason), the translator asked, or a reply written. Points that "
+    "name the same\n"
+    "words merge into one point with every voice, answered once (T5). A decision is recorded per point and "
+    "attributed to\n"
+    "whoever made it. It is bound to the accepted revision and to the exact evidence it answered, so a new "
+    "revision or a new\n"
+    "review makes new points and an old decision never carries over to them. Marking Ready keeps what is "
+    "still open and\n"
+    "records it so; withdrawing Ready withdraws those records and nothing else (Q14)."
+)
 
 import json
 import re
@@ -19,9 +27,13 @@ REASON_LIMIT = 2000
 
 
 def _suggestion(finding, revision, proposals, matched):
-    """The suggestion a finding made, among the passage's suggestions: made on the same revision, with the same reason and
-    wording and, for a finding on one span, the same span. The newest answers first, so an earlier round's suggestion stays
-    with that round; each suggestion answers one finding."""
+    (
+        """The suggestion a finding made, among the passage's suggestions: made on the same revision, with """
+        "the same reason and\n"
+        "wording and, for a finding on one span, the same span. The newest answers first, so an earlier "
+        "round's suggestion stays\n"
+        "with that round; each suggestion answers one finding."
+    )
     if not finding or finding.get("suggestion") is None:
         return None
     spans = finding["target_spans"]
@@ -42,8 +54,11 @@ def _suggestion(finding, revision, proposals, matched):
 
 
 def _alignment_words(head, path, tokens):
-    """The words an alignment check is about (weak spots T9): its group's Tibetan tokens and English spans, one span per
-    run of words with only spaces between them. Nothing for any other check."""
+    (
+        """The words an alignment check is about (weak spots T9): its group's Tibetan tokens and English """
+        "spans, one span per\n"
+        "run of words with only spaces between them. Nothing for any other check."
+    )
     match = re.fullmatch(r"alignment\[(\d+)\]", path or "")
     groups = head.get("alignment") or []
     if not match or not tokens or int(match.group(1)) >= len(groups):
@@ -61,9 +76,14 @@ def _alignment_words(head, path, tokens):
 
 
 def voices(head, reviews, diagnostics, terminology, conflicts, proposals=(), target_tokens=None):
-    """Everything said about the accepted wording that is still owed an answer, in the order the Review tab tells it:
-    the current reviews' findings, the translator's own doubts, then Kanava's checks. A check about aligned words names
-    them, so it joins any finding about the same words (T5); a glossary check names its term and rendering (T9)."""
+    (
+        """Everything said about the accepted wording that is still owed an answer, in the order the """
+        "Review tab tells it:\n"
+        "the current reviews' findings, the translator's own doubts, then Kanava's checks. A check about "
+        "aligned words names\n"
+        "them, so it joins any finding about the same words (T5); a glossary check names its term and "
+        "rendering (T9)."
+    )
     found, matched = [], set()
     for review in reviews:
         if review.get("superseded") or (review["outcome"] == "pass" and not review["findings"]):
@@ -157,9 +177,13 @@ def _overlaps(a, b):
 
 
 def merge(found, *, checks_join=True):
-    """Voices that name overlapping words are one point, a check about aligned words too (T5). Voices about no words in
-    particular, the whole passage, stay apart. Without `checks_join`, as points were made before #393, every check stays
-    apart."""
+    (
+        """Voices that name overlapping words are one point, a check about aligned words too (T5). Voices """
+        "about no words in\n"
+        "particular, the whole passage, stay apart. Without `checks_join`, as points were made before #393, "
+        "every check stays\n"
+        "apart."
+    )
     groups = []
     for order, voice in enumerate(found):
         anchored = (checks_join or voice["kind"] != "check") and bool(
@@ -188,8 +212,12 @@ def merge(found, *, checks_join=True):
 
 
 def _identity(voice, *, legacy=False):
-    """What a voice says, as its point's id binds it: all but when it was said. A check's place among the checks is left
-    out, so a new check never renames the points after it (#393); `legacy` keeps it, as ids made before did."""
+    (
+        """What a voice says, as its point's id binds it: all but when it was said. A check's place among """
+        "the checks is left\n"
+        "out, so a new check never renames the points after it (#393); `legacy` keeps it, as ids made before "
+        "did."
+    )
     return {
         key: value
         for key, value in voice.items()
@@ -210,10 +238,15 @@ LEGACY_PLACES = 32
 
 
 def _legacy(decisions, orphans, pair_ref, group, places):
-    """The answer recorded on a check before #393, when its place among the checks named its point. That place may have
-    moved since, or two identical checks become one (#396), so any earlier place counts; the first answered one wins.
-    Only a point that was one check then is looked for: a finding or a doubt kept its id, and a point that joins voices
-    was not one point before."""
+    (
+        """The answer recorded on a check before #393, when its place among the checks named its point. """
+        "That place may have\n"
+        "moved since, or two identical checks become one (#396), so any earlier place counts; the first "
+        "answered one wins.\n"
+        "Only a point that was one check then is looked for: a finding or a doubt kept its id, and a point "
+        "that joins voices\n"
+        "was not one point before."
+    )
     if not orphans or len(group) != 1 or group[0]["kind"] != "check":
         return None
     for index in range(places + LEGACY_PLACES):
@@ -259,8 +292,12 @@ def _open(decision):
 
 
 def _save(repo, workspace, db, edition_id, segment_id, pair_ref, current, changes, basis):
-    """Apply decisions and withdrawals to the current points' record, in the caller's transaction, and audit them. The
-    record also says how many points stay open, and of which review (basis), for the counts that read many passages."""
+    (
+        """Apply decisions and withdrawals to the current points' record, in the caller's transaction, and """
+        "audit them. The\n"
+        "record also says how many points stay open, and of which review (basis), for the counts that read "
+        "many passages."
+    )
     decisions, version = _record(repo, db, edition_id, segment_id, pair_ref)
     # A decision recorded under the id its point had before #393 moves to the point's id.
     decisions = {
@@ -347,8 +384,12 @@ def decide(
     resolved=(),
     basis=None,
 ):
-    """Record keep or ask on one current point, or withdraw its decision with reopen. Keeping the wording declines the
-    point's suggestions and resolves the notes about it; the record names them, so reopening can open them again."""
+    (
+        """Record keep or ask on one current point, or withdraw its decision with reopen. Keeping the """
+        "wording declines the\n"
+        "point's suggestions and resolves the notes about it; the record names them, so reopening can open "
+        "them again."
+    )
     point = current_point(current, point_id)
     reason = strict_text(reason).strip()
     if len(reason) > REASON_LIMIT:
@@ -374,8 +415,11 @@ def decide(
 
 
 def keep_open(repo, workspace, db, edition_id, segment_id, pair_ref, current, ready_event_id, basis=None):
-    """Ready keeps the wording: every point still open is recorded as kept by that decision. A point the translator was
-    asked about keeps its question, to come back if Ready is withdrawn."""
+    (
+        """Ready keeps the wording: every point still open is recorded as kept by that decision. A point """
+        "the translator was\n"
+        "asked about keeps its question, to come back if Ready is withdrawn."
+    )
     kept = {
         point["point_id"]: {
             "outcome": "keep",
@@ -421,9 +465,13 @@ def answered(db, edition_id):
 
 
 def to_review(answered, segment_id, head_ref, review, counted):
-    """A passage's findings to review, as the gutter, the passage filter and Waiting for you count them: once someone
-    answered its points, the points still open; before that, or when a newer review came since, the findings counted on
-    the revision (passages.finding_count)."""
+    (
+        """A passage's findings to review, as the gutter, the passage filter and Waiting for you count """
+        "them: once someone\n"
+        "answered its points, the points still open; before that, or when a newer review came since, the "
+        "findings counted on\n"
+        "the revision (passages.finding_count)."
+    )
     entry = answered.get(segment_id)
     if (
         entry

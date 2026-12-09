@@ -158,7 +158,10 @@ class PolicyExtras:
             clauses.append('(h.edition_id>? OR (h.edition_id=? AND h.segment_id>?))')
             args.extend([after_edition, after_edition, after_segment])
             rows = db.execute(
-                'SELECT h.edition_id,h.segment_id,h.record_id FROM heads h JOIN entities e ON e.id=h.edition_id WHERE '
+                (
+                    'SELECT h.edition_id,h.segment_id,h.record_id FROM heads h JOIN entities e ON '
+                    'e.id=h.edition_id WHERE '
+                )
                 + ' AND '.join(clauses)
                 + ' ORDER BY h.edition_id,h.segment_id LIMIT ?',
                 [*args, limit + 1],

@@ -354,7 +354,8 @@ def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_fini
     blocked = client.get(workflow).json()
     assert not blocked['ready_for_review'] and blocked['state'] == 'blocked'
     assert any(job['kind'] == 'final_edit' and job['state'] == 'blocked' for job in blocked['jobs'])
-    # This fixture has no final editor, so the run fails: a failed final edit is reported as blocked, never done.
+    # This fixture has no final editor, so the run fails: a failed final edit is reported as blocked, never
+    # done.
     with pipeline.r.transaction() as db:
         db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job_id,))
     while pipeline.run_next():

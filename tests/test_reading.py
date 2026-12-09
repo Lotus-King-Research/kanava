@@ -241,7 +241,10 @@ def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(publishe
     assert services.editor.state(eid, 1)['head'] == head
     with services.workspace.repo.connection() as db:
         event = db.execute(
-            "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='draft.saved' ORDER BY sequence DESC LIMIT 1",
+            (
+                "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='draft.saved' ORDER BY sequence "
+                "DESC LIMIT 1"
+            ),
             (eid,),
         ).fetchone()
         assert services.workspace.repo.document(db, event[0])['action'] == 'undo'

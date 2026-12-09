@@ -369,7 +369,8 @@ def test_identical_tibetan_under_changed_policy_or_purpose_is_offered_not_carrie
         and current['memory']['carried']['revision']['policy_current'] is True
     )
 
-    # A destination whose instructions differ from both the English's and the parent's never receives it silently.
+    # A destination whose instructions differ from both the English's and the parent's never receives it
+    # silently.
     with s.workspace.repo.connection() as db:
         version = s.workspace.edition(db, child).text_version_id
     source_id = result['source_edition']['source_edition_id']
@@ -491,8 +492,9 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
             ]
             == protected
         )
-    # A corrected passage worked on in the new edition since is kept, not carried: carry-forward never writes over it.
-    # Native translation still serves it like any passage holding only a draft, offering its wording as a proposal.
+    # A corrected passage worked on in the new edition since is kept, not carried: carry-forward never writes
+    # over it. Native translation still serves it like any passage holding only a draft, offering its wording
+    # as a proposal.
     s.editor.save(
         eid,
         3,
@@ -569,7 +571,10 @@ def test_carried_review_is_current_only_under_an_equivalent_binding(book):
 
 
 def imported_drafts(s, project):
-    """An edition whose five passages hold imported working drafts without a mapping, as a completed work's import leaves them."""
+    (
+        """An edition whose five passages hold imported working drafts without a mapping, as a completed """
+        "work's import leaves them."
+    )
     version = project['source_edition']['active_text_version_id']
     imported = s.projects.add_edition(
         project['project']['project_id'],
@@ -650,7 +655,10 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
     'processing', [{'mode': 'segment', 'batch_size': 1}, {'mode': 'batch', 'batch_size': 5}]
 )
 def test_translation_workers_keep_carried_drafts_and_fill_a_cleared_one(book, processing):
-    """Single and batch workers both follow the predicate: a carried draft stays; once cleared, its passage is translated again."""
+    (
+        """Single and batch workers both follow the predicate: a carried draft stays; once cleared, its """
+        "passage is translated again."
+    )
     from test_pipeline import FixtureCli
 
     s, project, _ = book
@@ -691,7 +699,8 @@ def test_translation_workers_keep_carried_drafts_and_fill_a_cleared_one(book, pr
             == 0
         )
         assert all(s.workspace.head(db, child, sid) is not None for sid in (2, 3, 4))
-        # The cleared passage is translated like any passage holding a draft: the wording arrives as a proposal to take.
+        # The cleared passage is translated like any passage holding a draft: the wording arrives as a
+        # proposal to take.
         assert (
             db.execute(
                 "SELECT count(*) FROM proposal_state WHERE edition_id=? AND segment_id=1 AND state='pending'",

@@ -1,13 +1,20 @@
-"""Who did something in a project other people can open too, named for the person asking (#400).
-
-Hosted Kanava keeps the account every event was made under (storage.Repository.event). A shared project's screens name
-another person by username and keep "You" for the person asking, so an answer gains a `<role>_username` field only
-where some other person acted: their username, or null once that person can no longer open the project. Local Kanava,
-the asker's own work and the work of an agent, the AI or an import gain nothing. An agent's reopening of a passage is
-the agent's, named by the label of its hosted grant (`agent_label`) while that grant's account can open the project
-(#399). No account id, and nothing about an account but the username of someone who can open the project and the
-labels of their agents, leaves this module.
-"""
+(
+    """Who did something in a project other people can open too, named for the person asking (#400).\n"""
+    "\n"
+    "Hosted Kanava keeps the account every event was made under (storage.Repository.event). A shared "
+    "project's screens name\n"
+    "another person by username and keep \"You\" for the person asking, so an answer gains a `<role>"
+    "_username` field only\n"
+    "where some other person acted: their username, or null once that person can no longer open the project. "
+    "Local Kanava,\n"
+    "the asker's own work and the work of an agent, the AI or an import gain nothing. An agent's reopening "
+    "of a passage is\n"
+    "the agent's, named by the label of its hosted grant (`agent_label`) while that grant's account can open "
+    "the project\n"
+    "(#399). No account id, and nothing about an account but the username of someone who can open the "
+    "project and the\n"
+    "labels of their agents, leaves this module."
+)
 
 from __future__ import annotations
 
@@ -34,7 +41,9 @@ _EVENT = 'SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_r
 
 
 def _subjects(kind, data):
-    """What an event saved or decided, each with whether it was decided (a withdrawn point decision was not)."""
+    """
+    What an event saved or decided, each with whether it was decided (a withdrawn point decision was not).
+    """
     if kind == 'draft.saved':
         return [(('draft', data.get('segment_id'), data.get('sequence')), True)]
     if kind == 'translation.accepted':
@@ -52,12 +61,15 @@ class People:
 
     def __init__(self, repo, db, project_id):
         self.repo, self.db = repo, db
-        # An event with no account is the library owner's; a library without one (local Kanava) names nobody by it.
+        # An event with no account is the library owner's; a library without one (local Kanava) names nobody
+        # by it.
         self.asker, self.owner = AUDIT_ACCOUNT.get(), getattr(repo, 'account_id', None)
         self.members = repo.project_people(project_id)
 
     def name(self, item, role, account):
-        """Name the person of `account` in item[role + '_username'], unless that is the asker, who stays You."""
+        """
+        Name the person of `account` in item[role + '_username'], unless that is the asker, who stays You.
+        """
         if account and account != self.asker:
             item[role + '_username'] = self.members.get(account)
         return item
@@ -73,10 +85,15 @@ class People:
         return json.loads(row[0]) if row else None
 
     def edition(self, edition_id):
-        """Whose each draft save, accepted revision, point decision and suggestion decision of an edition is. Saves and
-        revisions are kept only where someone other than the library's owner made them; decisions keep their account,
-        or None where no person made them. Read once, then only what was added since; a library replaced since (a
-        restore) is read anew."""
+        (
+            """Whose each draft save, accepted revision, point decision and suggestion decision of an """
+            "edition is. Saves and\n"
+            "revisions are kept only where someone other than the library's owner made them; decisions keep "
+            "their account,\n"
+            "or None where no person made them. Read once, then only what was added since; a library "
+            "replaced since (a\n"
+            "restore) is read anew."
+        )
         cache = self.repo.__dict__.setdefault('_edition_people', OrderedDict())
         with _lock:
             last, last_id, marks = cache.pop(edition_id, None) or (0, None, {})
@@ -134,8 +151,11 @@ class People:
         return reviews
 
     def ready_events(self, events):
-        """Who marked a revision Ready or reopened it: another person by username, and an agent, never a person, by
-        its grant's label where the grant's account can open the project (#399)."""
+        (
+            """Who marked a revision Ready or reopened it: another person by username, and an agent, never """
+            "a person, by\n"
+            "its grant's label where the grant's account can open the project (#399)."
+        )
         grant = getattr(self.repo, 'agent_grant', None)
         for event in events:
             if event.get('by') == 'human':
@@ -149,8 +169,11 @@ class People:
 
 @contextmanager
 def people(services, project_id=None, edition_id=None):
-    """The project's people as this request may see them named, or None where Kanava names no one: local Kanava, whose
-    library has no people, and a request no signed-in account made."""
+    (
+        """The project's people as this request may see them named, or None where Kanava names no one: """
+        "local Kanava, whose\n"
+        "library has no people, and a request no signed-in account made."
+    )
     repo = services.workspace.repo
     if not (AUDIT_ACCOUNT.get() and getattr(repo, 'project_people', None)):
         yield None
@@ -217,8 +240,10 @@ def name_history(services, edition_id, revisions):
 
 
 def name_versions(services, edition_id, segment_id, versions):
-    """Name who wrote and who saved each version a person wrote or saved. A version that kept its text keeps the
-    author of the version that wrote it; an accepted checkpoint was saved by whoever accepted the revision."""
+    """
+    Name who wrote and who saved each version a person wrote or saved. A version that kept its text keeps the
+    author of the version that wrote it; an accepted checkpoint was saved by whoever accepted the revision.
+    """
     with people(services, edition_id=edition_id) as found:
         if not found or not any('reviewer' in (v['author'], v['saved_by']) for v in versions):
             return versions

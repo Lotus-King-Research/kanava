@@ -1,12 +1,17 @@
-"""Backfills: the passages a switch or a policy change takes up, found in bounded chunks.
-
-Switching Auto-fix or Auto-review on, or changing a glossary, guidelines, shared collections or Reference
-dictionary permissions, commits at once with a durable `backfill` job. Checking every current passage of a
-project can take minutes, so it runs afterwards, at most CHUNK_HEADS heads or skipped editions (and about CHUNK_SECONDS) per
-transaction, and saves by editors and workers never wait long behind it. The job keeps its cursor, so it
-resumes after a restart, and each chunk applies the same per-passage rules as before, so redoing one
-never queues work twice.
-"""
+(
+    """Backfills: the passages a switch or a policy change takes up, found in bounded chunks.\n"""
+    "\n"
+    "Switching Auto-fix or Auto-review on, or changing a glossary, guidelines, shared collections or "
+    "Reference\n"
+    "dictionary permissions, commits at once with a durable `backfill` job. Checking every current passage "
+    "of a\n"
+    "project can take minutes, so it runs afterwards, at most CHUNK_HEADS heads or skipped editions (and "
+    "about CHUNK_SECONDS) per\n"
+    "transaction, and saves by editors and workers never wait long behind it. The job keeps its cursor, so "
+    "it\n"
+    "resumes after a restart, and each chunk applies the same per-passage rules as before, so redoing one\n"
+    "never queues work twice."
+)
 
 import json
 import sqlite3
@@ -24,14 +29,20 @@ POLICY = 'policy_review'
 
 
 def _carried(change, edition_id, cursor):
-    """The passage up to which a pending check has applied `change` in its edition; None once it covered all of it."""
+    (
+        """The passage up to which a pending check has applied `change` in its edition; None once it """
+        "covered all of it."
+    )
     if cursor is None or cursor[0] < edition_id:
         return change['after']
     return max(change['after'], cursor[1]) if cursor[0] == edition_id and cursor[1] is not None else None
 
 
 def _pruned(changes):
-    """Drop changes a newer one replaces for every passage they still cover: a newer global change with a lower bound."""
+    (
+        """Drop changes a newer one replaces for every passage they still cover: a newer global change """
+        "with a lower bound."
+    )
     kept, bound = [], None
     for change in reversed(changes):
         if bound is not None and bound <= change['after']:
@@ -57,7 +68,10 @@ def switch_editions(db, project_id, after, edition_id, *, for_review=False):
 
 
 def next_heads(db, editions, after, limit, *, columns='h.edition_id,h.segment_id,h.record_id', joins=''):
-    """Read at most `limit` heads or empty edition markers in key order. A null segment means the edition is done."""
+    (
+        """Read at most `limit` heads or empty edition markers in key order. A null segment means the """
+        "edition is done."
+    )
     rows = []
     for edition_id, eligible in editions:
         if after and (edition_id < after[0] or (edition_id == after[0] and after[1] is None)):
@@ -77,7 +91,9 @@ def next_heads(db, editions, after, limit, *, columns='h.edition_id,h.segment_id
 
 
 def _transient(error):
-    """A write lock another connection held too long: the chunk is tried again later, the job left as it was."""
+    """
+    A write lock another connection held too long: the chunk is tried again later, the job left as it was.
+    """
     return isinstance(error, sqlite3.OperationalError) and ('locked' in str(error) or 'busy' in str(error))
 
 
@@ -97,7 +113,8 @@ class Backfills:
     # The worker waits between chunks for longer than SQLite's longest busy-handler sleep (100 ms),
     # so a writer that is waiting always gets the lock before the next chunk does.
     PAUSE = 0.2
-    # The first chunk runs while the person waits for the change to save: it takes the write lock only if it is free.
+    # The first chunk runs while the person waits for the change to save: it takes the write lock only if it
+    # is free.
     START_WAIT_MS = 100
 
     def __init__(self, pipeline):
@@ -108,7 +125,8 @@ class Backfills:
         self._stop(db, project_id, stage, 'restarted' if enabled else 'switched_off')
         if not enabled:
             if stage == 'auto_review':
-                # The switch-on check takes over: it rechecks the policy for waiting reviews before they can run.
+                # The switch-on check takes over: it rechecks the policy for waiting reviews before they can
+                # run.
                 self._stop(db, project_id, POLICY, 'switched_off')
             return None
         return self._queue(db, project_id, {'stage': stage, 'after': None, 'checked': 0, 'started': 0})
@@ -220,21 +238,27 @@ class Backfills:
             self.w.audit(db, row['id'], 'backfill.stopped', {'reason': reason})
 
     def start(self, *job_ids):
-        """After the change commits: take up a first chunk while the person waits. Small projects finish here."""
+        """
+        After the change commits: take up a first chunk while the person waits. Small projects finish here.
+        """
         began = time.monotonic()
         for job_id in job_ids:
             if time.monotonic() - began >= self.CHUNK_SECONDS:
                 break  # A change across many projects leaves the rest to the worker.
-            # The worker continues from the retained cursor and records an error that persists on the job. Another
-            # writer holding the lock leaves the chunk to the worker rather than holding up the saved change.
+            # The worker continues from the retained cursor and records an error that persists on the job.
+            # Another writer holding the lock leaves the chunk to the worker rather than holding up the saved
+            # change.
             with suppress(KanavaError, sqlite3.Error):
                 self.advance(job_id, busy_ms=self.START_WAIT_MS)
 
     def run_next(self):
         """Take one chunk of the oldest waiting scan. False when none is waiting."""
         with self.r.connection() as db:
-            row = db.execute("""SELECT id,kind FROM jobs WHERE state IN ('queued','running') AND kind IN ('backfill','review_inventory')
-                ORDER BY updated_at,id LIMIT 1""").fetchone()
+            row = db.execute(
+                "SELECT id,kind FROM jobs WHERE state IN ('queued','running') AND kind IN ('backfill',"
+                "'review_inventory')\n"
+                "                ORDER BY updated_at,id LIMIT 1"
+            ).fetchone()
         if row is None:
             return False
         try:
@@ -247,7 +271,10 @@ class Backfills:
             state = 'failed'
             with self.r.transaction() as db:
                 changed = db.execute(
-                    "UPDATE jobs SET state=?,error=?,updated_at=? WHERE id=? AND state IN ('queued','running')",
+                    (
+                        "UPDATE jobs SET state=?,error=?,updated_at=? WHERE id=? AND state IN ('queued',"
+                        "'running')"
+                    ),
                     (
                         state,
                         json_bytes(Diagnostic(code=code, path=row['kind'], message=message)).decode(),
@@ -273,7 +300,10 @@ class Backfills:
         """Advance a bounded scan in its own transaction. True while work remains."""
         with self.r.transaction(busy_ms) as db:
             row = db.execute(
-                "SELECT id,kind,project_id,state,payload FROM jobs WHERE id=? AND kind IN ('backfill','review_inventory')",
+                (
+                    "SELECT id,kind,project_id,state,payload FROM jobs WHERE id=? AND kind IN ('backfill',"
+                    "'review_inventory')"
+                ),
                 (job_id,),
             ).fetchone()
             if row is None or row['state'] not in {'queued', 'running'}:
@@ -292,9 +322,9 @@ class Backfills:
             ):
                 self._stop(db, project.project_id, stage, 'switched_off')
                 return False
-            # A policy check follows on from its save, which reviews archived projects' passages too. A switch's check
-            # waits for the project's restore, blocked in the same transaction that saw it archived, so a restore and
-            # resume in between cannot leave it blocked behind them.
+            # A policy check follows on from its save, which reviews archived projects' passages too. A
+            # switch's check waits for the project's restore, blocked in the same transaction that saw it
+            # archived, so a restore and resume in between cannot leave it blocked behind them.
             if project.archived and stage != POLICY:
                 message = 'Restore this project to finish checking its passages.'
                 db.execute(

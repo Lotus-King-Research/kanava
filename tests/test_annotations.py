@@ -318,8 +318,11 @@ def test_an_explicit_clear_is_a_different_operation_from_keeping_the_passages(jo
 
 
 def test_a_retried_clear_recorded_before_clears_were_named_returns_its_receipt(joined, monkeypatch):
-    """An operation applied before its explicit clear entered the fingerprint is retried to its receipt (#227); a clear
-    still never takes the receipt of a keep (#224)."""
+    (
+        """An operation applied before its explicit clear entered the fingerprint is retried to its """
+        "receipt (#227); a clear\n"
+        "still never takes the receipt of a keep (#224)."
+    )
     from kanava import annotations
     from kanava.completion_contracts import AnnotationReattach
 
@@ -372,8 +375,11 @@ def test_a_retried_clear_recorded_before_clears_were_named_returns_its_receipt(j
 
 
 def test_a_keep_recorded_today_never_answers_a_clear_that_reuses_its_id(joined):
-    """A save that omits its lists today has the same fingerprint an old clear had, but it was recorded after clears
-    were named, so a clear reusing its ID conflicts instead of taking its empty receipt (#256)."""
+    (
+        """A save that omits its lists today has the same fingerprint an old clear had, but it was """
+        "recorded after clears\n"
+        "were named, so a clear reusing its ID conflicts instead of taking its empty receipt (#256)."
+    )
     from kanava.contracts import Mark
 
     s, pid, _ = joined

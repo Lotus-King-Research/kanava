@@ -54,30 +54,41 @@ class Accounts:
         self._login_locks = WeakValueDictionary()
         self._login_locks_guard = threading.Lock()
         with self.connection() as db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS accounts(
-                    id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL,
-                    password_hash TEXT NOT NULL, enabled INTEGER NOT NULL, created_at REAL NOT NULL, library TEXT NOT NULL DEFAULT 'library');
-                CREATE TABLE IF NOT EXISTS credentials(
-                    hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
-                    kind TEXT NOT NULL, expires_at REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS agent_grants(
-                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
-                    library TEXT NOT NULL, label TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,
-                    created_at REAL NOT NULL, last_used_at REAL, revoked_at REAL);
-                CREATE INDEX IF NOT EXISTS agent_grants_account ON agent_grants(account_id,created_at);
-                CREATE TABLE IF NOT EXISTS project_editors(
-                    owner_id TEXT NOT NULL REFERENCES accounts(id), owner_library TEXT NOT NULL, project_id TEXT NOT NULL,
-                    member_id TEXT NOT NULL REFERENCES accounts(id), member_library TEXT NOT NULL,
-                    PRIMARY KEY(owner_id,owner_library,project_id,member_id),
-                    UNIQUE(member_id,member_library,project_id), CHECK(owner_id<>member_id));
-                CREATE TABLE IF NOT EXISTS access_audit(
-                    sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL,
-                    account_id TEXT NOT NULL, credential_id TEXT, library TEXT, project_id TEXT,
-                    target_id TEXT, created_at REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT NOT NULL, attempted_at REAL NOT NULL);
-                CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,attempted_at);
-            ''')
+            db.executescript(
+                '\n'
+                '                CREATE TABLE IF NOT EXISTS accounts(\n'
+                '                    id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL,\n'
+                '                    password_hash TEXT NOT NULL, enabled INTEGER NOT NULL, created_at REAL '
+                'NOT NULL, library TEXT NOT NULL DEFAULT \'library\');\n'
+                '                CREATE TABLE IF NOT EXISTS credentials(\n'
+                '                    hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),'
+                '\n'
+                '                    kind TEXT NOT NULL, expires_at REAL NOT NULL);\n'
+                '                CREATE TABLE IF NOT EXISTS agent_grants(\n'
+                '                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),\n'
+                '                    library TEXT NOT NULL, label TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,\n'
+                '                    created_at REAL NOT NULL, last_used_at REAL, revoked_at REAL);\n'
+                '                CREATE INDEX IF NOT EXISTS agent_grants_account ON agent_grants(account_id,'
+                'created_at);\n'
+                '                CREATE TABLE IF NOT EXISTS project_editors(\n'
+                '                    owner_id TEXT NOT NULL REFERENCES accounts(id), owner_library TEXT NOT '
+                'NULL, project_id TEXT NOT NULL,\n'
+                '                    member_id TEXT NOT NULL REFERENCES accounts(id), member_library TEXT '
+                'NOT NULL,\n'
+                '                    PRIMARY KEY(owner_id,owner_library,project_id,member_id),\n'
+                '                    UNIQUE(member_id,member_library,project_id), CHECK(owner_id<>member_id))'
+                ';\n'
+                '                CREATE TABLE IF NOT EXISTS access_audit(\n'
+                '                    sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL,\n'
+                '                    account_id TEXT NOT NULL, credential_id TEXT, library TEXT, project_id '
+                'TEXT,\n'
+                '                    target_id TEXT, created_at REAL NOT NULL);\n'
+                '                CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT NOT NULL, attempted_at '
+                'REAL NOT NULL);\n'
+                '                CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,'
+                'attempted_at);\n'
+                '            '
+            )
             if 'library' not in {row[1] for row in db.execute('PRAGMA table_info(accounts)')}:
                 db.execute("ALTER TABLE accounts ADD COLUMN library TEXT NOT NULL DEFAULT 'library'")
         self.path.chmod(0o600)
@@ -134,7 +145,8 @@ class Accounts:
         address_key = 'failed:' + ip
         target_key = 'failed-user:' + ip + '/' + hashlib.sha256(username.encode()).hexdigest()
         keys = (address_key, target_key)
-        # Keep concurrent sign-ins from checking the same budget without holding a SQLite write lock during scrypt.
+        # Keep concurrent sign-ins from checking the same budget without holding a SQLite write lock during
+        # scrypt.
         with self._login_locks_guard:
             address_lock = self._login_locks.setdefault(address_key, threading.Lock())
         with address_lock, self.connection() as db:
@@ -201,8 +213,11 @@ class Accounts:
         if audit is not None:
             actor, credential_id = audit
             db.execute(
-                '''INSERT INTO access_audit
-                (kind,actor,account_id,credential_id,library,project_id,target_id,created_at) VALUES(?,?,?,?,?,?,?,?)''',
+                (
+                    'INSERT INTO access_audit\n'
+                    '                (kind,actor,account_id,credential_id,library,project_id,target_id,'
+                    'created_at) VALUES(?,?,?,?,?,?,?,?)'
+                ),
                 (kind, actor, account_id, credential_id, library, project_id, target_id, time.time()),
             )
 
@@ -402,8 +417,11 @@ class Accounts:
             return editors
 
     def project_people(self, owner_id, library, project_id):
-        """Who can open a project, by account: its owner and its editors, each while their account is enabled. Only
-        their usernames are ever shown, to name another person's work in the project (people.py)."""
+        (
+            """Who can open a project, by account: its owner and its editors, each while their account is """
+            "enabled. Only\n"
+            "their usernames are ever shown, to name another person's work in the project (people.py)."
+        )
         with self.connection() as db:
             return {
                 row['id']: row['username']
@@ -418,8 +436,10 @@ class Accounts:
             }
 
     def agent_grant(self, credential_id):
-        """The account and label of an agent grant, revoked or not, or None: to say which agent did something, by
-        the label its account gave it (people.py)."""
+        """
+        The account and label of an agent grant, revoked or not, or None: to say which agent did something, by
+        the label its account gave it (people.py).
+        """
         with self.connection() as db:
             row = db.execute(
                 'SELECT account_id,label FROM agent_grants WHERE id=?', (credential_id,)
@@ -452,8 +472,11 @@ class Accounts:
                 )
             try:
                 db.execute(
-                    '''INSERT INTO project_editors VALUES(?,?,?,?,?)
-                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO UPDATE SET member_library=excluded.member_library''',
+                    (
+                        'INSERT INTO project_editors VALUES(?,?,?,?,?)\n'
+                        '                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO '
+                        'UPDATE SET member_library=excluded.member_library'
+                    ),
                     (owner_id, library, project_id, member['id'], member['library']),
                 )
             except sqlite3.IntegrityError:
@@ -523,7 +546,10 @@ class Accounts:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             db.executemany(
-                'INSERT INTO project_editors VALUES(:owner_id,:owner_library,:project_id,:member_id,:member_library)',
+                (
+                    'INSERT INTO project_editors VALUES(:owner_id,:owner_library,:project_id,:member_id,'
+                    ':member_library)'
+                ),
                 entries,
             )
             db.commit()

@@ -159,7 +159,8 @@ class Editorial:
             args.append(state)
         if segment_id is not None:
             clauses.append(
-                "(json_extract(data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value=?))"
+                "(json_extract(data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(data,"
+                "'$.additional_segments') WHERE value=?))"
             )
             args.extend([segment_id, segment_id])
         if query:
@@ -241,7 +242,8 @@ class Editorial:
             old, _ = self.r.entity(db, annotation_id, kind='annotation')
             if old['project_id'] != project_id:
                 fail('TARGET_MISMATCH', 'The note belongs to another project.')
-            # The new anchor brings its own other passages; otherwise they are kept only within the same source version.
+            # The new anchor brings its own other passages; otherwise they are kept only within the same
+            # source version.
             value = {
                 k: old[k] for k in AnnotationInput.model_fields if k in old and k != 'additional_segments'
             }
@@ -294,7 +296,8 @@ class Editorial:
                 fail('ANNOTATION_ANCHOR_UNRESOLVED', 'The apparatus source anchor is no longer exact.', 409)
             existing = db.execute(
                 "SELECT id FROM entities WHERE project_id=? AND kind='source_draft' "
-                "AND json_extract(data,'$.state')='editing' AND (json_extract(data,'$.parent_source_edition_id')=? "
+                "AND json_extract(data,'$.state')='editing' AND (json_extract(data,"
+                "'$.parent_source_edition_id')=? "
                 "OR json_extract(data,'$.working_source_edition_id')=?)",
                 (project_id, source.source_edition_id, source.source_edition_id),
             ).fetchone()

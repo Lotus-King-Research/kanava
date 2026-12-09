@@ -149,7 +149,8 @@ class ProjectSearch:
             changed, targets, sources, annotations = False, set(), {}, set()
             records = db.execute(
                 "SELECT id,kind,artifact_ref FROM records WHERE rowid>? AND rowid<=? "
-                "AND kind IN ('source_edition','manifest','pair_revision','draft','annotation') ORDER BY rowid",
+                "AND kind IN ('source_edition','manifest','pair_revision','draft','annotation') ORDER BY "
+                "rowid",
                 (after, through),
             )
             for row in records:
@@ -162,7 +163,8 @@ class ProjectSearch:
                     version_id = value['text_version_id']
                     owner = db.execute(
                         "SELECT data FROM entities WHERE kind='source_edition' AND "
-                        "(json_extract(data,'$.base_text_version_id')=? OR json_extract(data,'$.active_text_version_id')=?) "
+                        "(json_extract(data,'$.base_text_version_id')=? OR json_extract(data,"
+                        "'$.active_text_version_id')=?) "
                         "ORDER BY json_extract(data,'$.is_original') DESC,rowid LIMIT 1",
                         (version_id, version_id),
                     ).fetchone()
@@ -178,7 +180,10 @@ class ProjectSearch:
                     row[0] for row in db.execute("SELECT id FROM entities WHERE kind='annotation'")
                 )
                 db.execute(
-                    "INSERT INTO metadata VALUES('memory_project_note_fields',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (
+                        "INSERT INTO metadata VALUES('memory_project_note_fields',?) ON CONFLICT(key) DO "
+                        "UPDATE SET value=excluded.value"
+                    ),
                     (NOTE_FIELDS_VERSION,),
                 )
             for version_id, owner in sources.items():
@@ -239,12 +244,16 @@ class ProjectSearch:
                         {**binding, 'field': field},
                     )
             db.execute(
-                "INSERT INTO metadata VALUES('memory_project_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (
+                    "INSERT INTO metadata VALUES('memory_project_cursor',?) ON CONFLICT(key) DO UPDATE SET "
+                    "value=excluded.value"
+                ),
                 (str(through),),
             )
             if changed:
                 db.execute(
-                    "INSERT INTO metadata VALUES('memory_project_generation','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1"
+                    "INSERT INTO metadata VALUES('memory_project_generation','1') ON CONFLICT(key) DO "
+                    "UPDATE SET value=CAST(value AS INTEGER)+1"
                 )
 
     def search(
@@ -276,8 +285,8 @@ class ProjectSearch:
                     'Project text changed after this search page. Refresh before continuing.',
                     409,
                 )
-            # English matches in any case, Tibetan exactly (case_folding.py, #404). The trigram index below already
-            # ignores case, so it narrows the documents for either.
+            # English matches in any case, Tibetan exactly (case_folding.py, #404). The trigram index below
+            # already ignores case, so it narrows the documents for either.
             needle, read = matcher(query)
             if read is fold:
                 install_folding(db)
@@ -297,7 +306,8 @@ class ProjectSearch:
                 args.append(translation_edition_id)
             if len(query) >= 3:
                 clauses.append(
-                    'd.rowid IN (SELECT rowid FROM memory_document_search WHERE memory_document_search MATCH ?)'
+                    'd.rowid IN (SELECT rowid FROM memory_document_search WHERE memory_document_search '
+                    'MATCH ?)'
                 )
                 args.append('"' + query.replace('"', '""') + '"')
             where = ' AND '.join(clauses)
@@ -313,7 +323,8 @@ class ProjectSearch:
             size, matches = max(1, min(limit, 100)), []
             for row in rows:
                 at = after_start if row['doc_key'] == after_key else 0
-                # Folding keeps every character in place, so a match in the folded text is the same span of the text.
+                # Folding keeps every character in place, so a match in the folded text is the same span of
+                # the text.
                 text = read(row['text'])
                 while (at := text.find(needle, at)) >= 0:
                     binding = json.loads(row['binding'])

@@ -90,7 +90,9 @@ def test_disagreement_requires_named_adjudication_and_a_fresh_independent_check(
     adjudicated = protocol.submit(
         review_work,
         who="owner",
-        adjudication_reason="The retained source supports the selected fixture proposition; resolve the named disagreement.",
+        adjudication_reason=(
+            "The retained source supports the selected fixture proposition; resolve the named disagreement."
+        ),
         resolves_verification_ids=[ident],
     )
     assert adjudicated["record_id"] == original["record_id"]

@@ -47,14 +47,16 @@ def retained_state(services):
             'heads': [
                 list(row)
                 for row in db.execute(
-                    'SELECT edition_id,segment_id,revision,record_id FROM heads ORDER BY edition_id,segment_id'
+                    'SELECT edition_id,segment_id,revision,record_id FROM heads ORDER BY edition_id,'
+                    'segment_id'
                 )
             ],
             'ready': [list(row) for row in db.execute('SELECT * FROM ready ORDER BY edition_id,segment_id')],
             'drafts': [
                 list(row)
                 for row in db.execute(
-                    'SELECT edition_id,segment_id,sequence,record_id FROM drafts ORDER BY edition_id,segment_id'
+                    'SELECT edition_id,segment_id,sequence,record_id FROM drafts ORDER BY edition_id,'
+                    'segment_id'
                 )
             ],
             'reviews': [
@@ -374,7 +376,10 @@ def main():
     report['limits'] = [
         'No human Ready or semantic-review approval is implied by structural validation.',
         'Native operating-system IME and native Word rendering are separate acceptance gates.',
-        'PDF extraction uses ActualText-aware, layout-preserving body extraction; only whitespace is removed for wrapping comparisons. Visual inspection is recorded separately.',
+        (
+            'PDF extraction uses ActualText-aware, layout-preserving body extraction; only whitespace is '
+            'removed for wrapping comparisons. Visual inspection is recorded separately.'
+        ),
         'The external English reference was not added to any retained model input.',
     ]
     args.evidence.parent.mkdir(parents=True, exist_ok=True)

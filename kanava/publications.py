@@ -63,7 +63,10 @@ class Publications:
         except (OSError, ValueError, KeyError):
             fail(
                 'FONT_UNAVAILABLE',
-                'A bundled font or its manifest is unavailable. Restore the library resources before publication.',
+                (
+                    'A bundled font or its manifest is unavailable. Restore the library resources before '
+                    'publication.'
+                ),
             )
 
     def _fonts(self, db):
@@ -304,15 +307,22 @@ class Publications:
         by_segment = {unit.segment_id: unit for unit in units}
         source_ids = None if source_segments is None else {segment.segment_id for segment in source_segments}
         ordering, visible = {}, {}
-        sql = """SELECT data FROM entities WHERE kind='annotation' AND project_id=?
-            AND json_extract(data,'$.type') IN (SELECT value FROM json_each(?))
-            AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
-            AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"""
+        sql = (
+            "SELECT data FROM entities WHERE kind='annotation' AND project_id=?\n"
+            "            AND json_extract(data,'$.type') IN (SELECT value FROM json_each(?))\n"
+            "            AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,"
+            "'$.text_version_id')=?)\n"
+            "            AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,"
+            "'$.translation_edition_id')=?)"
+        )
         args = (project_id, json.dumps(request.annotation_types), version_id, request.translation_edition_id)
         if source_ids is None:
-            sql += """ AND (json_extract(data,'$.segment_id') IS NULL
-                OR json_extract(data,'$.segment_id') IN (SELECT value FROM json_each(?))
-                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value IN (SELECT value FROM json_each(?))))"""
+            sql += (
+                " AND (json_extract(data,'$.segment_id') IS NULL\n"
+                "                OR json_extract(data,'$.segment_id') IN (SELECT value FROM json_each(?))\n"
+                "                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value "
+                "IN (SELECT value FROM json_each(?))))"
+            )
             selected = json.dumps(list(by_segment))
             args += (selected, selected)
         else:
@@ -377,9 +387,13 @@ class Publications:
         return assets
 
     def _contents(self, db, project_id: str, request: PublicationRequest, page=None):
-        """The passages and notes a publication with this setup holds, and the problems that keep it from being final.
-        It only reads `db`. `page` (start, limit) holds one preview page of passages; notes are numbered over the whole
-        text either way."""
+        (
+            """The passages and notes a publication with this setup holds, and the problems that keep it """
+            "from being final.\n"
+            "It only reads `db`. `page` (start, limit) holds one preview page of passages; notes are "
+            "numbered over the whole\n"
+            "text either way."
+        )
         project, _ = self.r.entity(db, project_id, Project, 'project')
         source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
         if source.project_id != project_id:
@@ -557,7 +571,8 @@ class Publications:
                 captured = {font.filename: font.content_ref for font in result.document.fonts}
                 workbench_fonts = all(captured.get(font['file']) == font['sha256'] for font in bundled)
             shown = len(result.document.units)
-            # The draft line counts this page's problems and says so; Publish counts the whole text beside it (E2).
+            # The draft line counts this page's problems and says so; Publish counts the whole text beside it
+            # (E2).
             return {
                 'html': render_html(
                     result.document,
@@ -581,9 +596,13 @@ class Publications:
         raise RuntimeError('The preview transaction did not roll back.')
 
     def problems(self, project_id: str, request: PublicationRequest):
-        """Every problem that keeps the whole text from a final publication with this setup (weak spots E2): the checks
-        Create publication runs, read in one consistent snapshot that takes no write lock, so the automated work and
-        other windows go on meanwhile. Nothing is saved."""
+        (
+            """Every problem that keeps the whole text from a final publication with this setup (weak """
+            "spots E2): the checks\n"
+            "Create publication runs, read in one consistent snapshot that takes no write lock, so the "
+            "automated work and\n"
+            "other windows go on meanwhile. Nothing is saved."
+        )
         with self.r.connection() as db:
             db.execute('BEGIN')
             try:
@@ -682,7 +701,10 @@ class Publications:
                         name: self.r.artifact(db, content) for name, content in extra_sources.items()
                     },
                     'formats': formats,
-                    'character_policy': 'Preserve Unicode text without normalization. DOCX maps CR/LF/CRLF to native line breaks and retains exact selected text in a custom XML part.',
+                    'character_policy': (
+                        'Preserve Unicode text without normalization. DOCX maps CR/LF/CRLF to native line '
+                        'breaks and retains exact selected text in a custom XML part.'
+                    ),
                 },
             )
             outputs = [
