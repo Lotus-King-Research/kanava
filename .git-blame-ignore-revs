@@ -3,3 +3,6 @@
 
 # Format the TypeScript with Biome (#472)
 531af24a8ce59557ed1dfd359845aea0d9e85ce7
+
+# Format Python with ruff format and enforce E501 (#473)
+47062c80dd70959a9c79c337b0766385822c5d9f
