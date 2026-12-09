@@ -53,6 +53,11 @@
   .segment-row[data-format^=h] .source-text { font-size: round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); font-weight: var(--heading-weight); line-height: var(--heading-bo-leading); }
   .segment-row[data-format=citation] .target-wrap { padding-inline-start: var(--space-2); border-inline-start: var(--indicator) solid var(--border); }
   .segment-row[data-format=colophon] .target-text { font-style: italic; }
+  /* A rubric, an instruction among the recited lines, is small letters in both scripts; the translation takes the
+     rubric's own face, slant and weight, and the Tibetan stays upright. */
+  .segment-row[data-format=rubric] :is(.source-text, .target-text) { color: var(--rubric-ink); }
+  .segment-row[data-format=rubric] .source-text { font-size: round(var(--bo-size) * var(--rubric-scale), 1px); }
+  .segment-row[data-format=rubric] .target-text { font-family: var(--rubric-family), serif; font-size: round(var(--target-size) * var(--rubric-scale), 1px); font-style: var(--rubric-style); font-weight: var(--rubric-weight); font-synthesis: none; }
 
   /* Reader. */
   .reader-view .segment-row { display: flex; flex-direction: column; gap: var(--pair-spacing); max-width: var(--reader-measure); margin: auto auto var(--segment-spacing); padding-left: var(--row-padding); }
@@ -234,13 +239,26 @@
   .appearance-preview .sample-tibetan { margin-block: var(--bo-spacing); font-family: var(--bo-family); font-size: var(--bo-size); font-weight: var(--bo-weight); line-height: var(--bo-leading); letter-spacing: var(--bo-tracking); }
   .appearance-preview .sample-target { margin-block: var(--target-spacing); font-family: var(--target-family); font-size: var(--target-size); font-weight: var(--target-weight); line-height: var(--target-leading); letter-spacing: var(--target-tracking); word-spacing: var(--target-word-spacing); }
   .appearance-preview .sample-phonetic { margin-block: var(--phonetic-spacing); font-family: var(--phonetic-family); font-size: var(--phonetic-size); font-weight: var(--phonetic-weight); line-height: var(--phonetic-leading); opacity: var(--phonetic-emphasis); }
+  /* The sample follows a control as it moves, as Publish's preview does. */
+  .appearance-preview > p { transition: font-size var(--motion-base) var(--motion-curve), line-height var(--motion-base) var(--motion-curve), margin var(--motion-base) var(--motion-curve), opacity var(--motion-base) var(--motion-curve); }
+  .appearance-preview .sample-rubric { margin-block: var(--target-spacing); font-family: var(--rubric-family); font-size: round(var(--target-size) * var(--rubric-scale), 1px); font-style: var(--rubric-style); font-weight: var(--rubric-weight); line-height: var(--target-leading); opacity: var(--rubric-emphasis); }
   .appearance-presets { margin-block: var(--entry-spacing); }
-  .parameter-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--space-2); padding-block: var(--space-2); border-block-end: 1px solid var(--hairline); }
-  .parameter-row > .field { grid-column: 1 / -1; margin: 0; }
-  .parameter-origin { color: var(--muted); font-size: var(--text-sm); }
-  .parameter-inherit { min-height: var(--control-md); }
-  .slider-control { display: flex; align-items: center; gap: var(--space-2); }
-  .slider-control input[type=range] { flex: 1; min-width: 30%; }
+  /* One control on one line: its name, the control, and its way back to the inherited value, shown once it is set here.
+     A name set here reads in full ink; one this project keeps over a person's own publication typography carries a dot. */
+  /* One name column for every group, so the controls of the whole panel start in one line; it gives way only on a
+   * narrow screen, where a long name wraps instead. */
+  .parameter-list { display: grid; grid-template-columns: min(10rem, 36%) minmax(0, 1fr) var(--control-sm); column-gap: var(--space-2); }
+  .parameter-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: var(--control-md); }
+  .parameter-row > .field-label { overflow-wrap: anywhere; }
+  .parameter-row[data-own] > .field-label { color: var(--ink); }
+  .parameter-row[data-project] > .field-label::after { content: '•' / ''; margin-inline-start: var(--space-1); color: var(--accent-text); }
+  .parameter-row > select, .parameter-row > input[type=color] { inline-size: 100%; min-width: 0; }
+  .parameter-row > .parameter-inherit { inline-size: var(--control-sm); block-size: var(--control-sm); min-height: var(--control-sm); color: var(--muted); }
+  .parameter-row > .parameter-inherit svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
+  .parameter-row:not([data-own]) > .parameter-inherit { visibility: hidden; }
+  .control-group-reset { margin-top: var(--space-2); }
+  .slider-control { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .slider-control input[type=range] { flex: 1; min-width: 0; }
   .slider-control input[type=number] { inline-size: 4.5em; padding: 0 var(--space-1); }
   .unit { inline-size: 2em; color: var(--muted); font-size: var(--text-xs); }
   .appearance-comparison { width: 100%; border-collapse: collapse; }

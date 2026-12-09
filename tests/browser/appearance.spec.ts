@@ -1,5 +1,10 @@
 import {chooseProject, goToPassage, openSettings} from './navigation_helpers';
+import {openPublish, restoreHouse} from './view_helpers';
 import {test, expect, type Page} from '@playwright/test';
+
+test.afterEach(async ({page}) => {
+  await restoreHouse(page);
+});
 
 async function open(page: Page) {
   const response = await page.request.post('/__test/appearance/project?unique=true', {
@@ -88,17 +93,138 @@ test('project, reader and publication appearance inherit independently and named
   expect(context.presets.map((p: {name: string}) => p.name)).toEqual(
     expect.arrayContaining(['Pocket reading', 'Pocket reading copy'])
   );
-  // The link reopens Publish, whose typography kept its value; Settings is back on the layer it edited last.
+  // The link reopens Publish with its typography still open and its value kept; Settings is back on the layer it edited last.
   await page.reload();
   await expect(publish).toBeVisible();
-  await publish.getByText('Typography', {exact: true}).click();
+  await expect(publish.locator('.publish-typography')).toHaveJSProperty('open', true);
   await expect(publish.locator('[data-parameter="bo-size"] input[type="number"]')).toHaveValue('18');
   await openSettings(page, 'Appearance');
   await expect(layer).toHaveValue('reader');
   await layer.selectOption('project');
-  await page.getByRole('button', {name: 'Inherit Tibetan Text size', exact: true}).click();
+  await page.getByRole('button', {name: 'Inherit Tibetan text size', exact: true}).click();
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size', '28px');
   await page.screenshot({path: 'test-results/appearance-inheritance.png', fullPage: true});
+});
+
+test('Publish typography goes size first, follows each change in place, is kept for every project and can differ for one', async ({
+  page
+}) => {
+  const fixture = async () =>
+    (
+      await (
+        await page.request.post('/__test/appearance/project?unique=true', {
+          headers: {'X-Kanava-Client': 'browser-fixture'}
+        })
+      ).json()
+    ).project as {project_id: string; title: string};
+  const first = await fixture(),
+    second = await fixture();
+  const saved = () =>
+    page.waitForResponse(
+      r => r.url().endsWith('/api/appearance/preferences') && r.request().method() === 'PUT'
+    );
+  const asked: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/publication-preview')) asked.push(request.url());
+  });
+  await page.goto('/');
+  await chooseProject(page, new RegExp(first.title));
+  let publish = await openPublish(page),
+    iframe = publish.locator('iframe[title="Publication preview"]');
+  const printed = () =>
+    publish.frameLocator('iframe[title="Publication preview"]').locator('.unit .source').first();
+  await expect(printed()).toBeVisible();
+  await publish.getByText('Typography', {exact: true}).click();
+  let typography = publish.locator('.publish-typography');
+  // The work goes in order: every kind of text is sized, then spaced; those two groups are open to begin with.
+  await expect(typography.locator('details.control-group > summary')).toHaveText([
+    'Text size',
+    'Line spacing',
+    'Space between',
+    'Letter and word spacing',
+    'Typefaces',
+    'Emphasis',
+    'Page',
+    'Layout',
+    'Palette and surfaces'
+  ]);
+  await expect(typography.locator('details.control-group[open] > summary')).toHaveText([
+    'Text size',
+    'Line spacing'
+  ]);
+  await expect(typography.locator('details.control-group[data-group="Text size"] .field-label')).toHaveText([
+    'Tibetan',
+    'Translation',
+    'Phonetics',
+    'Rubrics',
+    'Notes',
+    'Headings',
+    'Heading 1',
+    'Heading 2',
+    'Heading 3',
+    'Heading 4',
+    'Heading 5'
+  ]);
+  await expect(typography.getByRole('button', {name: 'All my publications', exact: true})).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  // A change glides in place: the page in the preview is the same one, and no preview is asked for.
+  expect(await printed().evaluate(node => getComputedStyle(node).transitionProperty)).toContain('font-size');
+  await iframe.evaluate(node => {
+    ((node as HTMLIFrameElement).contentWindow as unknown as {kept: boolean}).kept = true;
+  });
+  asked.length = 0;
+  let done = saved();
+  const tibetan = typography.locator('[data-parameter="bo-size"] input[type="number"]');
+  await tibetan.fill('31');
+  await tibetan.press('Tab');
+  expect((await done).ok()).toBeTruthy();
+  await expect(printed()).toHaveCSS('font-size', '31px');
+  expect(
+    await iframe.evaluate(
+      node => ((node as HTMLIFrameElement).contentWindow as unknown as {kept?: boolean}).kept
+    )
+  ).toBe(true);
+  expect(asked).toEqual([]);
+  // Kept for the person: another project's Publish starts from it, its typography already open.
+  await page.goto('/');
+  await chooseProject(page, new RegExp(second.title));
+  publish = await openPublish(page);
+  iframe = publish.locator('iframe[title="Publication preview"]');
+  typography = publish.locator('.publish-typography');
+  await expect(typography).toHaveJSProperty('open', true);
+  await expect(tibetan).toHaveValue('31');
+  await expect(printed()).toHaveCSS('font-size', '31px');
+  // This project only: the one project keeps its own value, and the person's own typography marks it.
+  await typography.getByRole('button', {name: 'This project only', exact: true}).click();
+  done = saved();
+  await tibetan.fill('26');
+  await tibetan.press('Tab');
+  expect((await done).ok()).toBeTruthy();
+  await expect(printed()).toHaveCSS('font-size', '26px');
+  await typography.getByRole('button', {name: 'All my publications', exact: true}).click();
+  await expect(typography.locator('.publish-exceptions')).toContainText(
+    'This project keeps its own setting for 1 control.'
+  );
+  await expect(typography.locator('[data-parameter="bo-size"]')).toHaveAttribute('data-project', '');
+  let layers = (
+    await (await page.request.get('/api/appearance/context?project_id=' + second.project_id)).json()
+  ).layers;
+  expect(layers.house.data.values['bo-size']).toBe(31);
+  expect(layers.publication.data.values).toEqual({'bo-size': 26});
+  expect(
+    (await (await page.request.get('/api/appearance/context?project_id=' + first.project_id)).json()).layers
+      .publication.data.values
+  ).toEqual({});
+  done = saved();
+  await typography.getByRole('button', {name: 'Use mine here too', exact: true}).click();
+  expect((await done).ok()).toBeTruthy();
+  await expect(printed()).toHaveCSS('font-size', '31px');
+  await expect(typography.locator('.publish-exceptions')).toBeHidden();
+  layers = (await (await page.request.get('/api/appearance/context?project_id=' + second.project_id)).json())
+    .layers;
+  expect(layers.publication.data.values).toEqual({});
 });
 
 test('appearance conflict merges only changed controls and preserves concurrent values', async ({page}) => {
@@ -255,7 +381,7 @@ test('passage heading styles render from retained formatting and bind heading sp
   await page.getByLabel('Edit appearance for', {exact: true}).selectOption('project');
   await page
     .locator('.control-group > summary')
-    .filter({hasText: /^Headings$/})
+    .filter({hasText: /^Space between$/})
     .click();
   await change(page, 'heading-before', '48');
   await expect(row).toHaveCSS('padding-top', '48px');

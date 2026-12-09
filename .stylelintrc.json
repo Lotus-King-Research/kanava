@@ -25,7 +25,8 @@
         "/^var\\(--(text|display)-(xs|sm|md|lg)\\)$/",
         "/^var\\(--text-bo(-sm)?\\)$/",
         "/^var\\(--(bo|target|phonetic|research|note)-size\\)$/",
-        "/^round\\(var\\(--(bo|target)-size\\) \\* var\\(--passage-heading-ratio\\) \\* var\\(--heading-scale\\), 1px\\)$/"
+        "/^round\\(var\\(--(bo|target)-size\\) \\* var\\(--passage-heading-ratio\\) \\* var\\(--heading-scale\\), 1px\\)$/",
+        "/^round\\(var\\(--(bo|target)-size\\) \\* var\\(--rubric-scale\\), 1px\\)$/"
       ]
     },
     "media-feature-name-allowed-list": ["width", "pointer", "hover", "prefers-reduced-motion"],

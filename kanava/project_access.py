@@ -12,6 +12,7 @@ from fastapi.routing import APIRoute
 from starlette.routing import Match, compile_path
 
 from . import desk, library
+from .appearance_settings import PERSONAL
 from .concordance_contracts import ConcordanceQuery, ConcordanceSourceConnect
 from .contracts import (
     AppearancePresetApply,
@@ -124,7 +125,8 @@ def _body_keys(model, raw):
     if isinstance(body, PolicyInput):
         group = {'project': 'projects', 'edition': 'editions'}.get(body.scope)
         return ((group, body.scope_id),) if group and body.scope_id else ()
-    if isinstance(body, (AppearanceSave, AppearancePresetApply)) and body.layer == 'global':
+    # A person's own layers stay in their own library, whichever project is open.
+    if isinstance(body, (AppearanceSave, AppearancePresetApply)) and body.layer in PERSONAL:
         return ()
     keys = (('projects', body.project_id),) if body.project_id else ()
     if isinstance(body, ConcordanceQuery) and body.segment:

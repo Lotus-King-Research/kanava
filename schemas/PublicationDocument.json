@@ -209,7 +209,8 @@
             "h4",
             "h5",
             "colophon",
-            "citation"
+            "citation",
+            "rubric"
           ],
           "title": "Formatting",
           "type": "string"

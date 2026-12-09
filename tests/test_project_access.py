@@ -560,3 +560,61 @@ def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(host
     assert owner.delete(f'{project}/access/{second}', headers=USER).status_code == 200
     assert editor.get(golden).status_code == 404
     assert editor.get(golden + '/text').status_code == 404
+
+
+def test_shared_project_publishes_with_each_persons_own_typography(hosted):
+    app, owner, first, second = hosted
+    login(owner)
+    created = owner.post(
+        '/api/projects',
+        headers={**USER, 'X-Operation-Id': 'shared-typography'},
+        json={'title': 'Shared typography', 'text': 'ཆོས།', 'auto_process': False},
+    ).json()
+    project = created['project']['project_id']
+    segment(
+        app.state.libraries[first, 'library'].state.services,
+        created['source_edition']['active_text_version_id'],
+        'ཆོས།',
+    )
+    assert (
+        owner.put(f'/api/projects/{project}/access', headers=USER, json={'username': 'second'}).status_code
+        == 200
+    )
+    editor = TestClient(app, base_url=ORIGIN, cookies={COOKIE: app.state.accounts.issue(second, 'session')})
+
+    def house(client, size, project_id=None):
+        saved = client.put(
+            '/api/appearance/preferences',
+            headers=USER,
+            json={
+                'project_id': project_id,
+                'layer': 'house',
+                'expected_version': 0,
+                'data': {'schema_version': 1, 'values': {'target-size': size}},
+            },
+        )
+        assert saved.status_code == 200, saved.text
+
+    house(owner, 18)
+    # Saved while the shared project is open, the editor's typography still goes to their own library.
+    house(editor, 23, project)
+    assert owner.get('/api/appearance/context', params={'project_id': project}).json()['layers']['house'][
+        'data'
+    ]['values'] == {'target-size': 18}
+    mine = editor.get('/api/appearance/context', params={'project_id': project, 'view': 'publication'}).json()
+    assert mine['layers']['house']['data']['values'] == {'target-size': 23}
+    assert mine['effective']['values']['target-size'] == 23
+    assert editor.get('/api/appearance/context').json()['layers']['house']['data']['values'] == {
+        'target-size': 23
+    }
+    request = {
+        'source_edition_id': created['source_edition']['source_edition_id'],
+        'translation_edition_id': created['editions'][0]['translation_edition_id'],
+    }
+    for client, size in [(owner, 18), (editor, 23)]:
+        preview = client.post(
+            f'/api/projects/{project}/publication-preview?start=0&limit=1', headers=USER, json=request
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()['values']['target-size'] == size
+        assert f'--target-size:{size}px;' in preview.json()['html']

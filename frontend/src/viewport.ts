@@ -470,7 +470,11 @@ export class TextViewport {
     };
     const width = Math.min(this.canvas.clientWidth || 700, v('reader-measure'));
     return (item: Item, i: number) => {
-      const ratio = item.formatting.startsWith('h') ? v('heading-scale') * v(item.formatting + '-ratio') : 1;
+      const ratio = item.formatting.startsWith('h')
+        ? v('heading-scale') * v(item.formatting + '-ratio')
+        : item.formatting === 'rubric'
+          ? v('rubric-scale')
+          : 1;
       const lines = (length: number, prefix: string, scale = 1) =>
         Math.max(1, Math.ceil((length * v(prefix + '-size') * scale * 0.48) / Math.max(120, width))) *
         v(prefix + '-size') *

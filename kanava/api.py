@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from .annotations import Annotations
-from .appearance_settings import AppearanceSettings
+from .appearance_settings import PERSONAL_LAYERS, AppearanceSettings
 from .backups import Backups
 from .carry_forward import CarryForward
 from .completed_packages import routes as completed_routes
@@ -212,6 +212,7 @@ def create_app(
         credential_token = AUDIT_CREDENTIAL.set(request.scope.get("kanava.credential_id"))
         account_token = AUDIT_ACCOUNT.set(request.scope.get("kanava.account"))
         project_token = SHARED_PROJECT.set(request.scope.get("kanava.shared_project"))
+        appearance_token = PERSONAL_LAYERS.set(request.scope.get("kanava.personal_appearance"))
         try:
             response = await call_next(request)
         finally:
@@ -220,6 +221,7 @@ def create_app(
             AUDIT_ACCOUNT.reset(account_token)
             SHARED_PROJECT.reset(project_token)
             OPERATION_PROJECT.reset(operation_token)
+            PERSONAL_LAYERS.reset(appearance_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault(

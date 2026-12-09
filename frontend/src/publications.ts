@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {
   api,
   ApiError,
@@ -15,7 +16,7 @@ import {count, passageLabel} from './labels';
 import {stamped} from './dates';
 import {iconButton} from './navigation_icons';
 import type {Appearance} from './appearance';
-import type {Edition, ProjectDetail} from './types';
+import type {Edition, ProjectDetail, Values} from './types';
 
 type ExportTask = {
   task_id: string;
@@ -83,6 +84,13 @@ const formats: Record<Format, string> = {
 };
 /** Passages in one page of the live preview. */
 const page = 30;
+/** Whether Typography was left open, so Publish opens it again. */
+const typographyOpen = 'kanava-publish-typography-open';
+/** The registry's faces, by the kind of text each sets. */
+const faces = ['bo-family', 'target-family', 'phonetic-family', 'heading-family', 'rubric-family'];
+/** A value for an HTML attribute. */
+const attribute = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
 /** Publish, the mode beside Translate and Read. The setup is on the left with Create publication always in view,
  * then the exports it started and the publications it saved; the preview is on the right. There is one view for
@@ -130,6 +138,14 @@ export class Publications {
   private previewEpoch = 0;
   /** Where the frame was scrolled when Publish was last hidden: a hidden frame forgets it. */
   private frameScroll = 0;
+  /** The typography on the live preview's page, by custom property, as it was drawn or last changed. */
+  private applied = new Map<string, string>();
+  /** The frame that holds the passage being read in place while the page glides to a new typography. */
+  private holding = 0;
+  /** A stylesheet drawn again for faces the preview lacks: its turn, and the faces it is for. */
+  private facesEpoch = 0;
+  private facing = '';
+  private unwatch: () => void;
 
   constructor(
     private project: ProjectDetail,
@@ -156,6 +172,8 @@ export class Publications {
     );
     this.create = button('Create publication', () => this.publish(), 'primary');
     this.build();
+    // The live preview follows the publication's typography as it is set, saved or not.
+    this.unwatch = appearance.watchPublication(values => this.restyle(values));
   }
   get projectId() {
     return this.project.project.project_id;
@@ -217,26 +235,43 @@ export class Publications {
       this.notes
     ])
       control.addEventListener('change', () => this.schedulePreview());
-    // Publication typography has one home, here beside its preview; Settings › Appearance points to it.
+    // Publication typography has one home, here beside its preview; Settings › Appearance points to it. It opens as it was left.
+    const summary = el('summary', '', 'Typography');
+    let reveal = false;
+    // Opened by hand, the section comes into view, its controls with it.
+    summary.addEventListener('click', () => {
+      reveal = !this.typography.open;
+    });
     this.typography.append(
-      el('summary', '', 'Typography'),
+      summary,
       el(
         'p',
         'muted publish-typography-lead',
-        'The preview shows a change at once. Saved publications keep the typography they were made with.'
+        'The preview follows each change as you make it. Saved publications keep the typography they were made with.'
       ),
       this.typographyBody
     );
+    this.typography.open = recoveryStorage.getItem(typographyOpen) === 'true';
     this.typography.addEventListener('toggle', () => {
-      if (this.typography.open) void this.appearance.publicationPanel(this.typographyBody).catch(report);
+      try {
+        recoveryStorage.setItem(typographyOpen, String(this.typography.open));
+      } catch {
+        /* It opens closed next time. */
+      }
+      if (this.typography.open && this.shown)
+        void this.appearance.publicationPanel(this.typographyBody).catch(report);
+      if (this.typography.open && reveal) requestAnimationFrame(() => this.reveal(this.typography));
+      reveal = false;
     });
+    // A typography change while a saved publication is shown brings back the live preview, which then follows each change.
     const changed = (event: Event) => {
       if (
-        event.type === 'click'
+        !this.live &&
+        (event.type === 'click'
           ? (event.target as HTMLElement).closest('button')
-          : (event.target as HTMLElement).matches('input, select')
+          : (event.target as HTMLElement).matches('input, select'))
       )
-        this.schedulePreview(700, this.start, true);
+        this.schedulePreview(0);
     };
     for (const type of ['input', 'change', 'click']) this.typographyBody.addEventListener(type, changed);
     const tasks = el('details', 'publish-section publish-export-tasks'),
@@ -271,6 +306,16 @@ export class Publications {
     this.frame.title = 'Publication preview';
     this.frame.sandbox.add('allow-same-origin');
     this.frame.hidden = true;
+    this.frame.addEventListener('load', () => {
+      // Scrolling the preview yourself lets go of the passage held in place.
+      const view = this.frame.contentWindow;
+      if (!view) return;
+      for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown'])
+        view.addEventListener(type, () => cancelAnimationFrame(this.holding), {passive: true});
+      // A change made while the page loaded is taken up at once.
+      const values = this.typographyHere();
+      if (values) this.restyle(values);
+    });
     output.append(header, this.frame);
     root.append(setup, output);
   }
@@ -342,10 +387,22 @@ export class Publications {
     if (!this.typography.open) this.typography.open = true;
     else await this.appearance.publicationPanel(this.typographyBody);
     this.typography.querySelector('summary')?.focus({preventScroll: true});
-    this.typography.scrollIntoView({block: 'start'});
+    this.reveal(this.typography, false);
+  }
+  /** Brings a section to the top of the setup, which scrolls on its own (or with the preview, when the two stack); the
+   * window round it stays where it is. */
+  private reveal(node: HTMLElement, smooth = true) {
+    const setup = node.closest<HTMLElement>('.publish-setup-body');
+    if (!setup) return;
+    const box = setup.scrollHeight > setup.clientHeight + 1 ? setup : this.root;
+    box.scrollTo({
+      top: node.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop,
+      behavior: smooth ? 'smooth' : 'auto'
+    });
   }
   dispose() {
     this.hide();
+    this.unwatch();
     this.disposed = true;
     this.root.remove();
   }
@@ -483,8 +540,18 @@ export class Publications {
       }
       if (place)
         this.frame.addEventListener('load', () => this.frame.contentWindow?.scrollTo(0, place), {once: true});
+      // The page is drawn in the typography as it stands here, saved or not, so it never shows an older one first.
+      const values = this.typographyHere(),
+        bindings = values ? this.bindings(values) : [];
+      this.applied = new Map(bindings);
+      const html = bindings.length
+        ? result.html.replace(
+            '<html ',
+            `<html style="${attribute(bindings.map(([name, value]) => `${name}:${value}`).join(';'))}" `
+          )
+        : result.html;
       this.frame.removeAttribute('src');
-      this.frame.srcdoc = result.html;
+      this.frame.srcdoc = html;
       this.frameScroll = 0;
       this.start = start;
       this.frame.hidden = false;
@@ -504,6 +571,112 @@ export class Publications {
     } catch (error) {
       if (ticket === this.previewEpoch)
         this.liveStatus.textContent = error instanceof Error ? error.message : 'Preview failed.';
+    }
+  }
+
+  /** The publication typography of this project as Typography holds it, or nothing while appearance follows another project. */
+  private typographyHere() {
+    return this.appearance.projectId === this.projectId ? this.appearance.publicationValues() : null;
+  }
+  /** Each value as the publication's stylesheet binds it to its custom property (binding() in publication_render.py). */
+  private bindings(values: Values): [string, string][] {
+    return this.appearance.parameters.map(p => [
+      p.css,
+      p.type === 'number'
+        ? `${values[p.key]}${p.unit}`
+        : p.type === 'select' && !p.keyword
+          ? `"${values[p.key]}"`
+          : String(values[p.key])
+    ]);
+  }
+  /** The live preview's page, once it is drawn. */
+  private frameDocument() {
+    try {
+      const page = this.frame.contentDocument;
+      return page?.querySelector('article') ? page : null;
+    } catch {
+      return null;
+    }
+  }
+  /** A typography change, taken by the live preview where it stands: the page's custom properties change and each kind of text
+   * glides to its new size and spacing, with the passage being read held in place. Nothing is fetched or drawn again. */
+  private restyle(values: Values) {
+    if (!this.shown || !this.live || this.frame.hidden || this.appearance.projectId !== this.projectId)
+      return;
+    const document = this.frameDocument();
+    if (!document) return;
+    const changed = this.bindings(values).filter(([name, value]) => this.applied.get(name) !== value);
+    if (!changed.length) return;
+    const keep = this.hold(document);
+    for (const [name, value] of changed) {
+      document.documentElement.style.setProperty(name, value);
+      this.applied.set(name, value);
+    }
+    keep();
+    if (this.lacksFaces(document, values)) void this.loadFaces(values);
+  }
+  /** Holds the passage at the top of the preview where it is while the page glides to its new typography: the passage, or the
+   * share of it above the top edge, stays put for as long as the change takes. */
+  private hold(document: Document) {
+    const view = document.defaultView,
+      anchor = [...document.querySelectorAll<HTMLElement>('article > *')].find(
+        node => node.getBoundingClientRect().bottom > 1
+      );
+    if (!view || !anchor) return () => {};
+    const before = anchor.getBoundingClientRect(),
+      share = before.top < 0 ? -before.top / Math.max(1, before.height) : null;
+    return () => {
+      cancelAnimationFrame(this.holding);
+      const until = performance.now() + 360;
+      const step = () => {
+        if (!anchor.isConnected) return;
+        const now = anchor.getBoundingClientRect(),
+          off = now.top - (share === null ? before.top : -share * now.height);
+        if (Math.abs(off) >= 0.5) view.scrollBy(0, off);
+        if (performance.now() < until) this.holding = requestAnimationFrame(step);
+      };
+      step();
+    };
+  }
+  /** Whether the page lacks a face the typography names: a library whose fonts the preview embeds sends only the faces in use. */
+  private lacksFaces(document: Document, values: Values) {
+    const declared = new Set<string>();
+    document.fonts.forEach(face => declared.add(face.family.replace(/^["']|["']$/g, '')));
+    return faces.some(key => !declared.has(String(values[key])));
+  }
+  /** Draws the stylesheet again for faces the page lacks, and puts it in place of the old one, so nothing else is drawn. */
+  private async loadFaces(values: Values) {
+    const wanted = faces.map(key => values[key]).join('|');
+    if (this.facing === wanted) return;
+    const ticket = ++this.facesEpoch,
+      drawn = this.previewEpoch,
+      start = this.start,
+      request = this.request();
+    this.facing = wanted;
+    try {
+      await this.flush();
+      const result = await api<Preview>(
+        `/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`,
+        'POST',
+        request
+      );
+      const current = this.frameDocument(),
+        sheet = new DOMParser().parseFromString(result.html, 'text/html').querySelector('head > style');
+      if (
+        ticket !== this.facesEpoch ||
+        drawn !== this.previewEpoch ||
+        !this.live ||
+        start !== this.start ||
+        !current ||
+        !sheet
+      )
+        return;
+      const style = current.querySelector('head > style');
+      if (style) style.textContent = sheet.textContent;
+    } catch {
+      /* The preview keeps the faces it has until it is drawn again. */
+    } finally {
+      if (this.facing === wanted) this.facing = '';
     }
   }
 

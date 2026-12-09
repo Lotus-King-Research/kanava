@@ -21,7 +21,8 @@
         "h4",
         "h5",
         "colophon",
-        "citation"
+        "citation",
+        "rubric"
       ],
       "title": "Old Formatting",
       "type": "string"
@@ -35,7 +36,8 @@
         "h4",
         "h5",
         "colophon",
-        "citation"
+        "citation",
+        "rubric"
       ],
       "title": "New Formatting",
       "type": "string"

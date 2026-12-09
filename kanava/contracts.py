@@ -14,7 +14,9 @@ Offset = Annotated[int, Field(ge=0)]
 Identity = Annotated[str, Field(min_length=1, max_length=160)]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Language = Annotated[str, Field(pattern=r"^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$", max_length=63)]
-Formatting = Literal["body", "h1", "h2", "h3", "h4", "h5", "colophon", "citation"]
+# A rubric is an instruction among recited lines (Tibetan yig chung, "small letters"): said by no one, done by
+# the reader.
+Formatting = Literal["body", "h1", "h2", "h3", "h4", "h5", "colophon", "citation", "rubric"]
 
 
 class Model(BaseModel):
@@ -1281,7 +1283,9 @@ class RestoreInput(Model):
     destination: Annotated[str, Field(min_length=1, max_length=4096)]
 
 
-AppearanceLayer = Literal['global', 'project', 'editor', 'reader', 'publication']
+# 'house' is a person's own publication typography, for every project; 'publication' is one project's
+# exceptions to it.
+AppearanceLayer = Literal['global', 'project', 'editor', 'reader', 'house', 'publication']
 
 
 class AppearanceSave(Model):

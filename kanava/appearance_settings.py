@@ -2,12 +2,32 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 from . import appearance
 from .contracts import AppearancePreset, AppearancePresetSave, AppearanceSave, Project
 from .errors import KanavaError, fail
 from .storage import SHARED_PROJECT, identity, now
 
-LAYERS = ["global", "project", "editor", "reader", "publication"]
+LAYERS = ["global", "project", "editor", "reader", "house", "publication"]
+# The layers a library keeps for the person it belongs to, whichever project is open. "house" is their
+# publication typography: set once, it is what every project's publications start from.
+PERSONAL = ["global", "house"]
+# A shared project is published with the typography of the person publishing it: hosting supplies their own
+# layers here for the request, since the project's library holds its owner's.
+PERSONAL_LAYERS = ContextVar[dict | None]("kanava_personal_appearance", default=None)
+
+
+def order(project_id, view):
+    """The layers a view resolves through, each over the one before it."""
+    if view == "publication":
+        return [
+            "global",
+            *(["project"] if project_id else []),
+            "house",
+            *(["publication"] if project_id else []),
+        ]
+    return ["global"] + (["project", view] if project_id else [])
 
 
 class AppearanceSettings:
@@ -23,12 +43,11 @@ class AppearanceSettings:
             )
 
     def scope(self, db, project_id, layer):
-        if layer not in LAYERS or layer != "global" and project_id is None:
+        if layer in PERSONAL:
+            return layer
+        if layer not in LAYERS or project_id is None:
             fail("SCHEMA_INVALID", "Choose a project before setting project, view or publication appearance.")
-        if project_id:
-            self.r.entity(db, project_id, Project, "project")
-        if layer == "global":
-            return "global"
+        self.r.entity(db, project_id, Project, "project")
         return project_id if layer == "project" else f"{project_id}:{layer}"
 
     def layer(self, db, project_id, layer):
@@ -53,11 +72,13 @@ class AppearanceSettings:
     def resolve(self, db, project_id=None, view="editor", *, layers=None, check_layout=True):
         if view not in {"editor", "reader", "publication"}:
             fail("SCHEMA_INVALID", "Unknown appearance view.")
-        order = ["global"] + (["project", view] if project_id else [])
-        layers = layers or {key: self.layer(db, project_id, key) for key in order}
+        keys = order(project_id, view)
+        if layers is None:
+            layers = {key: self.layer(db, project_id, key) for key in keys}
+            layers.update({key: layer for key, layer in (PERSONAL_LAYERS.get() or {}).items() if key in keys})
         values = dict(appearance.DEFAULTS)
         origins = {key: "default" for key in values}
-        for key in order:
+        for key in keys:
             values.update(layers[key]["data"]["values"])
             origins.update({p: key for p in layers[key]["data"]["values"]})
         appearance.validate(values, partial=False, check_layout=check_layout)
@@ -66,12 +87,18 @@ class AppearanceSettings:
             "values": values,
             "origins": origins,
             "registry_ref": self.registry_ref,
-            "layers": [layers[key] for key in order],
+            "layers": [layers[key] for key in keys],
         }
+
+    def personal(self):
+        """The layers this library keeps for its own person, as hosting hands them to a project shared with
+        them."""
+        with self.r.connection() as db:
+            return {key: self.layer(db, None, key) for key in PERSONAL}
 
     def context(self, project_id=None, view="editor", *, personal=None):
         with self.r.connection() as db:
-            layers = {key: self.layer(db, project_id, key) for key in LAYERS if project_id or key == "global"}
+            layers = {key: self.layer(db, project_id, key) for key in LAYERS if project_id or key in PERSONAL}
             presets = [
                 p
                 for p in self.r.entities(db, "appearance_preset")
@@ -79,7 +106,7 @@ class AppearanceSettings:
             ]
             library = db.execute("SELECT value FROM metadata WHERE key='library_id'").fetchone()
             if personal:
-                layers["global"] = personal["layers"]["global"]
+                layers.update({key: personal["layers"][key] for key in PERSONAL})
                 presets = personal["presets"] + [
                     preset for preset in presets if preset["project_id"] == project_id
                 ]
@@ -99,17 +126,21 @@ class AppearanceSettings:
         # global change cannot silently make an existing print preset unusable.
         projects = (
             [p["project_id"] for p in self.r.entities(db, "project")]
-            if request.layer == "global"
+            if request.layer in PERSONAL
             else [request.project_id]
         )
-        if request.layer == "global":
-            appearance.validate(data["values"], partial=False)
+        if request.layer in PERSONAL:
+            # What the person's own layers come to with no project over them: the screen, then a publication.
+            own = {key: self.layer(db, None, key)["data"]["values"] for key in PERSONAL}
+            own[request.layer] = data["values"]
+            appearance.validate(own["global"], partial=False)
+            appearance.validate({**own["global"], **own["house"]}, partial=False)
         for project_id in projects:
             for view in ["editor", "reader", "publication"]:
-                order = ["global", "project", view]
-                layers = {key: self.layer(db, project_id, key) for key in order}
-                if request.layer in layers:
-                    layers[request.layer] = {**layers[request.layer], "data": data}
+                layers = {key: self.layer(db, project_id, key) for key in order(project_id, view)}
+                if request.layer not in layers:
+                    continue
+                layers[request.layer] = {**layers[request.layer], "data": data}
                 try:
                     self.resolve(db, project_id, view, layers=layers)
                 except KanavaError as error:

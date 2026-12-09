@@ -1,7 +1,11 @@
 import {chooseProject, menuCommand} from './navigation_helpers';
-import {openPublish, selectView} from './view_helpers';
+import {openPublish, restoreHouse, selectView} from './view_helpers';
 import {test, expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
+
+test.afterEach(async ({page}) => {
+  await restoreHouse(page);
+});
 
 test('returning from Publish through another text mode restores the inspector', async ({page}) => {
   await page.goto('/');
@@ -162,13 +166,13 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await expect(preview.locator('.title,.meta')).toHaveCount(0);
   await files.getByLabel('Text', {exact: true}).check();
   await files.getByLabel('PDF', {exact: true}).uncheck();
-  // Publication typography is a section of Publish, on the publication layer alone, and the preview follows it.
+  // Publication typography is a section of Publish, on the person's own publication layer, and the preview follows it.
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
   await view.getByText('Typography', {exact: true}).click();
   const typography = view.locator('.publish-typography');
   await expect(typography.getByLabel('Edit appearance for')).toHaveCount(0);
   await expect(typography.locator('[data-parameter="target-size"] .parameter-origin')).toContainText(
-    /Publication override|Inherited/
+    /Set for all my publications|Inherited/
   );
   await typography.locator('[data-parameter="target-size"] input[type="number"]').fill('22');
   await typography.locator('[data-parameter="target-size"] input[type="number"]').press('Tab');
@@ -231,7 +235,7 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await expect(status).toHaveText('Publication deleted.');
   expect((await page.request.get(firstURL!)).status()).toBe(404);
   // Restore the shared editing fixture and its typography; subsequent tests inspect its latest draft.
-  await view.getByRole('button', {name: 'Inherit Translation Text size', exact: true}).click();
+  await view.getByRole('button', {name: 'Inherit Translation text size', exact: true}).click();
   await view.getByLabel('Layout', {exact: true}).selectOption('target_source');
   await view.getByLabel('Publication status').selectOption('draft');
   await selectView(page, 'editor');

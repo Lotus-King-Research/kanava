@@ -520,7 +520,7 @@ test("QC #221 an inherited appearance change in one window keeps another window'
   const p = await project(page),
     original = (await (await page.request.get('/api/appearance/context')).json()).layers.global;
   const parameter = (await (await page.request.get('/api/appearance/registry')).json()).parameters.find(
-    (item: {type: string; group: string}) => item.type === 'number' && item.group === 'Translation'
+    (item: {key: string}) => item.key === 'target-size'
   );
   const value = parameter.minimum === Number(parameter.default) ? parameter.maximum : parameter.minimum;
   try {
@@ -855,7 +855,7 @@ test('QC #230 an inherited change kept by the previous version is recovered when
     layers = async () =>
       await (await page.request.get(`/api/appearance/context?project_id=${pid}&view=editor`)).json();
   const parameter = (await (await page.request.get('/api/appearance/registry')).json()).parameters.find(
-    (item: {type: string; group: string}) => item.type === 'number' && item.group === 'Translation'
+    (item: {key: string}) => item.key === 'target-size'
   );
   const value = parameter.minimum === Number(parameter.default) ? parameter.maximum : parameter.minimum;
   await editLayer(page, 'editor');

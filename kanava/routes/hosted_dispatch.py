@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -61,9 +62,18 @@ def register_dispatch_routes(app, library, shared, authenticated):
                 )
                 return await HTMLResponse(content)(scope, receive, send)
             if request.url.path.startswith('/api/'):
-                target = await shared.resolve(account, request, inner)
+                own = inner
+                target = await shared.resolve(account, request, own)
                 if target:
                     inner, scope['kanava.shared_project'], scope['kanava.shared_owner'] = target
+                    # A shared project is published in the typography of the person publishing it, as Publish
+                    # shows it.
+                    if request.method == 'POST' and request.url.path.rsplit('/', 1)[-1] in {
+                        'publication-preview',
+                        'publication-documents',
+                    }:
+                        personal = own.state.services.appearance.personal
+                        scope['kanava.personal_appearance'] = await asyncio.to_thread(personal)
             await inner(scope, receive, send)
 
     app.mount('/', Dispatch())

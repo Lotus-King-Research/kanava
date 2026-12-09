@@ -27,3 +27,18 @@ export async function openPublish(page: Page) {
   await expect(view).toBeVisible();
   return view;
 }
+/** Publish keeps typography for the person, in every project of the library these tests share: puts it back as it was. */
+export async function restoreHouse(page: Page) {
+  const house = (await (await page.request.get('/api/appearance/context')).json()).layers.house;
+  if (!Object.keys(house.data.values).length) return;
+  const restored = await page.request.put('/api/appearance/preferences', {
+    headers: {'X-Kanava-Client': 'browser-fixture'},
+    data: {
+      project_id: null,
+      layer: 'house',
+      expected_version: house.version,
+      data: {...house.data, values: {}}
+    }
+  });
+  expect(restored.ok()).toBeTruthy();
+}

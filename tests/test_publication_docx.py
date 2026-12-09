@@ -13,7 +13,14 @@ from test_publications import published as published
 
 from kanava import publication_docx, publication_render
 from kanava.backups import audit_database
-from kanava.contracts import AppearanceSave, DraftSave, EditionCreate, Mark, PublicationRender
+from kanava.contracts import (
+    AppearanceSave,
+    DraftSave,
+    EditionCreate,
+    FormattingInput,
+    Mark,
+    PublicationRender,
+)
 
 NS = {
     'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
@@ -140,6 +147,58 @@ def test_word_embeds_static_fonts_with_correct_obfuscation_and_native_weight_ali
         used = body.xpath('//w:rFonts/@w:ascii', namespaces=NS)
         assert set(used) <= set(aliases)
         assert 'Kanava Noto Serif Tibetan W600' in aliases  # Mixed-script fallback at target weight.
+
+
+def test_word_sets_a_rubric_small_in_its_own_face_and_keeps_its_tibetan_upright(published):
+    services, project, _ = published
+    pid, version = project['project']['project_id'], project['source_edition']['active_text_version_id']
+    services.editor.formatting(
+        version,
+        2,
+        FormattingInput(
+            operation_id='rubric',
+            expected_revision=0,
+            old_formatting='body',
+            new_formatting='rubric',
+            reason='An instruction, not recited.',
+        ),
+    )
+    services.appearance.save(
+        AppearanceSave(
+            project_id=pid,
+            layer='publication',
+            expected_version=0,
+            data={
+                'values': {
+                    'rubric-family': 'EB Garamond',
+                    'rubric-weight': 500,
+                    'rubric-scale': 0.8,
+                    'rubric-emphasis': 0.5,
+                    'background': '#ffffff',
+                    'foreground': '#000000',
+                    'target-size': 20,
+                    'bo-size': 30,
+                }
+            },
+        )
+    )
+    original, _, _, content = exported(published)
+    assert [unit.formatting for unit in original.units] == ['body', 'rubric']
+    word = docx.Document(io.BytesIO(content))
+
+    def set_in(paragraph):
+        return [
+            (run.font.name, run.italic, run.font.size.pt, str(run.font.color.rgb)) for run in paragraph.runs
+        ]
+
+    recited, rubric = [p for p in word.paragraphs if p.text == 'Tibetan text.']
+    (small_letters,) = [p for p in word.paragraphs if p.text == 'ཆོས།']
+    assert set_in(recited) == [('Kanava Lora W400', False, 15, '000000')]
+    assert set_in(rubric) == [('Kanava EB Garamond W500', True, 12, '808080')]
+    assert set_in(small_letters) == [('Kanava Noto Serif Tibetan W400', False, 18, '808080')]
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        table = etree.fromstring(archive.read('word/fontTable.xml'))
+        assert table.xpath('//w:font[@w:name="Kanava EB Garamond W500"]/w:embedItalic', namespaces=NS)
 
 
 def test_word_page_geometry_and_marks_use_explicit_native_styles(published):
