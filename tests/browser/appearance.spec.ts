@@ -1,4 +1,4 @@
-import {chooseProject, goToPassage, menuCommand, openSettings} from './navigation_helpers';
+import {chooseProject, goToPassage, openSettings} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 
 async function open(page: Page) {

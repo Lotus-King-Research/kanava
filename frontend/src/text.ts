@@ -108,7 +108,7 @@ export function restoreSelection(root: HTMLElement, selected: TextSelection) {
 // discard trailing empty paragraphs before the original source is retained.
 export function insertPlainText(root: HTMLElement, text: string) {
   const selection = getSelection();
-  let range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
+  const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
   if (!selection?.rangeCount || !root.contains(range.startContainer) || !root.contains(range.endContainer)) {
     range.selectNodeContents(root);
     range.collapse(false);

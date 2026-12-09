@@ -1,11 +1,4 @@
-import {
-  chooseProject,
-  goToPassage,
-  menuCommand,
-  showRail,
-  openSettings,
-  readingCommand
-} from './navigation_helpers';
+import {chooseProject, goToPassage, openSettings, readingCommand} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 import {selectView} from './view_helpers';
 

@@ -68,12 +68,12 @@ test('⌘K Search lists every command with its keys, and every control in the ba
         nodes.map(node => [(node as HTMLElement).dataset.entry, node.querySelector('kbd')?.textContent ?? ''])
       )
     );
-  expect(keys['find']).toMatch(/^(⌘F|Ctrl\+F) · \/$/);
-  expect(keys['switcher']).toMatch(/^(⌘P|Ctrl\+P)$/);
+  expect(keys.find).toMatch(/^(⌘F|Ctrl\+F) · \/$/);
+  expect(keys.switcher).toMatch(/^(⌘P|Ctrl\+P)$/);
   expect(keys['history.back']).toMatch(/^(⌘\[|Ctrl\+\[)$/);
   expect(keys['region.next']).toMatch(/^F6 · /);
   expect(keys['text.larger']).toMatch(/^(⌘⌥=|Ctrl\+Alt\+=)$/);
-  expect(keys['settings']).toMatch(/^(⌘⌥,|Ctrl\+Alt\+,)$/);
+  expect(keys.settings).toMatch(/^(⌘⌥,|Ctrl\+Alt\+,)$/);
   // Words find commands by what they do; Enter runs the first.
   await page.keyboard.type('translation guidelines');
   await expect(dialog.getByRole('option').first()).toHaveAttribute('data-entry', 'guidelines');

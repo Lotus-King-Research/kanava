@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {menuCommand, openSettings, openProjectSettings, newProject} from './navigation_helpers';
+import {openSettings, openProjectSettings, newProject} from './navigation_helpers';
 
 test('organization limits project setup, persists selections, and defines the empty policy', async ({
   page

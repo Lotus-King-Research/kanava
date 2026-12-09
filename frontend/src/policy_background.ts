@@ -7,7 +7,7 @@ const worker = new Worker(new URL('./policy_worker.ts', import.meta.url), {
   name: hostedAccount
 });
 let next = 0;
-const waiting = new Map<number, {resolve: (value: any) => void; reject: (error: unknown) => void}>();
+const waiting = new Map<number, {resolve: (value: unknown) => void; reject: (error: unknown) => void}>();
 worker.onmessage = event => {
   const {id, value, error} = event.data,
     item = waiting.get(id);
@@ -31,11 +31,11 @@ export function policyBackground<T>(
   key: string,
   data: Record<string, unknown> = {}
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
+  return new Promise<unknown>((resolve, reject) => {
     const id = ++next;
     waiting.set(id, {resolve, reject});
     worker.postMessage({id, command, key, ...data});
-  });
+  }) as Promise<T>;
 }
 export interface BackgroundSummary {
   key: string;

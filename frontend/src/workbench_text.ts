@@ -9,7 +9,13 @@ import {FloatingPanel} from './floating_panel';
 import {pairTool, readyState, toolbarKey} from './pair_controls';
 import {glyph, PassageStatus, passageStyles, stageOf, styleTags} from './passage_state';
 import {PairDisclosure} from './surface_motion';
-import {layouts, readIndexForOpening, TextViewport, type ReadingIndex, type ViewUnit} from './viewport';
+import {
+  type layouts,
+  type readIndexForOpening,
+  TextViewport,
+  type ReadingIndex,
+  type ViewUnit
+} from './viewport';
 import {sourceHeader, sourceObject} from './source_content';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
 import {findRanges, markCurrent, markFinds} from './find_marks';
@@ -226,7 +232,7 @@ export class WorkbenchText {
       selection.isCollapsed ||
       !selection.rangeCount ||
       this.view !== 'editor' ||
-      !!this.sourceEditor ||
+      this.sourceEditor ||
       [...this.sessions.values()].some(session => session.composing) ||
       (node
         ? document.activeElement !== node || !node.contains(selection.focusNode)

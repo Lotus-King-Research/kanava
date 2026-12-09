@@ -24,7 +24,7 @@ import {passageTerms, selectionAnswers, type WordsSelection} from './words';
 import {api, button, clientId, el, field, input, notify, operation, report, select} from './client';
 import {count, openItems, passageLabel} from './labels';
 import {motion} from './motion';
-import {DraftSession} from './drafts';
+import type {DraftSession} from './drafts';
 import {readText, textPoint} from './text';
 import type {Alignment, CorpusEntry, Draft, MemoryEntry, Pair, SegmentState, Token} from './types';
 import {stateKey, termsKey} from './workbench_text';
@@ -776,8 +776,7 @@ export class WorkbenchInspector {
   async selectionAnchor(this: Workbench, id: number, eid: string): Promise<NoteAnchor | null> {
     const selected = this.selected,
       side = this.selectedSide;
-    if (!selected || !selected.text.trim() || this.selectionSegment !== id || this.selectionEdition !== eid)
-      return null;
+    if (!selected?.text.trim() || this.selectionSegment !== id || this.selectionEdition !== eid) return null;
     await this.flush();
     const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`);
     const text =
