@@ -7,11 +7,13 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && stylelint \"frontend/src/**/*.css\" && vite build",
     "typecheck": "tsc --noEmit",
+    "format": "biome format --write",
     "lint:css": "stylelint \"frontend/src/**/*.css\"",
     "test:e2e": "playwright test",
     "prebuild": "uv run --quiet python scripts/export_contracts.py"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.58.2",
     "@types/node": "25.3.3",
     "stylelint": "17.15.0",

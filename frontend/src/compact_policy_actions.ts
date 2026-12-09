@@ -2,12 +2,17 @@ import {setIcon, type NavigationIcon} from './navigation_icons';
 
 // The draft's own commands in the Glossary's Collection settings; the Glossary carries the collection actions.
 const icons: Record<string, NavigationIcon> = {
-  'Apply changes':'check', 'Discard changes':'close',
-  'Compare with saved version':'research', 'Retry draft save':'refresh',
-  'Keep as a separate draft':'copy',
-  'Undo change':'undo', 'Redo change':'redo',
-  'Affected passages':'research',
-  '+ Add term':'plus', 'Add reference':'plus', 'Remove reference':'close',
+  'Apply changes': 'check',
+  'Discard changes': 'close',
+  'Compare with saved version': 'research',
+  'Retry draft save': 'refresh',
+  'Keep as a separate draft': 'copy',
+  'Undo change': 'undo',
+  'Redo change': 'redo',
+  'Affected passages': 'research',
+  '+ Add term': 'plus',
+  'Add reference': 'plus',
+  'Remove reference': 'close'
 };
 
 /** Retain each command and accessible name while matching the Glossary's icon controls. */
@@ -28,9 +33,15 @@ export function compactPolicyActions(root: HTMLElement) {
     }
   };
   const observer = new MutationObserver(() => {
-    if (!root.isConnected) { observer.disconnect(); return; }
-    if (!pending) { pending = true; requestAnimationFrame(render); }
+    if (!root.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    if (!pending) {
+      pending = true;
+      requestAnimationFrame(render);
+    }
   });
-  observer.observe(root, {childList:true, subtree:true});
+  observer.observe(root, {childList: true, subtree: true});
   render();
 }

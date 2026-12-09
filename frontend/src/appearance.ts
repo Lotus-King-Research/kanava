@@ -1,50 +1,143 @@
 import {recoveryStorage} from './account';
-import {api, ApiError, button, clientId, dialog, el, field, input, notify, report, select, retryRead} from './client';
+import {
+  api,
+  ApiError,
+  button,
+  clientId,
+  dialog,
+  el,
+  field,
+  input,
+  notify,
+  report,
+  select,
+  retryRead
+} from './client';
 import {applyTheme, resolveTheme, themeLabels} from './theme';
 import type {Parameter, Preferences, Settings, Values} from './types';
 
 type Layer = 'global' | 'project' | 'editor' | 'reader' | 'publication';
 type View = 'editor' | 'reader' | 'publication';
 type LayerData = Settings<Preferences> & {scope: string; layer: Layer; record_ref: string | null};
-type Preset = {preset_id: string; project_id: string | null; name: string; purpose: 'all' | View; preferences: Preferences; archived: boolean; entity_version: number};
-type Context = {library_id: string; project_id: string | null; view: View; layers: Partial<Record<Layer, LayerData>>; presets: Preset[]};
+type Preset = {
+  preset_id: string;
+  project_id: string | null;
+  name: string;
+  purpose: 'all' | View;
+  preferences: Preferences;
+  archived: boolean;
+  entity_version: number;
+};
+type Context = {
+  library_id: string;
+  project_id: string | null;
+  view: View;
+  layers: Partial<Record<Layer, LayerData>>;
+  presets: Preset[];
+};
 /** The passage the preview shows. */
 type Sample = {label: string; source: string; target: string; phonetic: string};
-const names: Record<Layer | 'default', string> = {global: 'Global', project: 'This project', editor: 'Translate', reader: 'Read', publication: 'Publication', default: 'Default'};
+const names: Record<Layer | 'default', string> = {
+  global: 'Global',
+  project: 'This project',
+  editor: 'Translate',
+  reader: 'Read',
+  publication: 'Publication',
+  default: 'Default'
+};
 
 export class Appearance {
-  parameters: Parameter[] = []; values: Values = {}; private version = 0; private saved: Preferences = {schema_version: 1, values: {}};
-  private timer?: number; private saveFlight: Promise<void> | null = null; private dirty = false; private touched = new Set<string>(); private conflict = false;
-  private context!: Context; private editing: Layer = 'global'; private sequence = 0; private panelNode: HTMLElement | null = null;
-  private statusNode = el('p', 'muted'); private message = 'Saved'; private preview = el('div'); private selectedPreset = '';
-  private bookmark: Range | null = null; private backward = false; private scrollRevision = 0; private sampleText: Sample | undefined;
+  parameters: Parameter[] = [];
+  values: Values = {};
+  private version = 0;
+  private saved: Preferences = {schema_version: 1, values: {}};
+  private timer?: number;
+  private saveFlight: Promise<void> | null = null;
+  private dirty = false;
+  private touched = new Set<string>();
+  private conflict = false;
+  private context!: Context;
+  private editing: Layer = 'global';
+  private sequence = 0;
+  private panelNode: HTMLElement | null = null;
+  private statusNode = el('p', 'muted');
+  private message = 'Saved';
+  private preview = el('div');
+  private selectedPreset = '';
+  private bookmark: Range | null = null;
+  private backward = false;
+  private scrollRevision = 0;
+  private sampleText: Sample | undefined;
   /** Inherited layers with a change waiting to save, each with its timer (0 once a save failed). */
-  private layerWrites = new Map<Layer, number>(); private layerFlight: Promise<void> | null = null;
+  private layerWrites = new Map<Layer, number>();
+  private layerFlight: Promise<void> | null = null;
   /** Each inherited layer's count of changes made here, so a save knows whether one came while it was under way. */
   private layerEdits = new Map<Layer, number>();
   /** Settings › Appearance offers Publish's typography from here; Publish itself edits it. */
   private publishLink: (() => unknown) | undefined;
-  get libraryId() { return this.context.library_id; }
-  get pending() { return this.dirty || this.layerWrites.size > 0 || !!this.layerFlight; }
+  get libraryId() {
+    return this.context.library_id;
+  }
+  get pending() {
+    return this.dirty || this.layerWrites.size > 0 || !!this.layerFlight;
+  }
   static readInitial() {
-    return Promise.all([retryRead<{parameters: Parameter[]}>('/appearance/registry'), retryRead<Context>('/appearance/context')]);
+    return Promise.all([
+      retryRead<{parameters: Parameter[]}>('/appearance/registry'),
+      retryRead<Context>('/appearance/context')
+    ]);
   }
   load([registry, context]: Awaited<ReturnType<typeof Appearance.readInitial>>) {
-    this.parameters = registry.parameters; this.install(context); this.recoverInherited(); this.apply();
-    document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = (selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement)?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
-    for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
-    document.addEventListener('keydown', event => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.scrollRevision++; });
+    this.parameters = registry.parameters;
+    this.install(context);
+    this.recoverInherited();
+    this.apply();
+    document.addEventListener('selectionchange', () => {
+      const selection = getSelection();
+      const node = (
+        selection?.anchorNode instanceof HTMLElement
+          ? selection.anchorNode
+          : selection?.anchorNode?.parentElement
+      )?.closest('[data-side]');
+      if (node && selection?.rangeCount) {
+        this.bookmark = selection.getRangeAt(0).cloneRange();
+        this.backward =
+          !selection.isCollapsed &&
+          selection.anchorNode === this.bookmark.endContainer &&
+          selection.anchorOffset === this.bookmark.endOffset;
+      }
+    });
+    for (const type of ['wheel', 'touchmove'])
+      document.addEventListener(
+        type,
+        () => {
+          this.scrollRevision++;
+        },
+        {passive: true}
+      );
+    document.addEventListener('keydown', event => {
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key))
+        this.scrollRevision++;
+    });
   }
   static readContext(projectId: string | null, view: View) {
-    return retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+    return retryRead<Context>(
+      '/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view})
+    );
   }
   prepareContext(projectId: string, view: View) {
     if (this.pending || this.saveFlight) return;
-    const context = this.context, version = this.version;
-    const revisions = () => Object.values(context.layers).map(layer => layer.version).join(',');
-    const before = revisions(), read = Appearance.readContext(projectId, view);
+    const context = this.context,
+      version = this.version;
+    const revisions = () =>
+      Object.values(context.layers)
+        .map(layer => layer.version)
+        .join(',');
+    const before = revisions(),
+      read = Appearance.readContext(projectId, view);
     void read.catch(() => {});
-    return () => this.context === context && this.version === version && revisions() === before ? read : undefined;
+    return () =>
+      this.context === context && this.version === version && revisions() === before ? read : undefined;
   }
   async setContext(projectId: string | null, view: View, prefetched?: Promise<Context>) {
     const sequence = ++this.sequence;
@@ -52,70 +145,151 @@ export class Appearance {
     await this.save().catch(report);
     const context = await (read ?? Appearance.readContext(projectId, view));
     if (sequence !== this.sequence) return;
-    this.install(context); this.recoverInherited(); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
+    this.install(context);
+    this.recoverInherited();
+    this.apply();
+    if (this.panelNode?.isConnected) this.panel(this.panelNode);
   }
   private install(context: Context) {
-    this.context = context; const remembered = recoveryStorage.getItem(this.scopeKey()) as Layer | null; if (remembered && context.layers[remembered]) this.editing = remembered; if (!context.layers[this.editing]) this.editing = 'global';
-    const layer = context.layers[this.editing]!; this.version = layer.version; this.saved = layer.data; this.values = {...layer.data.values}; this.dirty = false; this.touched.clear(); this.conflict = false; this.message = 'Saved';
+    this.context = context;
+    const remembered = recoveryStorage.getItem(this.scopeKey()) as Layer | null;
+    if (remembered && context.layers[remembered]) this.editing = remembered;
+    if (!context.layers[this.editing]) this.editing = 'global';
+    const layer = context.layers[this.editing]!;
+    this.version = layer.version;
+    this.saved = layer.data;
+    this.values = {...layer.data.values};
+    this.dirty = false;
+    this.touched.clear();
+    this.conflict = false;
+    this.message = 'Saved';
     const raw = recoveryStorage.getItem(this.cacheKey()) ?? this.takeShared(this.editing);
     if (raw) {
       try {
         const pending = JSON.parse(raw) as {version: number; data: Preferences; touched: string[]};
-        if (!pending.data?.values || typeof pending.data.values !== 'object') throw new Error('Invalid saved appearance values.');
+        if (!pending.data?.values || typeof pending.data.values !== 'object')
+          throw new Error('Invalid saved appearance values.');
         // Values of controls the registry has since retired are set aside, as the server does.
-        const retired = Object.fromEntries(Object.entries(pending.data.values).filter(([key]) => !this.parameters.some(p => p.key === key)));
-        pending.data = {...pending.data, values: Object.fromEntries(Object.entries(pending.data.values).filter(([key]) => !(key in retired))), retired_values: {...pending.data.retired_values, ...retired}};
+        const retired = Object.fromEntries(
+          Object.entries(pending.data.values).filter(([key]) => !this.parameters.some(p => p.key === key))
+        );
+        pending.data = {
+          ...pending.data,
+          values: Object.fromEntries(
+            Object.entries(pending.data.values).filter(([key]) => !(key in retired))
+          ),
+          retired_values: {...pending.data.retired_values, ...retired}
+        };
         pending.touched = (pending.touched ?? []).filter(key => !(key in retired));
-        if (!Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value))) throw new Error('Invalid saved appearance values.');
-        this.values = {...pending.data.values}; this.saved = pending.data; this.touched = new Set(pending.touched); this.dirty = true; this.conflict = pending.version !== layer.version;
-        this.message = this.conflict ? 'Recovered local changes conflict with saved settings. Compare before applying.' : 'Recovered local appearance changes.';
+        if (!Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value)))
+          throw new Error('Invalid saved appearance values.');
+        this.values = {...pending.data.values};
+        this.saved = pending.data;
+        this.touched = new Set(pending.touched);
+        this.dirty = true;
+        this.conflict = pending.version !== layer.version;
+        this.message = this.conflict
+          ? 'Recovered local changes conflict with saved settings. Compare before applying.'
+          : 'Recovered local appearance changes.';
         if (!this.conflict) this.schedule();
-      } catch { this.message = 'A local recovery copy could not be applied. It remains in browser storage.'; }
+      } catch {
+        this.message = 'A local recovery copy could not be applied. It remains in browser storage.';
+      }
     }
   }
   /** Publish's typography: the publication layer alone, judged in Publish's own preview. */
   async publicationPanel(container: HTMLElement) {
-    await this.save(); if (this.editing !== 'publication') recoveryStorage.setItem(this.viewScopeKey(), this.editing);
-    this.editing = 'publication'; recoveryStorage.setItem(this.scopeKey(), this.editing);
-    this.install(this.context); this.recoverInherited(false); this.apply(); this.panel(container);
+    await this.save();
+    if (this.editing !== 'publication') recoveryStorage.setItem(this.viewScopeKey(), this.editing);
+    this.editing = 'publication';
+    recoveryStorage.setItem(this.scopeKey(), this.editing);
+    this.install(this.context);
+    this.recoverInherited(false);
+    this.apply();
+    this.panel(container);
   }
   /** Settings › Appearance: Global, the project and each view. Publication typography is in Publish, which this links to. */
   async viewPanel(container: HTMLElement, sample?: Sample, publish?: () => unknown) {
     if (this.editing === 'publication') {
-      await this.save(); const previous = recoveryStorage.getItem(this.viewScopeKey()) as Layer | null, view = this.context.view as Layer;
-      this.editing = previous && previous !== 'publication' && this.context.layers[previous] ? previous : this.context.layers[view] && view !== 'publication' ? view : 'global';
-      recoveryStorage.setItem(this.scopeKey(), this.editing); this.install(this.context); this.recoverInherited(false); this.apply();
+      await this.save();
+      const previous = recoveryStorage.getItem(this.viewScopeKey()) as Layer | null,
+        view = this.context.view as Layer;
+      this.editing =
+        previous && previous !== 'publication' && this.context.layers[previous]
+          ? previous
+          : this.context.layers[view] && view !== 'publication'
+            ? view
+            : 'global';
+      recoveryStorage.setItem(this.scopeKey(), this.editing);
+      this.install(this.context);
+      this.recoverInherited(false);
+      this.apply();
     }
-    this.publishLink = publish; this.panel(container, sample);
+    this.publishLink = publish;
+    this.panel(container, sample);
   }
   private valid(key: string, value: string | number) {
-    const p = this.parameters.find(p => p.key === key); if (!p) return false;
-    return p.type === 'number' ? typeof value === 'number' && Number.isFinite(value) && value >= p.minimum && value <= p.maximum : p.type === 'select' ? p.options!.includes(String(value)) : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+    const p = this.parameters.find(p => p.key === key);
+    if (!p) return false;
+    return p.type === 'number'
+      ? typeof value === 'number' && Number.isFinite(value) && value >= p.minimum && value <= p.maximum
+      : p.type === 'select'
+        ? p.options!.includes(String(value))
+        : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
   }
-  private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
+  private scopeKey() {
+    return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`;
+  }
   /** The layer Settings edited last, kept while Publish edits the publication layer. */
-  private viewScopeKey() { return `${this.scopeKey()}:view`; }
+  private viewScopeKey() {
+    return `${this.scopeKey()}:view`;
+  }
   /** The name the versions before #285 kept a layer's unsaved changes under, one for every window. */
-  private sharedKey(layer: Layer) { return `kanava-appearance:${this.context.library_id}:${this.context.layers[layer]!.scope}`; }
+  private sharedKey(layer: Layer) {
+    return `kanava-appearance:${this.context.library_id}:${this.context.layers[layer]!.scope}`;
+  }
   /** This window's unsaved changes to the layer it edits, which no other window reads, takes up or removes (#285). */
-  private cacheKey() { return `${this.sharedKey(this.editing)}:${clientId}`; }
+  private cacheKey() {
+    return `${this.sharedKey(this.editing)}:${clientId}`;
+  }
   /** A copy of the layer's unsaved changes under the shared name, moved to this window's own: one kept before windows had
    * their own, or this window's. A copy that names another window is that window's, and stays. Removed only once this
    * window's copy is written, so a full store leaves it where it was. */
   private takeShared(layer: Layer) {
     try {
-      const shared = this.sharedKey(layer), raw = recoveryStorage.getItem(shared); if (!raw) return null;
-      const client = (JSON.parse(raw) as {client?: unknown} | null)?.client; if (client !== undefined && client !== clientId) return null;
-      recoveryStorage.setItem(`${shared}:${clientId}`, raw); recoveryStorage.removeItem(shared); return raw;
-    } catch { return null; }
+      const shared = this.sharedKey(layer),
+        raw = recoveryStorage.getItem(shared);
+      if (!raw) return null;
+      const client = (JSON.parse(raw) as {client?: unknown} | null)?.client;
+      if (client !== undefined && client !== clientId) return null;
+      recoveryStorage.setItem(`${shared}:${clientId}`, raw);
+      recoveryStorage.removeItem(shared);
+      return raw;
+    } catch {
+      return null;
+    }
   }
   /** This window's changes to a layer this view inherits that have not saved yet: for each control, the value it replaced
    * and the value set, kept apart from the edited layer's copy and from other windows' (#221). */
-  private inheritedKey(layer: Layer) { return `kanava-appearance-inherited:${this.context.library_id}:${this.context.layers[layer]!.scope}:${clientId}`; }
-  private inherited(layer: Layer): Record<string, [Values[string] | null, Values[string]]> { try { return JSON.parse(recoveryStorage.getItem(this.inheritedKey(layer)) ?? '{}') ?? {}; } catch { return {}; } }
+  private inheritedKey(layer: Layer) {
+    return `kanava-appearance-inherited:${this.context.library_id}:${this.context.layers[layer]!.scope}:${clientId}`;
+  }
+  private inherited(layer: Layer): Record<string, [Values[string] | null, Values[string]]> {
+    try {
+      return JSON.parse(recoveryStorage.getItem(this.inheritedKey(layer)) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  }
   private keepInherited(layer: Layer, changes: Record<string, [Values[string] | null, Values[string]]>) {
-    try { if (Object.keys(changes).length) recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(changes)); else recoveryStorage.removeItem(this.inheritedKey(layer)); }
-    catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; }
+    try {
+      if (Object.keys(changes).length)
+        recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(changes));
+      else recoveryStorage.removeItem(this.inheritedKey(layer));
+    } catch {
+      this.message =
+        'Browser recovery storage is unavailable. Keep this window open until settings are saved.';
+    }
   }
   /** After a load, or when another layer is edited, this window's unsaved changes to the layers this view now inherits are
    * applied again where the library still holds the value each replaced, and saved; one changed elsewhere since is named
@@ -125,18 +299,34 @@ export class Appearance {
     const elsewhere: string[] = [];
     for (const layer of Object.keys(this.context.layers) as Layer[]) {
       if (layer === this.editing) continue;
-      const target = this.context.layers[layer]!, changes = this.inherited(layer); let queued = false;
+      const target = this.context.layers[layer]!,
+        changes = this.inherited(layer);
+      let queued = false;
       this.adoptInherited(layer, changes);
       for (const [key, [before, after]] of Object.entries(changes)) {
         const now = target.data.values[key] ?? null;
         if (!this.valid(key, after)) delete changes[key];
-        else if (now === after) { if (fresh) delete changes[key]; }
-        else if (now !== before) {delete changes[key]; elsewhere.push(this.parameters.find(p => p.key === key)?.label ?? key);}
-        else {target.data = {...target.data, values: {...target.data.values, [key]: after}}; queued = true;}
+        else if (now === after) {
+          if (fresh) delete changes[key];
+        } else if (now !== before) {
+          delete changes[key];
+          elsewhere.push(this.parameters.find(p => p.key === key)?.label ?? key);
+        } else {
+          target.data = {...target.data, values: {...target.data.values, [key]: after}};
+          queued = true;
+        }
       }
-      this.keepInherited(layer, changes); if (queued) {this.edited(layer); this.queueLayer(layer);}
+      this.keepInherited(layer, changes);
+      if (queued) {
+        this.edited(layer);
+        this.queueLayer(layer);
+      }
     }
-    if (elsewhere.length) notify(`Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`, true);
+    if (elsewhere.length)
+      notify(
+        `Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`,
+        true
+      );
   }
   /** Unsaved changes kept in a layer's own copy, taken up into this window's changes to it once the layer is inherited, while
    * the library still holds the version they were made on: this window's draft from editing the layer itself, and a copy
@@ -145,258 +335,816 @@ export class Appearance {
    * window's changes cannot hold, and a copy that names another window: it is that window's to recover. This window's
    * draft is newer than its changes to the layer from before it edited it; a copy from before #221 is older (#285). */
   private adoptInherited(layer: Layer, changes: Record<string, [Values[string] | null, Values[string]]>) {
-    const target = this.context.layers[layer]!, shared = this.sharedKey(layer);
+    const target = this.context.layers[layer]!,
+      shared = this.sharedKey(layer);
     for (const name of [`${shared}:${clientId}`, shared]) {
       try {
-        const kept = JSON.parse(recoveryStorage.getItem(name) ?? 'null') as {version?: number; data?: Preferences; touched?: string[]; client?: string} | null;
-        if (!kept?.data?.values || kept.version !== target.version || !Array.isArray(kept.touched) || kept.client !== undefined && kept.client !== clientId) continue;
-        const values = kept.data.values; if (kept.touched.some(key => values[key] === undefined)) continue;
-        const newer = kept.client === clientId, taken = {...changes};
-        for (const key of kept.touched) if (newer || !(key in taken)) taken[key] = [key in taken ? taken[key][0] : target.data.values[key] ?? null, values[key]];
-        recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(taken)); recoveryStorage.removeItem(name); Object.assign(changes, taken);
-      } catch { /* The copy stays where it is. */ }
+        const kept = JSON.parse(recoveryStorage.getItem(name) ?? 'null') as {
+          version?: number;
+          data?: Preferences;
+          touched?: string[];
+          client?: string;
+        } | null;
+        if (
+          !kept?.data?.values ||
+          kept.version !== target.version ||
+          !Array.isArray(kept.touched) ||
+          (kept.client !== undefined && kept.client !== clientId)
+        )
+          continue;
+        const values = kept.data.values;
+        if (kept.touched.some(key => values[key] === undefined)) continue;
+        const newer = kept.client === clientId,
+          taken = {...changes};
+        for (const key of kept.touched)
+          if (newer || !(key in taken))
+            taken[key] = [key in taken ? taken[key][0] : (target.data.values[key] ?? null), values[key]];
+        recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(taken));
+        recoveryStorage.removeItem(name);
+        Object.assign(changes, taken);
+      } catch {
+        /* The copy stays where it is. */
+      }
     }
   }
-  private edited(layer: Layer) { this.layerEdits.set(layer, (this.layerEdits.get(layer) ?? 0) + 1); }
+  private edited(layer: Layer) {
+    this.layerEdits.set(layer, (this.layerEdits.get(layer) ?? 0) + 1);
+  }
   /** The edited layer's unsaved changes, in this window's own copy, which also names it. */
-  private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched], client: clientId})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
+  private cache() {
+    try {
+      if (this.dirty)
+        recoveryStorage.setItem(
+          this.cacheKey(),
+          JSON.stringify({
+            version: this.version,
+            data: {...this.saved, values: this.values},
+            touched: [...this.touched],
+            client: clientId
+          })
+        );
+      else recoveryStorage.removeItem(this.cacheKey());
+    } catch {
+      this.message =
+        'Browser recovery storage is unavailable. Keep this window open until settings are saved.';
+    }
+  }
   /** This window's unsaved changes to `layer` that the library now holds are done, so none of them can later write over an
    * edit back to the value it replaced. */
   private settleInherited(layer: Layer, values: Values) {
-    const changes = this.inherited(layer); let settled = false;
-    for (const [key, [, after]] of Object.entries(changes)) if ((values[key] ?? null) === after) {delete changes[key]; settled = true;}
+    const changes = this.inherited(layer);
+    let settled = false;
+    for (const [key, [, after]] of Object.entries(changes))
+      if ((values[key] ?? null) === after) {
+        delete changes[key];
+        settled = true;
+      }
     if (settled) this.keepInherited(layer, changes);
   }
-  private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
+  private order(layer: Layer): Layer[] {
+    return layer === 'global'
+      ? ['global']
+      : layer === 'project'
+        ? ['global', 'project']
+        : ['global', 'project', layer];
+  }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
-    const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default])); const origins: Record<string, string> = Object.fromEntries(this.parameters.map(p => [p.key, 'default']));
+    const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default]));
+    const origins: Record<string, string> = Object.fromEntries(this.parameters.map(p => [p.key, 'default']));
     for (const key of this.order(layer)) {
-      const source = key === this.editing ? this.values : this.context.layers[key]?.data.values ?? {};
-      Object.assign(values, source); for (const parameter of Object.keys(source)) origins[parameter] = key;
+      const source = key === this.editing ? this.values : (this.context.layers[key]?.data.values ?? {});
+      Object.assign(values, source);
+      for (const parameter of Object.keys(source)) origins[parameter] = key;
     }
     return {values, origins};
   }
-  effective(key: string): string | number { return this.resolved(this.editing).values[key]; }
+  effective(key: string): string | number {
+    return this.resolved(this.editing).values[key];
+  }
   /** Another view's typography on one element: Edit source sets the source in Translate's type over any mode. */
   scope(node: HTMLElement, layer: Layer | null) {
-    if (!layer || !this.context.project_id || layer === this.context.view) {for (const p of this.parameters) node.style.removeProperty(p.css); return;}
+    if (!layer || !this.context.project_id || layer === this.context.view) {
+      for (const p of this.parameters) node.style.removeProperty(p.css);
+      return;
+    }
     this.css(node, this.resolved(layer).values);
   }
-  private css(node: HTMLElement, values: Values) { for (const p of this.parameters) node.style.setProperty(p.css, p.type === 'number' ? values[p.key] + p.unit : String(values[p.key])); }
-  apply() {
-    const scroll = document.querySelector<HTMLElement>('.text-scroll'); const bounds = scroll?.getBoundingClientRect();
-    document.dispatchEvent(new Event('kanava:before-appearance'));
-    const anchor = bounds && !scroll?.dataset.virtualized ? [...scroll!.querySelectorAll<HTMLElement>('.segment-row')].find(row => row.getBoundingClientRect().bottom > bounds.top) : null;
-    const top = anchor?.getBoundingClientRect().top; const revision = this.scrollRevision; let expectedScroll = scroll?.scrollTop;
-    const values = this.resolved().values; this.css(document.documentElement, values); applyTheme(String(values.theme ?? 'dark'));
-    document.dispatchEvent(new Event('kanava:after-appearance'));
-    const adjust = () => { if (scroll && anchor?.isConnected && top !== undefined && revision === this.scrollRevision && scroll.scrollTop === expectedScroll) { scroll.scrollTop += anchor.getBoundingClientRect().top - top; expectedScroll = scroll.scrollTop; } };
-    requestAnimationFrame(() => { adjust(); void document.fonts.ready.then(adjust); });
-    this.previewApply(); this.state();
+  private css(node: HTMLElement, values: Values) {
+    for (const p of this.parameters)
+      node.style.setProperty(p.css, p.type === 'number' ? values[p.key] + p.unit : String(values[p.key]));
   }
-  retainCaret() { document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: this.bookmark})); }
+  apply() {
+    const scroll = document.querySelector<HTMLElement>('.text-scroll');
+    const bounds = scroll?.getBoundingClientRect();
+    document.dispatchEvent(new Event('kanava:before-appearance'));
+    const anchor =
+      bounds && !scroll?.dataset.virtualized
+        ? [...scroll!.querySelectorAll<HTMLElement>('.segment-row')].find(
+            row => row.getBoundingClientRect().bottom > bounds.top
+          )
+        : null;
+    const top = anchor?.getBoundingClientRect().top;
+    const revision = this.scrollRevision;
+    let expectedScroll = scroll?.scrollTop;
+    const values = this.resolved().values;
+    this.css(document.documentElement, values);
+    applyTheme(String(values.theme ?? 'dark'));
+    document.dispatchEvent(new Event('kanava:after-appearance'));
+    const adjust = () => {
+      if (
+        scroll &&
+        anchor?.isConnected &&
+        top !== undefined &&
+        revision === this.scrollRevision &&
+        scroll.scrollTop === expectedScroll
+      ) {
+        scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+        expectedScroll = scroll.scrollTop;
+      }
+    };
+    requestAnimationFrame(() => {
+      adjust();
+      void document.fonts.ready.then(adjust);
+    });
+    this.previewApply();
+    this.state();
+  }
+  retainCaret() {
+    document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: this.bookmark}));
+  }
   restoreCaret() {
     document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: null}));
-    const range = this.bookmark; const surface = (range?.startContainer instanceof HTMLElement ? range.startContainer : range?.startContainer.parentElement)?.closest<HTMLElement>('[data-side]');
-    if (!range || !range.startContainer.isConnected || !range.endContainer.isConnected || !surface) return false;
+    const range = this.bookmark;
+    const surface = (
+      range?.startContainer instanceof HTMLElement
+        ? range.startContainer
+        : range?.startContainer.parentElement
+    )?.closest<HTMLElement>('[data-side]');
+    if (!range || !range.startContainer.isConnected || !range.endContainer.isConnected || !surface)
+      return false;
     if (!surface.hasAttribute('contenteditable')) surface.tabIndex = -1;
-    surface.focus({preventScroll: true}); const selection = getSelection();
-    if (this.backward) selection?.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
-    else { selection?.removeAllRanges(); selection?.addRange(range); }
+    surface.focus({preventScroll: true});
+    const selection = getSelection();
+    if (this.backward)
+      selection?.setBaseAndExtent(
+        range.endContainer,
+        range.endOffset,
+        range.startContainer,
+        range.startOffset
+      );
+    else {
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
     return true;
   }
-  private schedule() { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.save().catch(report), 350); }
+  private schedule() {
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => void this.save().catch(report), 350);
+  }
   /** The value in use in the current view. */
-  current(key: string) { return this.resolved().values[key]; }
+  current(key: string) {
+    return this.resolved().values[key];
+  }
   /** Sets a number where its value comes from (the layer that supplies it, or Global for a default), so the change
    * takes effect in this view. The display changes at once; the layer is saved once the changes stop. */
   adjust(key: string, value: number) {
-    const parameter = this.parameters.find(p => p.key === key); if (!parameter || parameter.type !== 'number' || !Number.isFinite(value)) return;
+    const parameter = this.parameters.find(p => p.key === key);
+    if (!parameter || parameter.type !== 'number' || !Number.isFinite(value)) return;
     this.write(key, Math.min(parameter.maximum, Math.max(parameter.minimum, value)));
   }
   /** Chooses an option, such as the theme, where its value comes from, as adjust() does for numbers. */
   choose(key: string, value: string) {
-    const parameter = this.parameters.find(p => p.key === key); if (!parameter || parameter.type !== 'select' || !parameter.options?.includes(value)) return;
+    const parameter = this.parameters.find(p => p.key === key);
+    if (!parameter || parameter.type !== 'select' || !parameter.options?.includes(value)) return;
     this.write(key, value);
   }
   private write(key: string, value: number | string) {
-    const origin = this.resolved().origins[key], layer = (origin === 'default' ? 'global' : origin) as Layer;
-    if (layer === this.editing) { this.change(key, value); return; }
-    const target = this.context.layers[layer]; if (!target) return;
-    const changes = this.inherited(layer); changes[key] = [key in changes ? changes[key][0] : target.data.values[key] ?? null, value]; this.keepInherited(layer, changes);
-    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.edited(layer); this.apply(); this.queueLayer(layer);
+    const origin = this.resolved().origins[key],
+      layer = (origin === 'default' ? 'global' : origin) as Layer;
+    if (layer === this.editing) {
+      this.change(key, value);
+      return;
+    }
+    const target = this.context.layers[layer];
+    if (!target) return;
+    const changes = this.inherited(layer);
+    changes[key] = [key in changes ? changes[key][0] : (target.data.values[key] ?? null), value];
+    this.keepInherited(layer, changes);
+    target.data = {...target.data, values: {...target.data.values, [key]: value}};
+    this.edited(layer);
+    this.apply();
+    this.queueLayer(layer);
   }
   private queueLayer(layer: Layer) {
-    clearTimeout(this.layerWrites.get(layer)); this.layerWrites.set(layer, window.setTimeout(() => void this.writeLayer().catch(report), 350));
+    clearTimeout(this.layerWrites.get(layer));
+    this.layerWrites.set(
+      layer,
+      window.setTimeout(() => void this.writeLayer().catch(report), 350)
+    );
   }
   /** Saves every inherited layer with a change waiting, one after another. */
   private async writeLayer() {
     const previous = this.layerFlight;
-    if (!this.layerWrites.size) { await previous; return; }
-    const layers = [...this.layerWrites.keys()]; for (const timer of this.layerWrites.values()) clearTimeout(timer); this.layerWrites.clear();
+    if (!this.layerWrites.size) {
+      await previous;
+      return;
+    }
+    const layers = [...this.layerWrites.keys()];
+    for (const timer of this.layerWrites.values()) clearTimeout(timer);
+    this.layerWrites.clear();
     const flight = (async () => {
       await previous?.catch(() => {});
       let failure: unknown;
       for (const layer of layers) {
-        const current = this.context.layers[layer]; if (!current) continue;
+        const current = this.context.layers[layer];
+        if (!current) continue;
         const edits = this.layerEdits.get(layer) ?? 0;
         try {
-          const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer, expected_version: current.version, data: current.data});
+          const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {
+            project_id: this.context.project_id,
+            layer,
+            expected_version: current.version,
+            data: current.data
+          });
           // A change made while this one was saving is kept, to go with the new version (#221), even when its own save
           // has already taken it from the queue.
-          const shown = this.context.layers[layer]!, later = (this.layerEdits.get(layer) ?? 0) !== edits;
-          this.context.layers[layer] = {...shown, ...result, ...later ? {data: shown.data} : {}};
+          const shown = this.context.layers[layer]!,
+            later = (this.layerEdits.get(layer) ?? 0) !== edits;
+          this.context.layers[layer] = {...shown, ...result, ...(later ? {data: shown.data} : {})};
           // What the library now holds is each change's baseline: a saved change is done, and one made since replaces the
           // value saved, not the one this window first replaced.
           const changes = this.inherited(layer);
-          for (const [key, [, after]] of Object.entries(changes)) {const saved = result.data.values[key] ?? null; if (saved === after) delete changes[key]; else changes[key] = [saved, after];}
+          for (const [key, [, after]] of Object.entries(changes)) {
+            const saved = result.data.values[key] ?? null;
+            if (saved === after) delete changes[key];
+            else changes[key] = [saved, after];
+          }
           this.keepInherited(layer, changes);
         } catch (error) {
           // Unsaved, the change waits for the next save; one in conflict waits in recovery for the next load (#120, #221).
-          if (!(error instanceof ApiError && error.code === 'REVISION_CONFLICT') && !this.layerWrites.has(layer)) this.layerWrites.set(layer, 0);
+          if (
+            !(error instanceof ApiError && error.code === 'REVISION_CONFLICT') &&
+            !this.layerWrites.has(layer)
+          )
+            this.layerWrites.set(layer, 0);
           failure ??= error;
         }
       }
       if (failure) throw failure;
     })();
     this.layerFlight = flight;
-    try { await flight; } finally { if (this.layerFlight === flight) this.layerFlight = null; }
+    try {
+      await flight;
+    } finally {
+      if (this.layerFlight === flight) this.layerFlight = null;
+    }
   }
   private change(key: string, value: number | string | undefined) {
     if (value !== undefined && !this.valid(key, value)) return;
-    if (value === undefined) delete this.values[key]; else this.values[key] = value;
-    this.touched.add(key); this.dirty = true; this.message = this.conflict ? 'Local changes need comparison with saved settings.' : 'Unsaved changes'; this.cache(); this.apply(); if (!this.conflict) this.schedule();
+    if (value === undefined) delete this.values[key];
+    else this.values[key] = value;
+    this.touched.add(key);
+    this.dirty = true;
+    this.message = this.conflict ? 'Local changes need comparison with saved settings.' : 'Unsaved changes';
+    this.cache();
+    this.apply();
+    if (!this.conflict) this.schedule();
   }
   private replace(values: Values, retired = this.saved.retired_values) {
-    for (const key of new Set([...Object.keys(this.values), ...Object.keys(values)])) if (this.values[key] !== values[key]) this.touched.add(key);
-    this.values = {...values}; this.saved = {...this.saved, retired_values: retired}; this.dirty = true; this.cache(); this.apply();
+    for (const key of new Set([...Object.keys(this.values), ...Object.keys(values)]))
+      if (this.values[key] !== values[key]) this.touched.add(key);
+    this.values = {...values};
+    this.saved = {...this.saved, retired_values: retired};
+    this.dirty = true;
+    this.cache();
+    this.apply();
   }
   async save(): Promise<void> {
     await this.writeLayer();
-    if (this.saveFlight) { await this.saveFlight; if (this.dirty) await this.save(); return; }
+    if (this.saveFlight) {
+      await this.saveFlight;
+      if (this.dirty) await this.save();
+      return;
+    }
     if (!this.dirty) return;
     if (this.conflict) throw new Error('Compare the local and saved appearance settings before continuing.');
-    this.dirty = false; const data = {...this.saved, values: {...this.values}}; const projectId = this.context.project_id; const layer = this.editing;
-    this.message = 'Saving…'; this.state();
+    this.dirty = false;
+    const data = {...this.saved, values: {...this.values}};
+    const projectId = this.context.project_id;
+    const layer = this.editing;
+    this.message = 'Saving…';
+    this.state();
     this.saveFlight = (async () => {
       try {
-        const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: projectId, layer, expected_version: this.version, data});
-        this.version = result.version; this.saved = result.data; this.context.layers[layer] = {...this.context.layers[layer]!, ...result};
+        const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {
+          project_id: projectId,
+          layer,
+          expected_version: this.version,
+          data
+        });
+        this.version = result.version;
+        this.saved = result.data;
+        this.context.layers[layer] = {...this.context.layers[layer]!, ...result};
         this.settleInherited(layer, result.data.values);
-        if (!this.dirty) this.touched.clear(); this.message = this.dirty ? 'Unsaved changes' : 'Saved'; this.cache();
-      } catch (error) { this.dirty = true; this.conflict = error instanceof ApiError && error.code === 'REVISION_CONFLICT'; this.message = error instanceof Error ? error.message : 'Settings were not saved.'; this.cache(); throw error; }
-      finally { this.saveFlight = null; this.state(); }
+        if (!this.dirty) this.touched.clear();
+        this.message = this.dirty ? 'Unsaved changes' : 'Saved';
+        this.cache();
+      } catch (error) {
+        this.dirty = true;
+        this.conflict = error instanceof ApiError && error.code === 'REVISION_CONFLICT';
+        this.message = error instanceof Error ? error.message : 'Settings were not saved.';
+        this.cache();
+        throw error;
+      } finally {
+        this.saveFlight = null;
+        this.state();
+      }
     })();
-    await this.saveFlight; if (this.dirty) await this.save();
+    await this.saveFlight;
+    if (this.dirty) await this.save();
   }
   private state() {
-    this.statusNode.textContent = this.message; this.statusNode.setAttribute('role', 'status');
-    const resolved = this.resolved(this.editing); const active = this.resolved();
+    this.statusNode.textContent = this.message;
+    this.statusNode.setAttribute('role', 'status');
+    const resolved = this.resolved(this.editing);
+    const active = this.resolved();
     for (const row of this.panelNode?.querySelectorAll<HTMLElement>('[data-parameter]') ?? []) {
-      const key = row.dataset.parameter!; const label = row.querySelector('.parameter-origin');
-      if (label) label.textContent = Object.hasOwn(this.values, key) ? `${names[this.editing]} override${active.values[key] !== resolved.values[key] && this.editing !== 'publication' ? ` · current view uses ${active.values[key]}` : ''}` : `Inherited · ${names[resolved.origins[key] as Layer | 'default']}`;
+      const key = row.dataset.parameter!;
+      const label = row.querySelector('.parameter-origin');
+      if (label)
+        label.textContent = Object.hasOwn(this.values, key)
+          ? `${names[this.editing]} override${active.values[key] !== resolved.values[key] && this.editing !== 'publication' ? ` · current view uses ${active.values[key]}` : ''}`
+          : `Inherited · ${names[resolved.origins[key] as Layer | 'default']}`;
     }
-    const conflict = this.panelNode?.querySelector<HTMLElement>('.appearance-conflict'); if (conflict) conflict.hidden = !this.conflict;
+    const conflict = this.panelNode?.querySelector<HTMLElement>('.appearance-conflict');
+    if (conflict) conflict.hidden = !this.conflict;
   }
   private async compare() {
     if (this.saveFlight) await this.saveFlight.catch(() => {});
-    const remote = await api<Context>('/appearance/context?' + new URLSearchParams({...(this.context.project_id ? {project_id: this.context.project_id} : {}), view: this.context.view}));
-    const layer = remote.layers[this.editing]!; const modal = dialog('Compare appearance settings', true); const table = el('table', 'appearance-comparison');
-    const header = el('tr'); for (const title of ['Control', 'Saved', 'Local']) header.append(el('th', '', title)); table.append(header);
-    for (const key of this.touched) { const p = this.parameters.find(p => p.key === key)!; const row = el('tr'); for (const text of [p.label, String(layer.data.values[key] ?? 'Inherited'), String(this.values[key] ?? 'Inherited')]) row.append(el('td', '', text)); table.append(row); }
+    const remote = await api<Context>(
+      '/appearance/context?' +
+        new URLSearchParams({
+          ...(this.context.project_id ? {project_id: this.context.project_id} : {}),
+          view: this.context.view
+        })
+    );
+    const layer = remote.layers[this.editing]!;
+    const modal = dialog('Compare appearance settings', true);
+    const table = el('table', 'appearance-comparison');
+    const header = el('tr');
+    for (const title of ['Control', 'Saved', 'Local']) header.append(el('th', '', title));
+    table.append(header);
+    for (const key of this.touched) {
+      const p = this.parameters.find(p => p.key === key)!;
+      const row = el('tr');
+      for (const text of [
+        p.label,
+        String(layer.data.values[key] ?? 'Inherited'),
+        String(this.values[key] ?? 'Inherited')
+      ])
+        row.append(el('td', '', text));
+      table.append(row);
+    }
     const actions = el('div', 'panel-actions');
-    actions.append(button('Use saved values', () => { recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close(); }, 'quiet'), button('Keep local changes', async () => {
-      const changed = new Set(this.touched); const local = {...this.values}; const merged = {...layer.data.values}; for (const key of changed) { if (Object.hasOwn(local, key)) merged[key] = local[key]; else delete merged[key]; }
-      recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.replace(merged, {...layer.data.retired_values, ...this.saved.retired_values}); this.touched = changed; this.conflict = false; await this.save(); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close();
-    }, 'primary'));
+    actions.append(
+      button(
+        'Use saved values',
+        () => {
+          recoveryStorage.removeItem(this.cacheKey());
+          this.install(remote);
+          this.apply();
+          if (this.panelNode) this.panel(this.panelNode);
+          modal.close();
+        },
+        'quiet'
+      ),
+      button(
+        'Keep local changes',
+        async () => {
+          const changed = new Set(this.touched);
+          const local = {...this.values};
+          const merged = {...layer.data.values};
+          for (const key of changed) {
+            if (Object.hasOwn(local, key)) merged[key] = local[key];
+            else delete merged[key];
+          }
+          recoveryStorage.removeItem(this.cacheKey());
+          this.install(remote);
+          this.replace(merged, {...layer.data.retired_values, ...this.saved.retired_values});
+          this.touched = changed;
+          this.conflict = false;
+          await this.save();
+          this.apply();
+          if (this.panelNode) this.panel(this.panelNode);
+          modal.close();
+        },
+        'primary'
+      )
+    );
     modal.append(el('p', 'muted', 'Local edits replace only the controls shown.'), table, actions);
   }
-  private previewApply() { if (!this.preview) return; const values = this.resolved(this.editing).values; this.css(this.preview, values); this.preview.dataset.theme = resolveTheme(String(values.theme ?? 'dark')); }
+  private previewApply() {
+    if (!this.preview) return;
+    const values = this.resolved(this.editing).values;
+    this.css(this.preview, values);
+    this.preview.dataset.theme = resolveTheme(String(values.theme ?? 'dark'));
+  }
   private presetDialog(mode: 'create' | 'rename' | 'duplicate' | 'update', preset?: Preset) {
-    const modal = dialog(mode === 'rename' ? 'Rename appearance preset' : mode === 'update' ? 'Update appearance preset' : mode === 'duplicate' ? 'Duplicate appearance preset' : 'New appearance preset');
-    const verb = {create: 'Create preset', duplicate: 'Create copy', rename: 'Rename preset', update: 'Update preset'}[mode];
+    const modal = dialog(
+      mode === 'rename'
+        ? 'Rename appearance preset'
+        : mode === 'update'
+          ? 'Update appearance preset'
+          : mode === 'duplicate'
+            ? 'Duplicate appearance preset'
+            : 'New appearance preset'
+    );
+    const verb = {
+      create: 'Create preset',
+      duplicate: 'Create copy',
+      rename: 'Rename preset',
+      update: 'Update preset'
+    }[mode];
     const name = input(preset ? preset.name + (mode === 'duplicate' ? ' copy' : '') : '');
-    const scope = select([{label: 'All projects', value: 'global'}, ...(this.context.project_id ? [{label: 'This project', value: 'project'}] : [])], preset?.project_id || !preset && this.editing !== 'global' ? 'project' : 'global');
-    const purpose = select(['all', 'editor', 'reader', 'publication'].map(value => ({value, label: value === 'all' ? 'All views' : names[value as Layer]})), preset?.purpose ?? (['editor', 'reader', 'publication'].includes(this.editing) ? this.editing : 'all'));
+    const scope = select(
+      [
+        {label: 'All projects', value: 'global'},
+        ...(this.context.project_id ? [{label: 'This project', value: 'project'}] : [])
+      ],
+      preset?.project_id || (!preset && this.editing !== 'global') ? 'project' : 'global'
+    );
+    const purpose = select(
+      ['all', 'editor', 'reader', 'publication'].map(value => ({
+        value,
+        label: value === 'all' ? 'All views' : names[value as Layer]
+      })),
+      preset?.purpose ?? (['editor', 'reader', 'publication'].includes(this.editing) ? this.editing : 'all')
+    );
     if (mode === 'rename' || mode === 'update') scope.disabled = true;
-    modal.append(field('Preset name', name), field('Available in', scope), field('Purpose', purpose), button(verb, async () => {
-      await this.save(); const update = mode === 'rename' || mode === 'update';
-      const data = mode === 'rename' || mode === 'duplicate' ? preset!.preferences : {schema_version: 1, values: this.resolved(this.editing).values, retired_values: this.saved.retired_values};
-      const saved = await api<Preset>('/appearance/presets' + (update ? '/' + preset!.preset_id : ''), update ? 'PUT' : 'POST', {name: name.value, project_id: scope.value === 'project' ? this.context.project_id : null, purpose: purpose.value, expected_version: update ? preset!.entity_version : 0, data});
-      this.context.presets = this.context.presets.filter(p => p.preset_id !== saved.preset_id).concat(saved); this.selectedPreset = saved.preset_id; modal.close(); if (this.panelNode) this.panel(this.panelNode); notify({create: 'Preset created.', duplicate: 'Copy created.', rename: 'Preset renamed.', update: 'Preset updated.'}[mode]);
-    }, 'primary')); name.focus();
+    modal.append(
+      field('Preset name', name),
+      field('Available in', scope),
+      field('Purpose', purpose),
+      button(
+        verb,
+        async () => {
+          await this.save();
+          const update = mode === 'rename' || mode === 'update';
+          const data =
+            mode === 'rename' || mode === 'duplicate'
+              ? preset!.preferences
+              : {
+                  schema_version: 1,
+                  values: this.resolved(this.editing).values,
+                  retired_values: this.saved.retired_values
+                };
+          const saved = await api<Preset>(
+            '/appearance/presets' + (update ? '/' + preset!.preset_id : ''),
+            update ? 'PUT' : 'POST',
+            {
+              name: name.value,
+              project_id: scope.value === 'project' ? this.context.project_id : null,
+              purpose: purpose.value,
+              expected_version: update ? preset!.entity_version : 0,
+              data
+            }
+          );
+          this.context.presets = this.context.presets
+            .filter(p => p.preset_id !== saved.preset_id)
+            .concat(saved);
+          this.selectedPreset = saved.preset_id;
+          modal.close();
+          if (this.panelNode) this.panel(this.panelNode);
+          notify(
+            {
+              create: 'Preset created.',
+              duplicate: 'Copy created.',
+              rename: 'Preset renamed.',
+              update: 'Preset updated.'
+            }[mode]
+          );
+        },
+        'primary'
+      )
+    );
+    name.focus();
   }
   panel(container: HTMLElement, sample?: Sample) {
-    if (sample) this.sampleText = sample; this.panelNode = container; container.replaceChildren();
+    if (sample) this.sampleText = sample;
+    this.panelNode = container;
+    container.replaceChildren();
     // The publication layer is edited in Publish, beside the publication's own preview; everything else is edited here.
-    const publication = this.editing === 'publication', scopes = (Object.keys(this.context.layers) as Layer[]).filter(value => value !== 'publication');
+    const publication = this.editing === 'publication',
+      scopes = (Object.keys(this.context.layers) as Layer[]).filter(value => value !== 'publication');
     if (!publication) {
-      const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; recoveryStorage.setItem(this.scopeKey(), target); recoveryStorage.setItem(this.viewScopeKey(), target); this.install(this.context); this.recoverInherited(false); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
-      container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override.'));
+      const layer = select(
+        scopes.map(value => ({value, label: names[value]})),
+        this.editing
+      );
+      layer.onchange = () =>
+        void (async () => {
+          const target = layer.value as Layer;
+          await this.save();
+          this.editing = target;
+          recoveryStorage.setItem(this.scopeKey(), target);
+          recoveryStorage.setItem(this.viewScopeKey(), target);
+          this.install(this.context);
+          this.recoverInherited(false);
+          this.apply();
+          this.panel(container);
+        })().catch(error => {
+          layer.value = this.editing;
+          report(error);
+        });
+      container.append(
+        field('Edit appearance for', layer),
+        el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override.')
+      );
       if (this.context.layers.publication) {
-        const pointer = el('div', 'appearance-publication'); pointer.append(el('p', 'muted', 'Publication typography is set in Publish, beside the publication’s preview.'));
-        if (this.publishLink) pointer.append(button('Open publication typography', () => {void this.publishLink?.();}));
+        const pointer = el('div', 'appearance-publication');
+        pointer.append(
+          el('p', 'muted', 'Publication typography is set in Publish, beside the publication’s preview.')
+        );
+        if (this.publishLink)
+          pointer.append(
+            button('Open publication typography', () => {
+              void this.publishLink?.();
+            })
+          );
         container.append(pointer);
       }
     }
-    this.statusNode = el('p', 'muted'); const compare = button('Compare local and saved settings', () => this.compare(), 'quiet appearance-conflict'); container.append(this.statusNode, compare);
+    this.statusNode = el('p', 'muted');
+    const compare = button(
+      'Compare local and saved settings',
+      () => this.compare(),
+      'quiet appearance-conflict'
+    );
+    container.append(this.statusNode, compare);
     // The preview shows the passage you are working on, so a change is judged on your own text. Publish has the publication's own.
-    const shown = this.sampleText ?? {label: '', source: 'ཆོས་ཀྱི་དབྱིངས།', target: 'The expanse of reality.', phonetic: 'chö kyi ying'};
-    this.preview = el('div', 'appearance-preview'); this.preview.append(el('p', 'caption', names[this.editing] + ' preview' + (shown.label ? ' · ' + shown.label : '')), el('p', 'sample-tibetan', shown.source), el('p', 'sample-target', shown.target || 'Not translated yet'));
+    const shown = this.sampleText ?? {
+      label: '',
+      source: 'ཆོས་ཀྱི་དབྱིངས།',
+      target: 'The expanse of reality.',
+      phonetic: 'chö kyi ying'
+    };
+    this.preview = el('div', 'appearance-preview');
+    this.preview.append(
+      el('p', 'caption', names[this.editing] + ' preview' + (shown.label ? ' · ' + shown.label : '')),
+      el('p', 'sample-tibetan', shown.source),
+      el('p', 'sample-target', shown.target || 'Not translated yet')
+    );
     if (shown.phonetic) this.preview.append(el('p', 'sample-phonetic', shown.phonetic));
-    this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo'); if (!publication) container.append(this.preview);
-    const presetBox = el('details', 'appearance-presets'); presetBox.append(el('summary', '', 'Named presets'));
-    const presets = this.context.presets.filter(p => !p.archived); if (!presets.some(p => p.preset_id === this.selectedPreset)) this.selectedPreset = presets[0]?.preset_id ?? '';
-    const menu = select(presets.map(p => ({value: p.preset_id, label: `${p.name} · ${p.project_id ? 'project' : 'shared'} · ${p.purpose}`})), this.selectedPreset); menu.onchange = () => { this.selectedPreset = menu.value; };
-    const chosen = () => this.context.presets.find(p => p.preset_id === menu.value); const presetActions = el('div', 'panel-actions');
-    presetActions.append(button('Create preset', () => this.presetDialog('create'), 'quiet'), button('Apply preset', async () => {
-      const preset = chosen(); if (!preset) return; await this.save();
-      const result = await api<Settings<Preferences>>(`/appearance/presets/${preset.preset_id}/apply`, 'POST', {project_id: this.context.project_id, layer: this.editing, expected_version: this.version, expected_preset_version: preset.entity_version});
-      this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result}; this.install(this.context); this.apply(); this.panel(container);
-    }, 'quiet'), button('Rename preset', () => { const p = chosen(); if (p) this.presetDialog('rename', p); }, 'quiet'), button('Duplicate preset', () => { const p = chosen(); if (p) this.presetDialog('duplicate', p); }, 'quiet'), button('Update from current appearance', () => { const p = chosen(); if (p) this.presetDialog('update', p); }, 'quiet'));
-    const presetUpload = input(); presetUpload.type = 'file'; presetUpload.accept = '.json'; presetUpload.hidden = true;
-    presetUpload.addEventListener('change', () => void (async () => {
-      const file = presetUpload.files?.[0]; if (!file) return; if (file.size > 2 * 1024**2) throw new Error('Preset import exceeds 2 MB.');
-      const saved = await api<Preset>('/appearance/presets/import', 'POST', {project_id: this.editing === 'global' ? null : this.context.project_id, document: JSON.parse(await file.text())});
-      this.context.presets.push(saved); this.selectedPreset = saved.preset_id; this.panel(container); notify('Appearance preset imported.');
-    })().catch(report));
-    presetActions.append(button('Export preset', async () => { const preset = chosen(); if (!preset) return;
-      const document = await api(`/appearance/presets/${preset.preset_id}/export`); const url = URL.createObjectURL(new Blob([JSON.stringify(document, null, 2)], {type:'application/json'}));
-      const link = el('a'); link.href = url; link.download = 'kanava-preset.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
-    }, 'quiet'), button('Import preset', () => presetUpload.click(), 'quiet'), presetUpload);
-    presetBox.append(field('Saved preset', menu), presetActions); container.append(presetBox);
-    const controls = el('div', 'panel-actions'); controls.append(button('Reset all', async () => { this.replace({}); await this.save(); this.panel(container); }, 'quiet'), button('Export', () => {
-      const url = URL.createObjectURL(new Blob([JSON.stringify({...this.saved, schema_version: 1, values: this.values}, null, 2)], {type: 'application/json'})); const link = el('a'); link.href = url; link.download = `kanava-appearance-${this.editing}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, 'quiet'));
-    const upload = el('input'); upload.type = 'file'; upload.accept = '.json'; upload.hidden = true;
-    upload.addEventListener('change', () => void (async () => {
-      const file = upload.files?.[0]; if (!file) return; if (file.size > 2 * 1024**2) throw new Error('Appearance import exceeds 2 MB.');
-      const data = JSON.parse(await file.text()) as Preferences; await this.save();
-      const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: this.editing, expected_version: this.version, data});
-      this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result}; this.install(this.context); this.apply(); this.panel(container);
-    })().catch(report)); controls.append(button('Import', () => upload.click(), 'quiet'), upload); container.append(controls);
+    this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo');
+    if (!publication) container.append(this.preview);
+    const presetBox = el('details', 'appearance-presets');
+    presetBox.append(el('summary', '', 'Named presets'));
+    const presets = this.context.presets.filter(p => !p.archived);
+    if (!presets.some(p => p.preset_id === this.selectedPreset))
+      this.selectedPreset = presets[0]?.preset_id ?? '';
+    const menu = select(
+      presets.map(p => ({
+        value: p.preset_id,
+        label: `${p.name} · ${p.project_id ? 'project' : 'shared'} · ${p.purpose}`
+      })),
+      this.selectedPreset
+    );
+    menu.onchange = () => {
+      this.selectedPreset = menu.value;
+    };
+    const chosen = () => this.context.presets.find(p => p.preset_id === menu.value);
+    const presetActions = el('div', 'panel-actions');
+    presetActions.append(
+      button('Create preset', () => this.presetDialog('create'), 'quiet'),
+      button(
+        'Apply preset',
+        async () => {
+          const preset = chosen();
+          if (!preset) return;
+          await this.save();
+          const result = await api<Settings<Preferences>>(
+            `/appearance/presets/${preset.preset_id}/apply`,
+            'POST',
+            {
+              project_id: this.context.project_id,
+              layer: this.editing,
+              expected_version: this.version,
+              expected_preset_version: preset.entity_version
+            }
+          );
+          this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result};
+          this.install(this.context);
+          this.apply();
+          this.panel(container);
+        },
+        'quiet'
+      ),
+      button(
+        'Rename preset',
+        () => {
+          const p = chosen();
+          if (p) this.presetDialog('rename', p);
+        },
+        'quiet'
+      ),
+      button(
+        'Duplicate preset',
+        () => {
+          const p = chosen();
+          if (p) this.presetDialog('duplicate', p);
+        },
+        'quiet'
+      ),
+      button(
+        'Update from current appearance',
+        () => {
+          const p = chosen();
+          if (p) this.presetDialog('update', p);
+        },
+        'quiet'
+      )
+    );
+    const presetUpload = input();
+    presetUpload.type = 'file';
+    presetUpload.accept = '.json';
+    presetUpload.hidden = true;
+    presetUpload.addEventListener(
+      'change',
+      () =>
+        void (async () => {
+          const file = presetUpload.files?.[0];
+          if (!file) return;
+          if (file.size > 2 * 1024 ** 2) throw new Error('Preset import exceeds 2 MB.');
+          const saved = await api<Preset>('/appearance/presets/import', 'POST', {
+            project_id: this.editing === 'global' ? null : this.context.project_id,
+            document: JSON.parse(await file.text())
+          });
+          this.context.presets.push(saved);
+          this.selectedPreset = saved.preset_id;
+          this.panel(container);
+          notify('Appearance preset imported.');
+        })().catch(report)
+    );
+    presetActions.append(
+      button(
+        'Export preset',
+        async () => {
+          const preset = chosen();
+          if (!preset) return;
+          const document = await api(`/appearance/presets/${preset.preset_id}/export`);
+          const url = URL.createObjectURL(
+            new Blob([JSON.stringify(document, null, 2)], {type: 'application/json'})
+          );
+          const link = el('a');
+          link.href = url;
+          link.download = 'kanava-preset.json';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+        'quiet'
+      ),
+      button('Import preset', () => presetUpload.click(), 'quiet'),
+      presetUpload
+    );
+    presetBox.append(field('Saved preset', menu), presetActions);
+    container.append(presetBox);
+    const controls = el('div', 'panel-actions');
+    controls.append(
+      button(
+        'Reset all',
+        async () => {
+          this.replace({});
+          await this.save();
+          this.panel(container);
+        },
+        'quiet'
+      ),
+      button(
+        'Export',
+        () => {
+          const url = URL.createObjectURL(
+            new Blob([JSON.stringify({...this.saved, schema_version: 1, values: this.values}, null, 2)], {
+              type: 'application/json'
+            })
+          );
+          const link = el('a');
+          link.href = url;
+          link.download = `kanava-appearance-${this.editing}.json`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+        'quiet'
+      )
+    );
+    const upload = el('input');
+    upload.type = 'file';
+    upload.accept = '.json';
+    upload.hidden = true;
+    upload.addEventListener(
+      'change',
+      () =>
+        void (async () => {
+          const file = upload.files?.[0];
+          if (!file) return;
+          if (file.size > 2 * 1024 ** 2) throw new Error('Appearance import exceeds 2 MB.');
+          const data = JSON.parse(await file.text()) as Preferences;
+          await this.save();
+          const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {
+            project_id: this.context.project_id,
+            layer: this.editing,
+            expected_version: this.version,
+            data
+          });
+          this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result};
+          this.install(this.context);
+          this.apply();
+          this.panel(container);
+        })().catch(report)
+    );
+    controls.append(
+      button('Import', () => upload.click(), 'quiet'),
+      upload
+    );
+    container.append(controls);
     // A layer shows the controls it can hold: the theme, for one, has no bearing on a publication.
     const offered = this.parameters.filter(p => !p.scope || p.scope.includes(this.editing));
     for (const group of [...new Set(offered.map(p => p.group))]) {
-      const details = el('details', 'control-group'); details.open = ['Tibetan', 'Translation'].includes(group); details.append(el('summary', '', group));
-      details.append(button('Reset group', async () => { const values = {...this.values}; this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]); this.replace(values); await this.save(); this.panel(container); }, 'quiet'));
+      const details = el('details', 'control-group');
+      details.open = ['Tibetan', 'Translation'].includes(group);
+      details.append(el('summary', '', group));
+      details.append(
+        button(
+          'Reset group',
+          async () => {
+            const values = {...this.values};
+            this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]);
+            this.replace(values);
+            await this.save();
+            this.panel(container);
+          },
+          'quiet'
+        )
+      );
       for (const p of offered.filter(p => p.group === group)) {
         let control: HTMLElement;
-        if (p.type === 'select') { const menu = select(p.options!.map(v => ({label: p.key === 'theme' ? themeLabels[v] ?? v : v, value: v})), String(this.effective(p.key))); menu.onchange = () => this.change(p.key, menu.value); control = menu; }
-        else if (p.type === 'color') { const value = input(String(this.effective(p.key))); value.type = 'color'; value.oninput = () => this.change(p.key, value.value); control = value; }
-        else {
-          const wrap = el('span', 'slider-control'); const slider = input(); slider.type = 'range'; const numeric = input(); numeric.type = 'number';
-          for (const n of [slider, numeric]) { n.min = String(p.minimum); n.max = String(p.maximum); n.step = String(p.step); n.value = String(this.effective(p.key)); n.setAttribute('aria-label', p.label); }
-          slider.oninput = () => { numeric.value = slider.value; this.change(p.key, slider.valueAsNumber); };
-          numeric.onchange = () => { if (numeric.validity.valid && Number.isFinite(numeric.valueAsNumber)) { slider.value = numeric.value; this.change(p.key, numeric.valueAsNumber); } else numeric.value = String(this.effective(p.key)); };
-          wrap.append(slider, numeric, el('span', 'unit', p.unit)); control = wrap;
+        if (p.type === 'select') {
+          const menu = select(
+            p.options!.map(v => ({label: p.key === 'theme' ? (themeLabels[v] ?? v) : v, value: v})),
+            String(this.effective(p.key))
+          );
+          menu.onchange = () => this.change(p.key, menu.value);
+          control = menu;
+        } else if (p.type === 'color') {
+          const value = input(String(this.effective(p.key)));
+          value.type = 'color';
+          value.oninput = () => this.change(p.key, value.value);
+          control = value;
+        } else {
+          const wrap = el('span', 'slider-control');
+          const slider = input();
+          slider.type = 'range';
+          const numeric = input();
+          numeric.type = 'number';
+          for (const n of [slider, numeric]) {
+            n.min = String(p.minimum);
+            n.max = String(p.maximum);
+            n.step = String(p.step);
+            n.value = String(this.effective(p.key));
+            n.setAttribute('aria-label', p.label);
+          }
+          slider.oninput = () => {
+            numeric.value = slider.value;
+            this.change(p.key, slider.valueAsNumber);
+          };
+          numeric.onchange = () => {
+            if (numeric.validity.valid && Number.isFinite(numeric.valueAsNumber)) {
+              slider.value = numeric.value;
+              this.change(p.key, numeric.valueAsNumber);
+            } else numeric.value = String(this.effective(p.key));
+          };
+          wrap.append(slider, numeric, el('span', 'unit', p.unit));
+          control = wrap;
         }
-        const row = el('div', 'parameter-row'); row.dataset.parameter = p.key; row.title = p.rule;
-        const reset = button('Inherit', async () => { this.change(p.key, undefined); if (!this.conflict) await this.save(); this.panel(container); }, 'quiet parameter-inherit'); reset.setAttribute('aria-label', `Inherit ${p.group} ${p.label}`);
-        row.append(field(p.label, control), el('small', 'parameter-origin'), reset); details.append(row);
+        const row = el('div', 'parameter-row');
+        row.dataset.parameter = p.key;
+        row.title = p.rule;
+        const reset = button(
+          'Inherit',
+          async () => {
+            this.change(p.key, undefined);
+            if (!this.conflict) await this.save();
+            this.panel(container);
+          },
+          'quiet parameter-inherit'
+        );
+        reset.setAttribute('aria-label', `Inherit ${p.group} ${p.label}`);
+        row.append(field(p.label, control), el('small', 'parameter-origin'), reset);
+        details.append(row);
       }
       container.append(details);
     }
-    this.previewApply(); this.state();
+    this.previewApply();
+    this.state();
   }
 }

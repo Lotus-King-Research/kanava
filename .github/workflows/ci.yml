@@ -101,18 +101,34 @@ jobs:
         timeout-minutes: 1
         run: docker run --rm kanava-ci python -m kanava serve --help
 
+  typescript:
+    name: TypeScript format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      # The files and rules are in biome.jsonc.
+      - run: npx biome ci --reporter=github
+
   required:
     name: Kanava tests
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [test, deploy-image]
+    needs: [test, deploy-image, typescript]
     if: ${{ always() }}
     steps:
-      - name: Check that the tests and deploy image job passed
+      - name: Check that the tests, deploy image and TypeScript jobs passed
         env:
           TEST_RESULT: ${{ needs.test.result }}
           IMAGE_RESULT: ${{ needs.deploy-image.result }}
-        run: test "$TEST_RESULT" = success && test "$IMAGE_RESULT" = success
+          TYPESCRIPT_RESULT: ${{ needs.typescript.result }}
+        run: test "$TEST_RESULT" = success && test "$IMAGE_RESULT" = success && test "$TYPESCRIPT_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
