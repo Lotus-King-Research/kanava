@@ -1,7 +1,11 @@
 import {api, button, dialog, dialogActions, el, notify, operation, report} from './client';
 import {projectURL} from './project_links';
 
-export interface ProjectReadyProgress {total: number; accepted: number; ready: number}
+export interface ProjectReadyProgress {
+  total: number;
+  accepted: number;
+  ready: number;
+}
 
 interface Blocker {
   code: string;
@@ -46,7 +50,11 @@ export class ProjectReady {
   private saving = false;
   private attempt: {snapshot: string; operation: string} | null = null;
 
-  constructor(private project: string, private title: string, private changed: () => void | Promise<void>) {
+  constructor(
+    private project: string,
+    private title: string,
+    private changed: () => void | Promise<void>
+  ) {
     this.path = '/projects/' + encodeURIComponent(project) + '/ready';
     this.root.hidden = true;
   }
@@ -62,20 +70,24 @@ export class ProjectReady {
   private open() {
     if (this.panel?.open) return;
     this.state = null;
-    const panel = this.panel = dialog('Project sign-off', true);
+    const panel = (this.panel = dialog('Project sign-off', true));
     this.content.replaceChildren(el('p', 'muted', 'Checking the current project…'));
     panel.append(el('p', 'project-signoff-title', this.title), this.content);
-    panel.addEventListener('close', () => {
-      this.reading?.abort();
-      this.reading = null;
-      this.panel = null;
-    }, {once: true});
+    panel.addEventListener(
+      'close',
+      () => {
+        this.reading?.abort();
+        this.reading = null;
+        this.panel = null;
+      },
+      {once: true}
+    );
     void this.check();
   }
 
   private async check() {
     if (this.reading || !this.panel?.open) return;
-    const reading = this.reading = new AbortController();
+    const reading = (this.reading = new AbortController());
     try {
       const state = await api<Readiness>(this.path, 'GET', undefined, undefined, reading.signal);
       if (this.reading === reading && JSON.stringify(state) !== JSON.stringify(this.state)) {
@@ -85,8 +97,10 @@ export class ProjectReady {
     } catch (error) {
       if (!reading.signal.aborted) {
         this.state = null;
-        this.content.replaceChildren(el('p', '', error instanceof Error ? error.message : 'Project sign-off could not be checked.'),
-          button('Retry', () => this.check(), 'quiet'));
+        this.content.replaceChildren(
+          el('p', '', error instanceof Error ? error.message : 'Project sign-off could not be checked.'),
+          button('Retry', () => this.check(), 'quiet')
+        );
       }
     } finally {
       if (this.reading === reading) this.reading = null;
@@ -104,17 +118,36 @@ export class ProjectReady {
     const summary = el('div', 'project-signoff-summary');
     for (const edition of state.editions) {
       const row = el('div', 'project-signoff-edition');
-      row.append(el('strong', '', edition.name),
-        el('span', 'muted', edition.translated + '/' + edition.total + ' accepted · ' + edition.reviewed + '/' + edition.total + ' reviewed'));
+      row.append(
+        el('strong', '', edition.name),
+        el(
+          'span',
+          'muted',
+          edition.translated +
+            '/' +
+            edition.total +
+            ' accepted · ' +
+            edition.reviewed +
+            '/' +
+            edition.total +
+            ' reviewed'
+        )
+      );
       summary.append(row);
     }
     const body = el('div', 'project-signoff-review');
     if (state.state === 'blocked') {
       const list = el('ul', 'project-signoff-items');
-      const processing = state.blockers.filter(blocker => blocker.job_id || blocker.code === 'FINAL_EDIT_PENDING'
-        || blocker.code === 'SIGNOFF_PREPARATION_PENDING');
+      const processing = state.blockers.filter(
+        blocker =>
+          blocker.job_id ||
+          blocker.code === 'FINAL_EDIT_PENDING' ||
+          blocker.code === 'SIGNOFF_PREPARATION_PENDING'
+      );
       if (processing.length) {
-        const issue = processing.find(blocker => /^JOB_(FAILED|BLOCKED|PAUSED|CANCELLED)$/.test(blocker.code));
+        const issue = processing.find(blocker =>
+          /^JOB_(FAILED|BLOCKED|PAUSED|CANCELLED)$/.test(blocker.code)
+        );
         const row = el('li', '', issue?.message ?? 'Agent processing is still in progress.');
         row.append(' ', this.link('Processing', undefined, undefined, 'processing'));
         list.append(row);
@@ -124,12 +157,18 @@ export class ProjectReady {
         const row = el('li', '', blocker.message);
         const first = blocker.segment_ids?.[0];
         if (first) {
-          const label = [name(blocker.translation_edition_id), 'Passage ' + first].filter(Boolean).join(' · ');
+          const label = [name(blocker.translation_edition_id), 'Passage ' + first]
+            .filter(Boolean)
+            .join(' · ');
           row.append(' ', this.link(label, blocker.translation_edition_id, first));
           if (blocker.segment_ids!.length > 1) {
             const more = el('details');
-            more.append(el('summary', '', String(blocker.segment_ids!.length - 1) + ' more passages'),
-              ...blocker.segment_ids!.slice(1).map(passage => this.link('Passage ' + passage, blocker.translation_edition_id, passage)));
+            more.append(
+              el('summary', '', String(blocker.segment_ids!.length - 1) + ' more passages'),
+              ...blocker
+                .segment_ids!.slice(1)
+                .map(passage => this.link('Passage ' + passage, blocker.translation_edition_id, passage))
+            );
             row.append(more);
           }
         } else if (blocker.code === 'SOURCE_DRAFT_UNCOMMITTED') {
@@ -139,16 +178,36 @@ export class ProjectReady {
       }
       for (const finding of state.findings.filter(item => item.state === 'needs_work')) {
         const row = el('li', '', finding.decision?.reason);
-        row.append(' ', this.link([name(finding.translation_edition_id), 'Passage ' + finding.segment_id].filter(Boolean).join(' · '),
-          finding.translation_edition_id, finding.segment_id));
+        row.append(
+          ' ',
+          this.link(
+            [name(finding.translation_edition_id), 'Passage ' + finding.segment_id]
+              .filter(Boolean)
+              .join(' · '),
+            finding.translation_edition_id,
+            finding.segment_id
+          )
+        );
         list.append(row);
       }
       body.append(el('h3', '', 'Still to do'), list);
     } else if (state.state === 'eligible') {
-      body.append(el('p', 'project-signoff-standing', 'Agent work is complete. Confirm human sign-off for the current text.'));
+      body.append(
+        el(
+          'p',
+          'project-signoff-standing',
+          'Agent work is complete. Confirm human sign-off for the current text.'
+        )
+      );
     } else if (state.state === 'ready') {
       // One for each passage in each edition being signed off (#421).
-      body.append(el('p', 'project-signoff-standing', `${state.ready}/${state.total} ${state.total === 1 ? 'translation' : 'translations'} Ready.`));
+      body.append(
+        el(
+          'p',
+          'project-signoff-standing',
+          `${state.ready}/${state.total} ${state.total === 1 ? 'translation' : 'translations'} Ready.`
+        )
+      );
     } else {
       body.append(el('p', '', 'Prepare for sign-off is off. Mark passages Ready in Translate.'));
     }
@@ -159,8 +218,14 @@ export class ProjectReady {
       const list = el('ul', 'project-signoff-items');
       for (const item of kept) {
         const row = el('li');
-        row.append(this.link([name(item.translation_edition_id), 'Passage ' + item.segment_id].filter(Boolean).join(' · '),
-          item.translation_edition_id, item.segment_id), el('p', '', item.decision?.reason));
+        row.append(
+          this.link(
+            [name(item.translation_edition_id), 'Passage ' + item.segment_id].filter(Boolean).join(' · '),
+            item.translation_edition_id,
+            item.segment_id
+          ),
+          el('p', '', item.decision?.reason)
+        );
         list.append(row);
       }
       decisions.append(list);

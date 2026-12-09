@@ -6,18 +6,25 @@ export const pipelineStages = [
   ['auto_review', 'Auto-review'],
   ['auto_fix', 'Auto-fix'],
   ['final_edit', 'Final edit'],
-  ['prepare_signoff', 'Prepare for sign-off'],
+  ['prepare_signoff', 'Prepare for sign-off']
 ] as const;
 
-export type PipelineStage = typeof pipelineStages[number][0];
+export type PipelineStage = (typeof pipelineStages)[number][0];
 /** Word matching is the project's own setting, not an automation stage: Fully automatic leaves it alone. */
 export type PipelineSetting = PipelineStage | 'word_matching';
 export type PipelineState = Record<PipelineStage, boolean> & {word_matching?: boolean};
 
-export const wordMatchingHint = 'Links each English word to its Tibetan words. When off, passages are accepted, marked Ready and published without word links, and no AI time goes into making them.';
+export const wordMatchingHint =
+  'Links each English word to its Tibetan words. When off, passages are accepted, marked Ready and published without word links, and no AI time goes into making them.';
 
 export function pipelineDefaults(): PipelineState {
-  return {auto_translate: true, auto_review: true, auto_fix: false, final_edit: false, prepare_signoff: false};
+  return {
+    auto_translate: true,
+    auto_review: true,
+    auto_fix: false,
+    final_edit: false,
+    prepare_signoff: false
+  };
 }
 
 export function pipelineSwitch(enabled: boolean) {
@@ -34,7 +41,11 @@ export function pipelineSummary(state: PipelineState) {
 }
 
 /** Pipeline settings save each switch through `toggle`. A new project edits the switches together in the form. */
-export function pipelineControls(state: PipelineState, toggle?: (stage: PipelineStage, enabled: boolean) => boolean | Promise<boolean>, options: {rounds?: number; disabled?: boolean} = {}) {
+export function pipelineControls(
+  state: PipelineState,
+  toggle?: (stage: PipelineStage, enabled: boolean) => boolean | Promise<boolean>,
+  options: {rounds?: number; disabled?: boolean} = {}
+) {
   const section = el('section', 'pipeline-controls');
   section.setAttribute('aria-label', 'Pipeline');
   section.append(el('h4', 'pipeline-heading', 'Pipeline'));
@@ -52,18 +63,28 @@ export function pipelineControls(state: PipelineState, toggle?: (stage: Pipeline
     section.append(preset);
   }
   const rounds = autoFixRounds(options.rounds);
-  const limit = field('Auto-fix rounds', rounds, 'Correction repeats per passage and edition, uncertain reviews included. At the limit, remaining findings stay and final editing goes ahead.');
+  const limit = field(
+    'Auto-fix rounds',
+    rounds,
+    'Correction repeats per passage and edition, uncertain reviews included. At the limit, remaining findings stay and final editing goes ahead.'
+  );
   limit.classList.add('pipeline-rounds');
   const rows = pipelineStages.map(([key, label]) => {
     const track = pipelineSwitch(state[key]);
-    const row = button('', async () => {
-      row.setAttribute('aria-busy', 'true');
-      try {
-        const enabled = !state[key];
-        state[key] = toggle ? await toggle(key, enabled) : enabled;
-        sync();
-      } finally {row.removeAttribute('aria-busy');}
-    }, 'quiet pipeline-row');
+    const row = button(
+      '',
+      async () => {
+        row.setAttribute('aria-busy', 'true');
+        try {
+          const enabled = !state[key];
+          state[key] = toggle ? await toggle(key, enabled) : enabled;
+          sync();
+        } finally {
+          row.removeAttribute('aria-busy');
+        }
+      },
+      'quiet pipeline-row'
+    );
     row.setAttribute('role', 'switch');
     row.disabled = !!options.disabled;
     row.append(el('span', '', label), track);
@@ -81,24 +102,52 @@ export function pipelineControls(state: PipelineState, toggle?: (stage: Pipeline
   }
   rounds.disabled = !!options.disabled;
   sync();
-  return {section, rounds, get fullyAutomatic() {return allEnabled();}};
+  return {
+    section,
+    rounds,
+    get fullyAutomatic() {
+      return allEnabled();
+    }
+  };
 }
 
 /** The project's Word matching switch, saved through `toggle` like a pipeline switch; New project keeps it in the form. */
-export function wordMatchingControl(enabled: boolean, toggle: (enabled: boolean) => boolean | Promise<boolean>, disabled = false, hint = wordMatchingHint) {
+export function wordMatchingControl(
+  enabled: boolean,
+  toggle: (enabled: boolean) => boolean | Promise<boolean>,
+  disabled = false,
+  hint = wordMatchingHint
+) {
   const section = el('section', 'pipeline-controls word-matching');
   section.setAttribute('aria-label', 'Word matching');
   let on = enabled;
   const track = pipelineSwitch(on);
-  const row = button('', async () => {
-    row.setAttribute('aria-busy', 'true');
-    try { on = await toggle(!on); sync(); } finally { row.removeAttribute('aria-busy'); }
-  }, 'quiet pipeline-row');
+  const row = button(
+    '',
+    async () => {
+      row.setAttribute('aria-busy', 'true');
+      try {
+        on = await toggle(!on);
+        sync();
+      } finally {
+        row.removeAttribute('aria-busy');
+      }
+    },
+    'quiet pipeline-row'
+  );
   row.setAttribute('role', 'switch');
   row.disabled = disabled;
   row.append(el('span', '', 'Word matching'), track);
   section.append(row, el('p', 'muted pipeline-hint', hint));
-  function sync() { row.setAttribute('aria-checked', String(on)); track.dataset.on = String(on); }
+  function sync() {
+    row.setAttribute('aria-checked', String(on));
+    track.dataset.on = String(on);
+  }
   sync();
-  return {section, get enabled() {return on;}};
+  return {
+    section,
+    get enabled() {
+      return on;
+    }
+  };
 }

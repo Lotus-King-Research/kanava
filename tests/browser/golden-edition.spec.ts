@@ -1,28 +1,39 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
 
-test('Golden Edition pages at the canvas edges, keeps its inspector across pages and keeps decisions and discussion on the selected variant', async ({page}) => {
-  const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) +
-    'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
-  const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
+test('Golden Edition pages at the canvas edges, keeps its inspector across pages and keeps decisions and discussion on the selected variant', async ({
+  page
+}) => {
+  const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) + 'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
+  const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n',
+    opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
   const addition = 'དྷརྨ་ཀཱིརྟི་';
   const source = title + opening + body;
-  const other = title + addition.repeat(38) + opening.replace('རང་བཞིན', 'ངོ་བོ') +
+  const other =
+    title +
+    addition.repeat(38) +
+    opening.replace('རང་བཞིན', 'ངོ་བོ') +
     body.replace('ཟབ་མོ', 'ཟབ་ཆེན').replace('གཏེར་དུ་བཞག', 'གཏེར་དུ་བཀོད');
   const headers = () => ({'x-kanava-client': 'golden-workbench-test', 'x-operation-id': randomUUID()});
-  const start = await page.request.post('/api/golden-editions', {headers: headers(), data: {
-    title: 'Golden Edition browser fixture', automatic: [], base_witness_id: 'base',
-    witnesses: [
-      {witness_id: 'base', name: 'Base witness', text: source},
-      {witness_id: 'other', name: 'A witness with a long additional passage and a long name', text: other},
-    ],
-  }});
+  const start = await page.request.post('/api/golden-editions', {
+    headers: headers(),
+    data: {
+      title: 'Golden Edition browser fixture',
+      automatic: [],
+      base_witness_id: 'base',
+      witnesses: [
+        {witness_id: 'base', name: 'Base witness', text: source},
+        {witness_id: 'other', name: 'A witness with a long additional passage and a long name', text: other}
+      ]
+    }
+  });
   expect(start.ok()).toBe(true);
   let preparation = await start.json();
   const path = '/api/golden-editions/' + preparation.preparation_id;
   for (const action of ['run', 'run', 'accept', 'run']) {
     const control = await page.request.post(path + '/control', {
-      headers: headers(), data: {action, expected_version: preparation.entity_version},
+      headers: headers(),
+      data: {action, expected_version: preparation.entity_version}
     });
     expect(control.ok()).toBe(true);
     if (action === 'run') {
@@ -40,22 +51,44 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const later = await (await page.request.get(path + '/text?offset=' + window.next_offset)).json();
   const [recordedLater, laterSite] = later.variants;
   // Pages are fixed: each knows its number and the edition's page count.
-  expect([window.page, window.pages, window.previous_offset, later.page, later.previous_offset]).toEqual([1, 2, null, 2, window.start]);
+  expect([window.page, window.pages, window.previous_offset, later.page, later.previous_offset]).toEqual([
+    1,
+    2,
+    null,
+    2,
+    window.start
+  ]);
   expect(recordedLater.variant_id).toBeGreaterThan(otherSite.variant_id);
   expect(laterSite.variant_id).toBeGreaterThan(recordedLater.variant_id);
   for (const site of [otherSite, recordedLater]) {
-    const recorded = await page.request.put(path + '/reading', {headers: headers(), data: {
-      expected_version: preparation.entity_version, variant_id: site.variant_id, reading: 0, reason: '',
-    }});
+    const recorded = await page.request.put(path + '/reading', {
+      headers: headers(),
+      data: {
+        expected_version: preparation.entity_version,
+        variant_id: site.variant_id,
+        reading: 0,
+        reason: ''
+      }
+    });
     expect(recorded.ok(), await recorded.text()).toBe(true);
     preparation = await recorded.json();
   }
-  for (const [site, body] of [[insertSite, 'Note at the insertion.'], [otherSite, 'Note at the other variant.']]) {
-    const note = await page.request.post('/api/projects/' + preparation.project_id + '/threads', {headers: headers(), data: {
-      note_id: randomUUID(), operation_id: randomUUID(), edition_id: preparation.discussion_edition_id,
-      segment_id: site.discussion.segment_id, body, assigned_to: 'reviewer',
-      source_anchor: {start: site.discussion.start, end: site.discussion.end, text: site.discussion.text},
-    }});
+  for (const [site, body] of [
+    [insertSite, 'Note at the insertion.'],
+    [otherSite, 'Note at the other variant.']
+  ]) {
+    const note = await page.request.post('/api/projects/' + preparation.project_id + '/threads', {
+      headers: headers(),
+      data: {
+        note_id: randomUUID(),
+        operation_id: randomUUID(),
+        edition_id: preparation.discussion_edition_id,
+        segment_id: site.discussion.segment_id,
+        body,
+        assigned_to: 'reviewer',
+        source_anchor: {start: site.discussion.start, end: site.discussion.end, text: site.discussion.text}
+      }
+    });
     expect(note.ok()).toBe(true);
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
@@ -121,16 +154,19 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(legend.getByRole('listitem')).toHaveCount(7);
   expect((await legend.boundingBox())!.y).toBeLessThan((await reader.boundingBox())!.y);
   const folio = place.locator('.golden-folio');
-  const heading = (site: {variant_id: number}) => 'Variant ' + site.variant_id + ' of ' + preparation.variant_count;
+  const heading = (site: {variant_id: number}) =>
+    'Variant ' + site.variant_id + ' of ' + preparation.variant_count;
   // The desk opens with its page's first highlight already in the inspector. Project settings are the menu's, not this header's.
   await expect(folio).toHaveText('Page 1 of 2');
   await expect(selectedMark).toHaveAttribute('data-variant', String(window.variants[0].variant_id));
   await expect(readingHeading).toHaveText(heading(window.variants[0]));
   await expect(viewBar.getByRole('button', {name: 'Project settings'})).toHaveCount(0);
 
-  const next = place.getByRole('button', {name: 'Next page'}), previous = place.getByRole('button', {name: 'Previous page'});
+  const next = place.getByRole('button', {name: 'Next page'}),
+    previous = place.getByRole('button', {name: 'Previous page'});
   const canvas = (await place.locator('.golden-document-body').boundingBox())!;
-  const left = (await previous.boundingBox())!, right = (await next.boundingBox())!;
+  const left = (await previous.boundingBox())!,
+    right = (await next.boundingBox())!;
   expect(left.x + left.width).toBeLessThanOrEqual(canvas.x);
   expect(right.x).toBeGreaterThanOrEqual(canvas.x + canvas.width);
   expect(right.x + right.width).toBeLessThanOrEqual((await inspector.boundingBox())!.x);
@@ -138,8 +174,13 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   expect((await reader.boundingBox())!.width).toBeGreaterThan(700);
   const firstText = await reader.innerText();
   await expect(previous).toBeDisabled();
-  await inspector.evaluate(node => {node.dataset.kept = 'true';});
-  for (const [forward, back] of [['ArrowRight', 'ArrowLeft'], ['ArrowDown', 'ArrowUp']]) {
+  await inspector.evaluate(node => {
+    node.dataset.kept = 'true';
+  });
+  for (const [forward, back] of [
+    ['ArrowRight', 'ArrowLeft'],
+    ['ArrowDown', 'ArrowUp']
+  ]) {
     await page.keyboard.press(forward);
     await expect(reader).not.toHaveText(firstText);
     await expect(folio).toHaveText('Page 2 of 2');
@@ -167,9 +208,13 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(reader).toHaveText(firstText);
 
   const checkWidth = async () => {
-    const overflow = await place.evaluate(node => [...node.querySelectorAll(
-      '.fullscreen-header, .golden-legend, .golden-desk, .golden-document-body, .golden-variant-panel, .golden-variant-panel .pane-body, .golden-decision',
-    )].map(el => el.scrollWidth - el.clientWidth));
+    const overflow = await place.evaluate(node =>
+      [
+        ...node.querySelectorAll(
+          '.fullscreen-header, .golden-legend, .golden-desk, .golden-document-body, .golden-variant-panel, .golden-variant-panel .pane-body, .golden-decision'
+        )
+      ].map(el => el.scrollWidth - el.clientWidth)
+    );
     expect(overflow.every(value => value <= 1)).toBe(true);
   };
   await insertion.click();
@@ -182,11 +227,17 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '0');
   await expect(inspector.getByText('In edition')).toHaveCount(0);
   // A reading card sets its Tibetan exactly as the text is set.
-  const type = (node: Element) => ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'textAlign']
-    .map(key => getComputedStyle(node)[key as 'fontFamily']);
-  expect(await inspector.locator('.golden-reading-text.tibetan').first().evaluate(type)).toEqual(await reader.evaluate(type));
+  const type = (node: Element) =>
+    ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'textAlign'].map(
+      key => getComputedStyle(node)[key as 'fontFamily']
+    );
+  expect(await inspector.locator('.golden-reading-text.tibetan').first().evaluate(type)).toEqual(
+    await reader.evaluate(type)
+  );
   const otherCard = inspector.locator('.golden-reading[data-reading="1"]');
-  await expect(otherCard.locator('.golden-source-name')).toHaveText(['A witness with a long additional passage and a long name']);
+  await expect(otherCard.locator('.golden-source-name')).toHaveText([
+    'A witness with a long additional passage and a long name'
+  ]);
   // Where a witness has the reading unfolds only once the pointer has rested on the card for a moment.
   const details = otherCard.locator('.golden-source-more');
   await expect(details).toBeHidden();
@@ -234,8 +285,12 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await composer.fill(comment);
   await page.keyboard.press('ArrowLeft');
   await expect(composer).toHaveJSProperty('selectionStart', comment.length - 1);
-  const posted = page.waitForResponse(response => response.ok() && response.request().method() === 'POST' &&
-    response.url().endsWith(`/api/projects/${preparation.project_id}/threads`));
+  const posted = page.waitForResponse(
+    response =>
+      response.ok() &&
+      response.request().method() === 'POST' &&
+      response.url().endsWith(`/api/projects/${preparation.project_id}/threads`)
+  );
   await inspector.getByRole('button', {name: 'Add note', exact: true}).click();
   const {annotation_id: threadId} = await (await posted).json();
   const thread = inspector.locator(`[data-thread="note:${threadId}"]`);
@@ -289,7 +344,9 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByLabel('Editorial reason')).toHaveValue('');
   await reader.evaluate(node => {
     node.dataset.renders = '0';
-    new MutationObserver(() => {node.dataset.renders = String(Number(node.dataset.renders) + 1);}).observe(node, {childList: true});
+    new MutationObserver(() => {
+      node.dataset.renders = String(Number(node.dataset.renders) + 1);
+    }).observe(node, {childList: true});
   });
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
   await record.click();
@@ -304,23 +361,32 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   // Two earlier readings still need decisions, and the witness filter hides the first.
   let version = savedReading.entity_version;
   for (const site of [insertSite, otherSite]) {
-    const cleared = await page.request.post(path + '/reading/clear', {headers: headers(), data: {
-      expected_version: version, variant_id: site.variant_id,
-    }});
+    const cleared = await page.request.post(path + '/reading/clear', {
+      headers: headers(),
+      data: {
+        expected_version: version,
+        variant_id: site.variant_id
+      }
+    });
     expect(cleared.ok(), await cleared.text()).toBe(true);
     version = (await cleared.json()).entity_version;
   }
   await page.reload();
   await expect(folio).toHaveText('Page 1 of 2');
-  await witnesses.click(); await otherWitness.uncheck();
+  await witnesses.click();
+  await otherWitness.uncheck();
   await page.keyboard.press('Escape');
   await expect(insertion).toHaveCount(0);
   await next.click();
   await place.locator(`.golden-mark[data-variant="${laterSite.variant_id}"]`).click();
   await expect(nextVariant).toBeDisabled();
   const finished = inspector.getByText('All readings in this view are recorded.', {exact: true});
-  await page.route(url => url.pathname === path + '/text' && url.searchParams.get('variant_id') === String(insertSite.variant_id),
-    route => route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'Next variant unavailable.'}}), {times: 1});
+  await page.route(
+    url =>
+      url.pathname === path + '/text' && url.searchParams.get('variant_id') === String(insertSite.variant_id),
+    route => route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'Next variant unavailable.'}}),
+    {times: 1}
+  );
   await record.click();
   await expect(page.getByText('Next variant unavailable.')).toBeVisible();
   await expect(readingHeading).toHaveText(heading(laterSite));
@@ -335,7 +401,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await record.click();
   await expect(finished).toBeVisible();
   await expect(readingHeading).toHaveText(heading(otherSite));
-  await witnesses.click(); await otherWitness.check();
+  await witnesses.click();
+  await otherWitness.check();
   await page.keyboard.press('Escape');
   await expect(finished).toBeHidden();
   await record.click();

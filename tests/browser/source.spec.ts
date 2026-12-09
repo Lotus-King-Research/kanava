@@ -3,100 +3,418 @@ import {selectView} from './view_helpers';
 import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {cpus, platform, totalmem} from 'node:os';
-const ctrl=process.platform==='darwin'?'Meta':'Control';
-async function fixture(page:Page){const p=await(await page.request.post('/__test/source/project',{headers:{'X-Kanava-Client':'source-tests'}})).json();await page.goto('/');await chooseProject(page, new RegExp(p.project.title));return p;}
-/** Sources is a command (⌘K) into Settings' project Sources; its entry names the source edition in use. */
-async function sources(page:Page,current:string,open=true){
-  await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Sources');const option=page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first();
-  await expect(option).toContainText('Sources');await expect(option).toContainText(current);
-  await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('region',{name:'Settings',exact:true}).getByRole('region',{name:'Sources',exact:true})).toBeVisible();
+const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
+async function fixture(page: Page) {
+  const p = await (
+    await page.request.post('/__test/source/project', {headers: {'X-Kanava-Client': 'source-tests'}})
+  ).json();
+  await page.goto('/');
+  await chooseProject(page, new RegExp(p.project.title));
+  return p;
 }
-async function edit(page:Page){await sources(page,'Original source');await page.getByRole('button',{name:'Edit source',exact:true}).click();const target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toBeVisible();return target;}
-async function saved(page:Page){await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');}
-async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish source edit',exact:true}).click();await page.getByRole('button',{name:'Finish and translate',exact:true}).click();await expect(page.getByRole('region',{name:'Edit source',exact:true})).toHaveCount(0);await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();await sources(page,'Edited source',false);}
+/** Sources is a command (⌘K) into Settings' project Sources; its entry names the source edition in use. */
+async function sources(page: Page, current: string, open = true) {
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('Sources');
+  const option = page.getByRole('dialog', {name: 'Search', exact: true}).getByRole('option').first();
+  await expect(option).toContainText('Sources');
+  await expect(option).toContainText(current);
+  await page.keyboard.press(open ? 'Enter' : 'Escape');
+  if (open)
+    await expect(
+      page
+        .getByRole('region', {name: 'Settings', exact: true})
+        .getByRole('region', {name: 'Sources', exact: true})
+    ).toBeVisible();
+}
+async function edit(page: Page) {
+  await sources(page, 'Original source');
+  await page.getByRole('button', {name: 'Edit source', exact: true}).click();
+  const target = page.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+  await expect(target).toBeVisible();
+  return target;
+}
+async function saved(page: Page) {
+  await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');
+}
+async function checkpoint(page: Page) {
+  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+  await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
+  await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
+  await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();
+  await sources(page, 'Edited source', false);
+}
 
-test('inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions',async({page})=>{
-  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const p=await fixture(page),target=await edit(page);
-  const text='བོད་ ཡིག་གསར།';await target.fill(text);await page.getByLabel('Editorial reason',{exact:true}).fill('Correct the transcription and group the reading.');await saved(page);
+test('inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions', async ({
+  page
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const p = await fixture(page),
+    target = await edit(page);
+  const text = 'བོད་ ཡིག་གསར།';
+  await target.fill(text);
+  await page
+    .getByLabel('Editorial reason', {exact: true})
+    .fill('Correct the transcription and group the reading.');
+  await saved(page);
   // Reload reopens Edit source from the saved workspace; one still saving would come back as workspace recovery instead.
-  await expect.poll(async()=>(await(await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences.sourceDraftId).toBeTruthy();
-  await page.reload();await expect(target).toHaveText(text);await expect(page.locator('[data-segment="1"] .source-edit-column').last()).toContainText('བོད་ ཡིག།');
-  await target.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,4);range.collapse(true);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
-  await page.locator('[data-segment="1"]').getByRole('button',{name:'Split at caret',exact:true}).click();await expect(page.locator('[data-segment="1"] .source-split-preview > div')).toHaveCount(2);
-  await page.locator('[data-segment="1"]').getByRole('button',{name:'Join next passage',exact:true}).click();await saved(page);
-  await page.getByRole('button',{name:'Finish source edit',exact:true}).click();await expect(page.locator('.source-segment-preview section')).toHaveCount(2);await expect(page.locator('.source-segment-preview section').last()).toContainText('ཆོས་ཀྱི་དབྱིངས།');await page.screenshot({path:'test-results/source-preview.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
-  await page.screenshot({path:'test-results/source-editor.png'});await checkpoint(page);
-  const detail=await(await page.request.get(`/api/projects/${p.project.project_id}`)).json();const source=detail.source_editions.find((s:any)=>!s.is_original);expect(detail.editions).toHaveLength(4);
-  const original=await(await page.request.get(`/api/sources/${p.source_edition.active_text_version_id}`)).json();const child=await(await page.request.get(`/api/sources/${source.active_text_version_id}`)).json();expect(original.version.source_text).toBe('བོད་ ཡིག།\n\nཆོས་ཀྱི་དབྱིངས།');expect(child.version.source_text).toBe(text+'\n\nཆོས་ཀྱི་དབྱིངས།');
-  const lineage=await(await page.request.get(`/api/sources/${source.active_text_version_id}/lineage`)).json();expect(lineage.entries).toEqual([{parent_segment_ids:[1,2],child_segment_ids:[1,2],relation:'split_merged'}]);
-  const selected=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect(detail.editions.find((e:any)=>e.translation_edition_id===selected).text_version_id).toBe(source.active_text_version_id);expect((await(await page.request.get(`/api/editions/${selected}/segments/1`)).json()).head).toBeNull();
-  await sources(page,'Edited source');const edited=page.locator('.source-edition-entry').filter({has:page.locator('h4',{hasText:/^Edited source/})});await edited.getByText('Source correspondence',{exact:true}).click();await expect(edited).toContainText('1, 2 → 1, 2 · split merged');expect(errors).toEqual([]);
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences
+          .sourceDraftId
+    )
+    .toBeTruthy();
+  await page.reload();
+  await expect(target).toHaveText(text);
+  await expect(page.locator('[data-segment="1"] .source-edit-column').last()).toContainText('བོད་ ཡིག།');
+  await target.evaluate(node => {
+    node.focus();
+    const range = document.createRange();
+    range.setStart(node.firstChild!, 4);
+    range.collapse(true);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Split at caret', exact: true}).click();
+  await expect(page.locator('[data-segment="1"] .source-split-preview > div')).toHaveCount(2);
+  await page
+    .locator('[data-segment="1"]')
+    .getByRole('button', {name: 'Join next passage', exact: true})
+    .click();
+  await saved(page);
+  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+  await expect(page.locator('.source-segment-preview section')).toHaveCount(2);
+  await expect(page.locator('.source-segment-preview section').last()).toContainText('ཆོས་ཀྱི་དབྱིངས།');
+  await page.screenshot({path: 'test-results/source-preview.png'});
+  await page.getByRole('dialog').getByRole('button', {name: 'Close', exact: true}).click();
+  await page.screenshot({path: 'test-results/source-editor.png'});
+  await checkpoint(page);
+  const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
+  const source = detail.source_editions.find((s: any) => !s.is_original);
+  expect(detail.editions).toHaveLength(4);
+  const original = await (
+    await page.request.get(`/api/sources/${p.source_edition.active_text_version_id}`)
+  ).json();
+  const child = await (await page.request.get(`/api/sources/${source.active_text_version_id}`)).json();
+  expect(original.version.source_text).toBe('བོད་ ཡིག།\n\nཆོས་ཀྱི་དབྱིངས།');
+  expect(child.version.source_text).toBe(text + '\n\nཆོས་ཀྱི་དབྱིངས།');
+  const lineage = await (
+    await page.request.get(`/api/sources/${source.active_text_version_id}/lineage`)
+  ).json();
+  expect(lineage.entries).toEqual([
+    {parent_segment_ids: [1, 2], child_segment_ids: [1, 2], relation: 'split_merged'}
+  ]);
+  const selected = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  expect(detail.editions.find((e: any) => e.translation_edition_id === selected).text_version_id).toBe(
+    source.active_text_version_id
+  );
+  expect((await (await page.request.get(`/api/editions/${selected}/segments/1`)).json()).head).toBeNull();
+  await sources(page, 'Edited source');
+  const edited = page
+    .locator('.source-edition-entry')
+    .filter({has: page.locator('h4', {hasText: /^Edited source/})});
+  await edited.getByText('Source correspondence', {exact: true}).click();
+  await expect(edited).toContainText('1, 2 → 1, 2 · split merged');
+  expect(errors).toEqual([]);
 });
 
-test('source undo spans passages and native Tibetan composition never saves an intermediate reading',async({page})=>{
-  await fixture(page);const first=await edit(page);const second=page.getByRole('textbox',{name:'Source draft passage 2',exact:true});const original=await first.innerText(),secondOriginal=await second.innerText();
-  await first.fill('བོད་གསར།');await second.fill('ཆོས་གསར།');await first.click();await first.press(`${ctrl}+z`);await expect(second).toHaveText(secondOriginal);await second.press(`${ctrl}+z`);await expect(first).toHaveText(original);
-  await first.press(`${ctrl}+Shift+z`);await expect(first).toHaveText('བོད་གསར།');await first.fill('');await saved(page);
-  const cdp=await page.context().newCDPSession(page);let saves=0;page.on('request',r=>{if(r.method()==='PUT'&&/\/source-drafts\/[^/]+$/.test(new URL(r.url()).pathname))saves++;});
-  await cdp.send('Input.imeSetComposition',{text:'ཆོས',selectionStart:3,selectionEnd:3});await expect(first).toHaveText('ཆོས');await page.waitForTimeout(650);expect(saves).toBe(0);
-  await cdp.send('Input.insertText',{text:'ཆོས།'});await expect(first).toHaveText('ཆོས།');await saved(page);expect(saves).toBe(1);await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();await cdp.detach();
-  await page.getByRole('button',{name:'Abandon source draft',exact:true}).click();await page.getByRole('dialog',{name:'Abandon this source draft?',exact:true}).getByRole('button',{name:'Abandon source draft',exact:true}).click();await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();await sources(page,'Original source',false);
+test('source undo spans passages and native Tibetan composition never saves an intermediate reading', async ({
+  page
+}) => {
+  await fixture(page);
+  const first = await edit(page);
+  const second = page.getByRole('textbox', {name: 'Source draft passage 2', exact: true});
+  const original = await first.innerText(),
+    secondOriginal = await second.innerText();
+  await first.fill('བོད་གསར།');
+  await second.fill('ཆོས་གསར།');
+  await first.click();
+  await first.press(`${ctrl}+z`);
+  await expect(second).toHaveText(secondOriginal);
+  await second.press(`${ctrl}+z`);
+  await expect(first).toHaveText(original);
+  await first.press(`${ctrl}+Shift+z`);
+  await expect(first).toHaveText('བོད་གསར།');
+  await first.fill('');
+  await saved(page);
+  const cdp = await page.context().newCDPSession(page);
+  let saves = 0;
+  page.on('request', r => {
+    if (r.method() === 'PUT' && /\/source-drafts\/[^/]+$/.test(new URL(r.url()).pathname)) saves++;
+  });
+  await cdp.send('Input.imeSetComposition', {text: 'ཆོས', selectionStart: 3, selectionEnd: 3});
+  await expect(first).toHaveText('ཆོས');
+  await page.waitForTimeout(650);
+  expect(saves).toBe(0);
+  await cdp.send('Input.insertText', {text: 'ཆོས།'});
+  await expect(first).toHaveText('ཆོས།');
+  await saved(page);
+  expect(saves).toBe(1);
+  await first.press(`${ctrl}+z`);
+  await expect(first).toBeEmpty();
+  await cdp.detach();
+  await page.getByRole('button', {name: 'Abandon source draft', exact: true}).click();
+  await page
+    .getByRole('dialog', {name: 'Abandon this source draft?', exact: true})
+    .getByRole('button', {name: 'Abandon source draft', exact: true})
+    .click();
+  await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();
+  await sources(page, 'Original source', false);
 });
 
-test('source recovery retains exact clipboard Unicode after transport failure and reload',async({page})=>{
-  const p=await fixture(page),target=await edit(page);await page.route('**/api/source-drafts/*',route=>route.request().method()==='PUT'?route.abort():route.continue());
-  const exact='\uFEFFབོད་ e\u0301 😀\r\nཆོས།';await target.evaluate((node,text)=>{node.focus();const range=document.createRange();range.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(range);const data=new DataTransfer();data.setData('text/plain',text);node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));},exact);
-  await expect(page.locator('.source-edit-status')).toContainText('Not saved');page.on('dialog',d=>d.accept());await page.reload();await page.getByRole('button',{name:'Review local recovery',exact:true}).click();await page.unroute('**/api/source-drafts/*');await page.getByRole('button',{name:'Restore local source draft',exact:true}).click();await saved(page);
-  const drafts=await(await page.request.get(`/api/projects/${p.project.project_id}/source-drafts`)).json();expect(drafts[0].passages[0].text).toBe(exact);await page.reload();expect(await target.textContent()).toBe(exact);
+test('source recovery retains exact clipboard Unicode after transport failure and reload', async ({page}) => {
+  const p = await fixture(page),
+    target = await edit(page);
+  await page.route('**/api/source-drafts/*', route =>
+    route.request().method() === 'PUT' ? route.abort() : route.continue()
+  );
+  const exact = '\uFEFFབོད་ e\u0301 😀\r\nཆོས།';
+  await target.evaluate((node, text) => {
+    node.focus();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    node.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: data}));
+  }, exact);
+  await expect(page.locator('.source-edit-status')).toContainText('Not saved');
+  page.on('dialog', d => d.accept());
+  await page.reload();
+  await page.getByRole('button', {name: 'Review local recovery', exact: true}).click();
+  await page.unroute('**/api/source-drafts/*');
+  await page.getByRole('button', {name: 'Restore local source draft', exact: true}).click();
+  await saved(page);
+  const drafts = await (await page.request.get(`/api/projects/${p.project.project_id}/source-drafts`)).json();
+  expect(drafts[0].passages[0].text).toBe(exact);
+  await page.reload();
+  expect(await target.textContent()).toBe(exact);
 });
 
-test('two source windows explicitly resolve a stale revision and retain the displaced immutable draft',async({page,browser})=>{
-  const p=await fixture(page),first=await edit(page);
+test('two source windows explicitly resolve a stale revision and retain the displaced immutable draft', async ({
+  page,
+  browser
+}) => {
+  const p = await fixture(page),
+    first = await edit(page);
   // A fresh browser restores the acknowledged portable source-draft choice.
-  await expect.poll(async()=>(await(await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences.sourceDraftId).toBeTruthy();
-  const otherContext=await browser.newContext();const other=await otherContext.newPage();await other.goto('http://127.0.0.1:8754/');await chooseProject(other, new RegExp(p.project.title));const second=other.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(second).toBeVisible();
-  await first.fill('བོད་གསར།');await saved(page);await second.fill('བོད་རྙིང།');await expect(other.locator('.source-edit-status')).toContainText('Changed elsewhere');await other.getByRole('button',{name:'Review local recovery',exact:true}).click();await expect(other.getByRole('dialog')).toContainText('བོད་གསར།');await expect(other.getByRole('dialog')).toContainText('བོད་རྙིང།');await other.getByRole('button',{name:'Restore local source draft',exact:true}).click();await saved(other);
-  await page.reload();await expect(first).toHaveText('བོད་རྙིང།');await otherContext.close();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences
+          .sourceDraftId
+    )
+    .toBeTruthy();
+  const otherContext = await browser.newContext();
+  const other = await otherContext.newPage();
+  await other.goto('http://127.0.0.1:8754/');
+  await chooseProject(other, new RegExp(p.project.title));
+  const second = other.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+  await expect(second).toBeVisible();
+  await first.fill('བོད་གསར།');
+  await saved(page);
+  await second.fill('བོད་རྙིང།');
+  await expect(other.locator('.source-edit-status')).toContainText('Changed elsewhere');
+  await other.getByRole('button', {name: 'Review local recovery', exact: true}).click();
+  await expect(other.getByRole('dialog')).toContainText('བོད་གསར།');
+  await expect(other.getByRole('dialog')).toContainText('བོད་རྙིང།');
+  await other.getByRole('button', {name: 'Restore local source draft', exact: true}).click();
+  await saved(other);
+  await page.reload();
+  await expect(first).toHaveText('བོད་རྙིང།');
+  await otherContext.close();
 });
 
-test('20,000-passage source workspace keeps bounded rows and durable edits at the end of the text',async({page})=>{
-  test.setTimeout(120000);const p=await(await page.request.post('/__test/reader/scale',{headers:{'X-Kanava-Client':'source-scale'},timeout:60000})).json();await page.goto('/');await chooseProject(page, /Long reading acceptance fixture/);await selectView(page,'editor');await goToPassage(page, 1);await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();await edit(page);
-  const before=performance.now();await goToPassage(page, 19500);const target=page.getByRole('textbox',{name:'Source draft passage 19500',exact:true});await expect(target).toBeVisible();const navigation=performance.now()-before;
-  await expect.poll(()=>target.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top-Math.max(document.querySelector('.text-scroll')!.getBoundingClientRect().top,document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom??0);})).toBeGreaterThanOrEqual(-1);const original=await target.innerText();await target.fill(original+' གསར།');await saved(page);await goToPassage(page, 1);await page.getByRole('textbox',{name:'Source draft passage 1',exact:true}).click();await expect(target).toHaveCount(0);await goToPassage(page, 19500);await expect(target).toHaveText(original+' གསར།');
-  await expect.poll(()=>target.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top-Math.max(document.querySelector('.text-scroll')!.getBoundingClientRect().top,document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom??0);})).toBeGreaterThanOrEqual(-1);const mounted=await page.locator('.source-edit-row').count();expect(mounted).toBeLessThan(120);await page.screenshot({path:'test-results/source-scale.png'});await writeFile('test-results/source-scale.json',JSON.stringify({fixture:p.scale,machine:{cpu:cpus()[0].model,platform:platform(),memory_gb:totalmem()/1024**3},warm_passage_navigation_ms:navigation,mounted_rows:mounted},null,2)+'\n');expect(navigation).toBeLessThan(1000);
+test('20,000-passage source workspace keeps bounded rows and durable edits at the end of the text', async ({
+  page
+}) => {
+  test.setTimeout(120000);
+  const p = await (
+    await page.request.post('/__test/reader/scale', {
+      headers: {'X-Kanava-Client': 'source-scale'},
+      timeout: 60000
+    })
+  ).json();
+  await page.goto('/');
+  await chooseProject(page, /Long reading acceptance fixture/);
+  await selectView(page, 'editor');
+  await goToPassage(page, 1);
+  await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
+  await edit(page);
+  const before = performance.now();
+  await goToPassage(page, 19500);
+  const target = page.getByRole('textbox', {name: 'Source draft passage 19500', exact: true});
+  await expect(target).toBeVisible();
+  const navigation = performance.now() - before;
+  await expect
+    .poll(() =>
+      target.evaluate(node => {
+        const range = document.createRange();
+        range.setStart(node.firstChild!, 0);
+        range.collapse(true);
+        return (
+          range.getBoundingClientRect().top -
+          Math.max(
+            document.querySelector('.text-scroll')!.getBoundingClientRect().top,
+            document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom ?? 0
+          )
+        );
+      })
+    )
+    .toBeGreaterThanOrEqual(-1);
+  const original = await target.innerText();
+  await target.fill(original + ' གསར།');
+  await saved(page);
+  await goToPassage(page, 1);
+  await page.getByRole('textbox', {name: 'Source draft passage 1', exact: true}).click();
+  await expect(target).toHaveCount(0);
+  await goToPassage(page, 19500);
+  await expect(target).toHaveText(original + ' གསར།');
+  await expect
+    .poll(() =>
+      target.evaluate(node => {
+        const range = document.createRange();
+        range.setStart(node.firstChild!, 0);
+        range.collapse(true);
+        return (
+          range.getBoundingClientRect().top -
+          Math.max(
+            document.querySelector('.text-scroll')!.getBoundingClientRect().top,
+            document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom ?? 0
+          )
+        );
+      })
+    )
+    .toBeGreaterThanOrEqual(-1);
+  const mounted = await page.locator('.source-edit-row').count();
+  expect(mounted).toBeLessThan(120);
+  await page.screenshot({path: 'test-results/source-scale.png'});
+  await writeFile(
+    'test-results/source-scale.json',
+    JSON.stringify(
+      {
+        fixture: p.scale,
+        machine: {cpu: cpus()[0].model, platform: platform(), memory_gb: totalmem() / 1024 ** 3},
+        warm_passage_navigation_ms: navigation,
+        mounted_rows: mounted
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  expect(navigation).toBeLessThan(1000);
 });
 
-test('advancing a derived source retains earlier translations and permits switching back to the original',async({page})=>{
-  const p=await fixture(page);let target=await edit(page);await target.fill('བོད་གསར།');await page.getByLabel('Editorial reason',{exact:true}).fill('First correction');await checkpoint(page);
-  let detail=await(await page.request.get(`/api/projects/${p.project.project_id}`)).json();const source=detail.source_editions.find((s:any)=>!s.is_original);const firstVersion=source.active_text_version_id;
-  await sources(page,'Edited source');await page.locator('.source-edition-entry').filter({has:page.locator('h4',{hasText:/^Edited source/})}).getByRole('button',{name:'Edit source',exact:true}).click();target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toHaveText('བོད་གསར།');await target.fill('བོད་གསར་པ།');await page.getByLabel('Editorial reason',{exact:true}).fill('Second correction');await checkpoint(page);
-  detail=await(await page.request.get(`/api/projects/${p.project.project_id}`)).json();expect(detail.source_editions).toHaveLength(2);expect(detail.editions).toHaveLength(6);expect(detail.source_editions.find((s:any)=>!s.is_original).active_text_version_id).not.toBe(firstVersion);
-  await sources(page,'Edited source');await page.getByRole('button',{name:/Open earlier source/}).click();await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་གསར།');const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect(detail.editions.find((e:any)=>e.translation_edition_id===edition).text_version_id).toBe(firstVersion);
-  await sources(page,'Edited source');await page.locator('.source-edition-entry').filter({has:page.locator('h4',{hasText:/^Original source/})}).getByRole('button',{name:'Use this source edition',exact:true}).click();await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་ ཡིག།');
+test('advancing a derived source retains earlier translations and permits switching back to the original', async ({
+  page
+}) => {
+  const p = await fixture(page);
+  let target = await edit(page);
+  await target.fill('བོད་གསར།');
+  await page.getByLabel('Editorial reason', {exact: true}).fill('First correction');
+  await checkpoint(page);
+  let detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
+  const source = detail.source_editions.find((s: any) => !s.is_original);
+  const firstVersion = source.active_text_version_id;
+  await sources(page, 'Edited source');
+  await page
+    .locator('.source-edition-entry')
+    .filter({has: page.locator('h4', {hasText: /^Edited source/})})
+    .getByRole('button', {name: 'Edit source', exact: true})
+    .click();
+  target = page.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+  await expect(target).toHaveText('བོད་གསར།');
+  await target.fill('བོད་གསར་པ།');
+  await page.getByLabel('Editorial reason', {exact: true}).fill('Second correction');
+  await checkpoint(page);
+  detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
+  expect(detail.source_editions).toHaveLength(2);
+  expect(detail.editions).toHaveLength(6);
+  expect(detail.source_editions.find((s: any) => !s.is_original).active_text_version_id).not.toBe(
+    firstVersion
+  );
+  await sources(page, 'Edited source');
+  await page.getByRole('button', {name: /Open earlier source/}).click();
+  await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་གསར།');
+  const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  expect(detail.editions.find((e: any) => e.translation_edition_id === edition).text_version_id).toBe(
+    firstVersion
+  );
+  await sources(page, 'Edited source');
+  await page
+    .locator('.source-edition-entry')
+    .filter({has: page.locator('h4', {hasText: /^Original source/})})
+    .getByRole('button', {name: 'Use this source edition', exact: true})
+    .click();
+  await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་ ཡིག།');
 });
 
-test('source editing uses editor typography and preserves a Tibetan selection through live controls',async({page})=>{
-  await fixture(page);await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');const size=page.locator('[data-parameter="bo-size"] input[type="number"]');await size.fill('30');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','30px');
+test('source editing uses editor typography and preserves a Tibetan selection through live controls', async ({
+  page
+}) => {
+  await fixture(page);
+  await openSettings(page, 'Appearance');
+  await page.getByLabel('Edit appearance for', {exact: true}).selectOption('editor');
+  const size = page.locator('[data-parameter="bo-size"] input[type="number"]');
+  await size.fill('30');
+  await size.press('Tab');
+  await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size', '30px');
   // Appearance is in Settings, over the text: close it to switch views, then reopen it.
-  const close=()=>page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button',{name:'Close Settings',exact:true}).click();
-  await close();await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.text-scroll.continuous-reader[data-mounted="true"]')).toBeVisible();await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('reader');await size.fill('34');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','34px');await close();const source=await edit(page);await expect(source).toHaveCSS('font-size','30px');
-  await source.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
-  await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');await size.fill('32');await size.press('Tab');await close();await expect(source).toHaveCSS('font-size','32px');await expect.poll(()=>page.evaluate(()=>getSelection()!.toString())).toBe('བོད་');await expect(source).toBeFocused();
+  const close = () =>
+    page
+      .getByRole('region', {name: 'Settings', exact: true})
+      .getByRole('button', {name: 'Close Settings', exact: true})
+      .click();
+  await close();
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
+  await expect(page.locator('.text-scroll.continuous-reader[data-mounted="true"]')).toBeVisible();
+  await openSettings(page, 'Appearance');
+  await page.getByLabel('Edit appearance for', {exact: true}).selectOption('reader');
+  await size.fill('34');
+  await size.press('Tab');
+  await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size', '34px');
+  await close();
+  const source = await edit(page);
+  await expect(source).toHaveCSS('font-size', '30px');
+  await source.evaluate(node => {
+    node.focus();
+    const range = document.createRange();
+    range.setStart(node.firstChild!, 0);
+    range.setEnd(node.firstChild!, 4);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  await openSettings(page, 'Appearance');
+  await page.getByLabel('Edit appearance for', {exact: true}).selectOption('editor');
+  await size.fill('32');
+  await size.press('Tab');
+  await close();
+  await expect(source).toHaveCSS('font-size', '32px');
+  await expect.poll(() => page.evaluate(() => getSelection()!.toString())).toBe('བོད་');
+  await expect(source).toBeFocused();
 });
 
-test('an original source object offers neither a split nor a join',async({page})=>{
+test('an original source object offers neither a split nor a join', async ({page}) => {
   // The library refuses to split or join an original object (#214); the editor reads which passages are objects from
   // the draft's index (#222). Passage 2 is made one here, so a text passage precedes it.
-  await page.route(url=>url.pathname.startsWith('/api/source-drafts/')&&url.pathname.endsWith('/index'),async route=>{
-    const response=await route.fetch(),index=await response.json();
-    for(const item of index.items)if(item.segment_id===2)item.fixed_boundaries=true;
-    await route.fulfill({response,json:index});
-  });
-  await fixture(page);await edit(page);
-  const row=(id:number)=>page.locator(`[data-segment="${id}"]`);
-  await expect(row(2).getByRole('button',{name:'Split at caret',exact:true})).toBeDisabled();
-  await expect(row(2).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
+  await page.route(
+    url => url.pathname.startsWith('/api/source-drafts/') && url.pathname.endsWith('/index'),
+    async route => {
+      const response = await route.fetch(),
+        index = await response.json();
+      for (const item of index.items) if (item.segment_id === 2) item.fixed_boundaries = true;
+      await route.fulfill({response, json: index});
+    }
+  );
+  await fixture(page);
+  await edit(page);
+  const row = (id: number) => page.locator(`[data-segment="${id}"]`);
+  await expect(row(2).getByRole('button', {name: 'Split at caret', exact: true})).toBeDisabled();
+  await expect(row(2).getByRole('button', {name: 'Join next passage', exact: true})).toBeDisabled();
   // The text passage before the object may be split, but never joined to the object after it.
-  await expect(row(1).getByRole('button',{name:'Split at caret',exact:true})).toBeEnabled();
-  await expect(row(1).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
+  await expect(row(1).getByRole('button', {name: 'Split at caret', exact: true})).toBeEnabled();
+  await expect(row(1).getByRole('button', {name: 'Join next passage', exact: true})).toBeDisabled();
 });

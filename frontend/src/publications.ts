@@ -1,24 +1,86 @@
-import {api, ApiError, button, dialog, dialogActions, el, field, notify, operation, report, select} from './client';
+import {
+  api,
+  ApiError,
+  button,
+  dialog,
+  dialogActions,
+  el,
+  field,
+  notify,
+  operation,
+  report,
+  select
+} from './client';
 import {count, passageLabel} from './labels';
 import {stamped} from './dates';
 import {iconButton} from './navigation_icons';
 import type {Appearance} from './appearance';
 import type {Edition, ProjectDetail} from './types';
 
-type ExportTask = {task_id: string; state: string; entity_version: number; title: string; formats: string[]; publication_id: string | null; publication_removed?: boolean; error: string | null; attempts: number};
+type ExportTask = {
+  task_id: string;
+  state: string;
+  entity_version: number;
+  title: string;
+  formats: string[];
+  publication_id: string | null;
+  publication_removed?: boolean;
+  error: string | null;
+  attempts: number;
+};
 type Format = 'html' | 'pdf' | 'docx' | 'text' | 'markdown';
 type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Finding = {code: string; path: string; message: string};
-type Snapshot = {publication_id: string; created_at: string; outputs: {format: Format; byte_count: number; content_ref: string}[]};
+type Snapshot = {
+  publication_id: string;
+  created_at: string;
+  outputs: {format: Format; byte_count: number; content_ref: string}[];
+};
 type ReaderPublication = {pull_request_url: string; reader_url: string};
-type History = {snapshot: Snapshot; document: {document_id: string; title: string; source_name: string; translation_edition_id?: string | null; edition_name: string | null; target_language: string | null; layout: Layout; mode: 'draft' | 'final'; created_at: string}; unit_count: number; ready_count: number; annotation_count: number; diagnostics: Finding[]; reader_publication: ReaderPublication | null};
-type Preview = {html: string; total_units: number; shown_units: number; next_start: number | null; diagnostics: Finding[]};
+type History = {
+  snapshot: Snapshot;
+  document: {
+    document_id: string;
+    title: string;
+    source_name: string;
+    translation_edition_id?: string | null;
+    edition_name: string | null;
+    target_language: string | null;
+    layout: Layout;
+    mode: 'draft' | 'final';
+    created_at: string;
+  };
+  unit_count: number;
+  ready_count: number;
+  annotation_count: number;
+  diagnostics: Finding[];
+  reader_publication: ReaderPublication | null;
+};
+type Preview = {
+  html: string;
+  total_units: number;
+  shown_units: number;
+  next_start: number | null;
+  diagnostics: Finding[];
+};
 /** Every problem that keeps the whole text from a final publication with the setup (publication-problems). */
 type Problems = {total_units: number; diagnostics: Finding[]};
 /** Passages named on each line of the problems before "and N more". */
 const named = 12;
-const layouts: Record<Layout, string> = {target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan', target_source: 'Translation + Tibetan'};
-const formats: Record<Format, string> = {pdf: 'PDF', docx: 'Word', html: 'HTML', text: 'Text', markdown: 'Markdown'};
+const layouts: Record<Layout, string> = {
+  target: 'Translation',
+  target_phonetics: 'Translation + phonetics',
+  target_phonetics_source: 'Translation + phonetics + Tibetan',
+  source: 'Tibetan',
+  target_source: 'Translation + Tibetan'
+};
+const formats: Record<Format, string> = {
+  pdf: 'PDF',
+  docx: 'Word',
+  html: 'HTML',
+  text: 'Text',
+  markdown: 'Markdown'
+};
 /** Passages in one page of the live preview. */
 const page = 30;
 
@@ -29,283 +91,624 @@ export class Publications {
   readonly root = el('section', 'publish-view');
   /** Whether Publish is the mode on screen. */
   shown = false;
-  private disposed = false; private poll = 0; private previewTimer = 0; private pending = false;
-  private sought = new Set<string>(); private history = el('div', 'publication-history'); private historyEpoch = 0;
-  private taskList = el('div', 'publication-tasks'); private taskCursor = 0;
-  private result = el('div', 'publication-result'); private frame = el('iframe', 'publication-preview'); private previewLabel = el('p', 'muted publication-preview-label');
-  private liveStatus = el('p', 'muted publication-live-status'); private pages = el('div', 'publication-pages');
-  private status = el('p', 'publish-status'); private findings = el('div', 'publish-findings');
+  private disposed = false;
+  private poll = 0;
+  private previewTimer = 0;
+  private pending = false;
+  private sought = new Set<string>();
+  private history = el('div', 'publication-history');
+  private historyEpoch = 0;
+  private taskList = el('div', 'publication-tasks');
+  private taskCursor = 0;
+  private result = el('div', 'publication-result');
+  private frame = el('iframe', 'publication-preview');
+  private previewLabel = el('p', 'muted publication-preview-label');
+  private liveStatus = el('p', 'muted publication-live-status');
+  private pages = el('div', 'publication-pages');
+  private status = el('p', 'publish-status');
+  private findings = el('div', 'publish-findings');
   /** The whole text's problems for a final publication, counted once for each setup rather than for each page (E2). */
-  private problems = el('div', 'publication-problems'); private problemsFor = ''; private problemsEpoch = 0;
-  private controls = el('fieldset', 'publication-controls'); private notes = el('fieldset', 'publication-checks'); private files = el('fieldset', 'publication-checks');
-  private includeMetadata = el('input'); private printFriendly = el('input');
-  private typography = el('details', 'publish-typography'); private typographyBody = el('div', 'publish-typography-body');
-  private source: HTMLSelectElement; private edition: HTMLSelectElement; private layout: HTMLSelectElement; private mode: HTMLSelectElement; private create: HTMLButtonElement;
+  private problems = el('div', 'publication-problems');
+  private problemsFor = '';
+  private problemsEpoch = 0;
+  private controls = el('fieldset', 'publication-controls');
+  private notes = el('fieldset', 'publication-checks');
+  private files = el('fieldset', 'publication-checks');
+  private includeMetadata = el('input');
+  private printFriendly = el('input');
+  private typography = el('details', 'publish-typography');
+  private typographyBody = el('div', 'publish-typography-body');
+  private source: HTMLSelectElement;
+  private edition: HTMLSelectElement;
+  private layout: HTMLSelectElement;
+  private mode: HTMLSelectElement;
+  private create: HTMLButtonElement;
   /** The preview shows the current text with the current setup (live), or a saved publication (selected). */
-  private live = true; private selected: string | null = null; private start = 0; private previewEpoch = 0;
+  private live = true;
+  private selected: string | null = null;
+  private start = 0;
+  private previewEpoch = 0;
   /** Where the frame was scrolled when Publish was last hidden: a hidden frame forgets it. */
   private frameScroll = 0;
 
-  constructor(private project: ProjectDetail, private current: Edition, private flush: () => Promise<void>, private appearance: Appearance,
-    private openPassage: (edition: string | null, id: number) => Promise<void>) {
-    this.source = select(project.source_editions.map(s => ({label: s.name, value: s.source_edition_id})), current.source_edition_id);
+  constructor(
+    private project: ProjectDetail,
+    private current: Edition,
+    private flush: () => Promise<void>,
+    private appearance: Appearance,
+    private openPassage: (edition: string | null, id: number) => Promise<void>
+  ) {
+    this.source = select(
+      project.source_editions.map(s => ({label: s.name, value: s.source_edition_id})),
+      current.source_edition_id
+    );
     this.edition = select([], current.translation_edition_id);
-    this.layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), 'target_source');
-    this.mode = select([{value: 'draft', label: 'Draft'}, {value: 'final', label: 'Final · reviewed'}], 'draft');
+    this.layout = select(
+      Object.entries(layouts).map(([value, label]) => ({value, label})),
+      'target_source'
+    );
+    this.mode = select(
+      [
+        {value: 'draft', label: 'Draft'},
+        {value: 'final', label: 'Final · reviewed'}
+      ],
+      'draft'
+    );
     this.create = button('Create publication', () => this.publish(), 'primary');
     this.build();
   }
-  get projectId() { return this.project.project.project_id; }
+  get projectId() {
+    return this.project.project.project_id;
+  }
 
   private build() {
-    const root = this.root; root.setAttribute('role', 'region'); root.setAttribute('aria-label', 'Publish'); root.tabIndex = -1; root.hidden = true;
-    this.source.onchange = () => this.editions(); this.editions();
+    const root = this.root;
+    root.setAttribute('role', 'region');
+    root.setAttribute('aria-label', 'Publish');
+    root.tabIndex = -1;
+    root.hidden = true;
+    this.source.onchange = () => this.editions();
+    this.editions();
     this.layout.addEventListener('change', () => this.syncEdition());
     this.notes.append(el('legend', '', 'Include notes'));
-    for (const [value, label] of [['research', 'Research references'], ['editorial', 'Editorial comments'], ['pedurma', 'Pedurma apparatus']]) {
-      const check = el('input'); check.type = 'checkbox'; check.value = value; const row = el('label'); row.append(check, document.createTextNode(label)); this.notes.append(row);
+    for (const [value, label] of [
+      ['research', 'Research references'],
+      ['editorial', 'Editorial comments'],
+      ['pedurma', 'Pedurma apparatus']
+    ]) {
+      const check = el('input');
+      check.type = 'checkbox';
+      check.value = value;
+      const row = el('label');
+      row.append(check, document.createTextNode(label));
+      this.notes.append(row);
     }
     this.files.append(el('legend', '', 'Files'));
     for (const [value, label] of Object.entries(formats)) {
-      const check = el('input'); check.type = 'checkbox'; check.value = value; check.checked = value === 'pdf';
-      const row = el('label'); row.append(check, document.createTextNode(label)); this.files.append(row);
+      const check = el('input');
+      check.type = 'checkbox';
+      check.value = value;
+      check.checked = value === 'pdf';
+      const row = el('label');
+      row.append(check, document.createTextNode(label));
+      this.files.append(row);
     }
-    this.includeMetadata.type = this.printFriendly.type = 'checkbox'; this.printFriendly.checked = true;
-    this.controls.append(field('Source edition', this.source), field('Translation edition', this.edition), field('Layout', this.layout),
-      field('Publication status', this.mode), field('Include project title and edition details', this.includeMetadata),
-      this.notes, this.files, field('Print-friendly PDF', this.printFriendly, 'White pages with dark text.'));
-    this.files.addEventListener('change', () => this.syncFiles()); this.syncFiles();
+    this.includeMetadata.type = this.printFriendly.type = 'checkbox';
+    this.printFriendly.checked = true;
+    this.controls.append(
+      field('Source edition', this.source),
+      field('Translation edition', this.edition),
+      field('Layout', this.layout),
+      field('Publication status', this.mode),
+      field('Include project title and edition details', this.includeMetadata),
+      this.notes,
+      this.files,
+      field('Print-friendly PDF', this.printFriendly, 'White pages with dark text.')
+    );
+    this.files.addEventListener('change', () => this.syncFiles());
+    this.syncFiles();
     // Every choice that changes the publication refreshes its preview; the files to make do not.
-    for (const control of [this.source, this.edition, this.layout, this.mode, this.includeMetadata, this.notes]) control.addEventListener('change', () => this.schedulePreview());
+    for (const control of [
+      this.source,
+      this.edition,
+      this.layout,
+      this.mode,
+      this.includeMetadata,
+      this.notes
+    ])
+      control.addEventListener('change', () => this.schedulePreview());
     // Publication typography has one home, here beside its preview; Settings › Appearance points to it.
-    this.typography.append(el('summary', '', 'Typography'), el('p', 'muted publish-typography-lead', 'The preview shows a change at once. Saved publications keep the typography they were made with.'), this.typographyBody);
-    this.typography.addEventListener('toggle', () => {if (this.typography.open) void this.appearance.publicationPanel(this.typographyBody).catch(report);});
-    const changed = (event: Event) => {if (event.type === 'click' ? (event.target as HTMLElement).closest('button') : (event.target as HTMLElement).matches('input, select')) this.schedulePreview(700, this.start, true);};
+    this.typography.append(
+      el('summary', '', 'Typography'),
+      el(
+        'p',
+        'muted publish-typography-lead',
+        'The preview shows a change at once. Saved publications keep the typography they were made with.'
+      ),
+      this.typographyBody
+    );
+    this.typography.addEventListener('toggle', () => {
+      if (this.typography.open) void this.appearance.publicationPanel(this.typographyBody).catch(report);
+    });
+    const changed = (event: Event) => {
+      if (
+        event.type === 'click'
+          ? (event.target as HTMLElement).closest('button')
+          : (event.target as HTMLElement).matches('input, select')
+      )
+        this.schedulePreview(700, this.start, true);
+    };
     for (const type of ['input', 'change', 'click']) this.typographyBody.addEventListener(type, changed);
-    const tasks = el('details', 'publish-section publish-export-tasks'), saved = el('section', 'publish-section');
-    tasks.append(el('summary', '', 'Export tasks'), this.taskList); saved.append(el('h3', '', 'Saved publications'), this.history);
+    const tasks = el('details', 'publish-section publish-export-tasks'),
+      saved = el('section', 'publish-section');
+    tasks.append(el('summary', '', 'Export tasks'), this.taskList);
+    saved.append(el('h3', '', 'Saved publications'), this.history);
     const heading = el('h2', 'pane-title publish-title', 'Publish');
-    const setup = el('section', 'publish-setup'), body = el('div', 'publish-setup-body'), actions = el('footer', 'publish-actions');
+    const setup = el('section', 'publish-setup'),
+      body = el('div', 'publish-setup-body'),
+      actions = el('footer', 'publish-actions');
     setup.setAttribute('aria-label', 'Publication setup');
-    this.status.setAttribute('role', 'status'); this.findings.setAttribute('role', 'alert');
-    body.append(heading, this.controls, this.typography, saved, tasks); actions.append(this.status, this.findings, this.create); setup.append(body, actions);
-    const output = el('section', 'publish-preview'), header = el('header', 'publish-preview-header'), titles = el('div', 'publish-preview-titles'), tools = el('div', 'publish-preview-tools');
+    this.status.setAttribute('role', 'status');
+    this.findings.setAttribute('role', 'alert');
+    body.append(heading, this.controls, this.typography, saved, tasks);
+    actions.append(this.status, this.findings, this.create);
+    setup.append(body, actions);
+    const output = el('section', 'publish-preview'),
+      header = el('header', 'publish-preview-header'),
+      titles = el('div', 'publish-preview-titles'),
+      tools = el('div', 'publish-preview-tools');
     output.setAttribute('aria-label', 'Preview');
     this.result.append(el('h3', '', 'Preview'));
     titles.append(this.result, this.previewLabel, this.liveStatus);
-    tools.append(this.pages, button('Refresh preview', () => {this.problemsFor = ''; return this.live ? this.preview(this.start, true) : this.preview();}));
+    tools.append(
+      this.pages,
+      button('Refresh preview', () => {
+        this.problemsFor = '';
+        return this.live ? this.preview(this.start, true) : this.preview();
+      })
+    );
     header.append(titles, tools);
-    this.frame.title = 'Publication preview'; this.frame.sandbox.add('allow-same-origin'); this.frame.hidden = true;
-    output.append(header, this.frame); root.append(setup, output);
+    this.frame.title = 'Publication preview';
+    this.frame.sandbox.add('allow-same-origin');
+    this.frame.hidden = true;
+    output.append(header, this.frame);
+    root.append(setup, output);
   }
 
   /** Publish is on screen: exports and saved publications are read again, and a live preview follows the text. */
   async show() {
     if (this.disposed || this.shown) return;
-    this.shown = true; this.root.hidden = false;
-    const scroll = this.frameScroll; if (scroll) requestAnimationFrame(() => this.frame.contentWindow?.scrollTo(0, scroll));
-    clearInterval(this.poll); this.poll = window.setInterval(() => {if (this.shown) void this.loadTasks(this.taskCursor).catch(() => {});}, 1000);
+    this.shown = true;
+    this.root.hidden = false;
+    const scroll = this.frameScroll;
+    if (scroll) requestAnimationFrame(() => this.frame.contentWindow?.scrollTo(0, scroll));
+    clearInterval(this.poll);
+    this.poll = window.setInterval(() => {
+      if (this.shown) void this.loadTasks(this.taskCursor).catch(() => {});
+    }, 1000);
     // Settings may have drawn the appearance controls since; they come back on the publication layer.
     if (this.typography.open) await this.appearance.publicationPanel(this.typographyBody).catch(report);
     // The text may have changed meanwhile: its problems are counted again.
-    if (this.live && !this.pending && this.shown) {this.problemsFor = ''; this.schedulePreview(0, this.start, true);}
-    try { await this.refresh(); await this.loadTasks(this.taskCursor); } catch (error) { this.status.textContent = error instanceof Error ? error.message : 'History is unavailable.'; }
+    if (this.live && !this.pending && this.shown) {
+      this.problemsFor = '';
+      this.schedulePreview(0, this.start, true);
+    }
+    try {
+      await this.refresh();
+      await this.loadTasks(this.taskCursor);
+    } catch (error) {
+      this.status.textContent = error instanceof Error ? error.message : 'History is unavailable.';
+    }
   }
   /** Another mode is on screen: what Publish holds stays, and an export it started keeps running. */
   hide() {
     if (!this.shown) return;
-    try { this.frameScroll = this.frame.contentWindow?.scrollY ?? 0; } catch { this.frameScroll = 0; }
-    this.shown = false; this.root.hidden = true; clearInterval(this.poll); clearTimeout(this.previewTimer); this.previewEpoch++; this.liveStatus.textContent = '';
+    try {
+      this.frameScroll = this.frame.contentWindow?.scrollY ?? 0;
+    } catch {
+      this.frameScroll = 0;
+    }
+    this.shown = false;
+    this.root.hidden = true;
+    clearInterval(this.poll);
+    clearTimeout(this.previewTimer);
+    this.previewEpoch++;
+    this.liveStatus.textContent = '';
   }
   /** The project was read again, or another edition was chosen in the bar: the setup follows a new edition. */
   follow(project: ProjectDetail, edition: Edition) {
     const moved = edition.translation_edition_id !== this.current.translation_edition_id;
-    this.project = project; this.current = edition;
-    const source = moved ? edition.source_edition_id : this.source.value; this.source.replaceChildren();
-    for (const item of project.source_editions) { const option = el('option', '', item.name); option.value = item.source_edition_id; this.source.append(option); }
-    this.source.value = [...this.source.options].some(o => o.value === source) ? source : edition.source_edition_id;
+    this.project = project;
+    this.current = edition;
+    const source = moved ? edition.source_edition_id : this.source.value;
+    this.source.replaceChildren();
+    for (const item of project.source_editions) {
+      const option = el('option', '', item.name);
+      option.value = item.source_edition_id;
+      this.source.append(option);
+    }
+    this.source.value = [...this.source.options].some(o => o.value === source)
+      ? source
+      : edition.source_edition_id;
     if (moved) this.edition.value = '';
     this.editions(moved ? edition.translation_edition_id : undefined);
-    if (moved && this.live) {this.start = 0; this.schedulePreview();}
+    if (moved && this.live) {
+      this.start = 0;
+      this.schedulePreview();
+    }
   }
   /** Opens the typography section, as Settings › Appearance does for a publication. */
   async openTypography() {
-    if (!this.typography.open) this.typography.open = true; else await this.appearance.publicationPanel(this.typographyBody);
-    this.typography.querySelector('summary')?.focus({preventScroll: true}); this.typography.scrollIntoView({block: 'start'});
+    if (!this.typography.open) this.typography.open = true;
+    else await this.appearance.publicationPanel(this.typographyBody);
+    this.typography.querySelector('summary')?.focus({preventScroll: true});
+    this.typography.scrollIntoView({block: 'start'});
   }
-  dispose() { this.hide(); this.disposed = true; this.root.remove(); }
+  dispose() {
+    this.hide();
+    this.disposed = true;
+    this.root.remove();
+  }
 
   private editions(prefer?: string) {
-    const previous = prefer ?? (this.edition.value || this.current.translation_edition_id); this.edition.replaceChildren();
-    for (const item of this.project.editions.filter(e => e.source_edition_id === this.source.value)) { const option = el('option', '', `${item.name} · ${item.target_language}`); option.value = item.translation_edition_id; this.edition.append(option); }
+    const previous = prefer ?? (this.edition.value || this.current.translation_edition_id);
+    this.edition.replaceChildren();
+    for (const item of this.project.editions.filter(e => e.source_edition_id === this.source.value)) {
+      const option = el('option', '', `${item.name} · ${item.target_language}`);
+      option.value = item.translation_edition_id;
+      this.edition.append(option);
+    }
     if ([...this.edition.options].some(o => o.value === previous)) this.edition.value = previous;
     this.syncEdition();
   }
-  private syncEdition() { this.edition.disabled = this.layout.value === 'source'; }
-  private selectedFiles() { return [...this.files.querySelectorAll<HTMLInputElement>('input:checked')].map(input => input.value as Format); }
+  private syncEdition() {
+    this.edition.disabled = this.layout.value === 'source';
+  }
+  private selectedFiles() {
+    return [...this.files.querySelectorAll<HTMLInputElement>('input:checked')].map(
+      input => input.value as Format
+    );
+  }
   private syncFiles() {
     const chosen = this.selectedFiles();
     this.create.disabled = this.pending || !chosen.length;
     this.printFriendly.disabled = !chosen.includes('pdf');
   }
   private request() {
-    return {source_edition_id: this.source.value, translation_edition_id: this.layout.value === 'source' ? null : this.edition.value, layout: this.layout.value as Layout, mode: this.mode.value as 'draft' | 'final',
+    return {
+      source_edition_id: this.source.value,
+      translation_edition_id: this.layout.value === 'source' ? null : this.edition.value,
+      layout: this.layout.value as Layout,
+      mode: this.mode.value as 'draft' | 'final',
       annotation_types: [...this.notes.querySelectorAll<HTMLInputElement>('input:checked')].map(n => n.value),
-      include_metadata: this.includeMetadata.checked, print_friendly_pdf: this.printFriendly.checked};
+      include_metadata: this.includeMetadata.checked,
+      print_friendly_pdf: this.printFriendly.checked
+    };
   }
 
   /** Create publication: the current text and typography, frozen, then the chosen files made from them. */
   private async publish() {
     if (this.pending) return;
-    this.previewEpoch++; clearTimeout(this.previewTimer); this.pending = true; this.controls.disabled = this.create.disabled = true; this.findings.replaceChildren();
-    this.status.textContent = 'Saving current text and typography…'; this.root.setAttribute('aria-busy', 'true');
-    const request = this.request(), project = this.projectId;
+    this.previewEpoch++;
+    clearTimeout(this.previewTimer);
+    this.pending = true;
+    this.controls.disabled = this.create.disabled = true;
+    this.findings.replaceChildren();
+    this.status.textContent = 'Saving current text and typography…';
+    this.root.setAttribute('aria-busy', 'true');
+    const request = this.request(),
+      project = this.projectId;
     try {
-      await this.flush(); this.status.textContent = 'Capturing the complete text…';
-      const document = await api<{document_id: string}>(`/projects/${project}/publication-documents`, 'POST', request);
+      await this.flush();
+      this.status.textContent = 'Capturing the complete text…';
+      const document = await api<{document_id: string}>(
+        `/projects/${project}/publication-documents`,
+        'POST',
+        request
+      );
       const chosen = this.selectedFiles();
       this.status.textContent = 'Preparing files… Completed files appear in Saved publications.';
-      let task = await api<ExportTask>(`/projects/${project}/publication-tasks`, 'POST', {operation_id: operation(), render: {document_id: document.document_id, formats: chosen}});
+      let task = await api<ExportTask>(`/projects/${project}/publication-tasks`, 'POST', {
+        operation_id: operation(),
+        render: {document_id: document.document_id, formats: chosen}
+      });
       await this.loadTasks();
       while (!this.disposed && ['queued', 'running'].includes(task.state)) {
         await new Promise(resolve => setTimeout(resolve, 200));
         task = await api<ExportTask>(`/publication-tasks/${task.task_id}`);
       }
       if (this.disposed) return;
-      if (task.state !== 'completed') throw new Error(task.error ?? `Publication ${task.state}. Retry from export tasks.`);
-      this.live = false; this.selected = task.publication_id; await this.refresh(); this.status.textContent = 'Publication saved.';
+      if (task.state !== 'completed')
+        throw new Error(task.error ?? `Publication ${task.state}. Retry from export tasks.`);
+      this.live = false;
+      this.selected = task.publication_id;
+      await this.refresh();
+      this.status.textContent = 'Publication saved.';
       if (!this.shown) notify('Publication saved. Its files are in Publish.');
     } catch (error) {
       if (this.disposed) return;
       this.status.textContent = error instanceof Error ? error.message : 'Publication could not finish.';
-      if (error instanceof ApiError) this.renderProblems(this.findings, (error.diagnostics ?? []) as Finding[], request.translation_edition_id);
+      if (error instanceof ApiError)
+        this.renderProblems(
+          this.findings,
+          (error.diagnostics ?? []) as Finding[],
+          request.translation_edition_id
+        );
       if (!this.shown) notify(this.status.textContent, true);
-    } finally { this.pending = false; this.controls.disabled = false; this.syncEdition(); this.syncFiles(); this.root.removeAttribute('aria-busy'); }
+    } finally {
+      this.pending = false;
+      this.controls.disabled = false;
+      this.syncEdition();
+      this.syncFiles();
+      this.root.removeAttribute('aria-busy');
+    }
   }
 
   /** A change of what is published starts the preview at its first page; returning to Publish, Refresh or a typography
    * change keeps the page and the place in it. */
-  private schedulePreview(delay = 300, start = 0, keep = false) {clearTimeout(this.previewTimer); if (this.shown) this.previewTimer = window.setTimeout(() => void this.preview(start, keep), delay);}
+  private schedulePreview(delay = 300, start = 0, keep = false) {
+    clearTimeout(this.previewTimer);
+    if (this.shown) this.previewTimer = window.setTimeout(() => void this.preview(start, keep), delay);
+  }
   /** The live preview: one page of the current text as it would be published now, saving nothing. */
   private async preview(start = 0, keep = false) {
     clearTimeout(this.previewTimer);
     if (this.pending || this.disposed || !this.shown) return;
-    const ticket = ++this.previewEpoch, request = this.request(), returning = !this.live;
-    this.live = true; this.selected = null; this.markSelected(); this.liveStatus.textContent = 'Preparing preview…';
+    const ticket = ++this.previewEpoch,
+      request = this.request(),
+      returning = !this.live;
+    this.live = true;
+    this.selected = null;
+    this.markSelected();
+    this.liveStatus.textContent = 'Preparing preview…';
     try {
       await this.flush();
       const setup = JSON.stringify(request);
       if (setup !== this.problemsFor) void this.countProblems(request, setup);
-      const result = await api<Preview>(`/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`, 'POST', request);
+      const result = await api<Preview>(
+        `/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`,
+        'POST',
+        request
+      );
       if (ticket !== this.previewEpoch || this.pending || this.disposed || !this.live) return;
       // The same page keeps its place in the frame when the preview is drawn again.
-      let place = 0; try { place = keep && !returning && start === this.start ? this.frame.contentWindow?.scrollY || this.frameScroll : 0; } catch { place = 0; }
-      if (place) this.frame.addEventListener('load', () => this.frame.contentWindow?.scrollTo(0, place), {once: true});
-      this.frame.removeAttribute('src'); this.frame.srcdoc = result.html; this.frameScroll = 0;
-      this.start = start; this.frame.hidden = false;
-      this.result.replaceChildren(el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout]}`));
+      let place = 0;
+      try {
+        place =
+          keep && !returning && start === this.start
+            ? this.frame.contentWindow?.scrollY || this.frameScroll
+            : 0;
+      } catch {
+        place = 0;
+      }
+      if (place)
+        this.frame.addEventListener('load', () => this.frame.contentWindow?.scrollTo(0, place), {once: true});
+      this.frame.removeAttribute('src');
+      this.frame.srcdoc = result.html;
+      this.frameScroll = 0;
+      this.start = start;
+      this.frame.hidden = false;
+      this.result.replaceChildren(
+        el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout]}`)
+      );
       this.result.append(this.problems);
       this.previewLabel.textContent = `Unsaved · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}`;
       this.liveStatus.textContent = '';
       this.pages.replaceChildren();
-      if (start) this.pages.append(button('Previous preview passages', () => this.preview(Math.max(0, start - page)), 'quiet'));
-      if (result.next_start !== null) this.pages.append(button('Next preview passages', () => this.preview(result.next_start!), 'quiet'));
-    } catch (error) {if (ticket === this.previewEpoch) this.liveStatus.textContent = error instanceof Error ? error.message : 'Preview failed.';}
+      if (start)
+        this.pages.append(
+          button('Previous preview passages', () => this.preview(Math.max(0, start - page)), 'quiet')
+        );
+      if (result.next_start !== null)
+        this.pages.append(button('Next preview passages', () => this.preview(result.next_start!), 'quiet'));
+    } catch (error) {
+      if (ticket === this.previewEpoch)
+        this.liveStatus.textContent = error instanceof Error ? error.message : 'Preview failed.';
+    }
   }
 
   private async loadTasks(before = 0) {
     this.taskCursor = before;
-    const result = await api<{items: ExportTask[]; next_before: number | null}>(`/projects/${this.projectId}/publication-tasks?before=${before}`);
+    const result = await api<{items: ExportTask[]; next_before: number | null}>(
+      `/projects/${this.projectId}/publication-tasks?before=${before}`
+    );
     if (this.disposed) return;
     // A finished export appears in the saved publications on its own (C5).
-    const known = new Set([...this.history.querySelectorAll<HTMLElement>('[data-publication]')].map(node => node.dataset.publication));
-    const finished = result.items.flatMap(task => task.publication_id && !task.publication_removed && !known.has(task.publication_id) && !this.sought.has(task.publication_id) ? [task.publication_id] : []);
-    if (finished.length || result.items.some(task => task.publication_removed && known.has(task.publication_id ?? undefined))) {
-      finished.forEach(id => this.sought.add(id)); void this.refresh().catch(() => {});
+    const known = new Set(
+      [...this.history.querySelectorAll<HTMLElement>('[data-publication]')].map(
+        node => node.dataset.publication
+      )
+    );
+    const finished = result.items.flatMap(task =>
+      task.publication_id &&
+      !task.publication_removed &&
+      !known.has(task.publication_id) &&
+      !this.sought.has(task.publication_id)
+        ? [task.publication_id]
+        : []
+    );
+    if (
+      finished.length ||
+      result.items.some(task => task.publication_removed && known.has(task.publication_id ?? undefined))
+    ) {
+      finished.forEach(id => this.sought.add(id));
+      void this.refresh().catch(() => {});
     }
     this.taskList.replaceChildren();
     for (const task of result.items) {
-      const card = el('section', 'completion-card'); card.append(el('p', '', `${task.state} · ${task.formats.join(', ')} · attempt ${task.attempts}`));
+      const card = el('section', 'completion-card');
+      card.append(el('p', '', `${task.state} · ${task.formats.join(', ')} · attempt ${task.attempts}`));
       if (task.error) card.append(el('p', 'finding', task.error));
       const actions = el('div', 'panel-actions');
-      if (['queued', 'running', 'paused'].includes(task.state)) actions.append(button('Cancel export', async () => {
-        await api(`/publication-tasks/${task.task_id}/control`, 'POST', {operation_id: operation(), expected_version: task.entity_version, action: 'cancel'}); await this.loadTasks(before);
-      }, 'quiet'));
-      if (['failed', 'cancelled', 'paused'].includes(task.state)) actions.append(button('Retry export', async () => {
-        await api(`/publication-tasks/${task.task_id}/control`, 'POST', {operation_id: operation(), expected_version: task.entity_version, action: 'retry'}); await this.loadTasks(before);
-      }, 'quiet'));
-      if (task.publication_id && !task.publication_removed) actions.append(button('Open saved export', async () => {this.live = false; this.selected = task.publication_id; await this.refresh();}, 'quiet'));
+      if (['queued', 'running', 'paused'].includes(task.state))
+        actions.append(
+          button(
+            'Cancel export',
+            async () => {
+              await api(`/publication-tasks/${task.task_id}/control`, 'POST', {
+                operation_id: operation(),
+                expected_version: task.entity_version,
+                action: 'cancel'
+              });
+              await this.loadTasks(before);
+            },
+            'quiet'
+          )
+        );
+      if (['failed', 'cancelled', 'paused'].includes(task.state))
+        actions.append(
+          button(
+            'Retry export',
+            async () => {
+              await api(`/publication-tasks/${task.task_id}/control`, 'POST', {
+                operation_id: operation(),
+                expected_version: task.entity_version,
+                action: 'retry'
+              });
+              await this.loadTasks(before);
+            },
+            'quiet'
+          )
+        );
+      if (task.publication_id && !task.publication_removed)
+        actions.append(
+          button(
+            'Open saved export',
+            async () => {
+              this.live = false;
+              this.selected = task.publication_id;
+              await this.refresh();
+            },
+            'quiet'
+          )
+        );
       if (actions.childElementCount) card.append(actions);
       this.taskList.append(card);
     }
     const more = el('div', 'panel-actions');
     if (before) more.append(button('Newest export tasks', () => this.loadTasks(), 'quiet'));
-    if (result.next_before !== null) more.append(button('Older export tasks', () => this.loadTasks(result.next_before!), 'quiet'));
+    if (result.next_before !== null)
+      more.append(button('Older export tasks', () => this.loadTasks(result.next_before!), 'quiet'));
     if (more.childElementCount) this.taskList.append(more);
     if (!result.items.length) this.taskList.append(el('p', 'muted', 'No export tasks.'));
   }
 
   /** Counts the whole text's problems for a final publication with this setup, beside the preview's page. */
   private async countProblems(request: ReturnType<Publications['request']>, setup: string) {
-    const ticket = ++this.problemsEpoch; this.problemsFor = setup;
+    const ticket = ++this.problemsEpoch;
+    this.problemsFor = setup;
     this.problems.setAttribute('aria-busy', 'true');
-    if (!this.problems.childElementCount) this.problems.append(el('p', 'muted', 'Counting problems for a final publication…'));
+    if (!this.problems.childElementCount)
+      this.problems.append(el('p', 'muted', 'Counting problems for a final publication…'));
     try {
       const result = await api<Problems>(`/projects/${this.projectId}/publication-problems`, 'POST', request);
       if (ticket !== this.problemsEpoch || this.disposed) return;
       this.renderProblems(this.problems, result.diagnostics, request.translation_edition_id);
-      if (!result.diagnostics.length) this.problems.append(el('p', 'muted', 'No problems for a final publication.'));
+      if (!result.diagnostics.length)
+        this.problems.append(el('p', 'muted', 'No problems for a final publication.'));
     } catch (error) {
       if (ticket !== this.problemsEpoch) return;
       this.problemsFor = '';
-      this.problems.replaceChildren(el('p', 'muted', error instanceof Error ? error.message : 'The problems could not be counted.'));
-    } finally {if (ticket === this.problemsEpoch) this.problems.removeAttribute('aria-busy');}
+      this.problems.replaceChildren(
+        el('p', 'muted', error instanceof Error ? error.message : 'The problems could not be counted.')
+      );
+    } finally {
+      if (ticket === this.problemsEpoch) this.problems.removeAttribute('aria-busy');
+    }
   }
 
   /** What keeps a publication from being final, in one word: problems (E2). One line for each kind says how many
    * passages it holds and links to them; a problem with a note names no passage. */
   private renderProblems(container: HTMLElement, diagnostics: Finding[], edition: string | null | undefined) {
-    container.replaceChildren(); if (!diagnostics.length) return;
+    container.replaceChildren();
+    if (!diagnostics.length) return;
     const kinds = new Map<string, {message: string; passages: number[]; others: number}>();
     for (const item of diagnostics) {
-      const kind = kinds.get(item.code) ?? {message: item.message, passages: [], others: 0}; kinds.set(item.code, kind);
+      const kind = kinds.get(item.code) ?? {message: item.message, passages: [], others: 0};
+      kinds.set(item.code, kind);
       const passage = /^segments\.(\d+)$/.exec(item.path)?.[1];
-      if (passage) kind.passages.push(Number(passage)); else kind.others++;
+      if (passage) kind.passages.push(Number(passage));
+      else kind.others++;
     }
     const list = el('ul', 'publication-findings');
     for (const kind of kinds.values()) {
-      const row = el('li'), shown = kind.passages.slice(0, named);
+      const row = el('li'),
+        shown = kind.passages.slice(0, named);
       // Every problem of the kind counts: its passages, and the notes it names, which name no passage (#393).
       const passages = kind.passages.length ? count(kind.passages.length, 'passage') : '';
-      const many = passages && kind.others ? `${passages} and ${count(kind.others, 'note')}` : passages || (kind.others > 1 ? `${kind.others}` : '');
-      row.append(el('span', 'publication-finding-what', `${kind.message.replace(/\.$/, '')}${many ? ` · ${many}` : ''}`));
+      const many =
+        passages && kind.others
+          ? `${passages} and ${count(kind.others, 'note')}`
+          : passages || (kind.others > 1 ? `${kind.others}` : '');
+      row.append(
+        el(
+          'span',
+          'publication-finding-what',
+          `${kind.message.replace(/\.$/, '')}${many ? ` · ${many}` : ''}`
+        )
+      );
       if (shown.length) {
         const links = el('span', 'publication-finding-passages');
         for (const id of shown) {
-          const link = button(String(id), () => this.openPassage(edition ?? null, id).catch(report), 'quiet publication-passage');
-          link.setAttribute('aria-label', passageLabel(id)); link.dataset.tooltip = `Open ${passageLabel(id)} in Translate`; links.append(link);
+          const link = button(
+            String(id),
+            () => this.openPassage(edition ?? null, id).catch(report),
+            'quiet publication-passage'
+          );
+          link.setAttribute('aria-label', passageLabel(id));
+          link.dataset.tooltip = `Open ${passageLabel(id)} in Translate`;
+          links.append(link);
         }
-        if (kind.passages.length > shown.length) links.append(el('span', 'muted', `and ${kind.passages.length - shown.length} more`));
+        if (kind.passages.length > shown.length)
+          links.append(el('span', 'muted', `and ${kind.passages.length - shown.length} more`));
         row.append(links);
       }
       list.append(row);
     }
     // Each passage once, however many problems it has (#421), and the notes problems name apart from passages.
-    const passages = new Set([...kinds.values()].flatMap(kind => kind.passages)).size, notes = [...kinds.values()].reduce((sum, kind) => sum + kind.others, 0);
-    const where = [passages && count(passages, 'passage'), notes && count(notes, 'note')].filter(Boolean).join(' and ');
-    const details = el('details'); details.append(el('summary', '', `${count(diagnostics.length, 'problem')}${where ? ` in ${where}` : ''} for a final publication`), list);
+    const passages = new Set([...kinds.values()].flatMap(kind => kind.passages)).size,
+      notes = [...kinds.values()].reduce((sum, kind) => sum + kind.others, 0);
+    const where = [passages && count(passages, 'passage'), notes && count(notes, 'note')]
+      .filter(Boolean)
+      .join(' and ');
+    const details = el('details');
+    details.append(
+      el(
+        'summary',
+        '',
+        `${count(diagnostics.length, 'problem')}${where ? ` in ${where}` : ''} for a final publication`
+      ),
+      list
+    );
     container.append(details);
   }
 
   /** Reads the saved publications again, and shows the selected one when the preview is showing a saved one. */
   private async refresh() {
     const ticket = ++this.historyEpoch;
-    const rows = await api<History[]>(`/projects/${this.projectId}/publication-history`); if (this.disposed || ticket !== this.historyEpoch) return;
+    const rows = await api<History[]>(`/projects/${this.projectId}/publication-history`);
+    if (this.disposed || ticket !== this.historyEpoch) return;
     this.history.replaceChildren();
     if (!rows.length) this.history.append(el('p', 'muted', 'No publications yet.'));
     for (const row of rows) {
-      const item = button('', () => {this.live = false; this.showSaved(row);}, 'publication-history-item'); item.dataset.publication = row.snapshot.publication_id;
-      item.append(el('strong', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${row.document.edition_name || row.document.source_name}`), el('span', '', layouts[row.document.layout]), stamped(el('small', 'muted'), row.snapshot.created_at));
+      const item = button(
+        '',
+        () => {
+          this.live = false;
+          this.showSaved(row);
+        },
+        'publication-history-item'
+      );
+      item.dataset.publication = row.snapshot.publication_id;
+      item.append(
+        el(
+          'strong',
+          '',
+          `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${row.document.edition_name || row.document.source_name}`
+        ),
+        el('span', '', layouts[row.document.layout]),
+        stamped(el('small', 'muted'), row.snapshot.created_at)
+      );
       const card = el('div', 'publication-history-card');
       const remove = iconButton('close', 'Delete saved publication', () => this.deleteSaved(row));
       remove.classList.add('publication-history-delete');
@@ -313,64 +716,163 @@ export class Publications {
       this.history.append(card);
     }
     this.markSelected();
-    const chosen = !this.live ? rows.find(r => r.snapshot.publication_id === this.selected) ?? rows[0] : undefined; if (chosen) this.showSaved(chosen);
-    else if (!this.live) {this.live = true; this.selected = null; this.schedulePreview(0);}
+    const chosen = !this.live
+      ? (rows.find(r => r.snapshot.publication_id === this.selected) ?? rows[0])
+      : undefined;
+    if (chosen) this.showSaved(chosen);
+    else if (!this.live) {
+      this.live = true;
+      this.selected = null;
+      this.schedulePreview(0);
+    }
   }
   private deleteSaved(row: History) {
-    const id = row.snapshot.publication_id, confirmation = dialog('Delete this saved publication?');
-    const remove = button('Delete publication', async () => {
-      remove.disabled = true;
-      try {
-        await api(`/publications/${id}`, 'DELETE');
-        confirmation.close();
-        await this.refresh();
-        this.status.textContent = 'Publication deleted.';
-      } finally {remove.disabled = false;}
-    }, 'primary');
-    confirmation.append(el('p', '', row.document.title), dialogActions(button('Cancel', () => confirmation.close(), 'quiet'), remove));
+    const id = row.snapshot.publication_id,
+      confirmation = dialog('Delete this saved publication?');
+    const remove = button(
+      'Delete publication',
+      async () => {
+        remove.disabled = true;
+        try {
+          await api(`/publications/${id}`, 'DELETE');
+          confirmation.close();
+          await this.refresh();
+          this.status.textContent = 'Publication deleted.';
+        } finally {
+          remove.disabled = false;
+        }
+      },
+      'primary'
+    );
+    confirmation.append(
+      el('p', '', row.document.title),
+      dialogActions(
+        button('Cancel', () => confirmation.close(), 'quiet'),
+        remove
+      )
+    );
   }
   private markSelected() {
-    for (const item of this.history.querySelectorAll<HTMLButtonElement>('[data-publication]')) { const selected = item.dataset.publication === this.selected; item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', String(selected)); }
+    for (const item of this.history.querySelectorAll<HTMLButtonElement>('[data-publication]')) {
+      const selected = item.dataset.publication === this.selected;
+      item.classList.toggle('selected', selected);
+      item.setAttribute('aria-pressed', String(selected));
+    }
   }
   private publishToReader(row: History) {
-    const panel = dialog('Publish to Padma Reader'), token = el('input'), restricted = el('input');
-    token.type = 'password'; token.autocomplete = 'off'; token.maxLength = 512;
+    const panel = dialog('Publish to Padma Reader'),
+      token = el('input'),
+      restricted = el('input');
+    token.type = 'password';
+    token.autocomplete = 'off';
+    token.maxLength = 512;
     restricted.type = 'checkbox';
-    const status = el('p', 'publish-status'); status.setAttribute('role', 'status');
-    const create = button('Create Reader pull request', async () => {
-      const credential = token.value.trim(); if (!credential) return;
-      token.value = ''; token.disabled = restricted.disabled = create.disabled = true;
-      status.textContent = 'Opening the Reader pull request…';
-      try {
-        await api<ReaderPublication>(`/publications/${row.snapshot.publication_id}/reader`, 'POST', {github_token: credential, restricted: restricted.checked});
-        panel.close(); await this.refresh(); this.status.textContent = 'Reader pull request opened.';
-      } catch (error) {
-        status.textContent = error instanceof Error ? error.message : 'Reader publication failed.';
-        token.disabled = restricted.disabled = false;
-        token.focus();
-      }
-    }, 'primary');
-    create.disabled = true; token.addEventListener('input', () => {create.disabled = !token.value.trim();});
-    panel.append(el('p', '', 'A pull request puts the Tibetan and English files in the public Reader repository. The text appears in Padma Reader after merge and deployment.'),
-      field('GitHub token', token, 'Use a token with Contents and Pull requests write access to Lotus-King-Research/Reader.'),
-      field('Require reader acknowledgement', restricted, 'Reader asks about authorization before opening the text. The files are public.'),
-      status, dialogActions(button('Cancel', () => panel.close(), 'quiet'), create));
+    const status = el('p', 'publish-status');
+    status.setAttribute('role', 'status');
+    const create = button(
+      'Create Reader pull request',
+      async () => {
+        const credential = token.value.trim();
+        if (!credential) return;
+        token.value = '';
+        token.disabled = restricted.disabled = create.disabled = true;
+        status.textContent = 'Opening the Reader pull request…';
+        try {
+          await api<ReaderPublication>(`/publications/${row.snapshot.publication_id}/reader`, 'POST', {
+            github_token: credential,
+            restricted: restricted.checked
+          });
+          panel.close();
+          await this.refresh();
+          this.status.textContent = 'Reader pull request opened.';
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : 'Reader publication failed.';
+          token.disabled = restricted.disabled = false;
+          token.focus();
+        }
+      },
+      'primary'
+    );
+    create.disabled = true;
+    token.addEventListener('input', () => {
+      create.disabled = !token.value.trim();
+    });
+    panel.append(
+      el(
+        'p',
+        '',
+        'A pull request puts the Tibetan and English files in the public Reader repository. The text appears in Padma Reader after merge and deployment.'
+      ),
+      field(
+        'GitHub token',
+        token,
+        'Use a token with Contents and Pull requests write access to Lotus-King-Research/Reader.'
+      ),
+      field(
+        'Require reader acknowledgement',
+        restricted,
+        'Reader asks about authorization before opening the text. The files are public.'
+      ),
+      status,
+      dialogActions(
+        button('Cancel', () => panel.close(), 'quiet'),
+        create
+      )
+    );
   }
 
   /** A saved publication: its fixed text in the frame, its files to download and its checks. */
   private showSaved(row: History) {
-    this.previewEpoch++; clearTimeout(this.previewTimer); this.liveStatus.textContent = ''; this.pages.replaceChildren(); this.frameScroll = 0;
-    this.frame.removeAttribute('srcdoc'); this.previewLabel.textContent = 'Saved publication · fixed text, typography and fonts';
-    this.selected = row.snapshot.publication_id; this.markSelected();
-    this.result.replaceChildren(); const title = el('h3', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${layouts[row.document.layout]}`);
-    this.result.append(title, stamped(el('p', 'muted', `${row.document.edition_name || row.document.source_name} · ${row.unit_count} passages · ${row.annotation_count} notes · `), row.snapshot.created_at));
-    const links = el('nav', 'publication-downloads'); links.setAttribute('aria-label', 'Download publication');
-    for (const output of row.snapshot.outputs) { const link = el('a', 'publication-download', formats[output.format]); link.href = `/api/publications/${row.snapshot.publication_id}/outputs/${output.format}`; link.download = ''; link.title = `${formats[output.format]} · ${Math.ceil(output.byte_count / 1024)} KB`; links.append(link); }
-    this.result.append(links); const details = el('div'); this.renderProblems(details, row.diagnostics, row.document.translation_edition_id); this.result.append(details);
+    this.previewEpoch++;
+    clearTimeout(this.previewTimer);
+    this.liveStatus.textContent = '';
+    this.pages.replaceChildren();
+    this.frameScroll = 0;
+    this.frame.removeAttribute('srcdoc');
+    this.previewLabel.textContent = 'Saved publication · fixed text, typography and fonts';
+    this.selected = row.snapshot.publication_id;
+    this.markSelected();
+    this.result.replaceChildren();
+    const title = el(
+      'h3',
+      '',
+      `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${layouts[row.document.layout]}`
+    );
+    this.result.append(
+      title,
+      stamped(
+        el(
+          'p',
+          'muted',
+          `${row.document.edition_name || row.document.source_name} · ${row.unit_count} passages · ${row.annotation_count} notes · `
+        ),
+        row.snapshot.created_at
+      )
+    );
+    const links = el('nav', 'publication-downloads');
+    links.setAttribute('aria-label', 'Download publication');
+    for (const output of row.snapshot.outputs) {
+      const link = el('a', 'publication-download', formats[output.format]);
+      link.href = `/api/publications/${row.snapshot.publication_id}/outputs/${output.format}`;
+      link.download = '';
+      link.title = `${formats[output.format]} · ${Math.ceil(output.byte_count / 1024)} KB`;
+      links.append(link);
+    }
+    this.result.append(links);
+    const details = el('div');
+    this.renderProblems(details, row.diagnostics, row.document.translation_edition_id);
+    this.result.append(details);
     if (row.reader_publication) {
       const link = el('a', 'publication-download', 'Reader pull request');
-      link.href = row.reader_publication.pull_request_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link);
-    } else if (row.document.mode === 'final' && row.document.target_language === 'en' && this.project.project.source_language === 'bo') {
+      link.href = row.reader_publication.pull_request_url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      links.append(link);
+    } else if (
+      row.document.mode === 'final' &&
+      row.document.target_language === 'en' &&
+      this.project.project.source_language === 'bo'
+    ) {
       this.result.append(button('Publish to Padma Reader…', () => this.publishToReader(row), 'quiet'));
     }
     this.frame.hidden = false;

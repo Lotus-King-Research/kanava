@@ -25,8 +25,15 @@ test('a custom model and its role assignments survive reopening Settings', async
     await expect(reopened.getByLabel('Corrections and Auto-fix')).toHaveValue('tertiary');
   } finally {
     const current = await (await request.get(url)).json();
-    const restored = await request.put(url, {headers: {'X-Kanava-Client': 'test'},
-      data: {expected_version: current.version, slots: before.slots, roles: before.roles, custom: before.custom}});
+    const restored = await request.put(url, {
+      headers: {'X-Kanava-Client': 'test'},
+      data: {
+        expected_version: current.version,
+        slots: before.slots,
+        roles: before.roles,
+        custom: before.custom
+      }
+    });
     expect(restored.ok()).toBeTruthy();
   }
 });

@@ -9,20 +9,34 @@ test('Word matching is chosen at project setup and switched in Settings', async 
   const form = await newProject(page);
   // Word matching is its own switch after the pipeline's, as Settings has it.
   const words = form.getByRole('switch', {name: 'Word matching', exact: true});
-  await expect(form.getByRole('switch')).toHaveText(['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Prepare for sign-off', 'Word matching']);
+  await expect(form.getByRole('switch')).toHaveText([
+    'Auto-translate',
+    'Auto-review',
+    'Auto-fix',
+    'Final edit',
+    'Prepare for sign-off',
+    'Word matching'
+  ]);
   await expect(words).toHaveAttribute('aria-checked', 'true');
   await expect(form.getByText(/^Links each English word to its Tibetan words\./)).toBeVisible();
   // Fully automatic switches the automation stages, never word matching.
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
-  await automatic.check(); await expect(words).toHaveAttribute('aria-checked', 'true');
-  await automatic.uncheck(); await expect(words).toHaveAttribute('aria-checked', 'true');
-  await words.click(); await expect(words).toHaveAttribute('aria-checked', 'false');
+  await automatic.check();
+  await expect(words).toHaveAttribute('aria-checked', 'true');
+  await automatic.uncheck();
+  await expect(words).toHaveAttribute('aria-checked', 'true');
+  await words.click();
+  await expect(words).toHaveAttribute('aria-checked', 'false');
   // Nor switches it back on.
-  await automatic.check(); await expect(words).toHaveAttribute('aria-checked', 'false');
-  await automatic.uncheck(); await expect(words).toHaveAttribute('aria-checked', 'false');
+  await automatic.check();
+  await expect(words).toHaveAttribute('aria-checked', 'false');
+  await automatic.uncheck();
+  await expect(words).toHaveAttribute('aria-checked', 'false');
   await form.getByRole('textbox', {name: 'Title', exact: true}).fill('Word matching setup');
   await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
-  const creation = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/projects'));
+  const creation = page.waitForResponse(
+    r => r.request().method() === 'POST' && r.url().endsWith('/api/projects')
+  );
   await form.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project} = await (await creation).json();
   expect(project.word_matching).toBe(false);
@@ -33,27 +47,40 @@ test('Word matching is chosen at project setup and switched in Settings', async 
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
   const toggle = processing.getByRole('switch', {name: 'Word matching', exact: true});
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  const saved = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(`/api/projects/${project.project_id}/pipeline`));
+  const saved = page.waitForResponse(
+    r => r.request().method() === 'PATCH' && r.url().endsWith(`/api/projects/${project.project_id}/pipeline`)
+  );
   await toggle.click();
   expect((await (await saved).json()).pipeline.word_matching).toBe(true);
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  expect((await (await page.request.get(`/api/projects/${project.project_id}/pipeline`)).json()).word_matching).toBe(true);
+  expect(
+    (await (await page.request.get(`/api/projects/${project.project_id}/pipeline`)).json()).word_matching
+  ).toBe(true);
 });
 
-test('With word matching off, imported English is accepted without AI and an edit is accepted at Ready', async ({page}) => {
+test('With word matching off, imported English is accepted without AI and an edit is accepted at Ready', async ({
+  page
+}) => {
   test.setTimeout(90000);
   const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
   input.manifest.title = 'Word matching off fixture';
   input.manifest.source_revision = 'pinned-word-matching-off';
-  const response = await page.request.post('/api/completed-packages/import', {headers, data: {operation_id: 'word-matching-off-browser', package: input}});
+  const response = await page.request.post('/api/completed-packages/import', {
+    headers,
+    data: {operation_id: 'word-matching-off-browser', package: input}
+  });
   expect(response.ok(), await response.text()).toBeTruthy();
   const imported = await response.json();
-  const off = await page.request.patch(`/api/projects/${imported.project_id}/pipeline`,
-    {headers, data: {operation_id: 'word-matching-off-switch', stage: 'word_matching', enabled: false}});
+  const off = await page.request.patch(`/api/projects/${imported.project_id}/pipeline`, {
+    headers,
+    data: {operation_id: 'word-matching-off-switch', stage: 'word_matching', enabled: false}
+  });
   expect(off.ok(), await off.text()).toBeTruthy();
-  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
 
-  await page.goto('/'); await chooseProject(page, 'Word matching off fixture');
+  await page.goto('/');
+  await chooseProject(page, 'Word matching off fixture');
   await menuCommand(page, 'Processing');
   const region = page.getByRole('region', {name: 'Processing', exact: true});
   const panel = region.getByRole('region', {name: 'Imported English', exact: true});
@@ -62,21 +89,28 @@ test('With word matching off, imported English is accepted without AI and an edi
   await panel.getByRole('button', {name: 'Accept imported English', exact: true}).click();
   await expect(region.getByRole('region', {name: 'Imported English', exact: true})).toContainText('Waiting');
   // The queued run asks no model; this hook only lets it run in the shared test server.
-  expect((await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed).toBeGreaterThan(0);
+  expect(
+    (await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed
+  ).toBeGreaterThan(0);
   await page.keyboard.press('Escape');
   await menuCommand(page, 'Processing');
-  const done = page.getByRole('region', {name: 'Processing', exact: true}).getByRole('region', {name: 'Imported English', exact: true});
+  const done = page
+    .getByRole('region', {name: 'Processing', exact: true})
+    .getByRole('region', {name: 'Imported English', exact: true});
   await expect(done).toContainText('2 of 2 passages accepted');
   await page.keyboard.press('Escape');
   for (const sid of [1, 2]) {
-    const state = await (await page.request.get(`/api/editions/${imported.edition_id}/segments/${sid}`)).json();
+    const state = await (
+      await page.request.get(`/api/editions/${imported.edition_id}/segments/${sid}`)
+    ).json();
     expect(state.head.alignment).toEqual([]);
     expect(state.head.origin).toBe('agent');
     expect(state.ready).toBe(false);
   }
 
   // An edit needs no word links: the row reads as a plain draft, and Ready accepts it first.
-  await page.reload(); await goToPassage(page, 1);
+  await page.reload();
+  await goToPassage(page, 1);
   const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await passage.fill(`${(await passage.textContent())?.trim()} Edited.`);
   const row = page.locator('.pair-row[data-segment="1"]');
@@ -92,24 +126,42 @@ test('With word matching off, imported English is accepted without AI and an edi
   expect(errors).toEqual([]);
 });
 
-test('With word matching off, Mark Ready in the inspector accepts a first draft and marks it Ready', async ({page}) => {
-  const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
-    data: {title: 'Word matching first draft', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}});
+test('With word matching off, Mark Ready in the inspector accepts a first draft and marks it Ready', async ({
+  page
+}) => {
+  const created = await page.request.post('/api/projects', {
+    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {title: 'Word matching first draft', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}
+  });
   expect(created.ok(), await created.text()).toBeTruthy();
-  const fixture = await created.json(); expect(fixture.project.word_matching).toBe(false);
+  const fixture = await created.json();
+  expect(fixture.project.word_matching).toBe(false);
   // Segmented without translating: passage 1 has no accepted revision.
-  await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers});
-  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
-  await page.goto('/'); await chooseProject(page, 'Word matching first draft'); await goToPassage(page, 1);
+  await page.request.post(
+    `/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`,
+    {headers}
+  );
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await chooseProject(page, 'Word matching first draft');
+  await goToPassage(page, 1);
   const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await passage.fill('Tibetan writing.');
   const row = page.locator('.pair-row[data-segment="1"]');
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
-  await row.hover(); await row.getByRole('button', {name: 'Review', exact: true}).click();
-  const inspector = page.locator('#passage-inspector'), ready = inspector.locator('.inspector-ready');
-  await expect(inspector.locator('.inspector-sentence')).toHaveText('Mark Ready accepts this draft as its first revision.');
-  const commit = page.waitForResponse(r => r.request().method() === 'POST' && /\/segments\/1\/commit$/.test(r.url()));
-  await expect(ready).toBeEnabled(); await ready.click();
+  await row.hover();
+  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  const inspector = page.locator('#passage-inspector'),
+    ready = inspector.locator('.inspector-ready');
+  await expect(inspector.locator('.inspector-sentence')).toHaveText(
+    'Mark Ready accepts this draft as its first revision.'
+  );
+  const commit = page.waitForResponse(
+    r => r.request().method() === 'POST' && /\/segments\/1\/commit$/.test(r.url())
+  );
+  await expect(ready).toBeEnabled();
+  await ready.click();
   const eid = /\/editions\/([^/]+)\/segments\/1\/commit$/.exec((await commit).url())![1];
   await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
@@ -120,13 +172,22 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
   expect(errors).toEqual([]);
 });
 
-test('With word matching off, Ready after accepting never undoes another window marking the new revision Ready', async ({page}) => {
-  const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
-    data: {title: 'Word matching Ready race', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}});
+test('With word matching off, Ready after accepting never undoes another window marking the new revision Ready', async ({
+  page
+}) => {
+  const created = await page.request.post('/api/projects', {
+    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {title: 'Word matching Ready race', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}
+  });
   expect(created.ok(), await created.text()).toBeTruthy();
   const fixture = await created.json();
-  await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers});
-  await page.goto('/'); await chooseProject(page, 'Word matching Ready race'); await goToPassage(page, 1);
+  await page.request.post(
+    `/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`,
+    {headers}
+  );
+  await page.goto('/');
+  await chooseProject(page, 'Word matching Ready race');
+  await goToPassage(page, 1);
   const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await passage.fill('Tibetan writing.');
   const row = page.locator('.pair-row[data-segment="1"]');
@@ -134,12 +195,17 @@ test('With word matching off, Ready after accepting never undoes another window 
   // Another window marks the accepted revision Ready while this window's commit is answering.
   let eid = '';
   await page.route(/\/segments\/1\/commit$/, async route => {
-    const response = await route.fetch(); eid = /\/editions\/([^/]+)\//.exec(route.request().url())![1];
-    const other = await page.request.post(`/api/editions/${eid}/segments/1/ready`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {revision: 1, acknowledge_findings: true}});
+    const response = await route.fetch();
+    eid = /\/editions\/([^/]+)\//.exec(route.request().url())![1];
+    const other = await page.request.post(`/api/editions/${eid}/segments/1/ready`, {
+      headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+      data: {revision: 1, acknowledge_findings: true}
+    });
     expect(other.ok(), await other.text()).toBeTruthy();
     await route.fulfill({response});
   });
-  await row.hover(); await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await row.hover();
+  await row.getByRole('button', {name: 'Review', exact: true}).click();
   await page.locator('#passage-inspector .inspector-ready').click();
   await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
   await expect(row).toHaveAttribute('data-ready', 'true');

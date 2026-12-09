@@ -11,18 +11,38 @@ export function wordAdoption(state: SegmentState, adopt: () => Promise<void>) {
     const line = el('p', 'word-grouping tibetan');
     for (const token of tokens) {
       const word = el('span', token.kind === 'whitespace' ? '' : 'source-word', token.text);
-      
+
       line.append(word);
     }
     return line;
   };
-  comparison.append(el('h4', '', 'This edition'), words(state.source_tokens?.tokens ?? []),
-    el('h4', '', 'Preferred grouping'), words(preferred.tokens));
-  const apply = button('Adopt preferred grouping', async () => {
-    apply.disabled = true;
-    try { await adopt(); } finally { apply.disabled = false; }
-  }, 'quiet');
-  root.append(el('h3', '', 'Newer word grouping'), comparison,
-    el('p', 'muted', 'Adoption clears the draft’s word links and queues a new suggestion. Review the suggestion before accepting the revision.'), apply);
+  comparison.append(
+    el('h4', '', 'This edition'),
+    words(state.source_tokens?.tokens ?? []),
+    el('h4', '', 'Preferred grouping'),
+    words(preferred.tokens)
+  );
+  const apply = button(
+    'Adopt preferred grouping',
+    async () => {
+      apply.disabled = true;
+      try {
+        await adopt();
+      } finally {
+        apply.disabled = false;
+      }
+    },
+    'quiet'
+  );
+  root.append(
+    el('h3', '', 'Newer word grouping'),
+    comparison,
+    el(
+      'p',
+      'muted',
+      'Adoption clears the draft’s word links and queues a new suggestion. Review the suggestion before accepting the revision.'
+    ),
+    apply
+  );
   return root;
 }

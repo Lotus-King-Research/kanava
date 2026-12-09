@@ -2,14 +2,23 @@ import {expect, test} from '@playwright/test';
 import {chooseProject, textReady} from './navigation_helpers';
 
 test('hosted startup retries transient reads and opens before uploading recovery', async ({page}) => {
-  let recoveryReads = 0, registryReads = 0, recoveryUploads = 0;
+  let recoveryReads = 0,
+    registryReads = 0,
+    recoveryUploads = 0;
   let finishUpload!: () => void;
-  const pendingUpload = new Promise<void>(resolve => {finishUpload = resolve;});
+  const pendingUpload = new Promise<void>(resolve => {
+    finishUpload = resolve;
+  });
   let startAppearance!: () => void;
-  const appearanceRequested = new Promise<void>(resolve => {startAppearance = resolve;});
+  const appearanceRequested = new Promise<void>(resolve => {
+    startAppearance = resolve;
+  });
   await page.route('http://127.0.0.1:8754/', async route => {
     const response = await route.fetch();
-    const html = (await response.text()).replace('<head>', '<head><meta name="kanava-account" content="startup-test">');
+    const html = (await response.text()).replace(
+      '<head>',
+      '<head><meta name="kanava-account" content="startup-test">'
+    );
     await route.fulfill({response, body: html});
   });
   await page.route('**/api/account/recovery', async route => {
@@ -39,18 +48,29 @@ test('hosted startup retries transient reads and opens before uploading recovery
   }
 });
 
-test('opens the Library, resumes work, and follows a bookmark while the inventory is unavailable', async ({page, context}) => {
-  const response = await page.request.post('/__test/alignment/project', {headers: {'X-Kanava-Client': 'completed-ui-tests'}});
+test('opens the Library, resumes work, and follows a bookmark while the inventory is unavailable', async ({
+  page,
+  context
+}) => {
+  const response = await page.request.post('/__test/alignment/project', {
+    headers: {'X-Kanava-Client': 'completed-ui-tests'}
+  });
   expect(response.ok(), await response.text()).toBeTruthy();
   const {project, editions} = await response.json();
   const projectId = project.project_id;
   const editionId = editions[0].translation_edition_id;
   let projectReads = 0;
-  await context.route(url => url.pathname === '/api/projects', route => route.fulfill({status: 503}));
-  await page.route(url => url.pathname === `/api/projects/${projectId}`, route => {
-    if (++projectReads === 1) return route.abort();
-    return route.continue();
-  });
+  await context.route(
+    url => url.pathname === '/api/projects',
+    route => route.fulfill({status: 503})
+  );
+  await page.route(
+    url => url.pathname === `/api/projects/${projectId}`,
+    route => {
+      if (++projectReads === 1) return route.abort();
+      return route.continue();
+    }
+  );
 
   await page.goto('/');
   await chooseProject(page, new RegExp(project.title));
