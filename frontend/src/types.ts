@@ -298,12 +298,15 @@ export interface Term {
   context: string;
   mandatory: boolean;
 }
+/** One appearance control. `name` is what it is called away from its group; `suffix` follows a number that has no CSS unit; a `keyword` choice is a CSS keyword, which a stylesheet takes unquoted. */
 export interface Parameter {
   key: string;
   group: string;
   label: string;
+  name: string;
   type: 'number' | 'color' | 'select';
   unit: string;
+  suffix?: string;
   default: string | number;
   minimum: number;
   maximum: number;
@@ -311,6 +314,7 @@ export interface Parameter {
   options: string[] | null;
   scope?: string[];
   css: string;
+  keyword?: boolean;
   rule: string;
 }
 export type Values = Record<string, number | string>;

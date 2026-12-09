@@ -573,6 +573,8 @@ class Publications:
             shown = len(result.document.units)
             # The draft line counts this page's problems and says so; Publish counts the whole text beside it
             # (E2).
+            # The preview is drawn live: Publish moves its typography with each control, from the values
+            # resolved here.
             return {
                 'html': render_html(
                     result.document,
@@ -582,7 +584,9 @@ class Publications:
                     workbench_fonts=workbench_fonts,
                     numbers=result.note_numbers,
                     scope=passages(result.start + 1, result.start + shown),
+                    live=True,
                 ).decode('utf-8'),
+                'values': result.style['values'],
                 'total_units': result.total,
                 'start': result.start,
                 'shown_units': shown,

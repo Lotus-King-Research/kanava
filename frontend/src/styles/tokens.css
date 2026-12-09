@@ -43,6 +43,7 @@
     --variant-middle: color-mix(in srgb, #ba841f 34%, var(--ground));
     --variant-dense: color-mix(in srgb, #ba841f 46%, var(--ground));
     --phonetic-ink: color-mix(in srgb, var(--ink) calc(var(--phonetic-emphasis) * 100%), var(--ground));
+    --rubric-ink: color-mix(in srgb, var(--ink) calc(var(--rubric-emphasis) * 100%), var(--ground));
     --selection: color-mix(in srgb, var(--accent) calc(var(--selection-intensity) * 100%), var(--ground));
     /* The Library's progress bars: Ready in the accent, accepted and with-text in two lighter shares of it. */
     --meter-accepted: color-mix(in srgb, var(--accent-text) 55%, var(--ground));

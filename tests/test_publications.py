@@ -379,6 +379,93 @@ def test_http_capture_is_local_strict_and_retrievable(published):
     assert json.dumps(doc, ensure_ascii=False).find('བོད་') >= 0
 
 
+def test_a_rubric_is_styled_through_the_api_and_published_in_its_own_type(published):
+    from bs4 import BeautifulSoup
+
+    from kanava.contracts import PublicationRender
+
+    services, project, _ = published
+    pid, version = project['project']['project_id'], project['source_edition']['active_text_version_id']
+    app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(app) as client:
+        registry = {p['key']: p for p in client.get('/api/appearance/registry').json()['parameters']}
+        # A rubric's controls sit with the others of their kind: its size among the sizes, its face among the
+        # faces.
+        rubric = {
+            key: (parameter['group'], parameter['label'])
+            for key, parameter in registry.items()
+            if key.startswith('rubric-')
+        }
+        assert rubric == {
+            'rubric-scale': ('Text size', 'Rubrics'),
+            'rubric-family': ('Typefaces', 'Rubrics'),
+            'rubric-style': ('Typefaces', 'Rubrics style'),
+            'rubric-weight': ('Typefaces', 'Rubrics weight'),
+            'rubric-emphasis': ('Emphasis', 'Rubrics'),
+        }
+        # Every layer holds them, a publication's among them, so Settings and Publish offer the same controls.
+        assert all(
+            registry[key]['scope'] == ['global', 'project', 'editor', 'reader', 'house', 'publication']
+            for key in rubric
+        )
+        styled = client.put(
+            f'/api/sources/{version}/segments/2/formatting',
+            headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'rubric'},
+            json={
+                'operation_id': 'rubric',
+                'expected_revision': 0,
+                'old_formatting': 'body',
+                'new_formatting': 'rubric',
+                'reason': 'An instruction, not recited.',
+            },
+        )
+        assert styled.status_code == 200 and styled.json()['formatting'] == 'rubric', styled.text
+
+    def page(operation, values, expected_version):
+        services.appearance.save(
+            AppearanceSave(
+                project_id=pid,
+                layer='publication',
+                expected_version=expected_version,
+                data={'values': values},
+            )
+        )
+        doc = capture(published, operation)
+        assert [unit.formatting for unit in doc.units] == ['body', 'rubric']
+        snapshot = services.publications.render(
+            pid, PublicationRender(document_id=doc.document_id, formats=['html']), 'render-' + operation
+        )
+        soup = BeautifulSoup(services.publications.output(snapshot.publication_id, 'html')[1], 'html.parser')
+        assert [unit['data-format'] for unit in soup.select('.unit')] == ['body', 'rubric']
+        return soup.style.string
+
+    css = page('own-face', {'rubric-family': 'EB Garamond', 'rubric-scale': 0.8, 'rubric-emphasis': 0.6}, 0)
+    assert (
+        '--rubric-family:"EB Garamond"' in css
+        and '--rubric-scale:0.8' in css
+        and '--rubric-emphasis:0.6' in css
+    )
+    # The slant is a keyword, so it reaches the stylesheet unquoted and the rule reads it like the rest.
+    assert '--rubric-style:italic;' in css and 'font-style:var(--rubric-style);' in css
+    assert '.unit[data-format=rubric] .source{font-size:calc(var(--bo-size) * var(--rubric-scale))}' in css
+    # Nothing else is set in EB Garamond: the rubric alone brings its upright and italic faces into the file.
+    assert css.count('@font-face{font-family:"EB Garamond"') == 2
+    css = page('upright', {'rubric-style': 'normal'}, 1)
+    assert '--rubric-style:normal;' in css and 'font-family:"EB Garamond"' not in css
+    # A saved file stands still: only Publish's live preview carries the faces and the motion to follow a
+    # control.
+    assert 'transition:' not in css and 'overflow-anchor' not in css
+    with pytest.raises(KanavaError):
+        services.appearance.save(
+            AppearanceSave(
+                project_id=pid,
+                layer='publication',
+                expected_version=2,
+                data={'values': {'rubric-style': 'oblique'}},
+            )
+        )
+
+
 @pytest.mark.parametrize(
     'layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source']
 )

@@ -7,8 +7,10 @@ export type Stage = 'untranslated' | 'draft' | 'translated' | 'ready';
 export type Activity = '' | 'saving' | 'saved' | 'failed' | 'conflict' | 'incoming';
 type Shape = Stage | 'alignment' | 'finding' | 'note';
 
+// A rubric is an instruction among the recited lines (yig chung, the small letters): set apart, never read as liturgy.
 export const passageStyles = [
   ['body', 'Paragraph'],
+  ['rubric', 'Rubric'],
   ['h1', 'Heading 1'],
   ['h2', 'Heading 2'],
   ['h3', 'Heading 3'],
@@ -19,6 +21,7 @@ export const passageStyles = [
 ] as const;
 // Paragraph is the default style, so only other styles are tagged in the gutter.
 export const styleTags: Partial<Record<string, string>> = {
+  rubric: 'Rub',
   h1: 'H1',
   h2: 'H2',
   h3: 'H3',
@@ -26,6 +29,10 @@ export const styleTags: Partial<Record<string, string>> = {
   h5: 'H5',
   citation: 'Cit',
   colophon: 'Col'
+};
+/** Other words a style is looked for by in the command palette. */
+export const styleAliases: Partial<Record<string, string[]>> = {
+  rubric: ['Instruction', 'Yig chung', 'Small letters']
 };
 export const stageLabels: Record<Stage, string> = {
   untranslated: 'Awaiting translation',

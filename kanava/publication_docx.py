@@ -176,11 +176,19 @@ class Writer:
             weight = v["heading-weight"]
             if role != "source":
                 family, leading, tracking = v["heading-family"], v["heading-leading"], v["heading-tracking"]
+        # A rubric is small letters in both scripts; its face and weight are the translation's.
+        rubric = formatting == "rubric" and role in {"source", "target"}
+        if rubric:
+            size *= v["rubric-scale"]
+            if role == "target":
+                family, weight = v["rubric-family"], v["rubric-weight"]
         if role == "note":
             size, leading = v["note-size"], v["research-leading"]
         color = (
             blended(v["foreground"], v["background"], v["phonetic-emphasis"])
             if role == "phonetic"
+            else blended(v["foreground"], v["background"], v["rubric-emphasis"])
+            if rubric
             else v["foreground"][1:]
         )
         return dict(size=size, weight=weight, family=family, leading=leading, tracking=tracking, color=color)
@@ -257,6 +265,9 @@ class Writer:
         p._p.get_or_add_pPr().insert_element_before(
             element("suppressAutoHyphens"), "w:spacing", "w:ind", "w:jc", "w:outlineLvl"
         )
+        slanted = formatting == "colophon" or (
+            formatting == "rubric" and role == "target" and self.v["rubric-style"] == "italic"
+        )
         points = sorted({0, len(text), *(n for mark in marks for n in [mark.start, mark.end])})
         for start, end in zip(points, points[1:], strict=False):
             active = [mark for mark in marks if mark.start <= start and mark.end >= end]
@@ -266,7 +277,7 @@ class Writer:
                 role,
                 m,
                 bold=any(mark.kind == "bold" for mark in active),
-                italic=formatting == "colophon" or any(mark.kind == "italic" for mark in active),
+                italic=slanted or any(mark.kind == "italic" for mark in active),
                 href=next((mark.href for mark in active if mark.kind == "link"), None),
                 underline=any(mark.kind == "underline" for mark in active),
                 superscript=any(mark.kind == "superscript" for mark in active),

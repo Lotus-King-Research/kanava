@@ -36,6 +36,14 @@ FONT_FAMILIES = {
     "EBGaramond.ttf": ("EB Garamond", "normal", "400 800"),
     "EBGaramond-Italic.ttf": ("EB Garamond", "italic", "400 800"),
 }
+# Each kind of text names its face and weight; a publication carries the faces these name.
+FONT_ROLES = [
+    ("bo-family", "bo-weight"),
+    ("target-family", "target-weight"),
+    ("phonetic-family", "phonetic-weight"),
+    ("heading-family", "heading-weight"),
+    ("rubric-family", "rubric-weight"),
+]
 
 
 def marked_html(text, marks, *, escape=html.escape):
@@ -77,18 +85,41 @@ def static_font(content, weight):
     return result.getvalue()
 
 
-def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=False):
+# Publish's live preview follows a typography control as it moves: the page sets these same custom properties
+# on the document, and each kind of text glides to its new size and spacing. Only what a rule sizes itself
+# glides, so text that inherits (a bold run, a list item) keeps step with its line instead of trailing it;
+# letter and word spacing are in ems and follow the size frame by frame. The page holds the passage being read
+# in place, so the browser's own scroll anchoring stands down.
+LIVE = """
+html,body{overflow-anchor:none}
+article,.unit,.unit>*,.title,.meta,.draft-status,.preview-note,.notes,.notes li,.note-calls,
+.source-wrapper-heading,.source-object-identity,.provenance{transition:font-size .18s var(--glide),
+line-height .18s var(--glide),font-weight .18s var(--glide),margin .18s var(--glide),
+padding .18s var(--glide),max-width .18s var(--glide),color .18s var(--glide)}
+html{--glide:cubic-bezier(.22,1,.36,1);transition:background-color .18s var(--glide),color .18s var(--glide)}
+@media(prefers-reduced-motion:reduce){html,article,article *{transition:none!important}}
+"""
+
+
+def binding(parameter, value):
+    """A registry value as its custom property holds it. The live preview writes the same text
+    (publications.ts)."""
+    if parameter.type == "number":
+        return f"{value}{parameter.unit}"
+    # A name, such as a font family, is quoted; a CSS keyword, such as a slant, is not.
+    return '"' + value + '"' if parameter.type == "select" and not parameter.keyword else value
+
+
+def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=False, live=False):
     values = validate(style["values"], partial=False)
     if for_pdf and document and document.print_friendly_pdf:
         values.update(background="#ffffff", foreground="#000000")
     css = []
-    roles = [
-        ("bo-family", "bo-weight"),
-        ("target-family", "target-weight"),
-        ("phonetic-family", "phonetic-weight"),
-        ("heading-family", "heading-weight"),
-    ]
-    families = {values[font] for font, _ in roles} | {"Noto Serif Tibetan"}
+    families = {values[font] for font, _ in FONT_ROLES} | {"Noto Serif Tibetan"}
+    if live and workbench_fonts:
+        # Served faces cost nothing until text uses them, so a change of face in the live preview needs no new
+        # page.
+        families = {family for family, _, _ in FONT_FAMILIES.values()}
     for name, (family, italic, weight_range) in FONT_FAMILIES.items():
         if family not in families:
             continue
@@ -108,15 +139,7 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
         css.append(
             f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:{src};font-display:block}}'
         )
-    bindings = []
-    for parameter in REGISTRY:
-        value = values[parameter.key]
-        if parameter.type == "number":
-            value = f"{value}{parameter.unit}"
-        elif parameter.type == "select":
-            value = '"' + value + '"'
-        bindings.append(f"{parameter.css}:{value}")
-    css.append(":root{" + ";".join(bindings) + "}")
+    css.append(":root{" + ";".join(f"{p.css}:{binding(p, values[p.key])}" for p in REGISTRY) + "}")
     css.append(
         "\n"
         "*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}"
@@ -166,6 +189,12 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
         ".unit[data-format=citation]{padding-inline-start:var(--pair-spacing);border-inline-start:1px solid "
         "currentColor}\n"
         ".unit[data-format=colophon] .target{font-style:italic}\n"
+        ".unit[data-format=rubric] .target{font-family:var(--rubric-family),\"Noto Serif Tibetan\",serif;"
+        "font-style:var(--rubric-style);font-weight:var(--rubric-weight);font-size:calc(var(--target-size) * "
+        "var(--rubric-scale));font-synthesis:none}\n"
+        ".unit[data-format=rubric] .source{font-size:calc(var(--bo-size) * var(--rubric-scale))}\n"
+        ".unit[data-format=rubric] .source,.unit[data-format=rubric] .target{color:color-mix(in srgb,"
+        "var(--foreground) calc(var(--rubric-emphasis) * 100%),var(--background))}\n"
         ".note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-"
         "leading);margin-top:var(--heading-before)}\n"
         ".notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}\n"
@@ -185,6 +214,8 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
                 + str(rank)
                 + "-ratio))}"
             )
+    if live:
+        css.append(LIVE)
     # Physical page settings use the same validated registry values; renderers can use these numeric fields
     # directly.
     css.append(
@@ -270,6 +301,7 @@ def render_html(
     numbers=None,
     for_pdf=False,
     scope=None,
+    live=False,
 ):
     escape = html.escape
     font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
@@ -284,7 +316,7 @@ def render_html(
         "<title>"
         + escape(document.title)
         + "</title><style>"
-        + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf)
+        + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf, live=live)
         + "</style></head><body><article>",
     ]
     if scope is not None:
@@ -451,14 +483,8 @@ def docx_face(content, weight, alias, bold, italic):
 
 def docx_fonts(style, fonts):
     values = validate(style["values"], partial=False)
-    roles = [
-        ("bo-family", "bo-weight"),
-        ("target-family", "target-weight"),
-        ("phonetic-family", "phonetic-weight"),
-        ("heading-family", "heading-weight"),
-    ]
-    requested = {(values[family], values[weight]) for family, weight in roles}
-    requested |= {("Noto Serif Tibetan", values[weight]) for _, weight in roles}
+    requested = {(values[family], values[weight]) for family, weight in FONT_ROLES}
+    requested |= {("Noto Serif Tibetan", values[weight]) for _, weight in FONT_ROLES}
     result = {}
     for family, weight in sorted(requested):
         alias = f"Kanava {family} W{weight:g}"

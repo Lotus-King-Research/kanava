@@ -108,7 +108,7 @@ export const globalWidth = async (page: Page) =>
   ];
 export const translationParameter = async (page: Page) => {
   const parameter = (await (await page.request.get('/api/appearance/registry')).json()).parameters.find(
-    (item: {type: string; group: string}) => item.type === 'number' && item.group === 'Translation'
+    (item: {key: string}) => item.key === 'target-size'
   );
   return {
     parameter,

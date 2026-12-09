@@ -2,7 +2,9 @@
    inspector: the setup on the left with Create publication always at its foot, the preview on the right. Below
    900 px the columns stack and the view scrolls as one. */
 @layer features {
-  .publish-view { position: absolute; inset: 0; z-index: var(--layer-pane); display: grid; grid-template-columns: minmax(var(--measure-menu), var(--measure-popover)) minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--ground); outline: none; }
+  .publish-view { position: absolute; inset: 0; z-index: var(--layer-pane); display: grid; grid-template-columns: minmax(var(--measure-menu), var(--measure-popover)) minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--ground); outline: none; transition: grid-template-columns var(--motion-base) var(--motion-curve); }
+  /* Typography open, the setup widens a little so each slider is long enough to set a value by eye. */
+  .publish-view:has(.publish-typography[open]) { grid-template-columns: minmax(var(--measure-popover), 36rem) minmax(0, 1fr); }
 
   /* The setup scrolls; its actions stay at its foot. */
   .publish-setup { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--hairline); }
@@ -17,6 +19,12 @@
   .publish-typography > summary, .publish-export-tasks > summary { font-weight: var(--weight-strong); cursor: pointer; }
   .publish-export-tasks[open] > summary { margin-bottom: var(--space-3); }
   .publish-typography-lead { margin: var(--space-2) 0 var(--space-3); font-size: var(--text-sm); }
+  /* Whose typography is set: the person's own, kept for every project, or this project's alone. */
+  .publish-scope { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-bottom: var(--space-2); }
+  .publish-scope-hint, .publish-exceptions > p { margin: 0; font-size: var(--text-sm); }
+  .publish-exceptions { display: flex; flex-direction: column; align-items: flex-start; }
+  .publish-exceptions > button.quiet { margin-inline-start: calc(var(--button-inset) * -1); }
+  .publish-typography-body .appearance-status { margin: 0; font-size: var(--text-sm); }
   .publish-section > h3 { margin: 0 0 var(--space-3); font-size: var(--text-md); }
   .publication-tasks > .completion-card { margin-block: 0 var(--space-2); padding: var(--space-3); }
   .publication-tasks .completion-card > p { margin: 0 0 var(--space-1); }

@@ -48,6 +48,52 @@ def test_precedence_is_global_project_view_with_explicit_origins(appearance_work
         assert a.context(first)["layers"][key]["record_ref"] is not None
 
 
+def test_house_typography_follows_the_person_into_every_project(appearance_work):
+    a, first, second = appearance_work
+    save(a, None, "global", {"target-size": 20})
+    save(a, first, "project", {"target-size": 21, "bo-size": 30})
+    # The person's own publication typography: a project named with the save changes nothing, the layer is
+    # theirs.
+    saved = save(a, first, "house", {"target-size": 23, "rubric-scale": 0.8})
+    assert saved["version"] == 1
+    assert a.context(None)["layers"]["house"]["data"]["values"] == {"target-size": 23, "rubric-scale": 0.8}
+    assert a.context(None)["layers"]["house"]["scope"] == "house"
+    for project in [first, second]:
+        effective = a.context(project, "publication")["effective"]
+        assert [layer["layer"] for layer in effective["layers"]] == [
+            "global",
+            "project",
+            "house",
+            "publication",
+        ]
+        assert effective["values"]["target-size"] == 23 and effective["origins"]["target-size"] == "house"
+    # Publications only: the screen keeps the project's own.
+    assert a.context(first, "editor")["effective"]["values"]["target-size"] == 21
+    assert a.context(first, "publication")["effective"]["values"]["bo-size"] == 30
+    # This project only: an exception for one project wins there and nowhere else.
+    save(a, first, "publication", {"target-size": 18})
+    assert a.context(first, "publication")["effective"]["origins"]["target-size"] == "publication"
+    assert a.context(second, "publication")["effective"]["values"]["target-size"] == 23
+    # With no project open, a publication starts from the person's own.
+    assert a.context(None, "publication")["effective"]["values"]["target-size"] == 23
+
+
+def test_house_change_is_checked_against_every_projects_publication(appearance_work):
+    a, first, second = appearance_work
+    save(a, None, "house", {"paper-width": 200})
+    save(a, second, "publication", {"margin-left": 60, "margin-right": 60})
+    # Narrower paper would leave the second project's own margins no room for text: refused, and nothing
+    # changes.
+    with pytest.raises(KanavaError) as error:
+        save(a, None, "house", {"paper-width": 148}, 1)
+    assert "Second work · publication" in error.value.message
+    assert a.context(None)["layers"]["house"]["version"] == 1
+    assert a.context(first, "publication")["effective"]["values"]["paper-width"] == 200
+    with pytest.raises(KanavaError):
+        save(a, None, "house", {"paper-width": 200, "bo-size": 999}, 1)
+    assert save(a, None, "house", {"paper-width": 210}, 1)["version"] == 2
+
+
 def test_reset_sparse_override_follows_future_parent_changes(appearance_work):
     a, first, _ = appearance_work
     save(a, None, "global", {"bo-size": 28})

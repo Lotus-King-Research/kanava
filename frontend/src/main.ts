@@ -47,7 +47,7 @@ import type {LibraryBrowser} from './library_browser';
 import {projectURL, readProjectLink, type ProjectLink} from './project_links';
 import {FloatingPanel} from './floating_panel';
 import {iconButton} from './navigation_icons';
-import {passageFilters, passageStyles, wordLinks} from './passage_state';
+import {passageFilters, passageStyles, styleAliases, wordLinks} from './passage_state';
 import {type PairDisclosure, InspectorMotion} from './surface_motion';
 import {PaneLayout} from './pane_layout';
 import type {selectionAnswers} from './words';
@@ -1143,7 +1143,7 @@ export class Workbench {
           id: `style.${value}`,
           title: `Style: ${label}`,
           group: 'Passage',
-          aliases: ['Passage style', 'Format'],
+          aliases: ['Passage style', 'Format', ...(styleAliases[value] ?? [])],
           when: () => editor() && !!this.active,
           run: () => this.setStyle(value)
         })

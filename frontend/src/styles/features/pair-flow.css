@@ -30,6 +30,11 @@
     --source-leading: var(--heading-bo-leading);
     --target-line-height: calc(round(var(--target-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px) * var(--heading-leading));
   }
+  /* A rubric's two first lines still share a height, at the rubric's size. */
+  .continuous-editor .pair-row[data-format=rubric] {
+    --source-size: round(var(--bo-size) * var(--rubric-scale), 1px);
+    --target-line-height: calc(round(var(--target-size) * var(--rubric-scale), 1px) * var(--target-leading));
+  }
   .pair-row .source-text { margin-bottom: max(var(--rhythm-flush), -1 * var(--pair-line-difference)); }
   .pair-row .target-wrap { position: relative; max-width: none; padding-top: var(--space-1); }
   .pair-row .target-text { max-width: var(--target-width); min-height: var(--target-line-height); margin-bottom: max(var(--rhythm-flush), var(--pair-line-difference)); }

@@ -61,6 +61,10 @@ function typeAudit() {
     name => probe(`var(${name})`)
   );
   const tibetan = [...ui, ...content].map(size => Math.round(size * 1.3));
+  // A rubric is small letters: the passage sizes times the registry's rubric ratio, as Appearance previews it.
+  content.push(
+    ...['--bo-size', '--target-size'].map(name => probe(`round(var(${name}) * var(--rubric-scale), 1px)`))
+  );
   const found = new Set<number>(),
     problems: string[] = [];
   for (const node of document.querySelectorAll<HTMLElement>('body *')) {

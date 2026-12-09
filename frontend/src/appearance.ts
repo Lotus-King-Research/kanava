@@ -13,10 +13,13 @@ import {
   select,
   retryRead
 } from './client';
+import {count} from './labels';
+import {iconButton} from './navigation_icons';
 import {applyTheme, resolveTheme, themeLabels} from './theme';
 import type {Parameter, Preferences, Settings, Values} from './types';
 
-type Layer = 'global' | 'project' | 'editor' | 'reader' | 'publication';
+/** `house` is a person's own publication typography, for every project; `publication` is one project's exceptions to it. */
+type Layer = 'global' | 'project' | 'editor' | 'reader' | 'house' | 'publication';
 type View = 'editor' | 'reader' | 'publication';
 type LayerData = Settings<Preferences> & {scope: string; layer: Layer; record_ref: string | null};
 type Preset = {
@@ -42,9 +45,22 @@ const names: Record<Layer | 'default', string> = {
   project: 'This project',
   editor: 'Translate',
   reader: 'Read',
-  publication: 'Publication',
+  house: 'All my publications',
+  publication: 'This project only',
   default: 'Default'
 };
+/** The layers a library keeps for its own person, whichever project is open: saved without a project. */
+const personal: Layer[] = ['global', 'house'];
+/** What a preset is for. */
+const purposes: Record<string, string> = {
+  all: 'All views',
+  editor: 'Translate',
+  reader: 'Read',
+  publication: 'Publication'
+};
+/** The groups open in a panel nobody has arranged yet: the first two passes of the work, sizes and line spacing. */
+const openAtFirst = ['Text size', 'Line spacing'];
+const groupsKey = 'kanava-appearance-groups';
 
 export class Appearance {
   parameters: Parameter[] = [];
@@ -75,8 +91,21 @@ export class Appearance {
   private layerEdits = new Map<Layer, number>();
   /** Settings › Appearance offers Publish's typography from here; Publish itself edits it. */
   private publishLink: (() => unknown) | undefined;
+  /** Publish's preview follows a publication's typography as it is set here, before it is saved. */
+  private watchers = new Set<(values: Values) => void>();
+  /** Each drawn control's way of showing the value now in effect. */
+  private rows = new Map<string, (value: string | number) => void>();
+  /** Publish's line about the settings this project keeps for itself. */
+  private notice: HTMLElement | null = null;
+  /** Whether a publication's typography is being edited: a person's own, or this project's exceptions to it. */
+  get publishing() {
+    return this.editing === 'house' || this.editing === 'publication';
+  }
   get libraryId() {
     return this.context.library_id;
+  }
+  get projectId() {
+    return this.context?.project_id ?? null;
   }
   get pending() {
     return this.dirty || this.layerWrites.size > 0 || !!this.layerFlight;
@@ -197,29 +226,44 @@ export class Appearance {
       }
     }
   }
-  /** Publish's typography: the publication layer alone, judged in Publish's own preview. */
+  /** Publish's typography, judged in Publish's own preview. It is the person's own, kept for every project, unless they
+   * chose to set this project's alone, which the project remembers. */
   async publicationPanel(container: HTMLElement) {
     await this.save();
-    if (this.editing !== 'publication') recoveryStorage.setItem(this.viewScopeKey(), this.editing);
-    this.editing = 'publication';
+    if (!this.publishing) recoveryStorage.setItem(this.viewScopeKey(), this.editing);
+    this.editing =
+      recoveryStorage.getItem(this.publishScopeKey()) === 'publication' ? 'publication' : 'house';
     recoveryStorage.setItem(this.scopeKey(), this.editing);
     this.install(this.context);
     this.recoverInherited(false);
     this.apply();
     this.panel(container);
   }
+  /** Publish's preview is told the publication typography whenever it may have changed, saved or not. */
+  watchPublication(listener: (values: Values) => void) {
+    this.watchers.add(listener);
+    return () => {
+      this.watchers.delete(listener);
+    };
+  }
+  /** A publication's typography as it stands here: the person's own over the project's appearance, then the project's exceptions. */
+  publicationValues() {
+    return this.resolved('publication').values;
+  }
+  private tell() {
+    if (!this.watchers.size || !this.context?.project_id) return;
+    const values = this.publicationValues();
+    for (const listener of this.watchers) listener(values);
+  }
   /** Settings › Appearance: Global, the project and each view. Publication typography is in Publish, which this links to. */
   async viewPanel(container: HTMLElement, sample?: Sample, publish?: () => unknown) {
-    if (this.editing === 'publication') {
+    if (this.publishing) {
       await this.save();
       const previous = recoveryStorage.getItem(this.viewScopeKey()) as Layer | null,
         view = this.context.view as Layer;
-      this.editing =
-        previous && previous !== 'publication' && this.context.layers[previous]
-          ? previous
-          : this.context.layers[view] && view !== 'publication'
-            ? view
-            : 'global';
+      const screen = (layer: Layer | null): layer is Layer =>
+        !!layer && layer !== 'house' && layer !== 'publication' && !!this.context.layers[layer];
+      this.editing = screen(previous) ? previous : screen(view) ? view : 'global';
       recoveryStorage.setItem(this.scopeKey(), this.editing);
       this.install(this.context);
       this.recoverInherited(false);
@@ -240,9 +284,13 @@ export class Appearance {
   private scopeKey() {
     return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`;
   }
-  /** The layer Settings edited last, kept while Publish edits the publication layer. */
+  /** The layer Settings edited last, kept while Publish edits a publication's. */
   private viewScopeKey() {
     return `${this.scopeKey()}:view`;
+  }
+  /** Whose typography Publish edited last in this project: the person's own, or the project's alone. */
+  private publishScopeKey() {
+    return `${this.scopeKey()}:publish`;
   }
   /** The name the versions before #285 kept a layer's unsaved changes under, one for every window. */
   private sharedKey(layer: Layer) {
@@ -310,7 +358,7 @@ export class Appearance {
           if (fresh) delete changes[key];
         } else if (now !== before) {
           delete changes[key];
-          elsewhere.push(this.parameters.find(p => p.key === key)?.label ?? key);
+          elsewhere.push(this.parameters.find(p => p.key === key)?.name ?? key);
         } else {
           target.data = {...target.data, values: {...target.data.values, [key]: after}};
           queued = true;
@@ -401,12 +449,15 @@ export class Appearance {
       }
     if (settled) this.keepInherited(layer, changes);
   }
+  /** A publication takes the person's own publication typography over the project's appearance, then the project's exceptions. */
   private order(layer: Layer): Layer[] {
     return layer === 'global'
       ? ['global']
       : layer === 'project'
         ? ['global', 'project']
-        : ['global', 'project', layer];
+        : layer === 'house' || layer === 'publication'
+          ? ['global', 'project', 'house', 'publication']
+          : ['global', 'project', layer];
   }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
     const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default]));
@@ -468,6 +519,7 @@ export class Appearance {
     });
     this.previewApply();
     this.state();
+    this.tell();
   }
   retainCaret() {
     document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: this.bookmark}));
@@ -561,7 +613,7 @@ export class Appearance {
         const edits = this.layerEdits.get(layer) ?? 0;
         try {
           const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {
-            project_id: this.context.project_id,
+            project_id: this.home(layer),
             layer,
             expected_version: current.version,
             data: current.data
@@ -599,6 +651,35 @@ export class Appearance {
       if (this.layerFlight === flight) this.layerFlight = null;
     }
   }
+  /** The project a layer is saved with: none for a person's own layers, which their library keeps whichever project is open. */
+  private home(layer: Layer) {
+    return personal.includes(layer) ? null : this.context.project_id;
+  }
+  /** After a change to the edited layer. The workbench draws the layers it resolves; a publication's show only in Publish's
+   * preview, so the page is left alone and each step of a slider costs the preview its change and nothing else. */
+  private refresh() {
+    if (this.publishing) {
+      this.state();
+      this.tell();
+    } else this.apply();
+  }
+  /** What this project sets for itself in a publication, over the person's own typography. */
+  private exceptions(): Values {
+    return this.context.layers.publication?.data.values ?? {};
+  }
+  /** A control set, or put back, for all of a person's publications takes effect in this one too: the project's own
+   * setting for it goes. The project's layer is saved after the change that replaces it. */
+  private dropExceptions(keys: string[]) {
+    const target = this.context.layers.publication;
+    if (this.editing !== 'house' || !target) return;
+    const held = keys.filter(key => Object.hasOwn(target.data.values, key));
+    if (!held.length) return;
+    const values = {...target.data.values};
+    for (const key of held) delete values[key];
+    target.data = {...target.data, values};
+    this.edited('publication');
+    this.queueLayer('publication');
+  }
   private change(key: string, value: number | string | undefined) {
     if (value !== undefined && !this.valid(key, value)) return;
     if (value === undefined) delete this.values[key];
@@ -607,7 +688,8 @@ export class Appearance {
     this.dirty = true;
     this.message = this.conflict ? 'Local changes need comparison with saved settings.' : 'Unsaved changes';
     this.cache();
-    this.apply();
+    this.dropExceptions([key]);
+    this.refresh();
     if (!this.conflict) this.schedule();
   }
   private replace(values: Values, retired = this.saved.retired_values) {
@@ -617,7 +699,7 @@ export class Appearance {
     this.saved = {...this.saved, retired_values: retired};
     this.dirty = true;
     this.cache();
-    this.apply();
+    this.refresh();
   }
   async save(): Promise<void> {
     await this.writeLayer();
@@ -630,8 +712,8 @@ export class Appearance {
     if (this.conflict) throw new Error('Compare the local and saved appearance settings before continuing.');
     this.dirty = false;
     const data = {...this.saved, values: {...this.values}};
-    const projectId = this.context.project_id;
-    const layer = this.editing;
+    const layer = this.editing,
+      projectId = this.home(layer);
     this.message = 'Saving…';
     this.state();
     this.saveFlight = (async () => {
@@ -664,17 +746,42 @@ export class Appearance {
     if (this.dirty) await this.save();
   }
   private state() {
-    this.statusNode.textContent = this.message;
+    if (this.statusNode.textContent !== this.message) this.statusNode.textContent = this.message;
     this.statusNode.setAttribute('role', 'status');
-    const resolved = this.resolved(this.editing);
-    const active = this.resolved();
+    const resolved = this.resolved(this.editing),
+      active = this.resolved(),
+      own = this.editing === 'house' ? this.exceptions() : {};
+    let kept = 0;
     for (const row of this.panelNode?.querySelectorAll<HTMLElement>('[data-parameter]') ?? []) {
-      const key = row.dataset.parameter!;
-      const label = row.querySelector('.parameter-origin');
-      if (label)
-        label.textContent = Object.hasOwn(this.values, key)
-          ? `${names[this.editing]} override${active.values[key] !== resolved.values[key] && this.editing !== 'publication' ? ` · current view uses ${active.values[key]}` : ''}`
-          : `Inherited · ${names[resolved.origins[key] as Layer | 'default']}`;
+      const key = row.dataset.parameter!,
+        set = Object.hasOwn(this.values, key),
+        project = Object.hasOwn(own, key);
+      if (project) kept++;
+      const origin = project
+        ? 'Set for this project only'
+        : !set
+          ? `Inherited · ${this.source(resolved.origins[key])}`
+          : this.publishing
+            ? `Set for ${this.editing === 'house' ? 'all my publications' : 'this project only'}`
+            : `${names[this.editing]} override${active.values[key] !== resolved.values[key] ? ` · current view uses ${active.values[key]}` : ''}`;
+      const note = row.querySelector('.parameter-origin'),
+        name = row.querySelector<HTMLElement>('.field-label');
+      if (note && note.textContent !== origin) note.textContent = origin;
+      if (name && name.title !== origin) name.title = origin;
+      // Set here, the control has its way back; kept by this project over a person's own, it is marked.
+      row.toggleAttribute('data-own', set);
+      row.toggleAttribute('data-project', project);
+      this.rows.get(key)?.(resolved.values[key]);
+    }
+    for (const group of this.panelNode?.querySelectorAll<HTMLElement>('details.control-group') ?? []) {
+      const reset = group.querySelector<HTMLElement>(':scope > .control-group-reset');
+      if (reset) reset.hidden = !group.querySelector('[data-own]');
+    }
+    if (this.notice) {
+      this.notice.hidden = !kept;
+      const line = this.notice.querySelector('p'),
+        text = `This project keeps its own setting for ${count(kept, 'control')}.`;
+      if (line && line.textContent !== text) line.textContent = text;
     }
     const conflict = this.panelNode?.querySelector<HTMLElement>('.appearance-conflict');
     if (conflict) conflict.hidden = !this.conflict;
@@ -698,7 +805,7 @@ export class Appearance {
       const p = this.parameters.find(p => p.key === key)!;
       const row = el('tr');
       for (const text of [
-        p.label,
+        p.name,
         String(layer.data.values[key] ?? 'Inherited'),
         String(this.values[key] ?? 'Inherited')
       ])
@@ -771,14 +878,16 @@ export class Appearance {
         {label: 'All projects', value: 'global'},
         ...(this.context.project_id ? [{label: 'This project', value: 'project'}] : [])
       ],
-      preset?.project_id || (!preset && this.editing !== 'global') ? 'project' : 'global'
+      preset?.project_id || (!preset && !personal.includes(this.editing)) ? 'project' : 'global'
     );
     const purpose = select(
-      ['all', 'editor', 'reader', 'publication'].map(value => ({
-        value,
-        label: value === 'all' ? 'All views' : names[value as Layer]
-      })),
-      preset?.purpose ?? (['editor', 'reader', 'publication'].includes(this.editing) ? this.editing : 'all')
+      Object.entries(purposes).map(([value, label]) => ({value, label})),
+      preset?.purpose ??
+        (this.publishing
+          ? 'publication'
+          : this.editing === 'editor' || this.editing === 'reader'
+            ? this.editing
+            : 'all')
     );
     if (mode === 'rename' || mode === 'update') scope.disabled = true;
     modal.append(
@@ -833,10 +942,15 @@ export class Appearance {
     if (sample) this.sampleText = sample;
     this.panelNode = container;
     container.replaceChildren();
-    // The publication layer is edited in Publish, beside the publication's own preview; everything else is edited here.
-    const publication = this.editing === 'publication',
-      scopes = (Object.keys(this.context.layers) as Layer[]).filter(value => value !== 'publication');
-    if (!publication) {
+    this.rows.clear();
+    this.notice = null;
+    // A publication's typography is edited in Publish, beside the publication's own preview; everything else is edited here.
+    const publishing = this.publishing;
+    if (publishing) container.append(this.publishScope(container));
+    else {
+      const scopes = (Object.keys(this.context.layers) as Layer[]).filter(
+        value => value !== 'house' && value !== 'publication'
+      );
       const layer = select(
         scopes.map(value => ({value, label: names[value]})),
         this.editing
@@ -858,7 +972,11 @@ export class Appearance {
         });
       container.append(
         field('Edit appearance for', layer),
-        el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override.')
+        el(
+          'p',
+          'muted',
+          'Global → project → view. A control set here has a way back to the value it inherits.'
+        )
       );
       if (this.context.layers.publication) {
         const pointer = el('div', 'appearance-publication');
@@ -874,7 +992,7 @@ export class Appearance {
         container.append(pointer);
       }
     }
-    this.statusNode = el('p', 'muted');
+    this.statusNode = el('p', 'muted appearance-status');
     const compare = button(
       'Compare local and saved settings',
       () => this.compare(),
@@ -895,8 +1013,38 @@ export class Appearance {
       el('p', 'sample-target', shown.target || 'Not translated yet')
     );
     if (shown.phonetic) this.preview.append(el('p', 'sample-phonetic', shown.phonetic));
+    // A rubric is rarely the passage at hand, so the preview carries one of its own for the rubric controls.
+    this.preview.append(el('p', 'sample-rubric', 'Rubric: recite this three times.'));
     this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo');
-    if (!publication) container.append(this.preview);
+    if (!publishing) container.append(this.preview);
+    // The groups follow the work: every kind of text is sized, then given its line spacing, then the space round it, and
+    // only then its letters and faces. A layer shows the controls it can hold; each group stays open or closed as it was left.
+    const offered = this.parameters.filter(p => !p.scope || p.scope.includes(this.editing)),
+      key = this.groupsKey(),
+      opened = this.openGroups(key);
+    for (const group of [...new Set(offered.map(p => p.group))]) {
+      const members = offered.filter(p => p.group === group),
+        details = el('details', 'control-group'),
+        list = el('div', 'parameter-list');
+      details.dataset.group = group;
+      details.open = opened ? opened.includes(group) : openAtFirst.includes(group);
+      details.addEventListener('toggle', () => this.keepGroups(container, key));
+      for (const p of members) list.append(this.row(p));
+      const reset = button(
+        'Reset group',
+        async () => {
+          const values = {...this.values};
+          for (const p of members) delete values[p.key];
+          this.dropExceptions(members.map(p => p.key));
+          this.replace(values);
+          await this.save();
+        },
+        'quiet control-group-reset'
+      );
+      reset.setAttribute('aria-label', `Reset ${group}`);
+      details.append(el('summary', '', group), list, reset);
+      container.append(details);
+    }
     const presetBox = el('details', 'appearance-presets');
     presetBox.append(el('summary', '', 'Named presets'));
     const presets = this.context.presets.filter(p => !p.archived);
@@ -926,7 +1074,7 @@ export class Appearance {
             `/appearance/presets/${preset.preset_id}/apply`,
             'POST',
             {
-              project_id: this.context.project_id,
+              project_id: this.home(this.editing),
               layer: this.editing,
               expected_version: this.version,
               expected_preset_version: preset.entity_version
@@ -976,7 +1124,7 @@ export class Appearance {
           if (!file) return;
           if (file.size > 2 * 1024 ** 2) throw new Error('Preset import exceeds 2 MB.');
           const saved = await api<Preset>('/appearance/presets/import', 'POST', {
-            project_id: this.editing === 'global' ? null : this.context.project_id,
+            project_id: personal.includes(this.editing) ? null : this.context.project_id,
             document: JSON.parse(await file.text())
           });
           this.context.presets.push(saved);
@@ -1007,15 +1155,14 @@ export class Appearance {
       presetUpload
     );
     presetBox.append(field('Saved preset', menu), presetActions);
-    container.append(presetBox);
     const controls = el('div', 'panel-actions');
     controls.append(
       button(
         'Reset all',
         async () => {
+          this.dropExceptions(Object.keys(this.values));
           this.replace({});
           await this.save();
-          this.panel(container);
         },
         'quiet'
       ),
@@ -1050,7 +1197,7 @@ export class Appearance {
           const data = JSON.parse(await file.text()) as Preferences;
           await this.save();
           const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {
-            project_id: this.context.project_id,
+            project_id: this.home(this.editing),
             layer: this.editing,
             expected_version: this.version,
             data
@@ -1065,85 +1212,198 @@ export class Appearance {
       button('Import', () => upload.click(), 'quiet'),
       upload
     );
-    container.append(controls);
-    // A layer shows the controls it can hold: the theme, for one, has no bearing on a publication.
-    const offered = this.parameters.filter(p => !p.scope || p.scope.includes(this.editing));
-    for (const group of [...new Set(offered.map(p => p.group))]) {
-      const details = el('details', 'control-group');
-      details.open = ['Tibetan', 'Translation'].includes(group);
-      details.append(el('summary', '', group));
-      details.append(
+    // Presets and files are for now and then, so they come after the controls themselves.
+    container.append(presetBox, controls);
+    this.previewApply();
+    this.state();
+  }
+  /** Whose typography Publish sets: the person's own, kept for every project they publish, or this project's alone. */
+  private publishScope(container: HTMLElement) {
+    const box = el('div', 'publish-scope'),
+      choices = el('div', 'segmented'),
+      label = el('span', 'field-label', 'Typography for');
+    label.id = 'label-' + crypto.randomUUID();
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-labelledby', label.id);
+    for (const layer of ['house', 'publication'] as const) {
+      const choice = button(names[layer], () => this.publishAs(layer, container), 'segment');
+      choice.setAttribute('aria-pressed', String(this.editing === layer));
+      choices.append(choice);
+    }
+    box.append(
+      label,
+      choices,
+      el(
+        'p',
+        'muted publish-scope-hint',
+        this.editing === 'house'
+          ? 'Kept for every project you publish, so you set it once.'
+          : 'Kept for this project alone, over your own typography.'
+      )
+    );
+    if (this.editing === 'house') {
+      // A project can keep its own setting for a control; changing that control here makes yours apply to it as well.
+      this.notice = el('div', 'publish-exceptions');
+      this.notice.hidden = true;
+      this.notice.append(
+        el('p', 'muted'),
         button(
-          'Reset group',
-          async () => {
-            const values = {...this.values};
-            this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]);
-            this.replace(values);
-            await this.save();
-            this.panel(container);
+          'Use mine here too',
+          () => {
+            this.dropExceptions(Object.keys(this.exceptions()));
+            this.state();
+            this.tell();
           },
           'quiet'
         )
       );
-      for (const p of offered.filter(p => p.group === group)) {
-        let control: HTMLElement;
-        if (p.type === 'select') {
-          const menu = select(
-            p.options!.map(v => ({label: p.key === 'theme' ? (themeLabels[v] ?? v) : v, value: v})),
-            String(this.effective(p.key))
-          );
-          menu.onchange = () => this.change(p.key, menu.value);
-          control = menu;
-        } else if (p.type === 'color') {
-          const value = input(String(this.effective(p.key)));
-          value.type = 'color';
-          value.oninput = () => this.change(p.key, value.value);
-          control = value;
-        } else {
-          const wrap = el('span', 'slider-control');
-          const slider = input();
-          slider.type = 'range';
-          const numeric = input();
-          numeric.type = 'number';
-          for (const n of [slider, numeric]) {
-            n.min = String(p.minimum);
-            n.max = String(p.maximum);
-            n.step = String(p.step);
-            n.value = String(this.effective(p.key));
-            n.setAttribute('aria-label', p.label);
-          }
-          slider.oninput = () => {
-            numeric.value = slider.value;
-            this.change(p.key, slider.valueAsNumber);
-          };
-          numeric.onchange = () => {
-            if (numeric.validity.valid && Number.isFinite(numeric.valueAsNumber)) {
-              slider.value = numeric.value;
-              this.change(p.key, numeric.valueAsNumber);
-            } else numeric.value = String(this.effective(p.key));
-          };
-          wrap.append(slider, numeric, el('span', 'unit', p.unit));
-          control = wrap;
-        }
-        const row = el('div', 'parameter-row');
-        row.dataset.parameter = p.key;
-        row.title = p.rule;
-        const reset = button(
-          'Inherit',
-          async () => {
-            this.change(p.key, undefined);
-            if (!this.conflict) await this.save();
-            this.panel(container);
-          },
-          'quiet parameter-inherit'
-        );
-        reset.setAttribute('aria-label', `Inherit ${p.group} ${p.label}`);
-        row.append(field(p.label, control), el('small', 'parameter-origin'), reset);
-        details.append(row);
-      }
-      container.append(details);
+      box.append(this.notice);
     }
-    this.previewApply();
-    this.state();
+    return box;
+  }
+  private async publishAs(layer: 'house' | 'publication', container: HTMLElement) {
+    if (this.editing === layer) return;
+    await this.save();
+    this.editing = layer;
+    recoveryStorage.setItem(this.scopeKey(), layer);
+    recoveryStorage.setItem(this.publishScopeKey(), layer);
+    this.install(this.context);
+    this.recoverInherited(false);
+    this.refresh();
+    this.panel(container);
+    container
+      .querySelector<HTMLElement>('.publish-scope .segment[aria-pressed=true]')
+      ?.focus({preventScroll: true});
+  }
+  /** One control on one line: its name, the control, and a way back to the value it inherits, shown once it is set here.
+   * Where the value in effect comes from is read with the control, and shown when its name is pointed at. */
+  private row(p: Parameter) {
+    const row = el('div', 'parameter-row'),
+      id = `parameter-${p.key}-${crypto.randomUUID().slice(0, 8)}`,
+      value = String(this.effective(p.key));
+    const name = el('label', 'field-label', p.label),
+      origin = el('small', 'parameter-origin visually-hidden');
+    name.htmlFor = id;
+    origin.id = `${id}-origin`;
+    row.dataset.parameter = p.key;
+    const named = <T extends HTMLElement>(node: T) => {
+      node.setAttribute('aria-label', p.name);
+      node.setAttribute('aria-describedby', origin.id);
+      return node;
+    };
+    // A control being used is not set from outside: a number half typed stays as it is.
+    const idle = (node: HTMLElement) => node !== document.activeElement;
+    let control: HTMLElement, show: (value: string | number) => void;
+    if (p.type === 'select') {
+      const menu = named(
+        select(
+          p.options!.map(v => ({label: p.key === 'theme' ? (themeLabels[v] ?? v) : v, value: v})),
+          value
+        )
+      );
+      menu.id = id;
+      menu.onchange = () => this.change(p.key, menu.value);
+      control = menu;
+      show = next => {
+        if (menu.value !== String(next)) menu.value = String(next);
+      };
+    } else if (p.type === 'color') {
+      const swatch = named(input(value));
+      swatch.type = 'color';
+      swatch.id = id;
+      swatch.oninput = () => this.change(p.key, swatch.value);
+      control = swatch;
+      show = next => {
+        if (idle(swatch) && swatch.value.toLowerCase() !== String(next).toLowerCase())
+          swatch.value = String(next);
+      };
+    } else {
+      const wrap = el('span', 'slider-control'),
+        slider = input(),
+        numeric = input();
+      slider.type = 'range';
+      numeric.type = 'number';
+      slider.id = id;
+      for (const node of [slider, numeric]) {
+        node.min = String(p.minimum);
+        node.max = String(p.maximum);
+        node.step = String(p.step);
+        node.value = value;
+        named(node);
+      }
+      slider.oninput = () => {
+        numeric.value = slider.value;
+        this.change(p.key, slider.valueAsNumber);
+      };
+      // A number typed in takes effect as soon as it is one the control allows; leaving the field puts back one it does not.
+      const allowed = () =>
+        numeric.value !== '' && numeric.validity.valid && Number.isFinite(numeric.valueAsNumber);
+      numeric.oninput = () => {
+        if (allowed()) {
+          slider.value = numeric.value;
+          this.change(p.key, numeric.valueAsNumber);
+        }
+      };
+      numeric.onchange = () => {
+        if (!allowed()) numeric.value = String(this.effective(p.key));
+      };
+      wrap.append(slider, numeric, el('span', 'unit', p.unit || p.suffix || ''));
+      control = wrap;
+      show = next => {
+        for (const node of [slider, numeric])
+          if (idle(node) && node.value !== String(next)) node.value = String(next);
+      };
+    }
+    const reset = iconButton('undo', `Inherit ${p.name}`, () => {
+      const focused = document.activeElement === reset;
+      this.change(p.key, undefined);
+      if (!this.conflict) void this.save().catch(report);
+      // The way back goes once used, so the keyboard stays on the control it put back.
+      if (focused) row.querySelector<HTMLElement>('input, select')?.focus({preventScroll: true});
+    });
+    reset.classList.add('parameter-inherit');
+    row.append(name, control, reset, origin);
+    this.rows.set(p.key, show);
+    return row;
+  }
+  /** Where an inherited value comes from, named for the panel it is read in. */
+  private source(origin: string) {
+    if (!this.publishing) return names[origin as Layer | 'default'] ?? origin;
+    return (
+      (
+        {
+          global: 'Global appearance',
+          project: 'This project’s appearance',
+          house: 'All my publications',
+          publication: 'This project only',
+          default: 'Default'
+        } as Record<string, string>
+      )[origin] ?? origin
+    );
+  }
+  private groupsKey() {
+    return `${groupsKey}:${this.publishing ? 'publish' : 'settings'}`;
+  }
+  private openGroups(key: string): string[] | null {
+    try {
+      const value = JSON.parse(recoveryStorage.getItem(key) ?? 'null');
+      return Array.isArray(value) ? value.map(String) : null;
+    } catch {
+      return null;
+    }
+  }
+  private keepGroups(container: HTMLElement, key: string) {
+    try {
+      recoveryStorage.setItem(
+        key,
+        JSON.stringify(
+          [...container.querySelectorAll<HTMLElement>('details.control-group[open]')].map(
+            node => node.dataset.group
+          )
+        )
+      );
+    } catch {
+      /* The groups open as they did at first. */
+    }
   }
 }
