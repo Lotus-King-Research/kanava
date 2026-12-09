@@ -95,7 +95,8 @@ def test_witness_list_route_replaces_the_sources_and_rejects_an_older_list(tmp_p
         assert updated["base_witness_id"] == "beijing" and updated["stage"] == "verify"
         assert updated["inputs"][1]["locator"] == "Verified folio"
         refused = client.put(
-            "/api" + route + "/sources", json={**body, "base_witness_id": "shechen"},
+            "/api" + route + "/sources",
+            json={**body, "base_witness_id": "shechen"},
             headers={"X-Operation-Id": "stale-witness-list"},
         )
         assert (refused.status_code, refused.json()["code"]) == (409, "REVISION_CONFLICT")
@@ -115,15 +116,24 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
     previous = view
     view = step(client, services, route, view, "recollate")
     assert (view["project_id"], view["source_version_id"], view["stage"], view["state"]) == (
-        previous["project_id"], previous["source_version_id"], "choose", "paused",
+        previous["project_id"],
+        previous["source_version_id"],
+        "choose",
+        "paused",
     )
     window = api(client, "GET", route + "/text")
     variant = next(v for v in window["variants"] if v["start"] == v["end"])
     project, edition = view["project_id"], view["discussion_edition_id"]
     anchor = variant["discussion"]
-    api(client, "POST", route + "/control", {
-        "expected_version": view["entity_version"], "action": "recollate",
-    })
+    api(
+        client,
+        "POST",
+        route + "/control",
+        {
+            "expected_version": view["entity_version"],
+            "action": "recollate",
+        },
+    )
     note = api(
         client,
         "POST",
@@ -141,12 +151,19 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
     assert services.pipeline.run_next()
     recovered = api(client, "GET", route)
     assert (recovered["stage"], recovered["state"], recovered["collation_ref"]) == (
-        "choose", "blocked", view["collation_ref"],
+        "choose",
+        "blocked",
+        view["collation_ref"],
     )
     view = recovered
-    rejected = client.post("/api" + route + "/control", json={
-        "expected_version": view["entity_version"], "action": "recollate",
-    }, headers={"x-kanava-client": "test-editor", "x-operation-id": uuid4().hex})
+    rejected = client.post(
+        "/api" + route + "/control",
+        json={
+            "expected_version": view["entity_version"],
+            "action": "recollate",
+        },
+        headers={"x-kanava-client": "test-editor", "x-operation-id": uuid4().hex},
+    )
     assert rejected.status_code == 409
     view = api(
         client,
@@ -282,7 +299,9 @@ def test_pages_open_on_the_first_syllable_past_their_length():
     starts = _page_starts(text)
     assert starts[0] == 0 and len(starts) > 3
     # No page opens on a shad or a space: those close the page before.
-    assert all(not unicodedata.category(text[at]).startswith("P") and not text[at].isspace() for at in starts[1:])
+    assert all(
+        not unicodedata.category(text[at]).startswith("P") and not text[at].isspace() for at in starts[1:]
+    )
     # Each page opens on the very first syllable past the previous page's length, not on any later one.
     letter = lambda c: "\u0f40" <= c <= "\u0fbc"  # noqa: E731
     syllables = [i for i, c in enumerate(text) if letter(c) and (i == 0 or not letter(text[i - 1]))]
@@ -343,25 +362,55 @@ def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
     assert first["variant"]["readings"] == [
         {"text": r["text"], "attestations": r["attestations"]} for r in site["readings"]
     ]
-    view = api(client, "PUT", route + "/reading", {
-        "expected_version": view["entity_version"], "variant_id": 1, "reading": 0, "reason": "",
-    })
+    view = api(
+        client,
+        "PUT",
+        route + "/reading",
+        {
+            "expected_version": view["entity_version"],
+            "variant_id": 1,
+            "reading": 0,
+            "reason": "",
+        },
+    )
     following = api(client, "GET", route + "/variant?after=1")
-    assert (following["variant"]["variant_id"], following["open_count"], following["decision_count"]) == (2, 3, 1)
+    assert (following["variant"]["variant_id"], following["open_count"], following["decision_count"]) == (
+        2,
+        3,
+        1,
+    )
     # Past the last open variant the walk wraps to the first open one; a decided variant is passed over.
     assert api(client, "GET", route + "/variant?after=4")["variant"]["variant_id"] == 2
     assert api(client, "GET", route + "/variant?variant_id=1")["variant"]["decision"]["reading"] == 0
     missing = client.get("/api" + route + "/variant?variant_id=9")
     assert missing.status_code == 404
     # Clearing withdraws the decision and the variant is open again; clearing an open one changes nothing.
-    view = api(client, "POST", route + "/reading/clear", {"expected_version": view["entity_version"], "variant_id": 1})
+    view = api(
+        client,
+        "POST",
+        route + "/reading/clear",
+        {"expected_version": view["entity_version"], "variant_id": 1},
+    )
     assert view["decision_count"] == 0
     assert api(client, "GET", route + "/variant?after=4")["variant"]["variant_id"] == 1
-    again = api(client, "POST", route + "/reading/clear", {"expected_version": view["entity_version"], "variant_id": 1})
+    again = api(
+        client,
+        "POST",
+        route + "/reading/clear",
+        {"expected_version": view["entity_version"], "variant_id": 1},
+    )
     assert again["entity_version"] == view["entity_version"]
     for variant_id in range(1, 5):
-        view = api(client, "PUT", route + "/reading", {
-            "expected_version": view["entity_version"], "variant_id": variant_id, "reading": 0, "reason": "",
-        })
+        view = api(
+            client,
+            "PUT",
+            route + "/reading",
+            {
+                "expected_version": view["entity_version"],
+                "variant_id": variant_id,
+                "reading": 0,
+                "reason": "",
+            },
+        )
     done = api(client, "GET", route + "/variant")
     assert (done["variant"], done["open_count"], done["decision_count"]) == (None, 0, 4)

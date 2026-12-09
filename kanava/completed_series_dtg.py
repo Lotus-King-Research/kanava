@@ -46,7 +46,11 @@ def split_relationships(container):
             )
             anchor = href[len(prefix) :]
             if match[1] == "Earlier notes":
-                need(label.lower() == anchor, container["id"], "The earlier note link does not match its anchor.")
+                need(
+                    label.lower() == anchor,
+                    container["id"],
+                    "The earlier note link does not match its anchor.",
+                )
                 ident = label
             else:
                 need(re.fullmatch(r"[a-z0-9-]+", anchor), container["id"], "Invalid review section anchor.")

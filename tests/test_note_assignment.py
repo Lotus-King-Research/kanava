@@ -1,4 +1,5 @@
 """Assignment is optional; only an open Translator thread starts AI work."""
+
 import pytest
 from test_note_threads import notes as notes
 from test_note_threads import post, update
@@ -13,8 +14,9 @@ from scripts.annotation_fixture import NoteCli
 
 def test_new_threads_default_to_translator_without_reassigning_legacy_notes(notes):
     s, pid, eid, _ = notes
-    request = ThreadPost(operation_id=identity(), note_id=identity(), edition_id=eid,
-                         segment_id=1, body='Clarify the wording.')
+    request = ThreadPost(
+        operation_id=identity(), note_id=identity(), edition_id=eid, segment_id=1, body='Clarify the wording.'
+    )
     note = s.note_threads.post(pid, request)
     assert note['assigned_to'] == 'translator'
     assert s.note_threads.comments(pid, note['annotation_id'])['thread']['task']['state'] == 'queued'
@@ -33,8 +35,12 @@ def test_non_translator_threads_and_comments_do_not_queue_work(notes, role):
 def test_unassignment_cancels_once_persists_and_keeps_history(notes):
     s, pid, eid, _ = notes
     note = post(s, pid, eid, segment_id=1, assigned_to='translator')
-    request = ThreadUpdate(operation_id=identity(), edition_id=eid,
-                           expected_revision=note['entity_version'], assigned_to='unassigned')
+    request = ThreadUpdate(
+        operation_id=identity(),
+        edition_id=eid,
+        expected_revision=note['entity_version'],
+        assigned_to='unassigned',
+    )
     cleared = s.note_threads.update(pid, note['annotation_id'], request)
     assert s.note_threads.update(pid, note['annotation_id'], request) == cleared
     restarted = Services(s.workspace.repo.directory)
@@ -65,11 +71,15 @@ def test_unassignment_while_ai_runs_rejects_its_late_result(notes):
 
 def test_unassigned_thread_cannot_retry_until_explicitly_reassigned(notes):
     from kanava.errors import KanavaError
+
     s, pid, eid, _ = notes
     note = post(s, pid, eid, segment_id=1, assigned_to='unassigned')
     with pytest.raises(KanavaError):
-        s.note_threads.retry(pid, note['annotation_id'], ThreadRetry(
-            operation_id=identity(), edition_id=eid, expected_revision=note['entity_version']))
+        s.note_threads.retry(
+            pid,
+            note['annotation_id'],
+            ThreadRetry(operation_id=identity(), edition_id=eid, expected_revision=note['entity_version']),
+        )
     complete = update(s, pid, eid, note, state='completed')
     assert complete['assigned_to'] == 'unassigned'
     reopened = update(s, pid, eid, complete, state='open')

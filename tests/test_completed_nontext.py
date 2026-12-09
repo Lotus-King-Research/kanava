@@ -26,7 +26,9 @@ client = blazing.client
 package = blazing.package
 hosted = hosted_tests.hosted
 
-PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+PNG = base64.b64decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+)
 
 
 @pytest.fixture
@@ -34,34 +36,75 @@ def mapped(package, monkeypatch):
     """An explicit adapter-result fixture; real series extraction has separate ownership."""
     checked = validate(CompletedPackage.model_validate(package))
     package['manifest'].update(adapter='root-v1', local_context=['book.md'])
-    package['files'] += [file('image.png', PNG), file('book.md', 'Local instructions, independent of shared policy.'),
-                         file('active.svg', '<svg onload="alert(1)"></svg>')]
-    checked['files'].update({'image.png': PNG, 'book.md': b'Local instructions, independent of shared policy.',
-                             'active.svg': b'<svg onload="alert(1)"></svg>'})
+    package['files'] += [
+        file('image.png', PNG),
+        file('book.md', 'Local instructions, independent of shared policy.'),
+        file('active.svg', '<svg onload="alert(1)"></svg>'),
+    ]
+    checked['files'].update(
+        {
+            'image.png': PNG,
+            'book.md': b'Local instructions, independent of shared policy.',
+            'active.svg': b'<svg onload="alert(1)"></svg>',
+        }
+    )
     pairs = []
-    for i, (kind, text) in enumerate([('image', ''), ('empty', ''), ('empty', '\n'),
-                                     ('metadata', ' \t\n'), ('graphic', 'ཨ།'), ('text', '  བོད།\n')], 1):
+    for i, (kind, text) in enumerate(
+        [
+            ('image', ''),
+            ('empty', ''),
+            ('empty', '\n'),
+            ('metadata', ' \t\n'),
+            ('graphic', 'ཨ།'),
+            ('text', '  བོད།\n'),
+        ],
+        1,
+    ):
         pid = f'EXTERNAL-{i:06d}'
-        pairs.append({
-            'id': pid, 'source': text, 'source_sha256': digest(text), 'golden': [f'G{i}'],
-            'role': 'source_annotation_anchor' if kind == 'empty' else 'original-role', 'format': 'prose',
-            'source_container': {'markdown': text, 'slice_start': i, 'slice_end': i + len(text)},
-            'target_container': {'markdown': 'English.'},
-            'target': {'text': 'English.', 'marks': [], 'calls': [{'note_id': 'N-1', 'offset': 2}, {'note_id': 'N-1', 'offset': 4}]},
-            'source_content': {'kind': kind, 'external_pair_id': pid,
-                               'role': 'source_annotation_anchor' if kind == 'empty' else 'original-role',
-                               'roles': ['original-role'], 'chapter': 1, 'part': None,
-                               'heading': 'Chapter One' if i == 1 else 'Closing' if i == 6 else None,
-                               'assets': [{'path': 'image.png', 'sha256': digest(PNG), 'alt': 'Original facsimile'}] if kind in {'image', 'graphic'} else []},
-        })
+        pairs.append(
+            {
+                'id': pid,
+                'source': text,
+                'source_sha256': digest(text),
+                'golden': [f'G{i}'],
+                'role': 'source_annotation_anchor' if kind == 'empty' else 'original-role',
+                'format': 'prose',
+                'source_container': {'markdown': text, 'slice_start': i, 'slice_end': i + len(text)},
+                'target_container': {'markdown': 'English.'},
+                'target': {
+                    'text': 'English.',
+                    'marks': [],
+                    'calls': [{'note_id': 'N-1', 'offset': 2}, {'note_id': 'N-1', 'offset': 4}],
+                },
+                'source_content': {
+                    'kind': kind,
+                    'external_pair_id': pid,
+                    'role': 'source_annotation_anchor' if kind == 'empty' else 'original-role',
+                    'roles': ['original-role'],
+                    'chapter': 1,
+                    'part': None,
+                    'heading': 'Chapter One' if i == 1 else 'Closing' if i == 6 else None,
+                    'assets': [{'path': 'image.png', 'sha256': digest(PNG), 'alt': 'Original facsimile'}]
+                    if kind in {'image', 'graphic'}
+                    else [],
+                },
+            }
+        )
     checked['pairs'] = pairs
-    checked['notes'] = [{
-        'id': nid, 'pairs': [] if nid == 'PROJECT' else [p['id'] for p in pairs],
-        'golden_objects': [], 'category': 'uncertainty', 'status': 'open-review-flag',
-        'original': {'exact': '<b>untrusted original</b>', 'history': ['old', 'current']},
-        'body': 'Retained note <script>alert(1)</script>',
-        'body_marks': [{'start': 0, 'end': 8, 'kind': 'bold'}], 'asset_paths': ['image.png', 'active.svg'],
-    } for nid in ['N-1', 'PROJECT']]
+    checked['notes'] = [
+        {
+            'id': nid,
+            'pairs': [] if nid == 'PROJECT' else [p['id'] for p in pairs],
+            'golden_objects': [],
+            'category': 'uncertainty',
+            'status': 'open-review-flag',
+            'original': {'exact': '<b>untrusted original</b>', 'history': ['old', 'current']},
+            'body': 'Retained note <script>alert(1)</script>',
+            'body_marks': [{'start': 0, 'end': 8, 'kind': 'bold'}],
+            'asset_paths': ['image.png', 'active.svg'],
+        }
+        for nid in ['N-1', 'PROJECT']
+    ]
     checked['summary'].update(pairs=6, golden_objects=6, notes=2, note_bindings=6, inline_note_calls=12)
     package['manifest']['pair_ids'] = [p['id'] for p in pairs]
     # The adapter's responsibility ends at this checked dict. Core must not rewrite it.
@@ -70,8 +113,17 @@ def mapped(package, monkeypatch):
 
 
 def test_manifest_defaults_keep_blazing_identity_and_dispatch(package, monkeypatch):
-    old = digest(json_bytes({'manifest': package['manifest'], 'files': sorted(
-        [{'path': f['path'], 'sha256': f['sha256']} for f in package['files']], key=lambda f: f['path'])}))
+    old = digest(
+        json_bytes(
+            {
+                'manifest': package['manifest'],
+                'files': sorted(
+                    [{'path': f['path'], 'sha256': f['sha256']} for f in package['files']],
+                    key=lambda f: f['path'],
+                ),
+            }
+        )
+    )
     parsed = CompletedPackage.model_validate(package)
     assert package_identity(parsed) == old
     assert parsed.manifest.model_dump() == package['manifest']
@@ -95,7 +147,9 @@ def test_native_nontext_notes_policy_windows_and_restore(client, mapped, tmp_pat
     assert len(project['editions']) == 1 and project['editions'][0]['target_language'] == 'en'
     response = client.post(f'/api/editions/{eid}/editing-window', json={'segment_ids': list(range(1, 7))})
     assert response.status_code == 200, response.text
-    for row, unit, pair in zip(response.json()['rows'], response.json()['units'], checked['pairs'], strict=True):
+    for row, unit, pair in zip(
+        response.json()['rows'], response.json()['units'], checked['pairs'], strict=True
+    ):
         assert row['segment']['source_text'] == pair['source']
         assert row['segment']['source_content'] == unit['source_content'] == pair['source_content']
         assert row['draft']['alignment'] is None and row['head'] is None and not unit['ready']
@@ -111,25 +165,58 @@ def test_native_nontext_notes_policy_windows_and_restore(client, mapped, tmp_pat
         assert policy['guidelines'] == checked['policy'].guidelines.model_dump()
         effective = s.policies.effective(db, s.workspace.edition(db, eid))
         assert len(effective['collections']) == 2
-        assert any(c['scope'] == 'project' and c['guidelines']['context'] == checked['files']['book.md'].decode() for c in effective['collections'])
+        assert any(
+            c['scope'] == 'project' and c['guidelines']['context'] == checked['files']['book.md'].decode()
+            for c in effective['collections']
+        )
         for note in notes:
-            assert s.workspace.repo.document(db, note['imported_note_ref']) == next(n for n in checked['notes'] if n['id'] == note['imported_note_id'])
+            assert s.workspace.repo.document(db, note['imported_note_ref']) == next(
+                n for n in checked['notes'] if n['id'] == note['imported_note_id']
+            )
         for mapping in result['mappings']:
-            assert len(s.workspace.repo.document(db, mapping['baseline_ref'])['extracted_payload']['calls']) == 2
+            assert (
+                len(s.workspace.repo.document(db, mapping['baseline_ref'])['extracted_payload']['calls']) == 2
+            )
     index = s.reading.index(eid)
     assert index['items'][0]['source_content']['heading'] == 'Chapter One'
     assert index['items'][-1]['source_content']['heading'] == 'Closing'
     audit_database(s.workspace.repo.path)
     from test_backups import completed, upload
+
     backup = completed(s.backups, s.backups.enqueue('backup'))
     destination = tmp_path / 'restored'
-    completed(s.backups, s.backups.enqueue('restore', upload_id=upload(s.backups, backup['archive_path']), destination=str(destination)))
-    with TestClient(create_app(destination, enable_workers=False, allowed_hosts=['testserver']), headers={'X-Kanava-Client': 'agent-cli'}) as other:
-        assert other.get(f'/api/completed-packages/{result["package_id"]}/export').json()['manifest'] == package['manifest']
-        assert other.post(f'/api/editions/{eid}/editing-window', json={'segment_ids': list(range(1, 7))}).json() == response.json()
+    completed(
+        s.backups,
+        s.backups.enqueue(
+            'restore', upload_id=upload(s.backups, backup['archive_path']), destination=str(destination)
+        ),
+    )
+    with TestClient(
+        create_app(destination, enable_workers=False, allowed_hosts=['testserver']),
+        headers={'X-Kanava-Client': 'agent-cli'},
+    ) as other:
+        assert (
+            other.get(f'/api/completed-packages/{result["package_id"]}/export').json()['manifest']
+            == package['manifest']
+        )
+        assert (
+            other.post(f'/api/editions/{eid}/editing-window', json={'segment_ids': list(range(1, 7))}).json()
+            == response.json()
+        )
 
 
-@pytest.mark.parametrize('damage', ['image-text', 'empty-text', 'text-empty', 'asset-hash', 'active-image', 'note-mark', 'missing-note-asset'])
+@pytest.mark.parametrize(
+    'damage',
+    [
+        'image-text',
+        'empty-text',
+        'text-empty',
+        'asset-hash',
+        'active-image',
+        'note-mark',
+        'missing-note-asset',
+    ],
+)
 def test_nontext_boundary_rejects_before_writes(client, mapped, damage):
     package, checked = mapped
     pair = checked['pairs'][0]
@@ -142,7 +229,9 @@ def test_nontext_boundary_rejects_before_writes(client, mapped, damage):
     elif damage == 'asset-hash':
         pair['source_content']['assets'][0]['sha256'] = '0' * 64
     elif damage == 'active-image':
-        pair['source_content']['assets'] = [{'path': 'active.svg', 'sha256': digest(checked['files']['active.svg']), 'alt': 'unsafe'}]
+        pair['source_content']['assets'] = [
+            {'path': 'active.svg', 'sha256': digest(checked['files']['active.svg']), 'alt': 'unsafe'}
+        ]
     elif damage == 'note-mark':
         checked['notes'][0]['body_marks'][0]['end'] = 10000
     else:
@@ -174,20 +263,35 @@ def test_scoped_manifest_partition_and_no_empty_model_proposals(client, mapped):
     with pytest.raises(KanavaError):
         validate_manifest(version, damaged)
     with pytest.raises(ValueError):
-        SegmentProposal(text='', type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)
+        SegmentProposal(
+            text='',
+            type='prose',
+            formatting='body',
+            list_item_id=None,
+            boundary_uncertain=False,
+            boundary_reason=None,
+        )
 
 
 def test_draft_publication_embeds_only_inert_images_and_original_metadata(client, mapped):
     package, _ = mapped
     result = imported(client, package)
     s = client.app.state.services
-    request = PublicationRequest(source_edition_id=result['source_edition_id'], translation_edition_id=result['edition_id'], annotation_types=['editorial'])
+    request = PublicationRequest(
+        source_edition_id=result['source_edition_id'],
+        translation_edition_id=result['edition_id'],
+        annotation_types=['editorial'],
+    )
     document = s.publications.capture(result['project_id'], request, 'capture')
     with pytest.raises(KanavaError, match='Final publication'):
         s.publications.capture(result['project_id'], request.model_copy(update={'mode': 'final'}), 'final')
     preview = s.publications.preview(result['project_id'], request)
     assert 'data:image/png;base64,' in preview['html'] and '<script>' not in preview['html']
-    output = s.publications.render(result['project_id'], PublicationRender(document_id=document.document_id, formats=['html', 'text', 'docx']), 'render')
+    output = s.publications.render(
+        result['project_id'],
+        PublicationRender(document_id=document.document_id, formats=['html', 'text', 'docx']),
+        'render',
+    )
     saved = client.get(f'/api/publications/{output.publication_id}/preview')
     assert saved.status_code == 200
     assert 'img-src data:' in saved.headers['content-security-policy']
@@ -200,29 +304,46 @@ def test_draft_publication_embeds_only_inert_images_and_original_metadata(client
     with zipfile.ZipFile(io.BytesIO(raw['docx'])) as archive:
         assert any(n.startswith('word/media/') for n in archive.namelist())
         assert b'Chapter One' in archive.read('word/document.xml')
-    for path in [f'/api/artifacts/{digest(PNG)}', f'/api/completed-packages/{result["package_id"]}/files/image.png']:
+    for path in [
+        f'/api/artifacts/{digest(PNG)}',
+        f'/api/completed-packages/{result["package_id"]}/files/image.png',
+    ]:
         response = client.get(path)
         assert response.content == PNG and response.headers['content-type'] == 'image/png'
         assert response.headers['x-content-type-options'] == 'nosniff'
-    for path in [f'/api/artifacts/{digest(b"<svg onload=\"alert(1)\"></svg>")}', f'/api/completed-packages/{result["package_id"]}/files/active.svg']:
+    for path in [
+        f'/api/artifacts/{digest(b"<svg onload=\"alert(1)\"></svg>")}',
+        f'/api/completed-packages/{result["package_id"]}/files/active.svg',
+    ]:
         response = client.get(path)
         assert response.headers['content-type'] == 'application/octet-stream'
         assert response.headers['content-disposition'] == 'attachment'
         assert 'sandbox' in response.headers['content-security-policy']
 
 
-@pytest.mark.parametrize(('layout', 'includes_source'), [
-    ('target', False), ('target_phonetics', False), ('target_source', True),
-])
+@pytest.mark.parametrize(
+    ('layout', 'includes_source'),
+    [
+        ('target', False),
+        ('target_phonetics', False),
+        ('target_source', True),
+    ],
+)
 def test_text_publication_lists_source_images_only_with_the_source(client, mapped, layout, includes_source):
     package, _ = mapped
     result = imported(client, package)
     publications = client.app.state.services.publications
-    request = PublicationRequest(source_edition_id=result['source_edition_id'],
-                                 translation_edition_id=result['edition_id'], layout=layout)
+    request = PublicationRequest(
+        source_edition_id=result['source_edition_id'],
+        translation_edition_id=result['edition_id'],
+        layout=layout,
+    )
     document = publications.capture(result['project_id'], request, 'capture')
-    snapshot = publications.render(result['project_id'], PublicationRender(
-        document_id=document.document_id, formats=['text', 'markdown']), 'render')
+    snapshot = publications.render(
+        result['project_id'],
+        PublicationRender(document_id=document.document_id, formats=['text', 'markdown']),
+        'render',
+    )
     for format_, path in [('text', 'image.png'), ('markdown', r'image\.png')]:
         text = publications.output(snapshot.publication_id, format_)[1].decode()
         assert 'Chapter One' in text
@@ -247,18 +368,27 @@ def test_hosted_source_assets_are_account_bound_and_keep_inert_preview_policy(ho
     assert http.get(asset_path).status_code == 401
     hosted_tests.login(http)
     headers = {'Origin': hosted_tests.ORIGIN, 'X-Kanava-Client': 'browser', 'X-Operation-Id': 'core-import'}
-    result = http.post('/api/completed-packages/import', headers=headers,
-                       json={'operation_id': 'import', 'package': package})
+    result = http.post(
+        '/api/completed-packages/import', headers=headers, json={'operation_id': 'import', 'package': package}
+    )
     assert result.status_code == 200, result.text
     result = result.json()
     assert http.get(asset_path).content == PNG
     assert 'sandbox' in http.get(asset_path).headers['content-security-policy']
-    doc = http.post(f'/api/projects/{result["project_id"]}/publication-documents', headers=headers,
-                    json={'source_edition_id': result['source_edition_id'], 'translation_edition_id': result['edition_id']})
+    doc = http.post(
+        f'/api/projects/{result["project_id"]}/publication-documents',
+        headers=headers,
+        json={
+            'source_edition_id': result['source_edition_id'],
+            'translation_edition_id': result['edition_id'],
+        },
+    )
     assert doc.status_code == 200, doc.text
-    rendered = http.post(f'/api/projects/{result["project_id"]}/publications',
-                         headers={**headers, 'X-Operation-Id': 'render'},
-                         json={'document_id': doc.json()['document_id'], 'formats': ['html']})
+    rendered = http.post(
+        f'/api/projects/{result["project_id"]}/publications',
+        headers={**headers, 'X-Operation-Id': 'render'},
+        json={'document_id': doc.json()['document_id'], 'formats': ['html']},
+    )
     assert rendered.status_code == 200, rendered.text
     preview_path = f'/api/publications/{rendered.json()["publication_id"]}/preview'
     policy = http.get(preview_path).headers['content-security-policy']
@@ -282,7 +412,9 @@ def test_core_scale_2667_pairs_2597_notes(client, mapped):
     package['manifest']['pair_ids'] = [p['id'] for p in pairs]
     note = copy.deepcopy(checked['notes'][0])
     note['asset_paths'] = []
-    checked['notes'] = [{**note, 'id': f'NOTE-{i}', 'pairs': [pairs[i]['id'], pairs[i + 1]['id']]} for i in range(2597)]
+    checked['notes'] = [
+        {**note, 'id': f'NOTE-{i}', 'pairs': [pairs[i]['id'], pairs[i + 1]['id']]} for i in range(2597)
+    ]
     checked['summary'].update(pairs=2667, notes=2597, note_bindings=5194)
     result = imported(client, package)
     assert len(result['mappings']) == 2667 and len(result['note_mappings']) == 2597
@@ -294,30 +426,47 @@ def test_core_scale_2667_pairs_2597_notes(client, mapped):
 
 def _source_draft(s, project_id, operation):
     from kanava.contracts import SourceDraftOpen
+
     with s.workspace.repo.connection() as db:
         source = next(e for e in s.workspace.repo.entities(db, 'source_edition', project_id))
-    return source, s.source_editing.open(source['source_edition_id'], SourceDraftOpen(
-        operation_id=operation, base_text_version_id=source['active_text_version_id']))
+    return source, s.source_editing.open(
+        source['source_edition_id'],
+        SourceDraftOpen(operation_id=operation, base_text_version_id=source['active_text_version_id']),
+    )
 
 
 def test_finishing_a_source_edit_keeps_every_original_object(client, mapped):
-    """A one-character correction keeps images, empty and graphic objects and every object's identity (#121)."""
+    """
+    A one-character correction keeps images, empty and graphic objects and every object's identity (#121).
+    """
     from kanava.contracts import SourceDraftAction, SourceDraftSave, SourcePassageEdit
+
     package, checked = mapped
     result = imported(client, package)
     s = client.app.state.services
     source, draft = _source_draft(s, result['project_id'], 'nontext-open')
     with s.workspace.repo.connection() as db:
         before, _ = s.workspace.manifest(db, source['active_text_version_id'])
-    draft = s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='nontext-save', client_id='one',
-        expected_revision=draft['entity_version'], reason='Correct one letter',
-        passages=[SourcePassageEdit(segment_id=6, text='  བོད་།\n')]))
-    finished = s.source_editing.finish(draft['source_draft_id'], SourceDraftAction(operation_id='nontext-finish',
-                                                                                   expected_revision=draft['entity_version']))
+    draft = s.source_editing.save(
+        draft['source_draft_id'],
+        SourceDraftSave(
+            operation_id='nontext-save',
+            client_id='one',
+            expected_revision=draft['entity_version'],
+            reason='Correct one letter',
+            passages=[SourcePassageEdit(segment_id=6, text='  བོད་།\n')],
+        ),
+    )
+    finished = s.source_editing.finish(
+        draft['source_draft_id'],
+        SourceDraftAction(operation_id='nontext-finish', expected_revision=draft['entity_version']),
+    )
     version = finished['source_edition']['active_text_version_id']
     with s.workspace.repo.connection() as db:
         after, _ = s.workspace.manifest(db, version)
-        lineage = s.workspace.repo.document(db, s.workspace.repo.setting(db, version, 'source_lineage')[0]['lineage_ref'])
+        lineage = s.workspace.repo.document(
+            db, s.workspace.repo.setting(db, version, 'source_lineage')[0]['lineage_ref']
+        )
     assert len(after.segments) == len(before.segments) == 6
     assert [seg.source_content for seg in after.segments] == [seg.source_content for seg in before.segments]
     assert [seg.source_text for seg in after.segments] == ['', '', '\n', ' \t\n', 'ཨ།', '  བོད་།\n']
@@ -327,27 +476,43 @@ def test_finishing_a_source_edit_keeps_every_original_object(client, mapped):
     assert index['items'][0]['source_content']['heading'] == 'Chapter One' and index['total'] == 6
 
 
-@pytest.mark.parametrize('change', ['edit-image', 'split-object', 'join-objects', 'blank-object', 'empty-object'])
+@pytest.mark.parametrize(
+    'change', ['edit-image', 'split-object', 'join-objects', 'blank-object', 'empty-object']
+)
 def test_source_edits_that_would_break_an_original_object_are_refused(client, mapped, change):
     from kanava.contracts import SourceDraftSave, SourcePassageEdit
+
     package, _ = mapped
     result = imported(client, package)
     s = client.app.state.services
     _, draft = _source_draft(s, result['project_id'], 'refuse-open-' + change)
-    request = {'edit-image': {'passages': [SourcePassageEdit(segment_id=1, text='ཀ')]},
-               'split-object': {'passages': [SourcePassageEdit(segment_id=6, text='  བོད།\n', split_offsets=[3])]},
-               'join-objects': {'join_after': [5]},
-               # Removing an imported text object would drop its pair ID, wrappers and assets.
-               'blank-object': {'passages': [SourcePassageEdit(segment_id=6, text='  \n')]},
-               'empty-object': {'passages': [SourcePassageEdit(segment_id=6, text='')]}}[change]
+    request = {
+        'edit-image': {'passages': [SourcePassageEdit(segment_id=1, text='ཀ')]},
+        'split-object': {'passages': [SourcePassageEdit(segment_id=6, text='  བོད།\n', split_offsets=[3])]},
+        'join-objects': {'join_after': [5]},
+        # Removing an imported text object would drop its pair ID, wrappers and assets.
+        'blank-object': {'passages': [SourcePassageEdit(segment_id=6, text='  \n')]},
+        'empty-object': {'passages': [SourcePassageEdit(segment_id=6, text='')]},
+    }[change]
     with pytest.raises(KanavaError) as refused:
-        s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='refuse-' + change, client_id='one',
-                              expected_revision=draft['entity_version'], reason='Change the object', **request))
+        s.source_editing.save(
+            draft['source_draft_id'],
+            SourceDraftSave(
+                operation_id='refuse-' + change,
+                client_id='one',
+                expected_revision=draft['entity_version'],
+                reason='Change the object',
+                **request,
+            ),
+        )
     assert refused.value.code == 'PARTITION_INVALID'
 
 
 def test_the_source_draft_index_marks_each_original_object_as_fixed(client, mapped):
-    """The editor offers no split or join of an original object; its draft index says which passages are objects (#222)."""
+    (
+        """The editor offers no split or join of an original object; its draft index says which passages """
+        "are objects (#222)."
+    )
     package, _ = mapped
     result = imported(client, package)
     s = client.app.state.services
@@ -356,4 +521,6 @@ def test_the_source_draft_index_marks_each_original_object_as_fixed(client, mapp
     with s.workspace.repo.connection() as db:
         manifest, _ = s.workspace.manifest(db, draft['base_text_version_id'])
     objects = {segment.segment_id for segment in manifest.segments if segment.source_content}
-    assert objects and {item['segment_id'] for item in index['items'] if item.get('fixed_boundaries')} == objects
+    assert (
+        objects and {item['segment_id'] for item in index['items'] if item.get('fixed_boundaries')} == objects
+    )

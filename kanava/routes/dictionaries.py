@@ -24,16 +24,35 @@ def register_dictionary_routes(app, services):
 
     @app.get('/api/dictionaries')
     def dictionary_overview():
-        return {**services.dictionaries.overview(), 'tasks': services.resource_worker.list(), 'worker_error': services.resource_worker.error}
+        return {
+            **services.dictionaries.overview(),
+            'tasks': services.resource_worker.list(),
+            'worker_error': services.resource_worker.error,
+        }
 
     @app.get('/api/dictionaries/access')
     def dictionary_access(project_id: str | None = None):
         return overview(services, project_id)
 
     @app.get('/api/dictionaries/lookup')
-    def dictionary_lookup(q: str, mode: str = 'exact', sources: str | None = None, catalog_id: str | None = None, limit: int = 50, offset: int = 0, project_id: str | None = None):
-        return services.dictionaries.search(q, mode=mode, sources=sources.split(',') if sources else [] if sources == '' else None,
-                                           catalog_id=catalog_id, limit=limit, offset=offset, project_id=project_id)
+    def dictionary_lookup(
+        q: str,
+        mode: str = 'exact',
+        sources: str | None = None,
+        catalog_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        project_id: str | None = None,
+    ):
+        return services.dictionaries.search(
+            q,
+            mode=mode,
+            sources=sources.split(',') if sources else [] if sources == '' else None,
+            catalog_id=catalog_id,
+            limit=limit,
+            offset=offset,
+            project_id=project_id,
+        )
 
     @app.post('/api/dictionaries/install')
     def dictionary_install(body: DictionaryInstall, x_operation_id: str = Header()):
@@ -43,7 +62,9 @@ def register_dictionary_routes(app, services):
     def dictionary_catalog_select(catalog_id: str, body: DictionaryCatalogSelection):
         with r.transaction() as db:
             services.dictionaries.catalog(db, catalog_id)
-            r.save_setting(db, 'global', 'dictionary_catalog', {'catalog_id': catalog_id}, body.expected_version)
+            r.save_setting(
+                db, 'global', 'dictionary_catalog', {'catalog_id': catalog_id}, body.expected_version
+            )
         return {'catalog_id': catalog_id}
 
     @app.post('/api/dictionaries/refresh')
@@ -63,7 +84,13 @@ def register_dictionary_routes(app, services):
         return {'resource_id': body.resource_id}
 
     @app.post('/api/dictionaries/{label}/import')
-    async def dictionary_import(label: str, request: Request, catalog_id: str, x_operation_id: str = Header(), x_kanava_filename: str = Header(default='import.csv')):
+    async def dictionary_import(
+        label: str,
+        request: Request,
+        catalog_id: str,
+        x_operation_id: str = Header(),
+        x_kanava_filename: str = Header(default='import.csv'),
+    ):
         path = services.dictionaries.files.temporary('.upload')
         try:
             count = 0
@@ -71,9 +98,19 @@ def register_dictionary_routes(app, services):
                 async for chunk in request.stream():
                     count += len(chunk)
                     if count > MAX_DOWNLOAD:
-                        fail('RESOURCE_TOO_LARGE', 'Dictionary import exceeds the 128 MiB compressed-file limit.')
+                        fail(
+                            'RESOURCE_TOO_LARGE',
+                            'Dictionary import exceeds the 128 MiB compressed-file limit.',
+                        )
                     await asyncio.to_thread(handle.write, chunk)
             raw_sha, _ = await asyncio.to_thread(services.dictionaries.files.put, path)
-            return services.resource_worker.enqueue('import', catalog_id, [label], x_operation_id, raw_import_sha=raw_sha, filename=Path(unquote(x_kanava_filename)).name)
+            return services.resource_worker.enqueue(
+                'import',
+                catalog_id,
+                [label],
+                x_operation_id,
+                raw_import_sha=raw_sha,
+                filename=Path(unquote(x_kanava_filename)).name,
+            )
         finally:
             path.unlink(missing_ok=True)

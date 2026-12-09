@@ -56,7 +56,10 @@ def test_first_checkpoint_restores_an_account_before_any_library_exists(git_chec
     second = backup(root, checkout)
     assert git(remote, 'rev-parse', 'main') == second['commit']
     assert git(remote, 'rev-parse', 'main^') == first['commit']
-    assert f'accounts/{account}/library/manifest.json' in git(remote, 'ls-tree', '-r', '--name-only', 'main').splitlines()
+    assert (
+        f'accounts/{account}/library/manifest.json'
+        in git(remote, 'ls-tree', '-r', '--name-only', 'main').splitlines()
+    )
 
 
 def test_concurrent_process_cannot_export_or_overwrite_active_status_and_lock_releases(git_library):
@@ -64,11 +67,14 @@ def test_concurrent_process_cannot_export_or_overwrite_active_status_and_lock_re
     first = backup(root, checkout)
     before = (root / 'git-backup-status.json').read_bytes()
     lock = checkout / '.git' / 'kanava-backup.lock'
-    code = ('import fcntl,sys; '
-            'handle=open(sys.argv[1],"a"); fcntl.flock(handle,fcntl.LOCK_EX); '
-            'print("locked",flush=True); sys.stdin.read()')
-    with subprocess.Popen([sys.executable, '-c', code, str(lock)],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
+    code = (
+        'import fcntl,sys; '
+        'handle=open(sys.argv[1],"a"); fcntl.flock(handle,fcntl.LOCK_EX); '
+        'print("locked",flush=True); sys.stdin.read()'
+    )
+    with subprocess.Popen(
+        [sys.executable, '-c', code, str(lock)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as holder:
         try:
             assert holder.stdout.readline().strip() == 'locked'
             with pytest.raises(KanavaError) as error:
@@ -171,8 +177,17 @@ def test_diverged_remote_is_never_replaced(git_library, tmp_path):
     backup(root, checkout)
     other = tmp_path / "other"
     git(tmp_path, "clone", "-b", "main", str(remote), str(other))
-    git(other, "-c", "user.name=Other", "-c", "user.email=other@example.invalid",
-        "commit", "--allow-empty", "-qm", "Independent checkpoint")
+    git(
+        other,
+        "-c",
+        "user.name=Other",
+        "-c",
+        "user.email=other@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "Independent checkpoint",
+    )
     git(other, "push", "origin", "main")
     with pytest.raises(subprocess.CalledProcessError):
         publish(checkout)
@@ -207,17 +222,21 @@ def test_timed_out_batch_splits_in_order_and_preserves_every_checkpoint(git_libr
 def test_backup_leaves_out_access_to_a_removed_owner_library(git_library, tmp_path):
     root, checkout, _ = git_library
     accounts = Accounts(root)
-    owner, = (account['id'] for account in accounts.list())
+    (owner,) = (account['id'] for account in accounts.list())
     editor = accounts.create('editor', 'fixture-long-password')
     services = Services(root / 'accounts' / owner / 'library')
-    project = services.projects.create(ProjectCreate(title='Shared project', text='ཆོས།', auto_process=False),
-                                       'shared-project')['project']['project_id']
+    project = services.projects.create(
+        ProjectCreate(title='Shared project', text='ཆོས།', auto_process=False), 'shared-project'
+    )['project']['project_id']
     accounts.add_project_editor(owner, 'library', project, 'editor')
     # This grant outlived its owner library, which is no longer on disk.
     accounts.add_project_editor(owner, 'removed', 'project_removed', 'editor')
     backup(root, checkout)
     manifest = json.loads((checkout / 'accounts.json').read_bytes())
-    assert [(grant['owner_library'], grant['project_id']) for grant in manifest['project_editors']] == [('library', project)]
+    assert [(grant['owner_library'], grant['project_id']) for grant in manifest['project_editors']] == [
+        ('library', project)
+    ]
     restore_accounts(checkout, tmp_path / 'recovered')
     assert Accounts(tmp_path / 'recovered').shared_projects(editor, 'library') == [
-        {'owner_id': owner, 'owner_library': 'library', 'project_id': project, 'owner': 'backup-test'}]
+        {'owner_id': owner, 'owner_library': 'library', 'project_id': project, 'owner': 'backup-test'}
+    ]

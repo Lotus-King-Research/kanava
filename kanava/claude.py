@@ -52,7 +52,9 @@ def models(repo):
     try:
         latest = max((directory / "cache/model-catalog").glob("*.json"), key=lambda p: p.stat().st_mtime)
         entries = json.loads(latest.read_text())["catalog"]["config"]["models"]
-        return {m["id"]: m["runtime"] for m in entries if m.get("runtime") and model_allowed("claude", m["id"])}
+        return {
+            m["id"]: m["runtime"] for m in entries if m.get("runtime") and model_allowed("claude", m["id"])
+        }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         fail(
             "MODEL_UNAVAILABLE",
@@ -176,8 +178,13 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
     root = attempt.directory.resolve()
     stdout_path, stderr_path = root / "stdout.jsonl", root / "stderr.txt"
     with repo.transaction() as db:
-        attempt.start(db, wire, json_bytes(schema), schema_media_type="application/schema+json",
-                      preflight_ref=repo.artifact(db, checked))
+        attempt.start(
+            db,
+            wire,
+            json_bytes(schema),
+            schema_media_type="application/schema+json",
+            preflight_ref=repo.artifact(db, checked),
+        )
     value = error = code = None
     receipt = {}
     launched = False
@@ -228,10 +235,20 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
         else "failed"
     )
     return attempt.finish(
-        value, error, status=status, stdout=stdout_path.read_bytes() if stdout_path.exists() else b"",
-        stderr=stderr_path.read_bytes() if stderr_path.exists() else b"", command=command,
+        value,
+        error,
+        status=status,
+        stdout=stdout_path.read_bytes() if stdout_path.exists() else b"",
+        stderr=stderr_path.read_bytes() if stderr_path.exists() else b"",
+        command=command,
         effective_model=profile.model if value is not None else None,
-        context_evidence=("Claude confirmed the requested model without tools or compaction."
-                          if value is not None else "Claude completion was not verified."),
-        token_usage=usage(receipt), process_started=launched, exit_code=code, scratch=root,
+        context_evidence=(
+            "Claude confirmed the requested model without tools or compaction."
+            if value is not None
+            else "Claude completion was not verified."
+        ),
+        token_usage=usage(receipt),
+        process_started=launched,
+        exit_code=code,
+        scratch=root,
     )

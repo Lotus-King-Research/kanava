@@ -19,7 +19,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/artifacts/{ref}'): 'source_content.ts:sourceObject',
     ('GET', '/api/backups'): 'backups.ts:mount',
     ('GET', '/api/backups/{task_id}/download'): 'backups.ts:renderStatus',
-    # Import answers with the same receipt and opens the work; Processing › Imported English names its package.
+    # Import answers with the same receipt and opens the work; Processing › Imported English names its
+    # package.
     ('GET', '/api/completed-packages/{package_id}'): 'completed_import.ts:completedImportForm',
     # Processing › Imported English: Download the imported package.
     ('GET', '/api/completed-packages/{package_id}/export'): 'imported_acceptance.ts:importedPanel',
@@ -33,7 +34,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/dictionaries'): 'dictionaries.ts:mount',
     ('GET', '/api/dictionaries/access'): 'dictionary_access.ts:mountDictionaryAccess',
     ('GET', '/api/dictionaries/lookup'): 'words.ts:lookUp',
-    # Finish and translate reports what was kept; each passage's Review says whether its English was carried, or why not.
+    # Finish and translate reports what was kept; each passage's Review says whether its English was carried,
+    # or why not.
     ('GET', '/api/editions/{edition_id}/carry-forward'): 'passage_conversation.ts:MEMORY_REASONS',
     ('GET', '/api/editions/{edition_id}/editing-position'): 'viewport.ts:mount',
     ('GET', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedStatus',
@@ -46,15 +48,30 @@ HUMAN_CALLERS = {
     # The reading index lists the same passages.
     ('GET', '/api/editions/{edition_id}/segments'): 'workbench_text.ts:loadRows',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}'): 'workbench_text.ts:renderRow',
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals'): 'alignment_proposals.ts:refresh',
+    (
+        'GET',
+        '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals',
+    ): 'alignment_proposals.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/external-reviews'): 'external_reviews.ts:load',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history'): 'workbench_inspector.ts:events',
     # The passage's History lists the same revisions.
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history-page'): 'translation_versions.ts:refresh',
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/source-evidence'): 'golden_edition.ts:showSourceEvidence',
+    (
+        'GET',
+        '/api/editions/{edition_id}/segments/{segment_id}/history-page',
+    ): 'translation_versions.ts:refresh',
+    (
+        'GET',
+        '/api/editions/{edition_id}/segments/{segment_id}/source-evidence',
+    ): 'golden_edition.ts:showSourceEvidence',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/versions'): 'translation_versions.ts:refresh',
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison'): 'translation_versions.ts:card',
-    ('GET', '/api/editions/{edition_id}/segments/{segment_id}/word-draft'): 'passage_conversation.ts:wordDraftControl',
+    (
+        'GET',
+        '/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison',
+    ): 'translation_versions.ts:card',
+    (
+        'GET',
+        '/api/editions/{edition_id}/segments/{segment_id}/word-draft',
+    ): 'passage_conversation.ts:wordDraftControl',
     ('GET', '/api/editions/{edition_id}/summary'): 'management.ts:duplicate',
     ('GET', '/api/editions/{edition_id}/unresolved'): 'workbench_text.ts:moveFinding',
     ('GET', '/api/execution/preflight'): 'main.ts:renderChipPanel',
@@ -75,7 +92,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/library/token-usage'): 'model_catalog.ts:modelsPanel',
     ('GET', '/api/library/waiting'): 'library_browser.ts:loadWaiting',
     ('GET', '/api/memory'): 'words.ts:selectionAnswers',
-    # The app sends a write again with its operation ID and gets the retained receipt (as Mark project Ready does).
+    # The app sends a write again with its operation ID and gets the retained receipt (as Mark project Ready
+    # does).
     ('GET', '/api/operations/{operation_id}'): 'project_ready.ts:approve',
     ('GET', '/api/phonetic-drafts/{draft_id}'): 'phonetic_editing.ts:load',
     ('GET', '/api/policies'): 'policies.ts:sharedCollections',
@@ -115,8 +133,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/projects/{project_id}/publications'): 'publications.ts:refresh',
     ('GET', '/api/projects/{project_id}/ready'): 'project_ready.ts:check',
     ('GET', '/api/projects/{project_id}/research'): 'research.ts:refresh',
-    # External review (the review-* protocol) is how an agent reviews a draft; a person uses the app's own review.
-    # Each passage's Review shows the external review records of every run.
+    # External review (the review-* protocol) is how an agent reviews a draft; a person uses the app's own
+    # review. Each passage's Review shows the external review records of every run.
     ('GET', '/api/projects/{project_id}/review-runs'): 'external_reviews.ts:load',
     ('GET', '/api/projects/{project_id}/search'): 'main.ts:passages',
     ('GET', '/api/projects/{project_id}/source-drafts'): 'editorial.ts:variant',
@@ -155,7 +173,10 @@ HUMAN_CALLERS = {
     ('GET', '/api/source-editions/{source_id}/phonetics'): 'viewport.ts:readWindow',
     # The phonetic editor read includes the current revision.
     ('GET', '/api/source-editions/{source_id}/phonetics/{segment_id}'): 'phonetic_editing.ts:phoneticEditor',
-    ('GET', '/api/source-editions/{source_id}/phonetics/{segment_id}/editor'): 'phonetic_editing.ts:phoneticEditor',
+    (
+        'GET',
+        '/api/source-editions/{source_id}/phonetics/{segment_id}/editor',
+    ): 'phonetic_editing.ts:phoneticEditor',
     ('GET', '/api/sources/{version_id}'): 'main.ts:projectMatch',
     ('GET', '/api/sources/{version_id}/lineage'): 'management.ts:lineage',
     ('GET', '/api/sources/{version_id}/segments/{segment_id}'): 'main.ts:projectMatch',
@@ -197,20 +218,50 @@ HUMAN_CALLERS = {
     ('POST', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedPanel',
     ('POST', '/api/editions/{edition_id}/reading-window'): 'viewport.ts:readWindow',
     ('POST', '/api/editions/{edition_id}/review-again'): 'main.ts:reviewAgain',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals'): 'workbench_inspector.ts:footerReady',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/commit'): 'workbench_inspector.ts:alignmentPanel',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals',
+    ): 'workbench_inspector.ts:footerReady',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/commit',
+    ): 'workbench_inspector.ts:alignmentPanel',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'workbench_inspector.ts:requestFix',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions'): 'workbench_inspector.ts:useMemorySuggestion',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}'): 'passage_conversation.ts:decidePoint',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions',
+    ): 'workbench_inspector.ts:useMemorySuggestion',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}',
+    ): 'passage_conversation.ts:decidePoint',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/ready'): 'passage_ready.ts:once',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}'): 'workbench_inspector.ts:restoreRevision',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/reuse'): 'workbench_inspector.ts:researchPanel',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens'): 'workbench_text.ts:editWordBoundaries',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt'): 'workbench_inspector.ts:alignmentPanel',
-    # A person settles a translator's questions with Keep the wording on their point in Review (#416); an agent's
-    # resolution also keeps its investigation as a source note.
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve'): 'passage_conversation.ts:decidePoint',
-    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/word-draft'): 'passage_conversation.ts:wordDraftControl',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}',
+    ): 'workbench_inspector.ts:restoreRevision',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/reuse',
+    ): 'workbench_inspector.ts:researchPanel',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/source-tokens',
+    ): 'workbench_text.ts:editWordBoundaries',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt',
+    ): 'workbench_inspector.ts:alignmentPanel',
+    # A person settles a translator's questions with Keep the wording on their point in Review (#416); an
+    # agent's resolution also keeps its investigation as a source note.
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve',
+    ): 'passage_conversation.ts:decidePoint',
+    (
+        'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/word-draft',
+    ): 'passage_conversation.ts:wordDraftControl',
     ('POST', '/api/golden-editions'): 'golden_edition.ts:start',
     ('POST', '/api/golden-editions/{preparation_id}/control'): 'golden_edition.ts:control',
     ('POST', '/api/golden-editions/{preparation_id}/reading/clear'): 'golden_deck.ts:undo',
@@ -232,7 +283,8 @@ HUMAN_CALLERS = {
     ('POST', '/api/projects/policy-setup'): 'policy_imports.ts:importPolicies',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/reattach'): 'editorial.ts:reattach',
     ('POST', '/api/projects/{project_id}/annotations/{annotation_id}/variant-draft'): 'editorial.ts:variant',
-    # A person attaches a source's reading to a passage as a Research reference note with its bibliography reference.
+    # A person attaches a source's reading to a passage as a Research reference note with its bibliography
+    # reference.
     ('POST', '/api/projects/{project_id}/concordance/records'): 'thread_composer.ts:submit',
     ('POST', '/api/projects/{project_id}/editions'): 'management.ts:addEdition',
     ('POST', '/api/projects/{project_id}/glossary/collections'): 'glossary_pane.ts:create',
@@ -265,7 +317,10 @@ HUMAN_CALLERS = {
     # A person corrects the English in the passage; accepting it makes the revision.
     ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/corrections'): 'drafts.ts:flush',
     # Another person checks the passage in Review: Keep the wording or Ask the translator.
-    ('POST', '/api/review-runs/{run_id}/segments/{segment_id}/verifications'): 'passage_conversation.ts:decidePoint',
+    (
+        'POST',
+        '/api/review-runs/{run_id}/segments/{segment_id}/verifications',
+    ): 'passage_conversation.ts:decidePoint',
     # A person's review is theirs (You); it needs no execution session.
     ('POST', '/api/review-runs/{run_id}/sessions'): 'passage_conversation.ts:decidePoint',
     ('POST', '/api/settings/models/refresh'): 'model_catalog.ts:update',
@@ -275,12 +330,27 @@ HUMAN_CALLERS = {
     # Edit source, then Finish and translate, derives the corrected source edition.
     ('POST', '/api/source-editions/{source_id}/derive'): 'source_editor.ts:preview',
     ('POST', '/api/source-editions/{source_id}/drafts/open'): 'places/source.ts:sourceDraft',
-    ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/candidates/accept'): 'phonetic_editing.ts:phoneticEditor',
-    ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/accept'): 'phonetic_editing.ts:accept',
-    ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/recover'): 'phonetic_editing.ts:load',
-    ('POST', '/api/source-editions/{source_id}/phonetics/{segment_id}/generate'): 'phonetic_editing.ts:phoneticEditor',
+    (
+        'POST',
+        '/api/source-editions/{source_id}/phonetics/{segment_id}/candidates/accept',
+    ): 'phonetic_editing.ts:phoneticEditor',
+    (
+        'POST',
+        '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/accept',
+    ): 'phonetic_editing.ts:accept',
+    (
+        'POST',
+        '/api/source-editions/{source_id}/phonetics/{segment_id}/draft/recover',
+    ): 'phonetic_editing.ts:load',
+    (
+        'POST',
+        '/api/source-editions/{source_id}/phonetics/{segment_id}/generate',
+    ): 'phonetic_editing.ts:phoneticEditor',
     # Word boundaries shows the passage's word grouping and saves a corrected one.
-    ('POST', '/api/sources/{version_id}/segments/{segment_id}/tokenize'): 'workbench_text.ts:editWordBoundaries',
+    (
+        'POST',
+        '/api/sources/{version_id}/segments/{segment_id}/tokenize',
+    ): 'workbench_text.ts:editWordBoundaries',
     ('PUT', '/api/account/library'): 'backups.ts:renderStatus',
     ('PUT', '/api/appearance/preferences'): 'appearance.ts:writeLayer',
     ('PUT', '/api/appearance/presets/{preset_id}'): 'appearance.ts:presetDialog',
@@ -312,8 +382,14 @@ HUMAN_CALLERS = {
     ('PUT', '/api/source-editions/{source_id}/phonetic-exceptions'): 'phonetic_editing.ts:exceptions',
     # The editor saves through phonetic draft acceptance.
     ('PUT', '/api/source-editions/{source_id}/phonetics/{segment_id}'): 'phonetic_editing.ts:accept',
-    ('PUT', '/api/source-editions/{source_id}/phonetics/{segment_id}/draft'): 'phonetic_editing.ts:flushDraft',
-    ('PUT', '/api/sources/{version_id}/segments/{segment_id}/formatting'): 'workbench_text.ts:changeFormatting',
+    (
+        'PUT',
+        '/api/source-editions/{source_id}/phonetics/{segment_id}/draft',
+    ): 'phonetic_editing.ts:flushDraft',
+    (
+        'PUT',
+        '/api/sources/{version_id}/segments/{segment_id}/formatting',
+    ): 'workbench_text.ts:changeFormatting',
 }
 
 OWNER_EXCEPTIONS = {
@@ -327,8 +403,14 @@ OWNER_EXCEPTIONS = {
     ('POST', '/auth/tokens'): 'Only a human can create a legacy agent credential.',
     ('GET', '/login'): 'Password sign-in page.',
     ('POST', '/auth/login'): 'Password sign-in.',
-    ('POST', '/auth/logout'): "Closes the browser's password session. Agents revoke their own credential through /auth/tokens.",
-    ('POST', '/api/projects/{project_id}/ready'): 'Only a person can grant project Ready (project_ready.ts:approve).',
+    (
+        'POST',
+        '/auth/logout',
+    ): "Closes the browser's password session. Agents revoke their own credential through /auth/tokens.",
+    (
+        'POST',
+        '/api/projects/{project_id}/ready',
+    ): 'Only a person can grant project Ready (project_ready.ts:approve).',
     ('GET', '/openapi.json'): 'Native HTTP schema.',
     ('HEAD', '/openapi.json'): 'Native HTTP schema.',
     ('GET', '/{path:path}'): 'Browser application shell.',
@@ -388,15 +470,19 @@ def test_each_route_has_agent_and_human_coverage(route_apps):
     named_writes = {(write.method, write.path): name for name, write in agent_cli._WRITES.items()}
     assert len(named_writes) == len(agent_cli._WRITES)
     named_review = {
-        (method, path): name for name, (method, path, _, _) in agent_review.COMMANDS.items()
+        (method, path): name
+        for name, (method, path, _, _) in agent_review.COMMANDS.items()
         if (method, path) not in OWNER_EXCEPTIONS
     }
     named = AGENT_OPERATIONS | named_writes | named_review
     assert len(named) == len(AGENT_OPERATIONS) + len(named_writes) + len(named_review)
     assert not (named.keys() - registered.keys())
     assert not (named.keys() & OWNER_EXCEPTIONS.keys())
-    reads = {(method, path): 'api-get' for method, path in registered
-             if method == 'GET' and path.startswith('/api/') and (method, path) not in OWNER_EXCEPTIONS}
+    reads = {
+        (method, path): 'api-get'
+        for method, path in registered
+        if method == 'GET' and path.startswith('/api/') and (method, path) not in OWNER_EXCEPTIONS
+    }
     agent_routes = (reads | named).keys() | OWNER_EXCEPTIONS.keys()
     assert not (registered.keys() - agent_routes), sorted(registered.keys() - agent_routes)
 
@@ -418,5 +504,9 @@ def test_each_route_has_agent_and_human_coverage(route_apps):
         if operation_id is not None:
             expected = 'required' if operation_id.field_info.is_required() else 'optional'
         assert write.operation_id == expected
-        assert set(write.query) == {p.name for p in route.dependant.query_params if not p.field_info.is_required()}
-        assert set(write.required_query) == {p.name for p in route.dependant.query_params if p.field_info.is_required()}
+        assert set(write.query) == {
+            p.name for p in route.dependant.query_params if not p.field_info.is_required()
+        }
+        assert set(write.required_query) == {
+            p.name for p in route.dependant.query_params if p.field_info.is_required()
+        }

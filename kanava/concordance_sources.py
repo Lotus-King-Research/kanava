@@ -1,4 +1,5 @@
 """Persistent GitHub corpus connections and background synchronization."""
+
 from __future__ import annotations
 
 import fcntl
@@ -28,8 +29,10 @@ def github_repository(url):
             parts = urlsplit(value)
         except ValueError:
             fail("CONCORDANCE_INPUT", "Use the root URL of a GitHub repository.")
-        if not ((parts.scheme in {"http", "https"} and parts.netloc.lower() == "github.com")
-                or (parts.scheme == "ssh" and parts.netloc.lower() == "git@github.com")):
+        if not (
+            (parts.scheme in {"http", "https"} and parts.netloc.lower() == "github.com")
+            or (parts.scheme == "ssh" and parts.netloc.lower() == "git@github.com")
+        ):
             fail("CONCORDANCE_INPUT", "Use the root URL of a GitHub repository.")
         slug = parts.path.strip("/")
     slug = slug.lower().removesuffix(".git")
@@ -62,16 +65,31 @@ class ConcordanceSources:
             if request.project_id is not None:
                 self.repo.entity(db, request.project_id, kind="project")
             if shared and repository == shared.lower():
-                return {"repository": shared, "url": "https://github.com/" + shared, "shared": True, "state": "ready"}
-            value = {"source_id": source_id, "repository": repository, "url": "https://github.com/" + repository,
-                     "organization": False, "projects": [], "state": "queued", "next_check_at": 0}
+                return {
+                    "repository": shared,
+                    "url": "https://github.com/" + shared,
+                    "shared": True,
+                    "state": "ready",
+                }
+            value = {
+                "source_id": source_id,
+                "repository": repository,
+                "url": "https://github.com/" + repository,
+                "organization": False,
+                "projects": [],
+                "state": "queued",
+                "next_check_at": 0,
+            }
             existing = db.execute("SELECT 1 FROM entities WHERE id=?", (source_id,)).fetchone()
             if existing:
                 value, version = self.repo.entity(db, source_id, kind=KIND)
             else:
                 version = 0
-            updated = value | ({"organization": True} if request.project_id is None else
-                               {"projects": sorted(set(value["projects"]) | {request.project_id})})
+            updated = value | (
+                {"organization": True}
+                if request.project_id is None
+                else {"projects": sorted(set(value["projects"]) | {request.project_id})}
+            )
             if updated["state"] == "failed":
                 updated.update(state="queued", next_check_at=0)
             if not version or updated != value:
@@ -89,7 +107,9 @@ class ConcordanceSources:
         if project_id is not None:
             rows = [row for row in rows if row["organization"] or project_id in row["projects"]]
         if SHARED_PROJECT.get():
-            rows = [{**row, "projects": [project_id] if project_id in row["projects"] else []} for row in rows]
+            rows = [
+                {**row, "projects": [project_id] if project_id in row["projects"] else []} for row in rows
+            ]
         return sorted(rows, key=lambda row: row["repository"])
 
     def paths(self, project_id):
@@ -134,8 +154,13 @@ class ConcordanceSources:
         with self.repo.connection() as db:
             rows = self.repo.entities(db, KIND)
         checked_at = time()
-        due = [row for row in rows if row["state"] == "syncing" or row["next_check_at"] <= checked_at or (
-            row["state"] == "ready" and not (self.root / row["source_id"] / INDEX_NAME).is_file())]
+        due = [
+            row
+            for row in rows
+            if row["state"] == "syncing"
+            or row["next_check_at"] <= checked_at
+            or (row["state"] == "ready" and not (self.root / row["source_id"] / INDEX_NAME).is_file())
+        ]
         if not due:
             return False
         source = min(due, key=lambda row: (row["next_check_at"], row["source_id"]))
@@ -146,12 +171,28 @@ class ConcordanceSources:
             self.repo.put_entity(db, source_id, KIND, source, version)
         try:
             snapshot = self._sync(source)
-            update = {"state": "ready", "error": None, "snapshot": {key: snapshot[key] for key in (
-                "source_revision", "corpus_revision", "documents", "update_mode", "documents_indexed", "index_seconds")}}
+            update = {
+                "state": "ready",
+                "error": None,
+                "snapshot": {
+                    key: snapshot[key]
+                    for key in (
+                        "source_revision",
+                        "corpus_revision",
+                        "documents",
+                        "update_mode",
+                        "documents_indexed",
+                        "index_seconds",
+                    )
+                },
+            }
         except KanavaError as exc:
             update = {"state": "failed", "error": exc.payload()}
         except Exception:
-            update = {"state": "failed", "error": {"code": "CONCORDANCE_SYNC", "message": "The corpus update failed."}}
+            update = {
+                "state": "failed",
+                "error": {"code": "CONCORDANCE_SYNC", "message": "The corpus update failed."},
+            }
         with self.repo.transaction() as db:
             latest, version = self.repo.entity(db, source_id, kind=KIND)
             updated = latest | update | {"checked_at": now(), "next_check_at": int(time()) + CHECK_INTERVAL}

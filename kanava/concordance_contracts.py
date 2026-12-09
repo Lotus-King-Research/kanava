@@ -43,7 +43,9 @@ class ConcordanceTest(Model):
         if self.kind == "witness" and self.sequence:
             raise ValueError("A witness test aligns the submitted passage around its focus.")
         if self.kind == "construction" and (
-            not self.sequence or self.sequence[0].gap is not None or self.sequence[-1].gap is not None
+            not self.sequence
+            or self.sequence[0].gap is not None
+            or self.sequence[-1].gap is not None
             or not any(atom.form or atom.lemma or atom.particle for atom in self.sequence)
         ):
             raise ValueError("A construction needs a Tibetan anchor and must start and end with a match.")
@@ -71,11 +73,19 @@ class ConcordanceQuery(Model):
     focus_start: Offset | None = None
     scope: ConcordanceScope = Field(default_factory=ConcordanceScope)
     tests: list[ConcordanceTest] = Field(default_factory=list, max_length=5)
-    complementary_tests: list[ConcordanceTest] = Field(default_factory=list, max_length=3,
-        description="Alternative evidence searches that can add up to two distinct hits to the shared result budget.")
+    complementary_tests: list[ConcordanceTest] = Field(
+        default_factory=list,
+        max_length=3,
+        description=(
+            "Alternative evidence searches that can add up to two distinct hits to the shared result budget."
+        ),
+    )
     limit: Annotated[int, Field(ge=1, le=5)] = 5
-    prefer_independent_usage: bool = Field(default=False, strict=True,
-        description="Rank distinct construction contexts before occurrences that repeat the target line.")
+    prefer_independent_usage: bool = Field(
+        default=False,
+        strict=True,
+        description="Rank distinct construction contexts before occurrences that repeat the target line.",
+    )
 
     @model_validator(mode="after")
     def valid_query(self):

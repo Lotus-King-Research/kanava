@@ -43,9 +43,11 @@ def test_mtp_framing_preserves_first_empty_object():
 
 
 def test_dtg_wrappers_empty_and_nonnumeric_source_order():
-    text = (
-        header()
-        + '# Work\n\n## Chapter 1\n\n<a id="dtg-002661"></a>\n\n<!-- pair: DTG-002661 | golden: A | roles: main_text | part: chapter-01 | format: verse -->\n ཀ \n\n<!-- /pair -->\n\n<a id="dtg-000011"></a>\n\n<!-- pair: DTG-000011 | golden: B | roles: joined_anchor | part: chapter-01 | format: prose -->\n\n<!-- /pair -->\n'
+    text = header() + (
+        '# Work\n\n## Chapter 1\n\n<a id="dtg-002661"></a>\n\n<!-- pair: DTG-002661 | golden: A | roles: '
+        'main_text | part: chapter-01 | format: verse -->\n ཀ \n\n<!-- /pair -->\n\n<a id="dtg-000011"></'
+        'a>\n\n<!-- pair: DTG-000011 | golden: B | roles: joined_anchor | part: chapter-01 | format: '
+        'prose -->\n\n<!-- /pair -->\n'
     )
     _, pairs, _ = containers(text, "source.md", "root-v1", source=True)
     assert [p["id"] for p in pairs] == ["DTG-002661", "DTG-000011"]
@@ -218,7 +220,11 @@ def test_rehashed_image_substitution_rejected(packages):
 
 
 def pointer_for(raw, size=None):
-    return f"version https://git-lfs.github.com/spec/v1\noid sha256:{digest(raw)}\nsize {len(raw) if size is None else size}\n".encode()
+    return (
+        "version https://git-lfs.github.com/spec/v1\n"
+        f"oid sha256:{digest(raw)}\n"
+        f"size {len(raw) if size is None else size}\n"
+    ).encode()
 
 
 def put_cache(repo, oid, raw):

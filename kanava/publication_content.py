@@ -6,16 +6,24 @@ SOURCE_AT_IMPORT = Path(__file__).read_bytes()
 
 
 def draft_status(document, scope=None):
-    """What keeps a draft from being final, in the word Publish uses: problems (weak spots E2). `scope` says which
-    passages a preview page counts."""
+    (
+        """What keeps a draft from being final, in the word Publish uses: problems (weak spots E2). """
+        "`scope` says which\n"
+        "passages a preview page counts."
+    )
     count = len(document.diagnostics)
     problems = f"{count} problem{'' if count == 1 else 's'}" if count else "no problems"
     return f"{problems} for a final publication{' ' + scope if scope else ''}."
 
 
 def object_identity(content):
-    return " · ".join([content.external_pair_id, *(content.roles or [content.role]),
-                       *([content.kind.capitalize() + " source object"] if content.kind != "text" else [])])
+    return " · ".join(
+        [
+            content.external_pair_id,
+            *(content.roles or [content.role]),
+            *([content.kind.capitalize() + " source object"] if content.kind != "text" else []),
+        ]
+    )
 
 
 def note_segment(data, segments):
@@ -26,8 +34,12 @@ def note_segment(data, segments):
 
 
 def note_order_fields(data, segment_id):
-    return (segment_id, data['type'], data.get('parent_annotation_id'),
-            data.get('created_at') or data.get('updated_at', ''))
+    return (
+        segment_id,
+        data['type'],
+        data.get('parent_annotation_id'),
+        data.get('created_at') or data.get('updated_at', ''),
+    )
 
 
 def order_note_ids(notes):

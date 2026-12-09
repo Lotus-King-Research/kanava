@@ -4,6 +4,7 @@ This is a request-scoped optimization: no mutable policy defaults are cached as
 historical facts. Matching remains literal, case-sensitive Unicode substring
 matching, including overlapping terms and aliases, in collection order.
 """
+
 from __future__ import annotations
 
 import re
@@ -43,9 +44,15 @@ class PolicyMatcher:
         prefixes = {}
         for term in sorted(terms):
             prefixes.setdefault(term[:4], []).append(term[4:])
-        expression = '|'.join(re.escape(prefix) + '(?:' + '|'.join(re.escape(suffix) for suffix in suffixes) + ')'
-                              for prefix, suffixes in prefixes.items())
-        self.gate = re.compile(expression) if expression and len(expression) <= 65536 and len(prefixes) <= 128 else None
+        expression = '|'.join(
+            re.escape(prefix) + '(?:' + '|'.join(re.escape(suffix) for suffix in suffixes) + ')'
+            for prefix, suffixes in prefixes.items()
+        )
+        self.gate = (
+            re.compile(expression)
+            if expression and len(expression) <= 65536 and len(prefixes) <= 128
+            else None
+        )
         self.suffix_output = [0] * len(self.nodes)
         queue = deque(self.nodes[0].values())
         while queue:
@@ -57,16 +64,25 @@ class PolicyMatcher:
                     fallback = self.failure[fallback]
                 fallback = self.nodes[fallback].get(char, 0)
                 self.failure[child] = fallback
-                self.suffix_output[child] = fallback if self.outputs[fallback] else self.suffix_output[fallback]
+                self.suffix_output[child] = (
+                    fallback if self.outputs[fallback] else self.suffix_output[fallback]
+                )
         self.semantic_entries = [semantic_entry(entry) for entry in self.entries]
-        self.static = {'baseline': deepcopy(snapshot['baseline']), 'language': snapshot['target_language'],
-                       'reference_dictionaries': deepcopy(snapshot.get('reference_dictionaries')),
-                       'guidelines': [{'precedence': item['precedence'], 'sections': deepcopy(item['sections'])}
-                                      for item in snapshot['guidelines']]}
+        self.static = {
+            'baseline': deepcopy(snapshot['baseline']),
+            'language': snapshot['target_language'],
+            'reference_dictionaries': deepcopy(snapshot.get('reference_dictionaries')),
+            'guidelines': [
+                {'precedence': item['precedence'], 'sections': deepcopy(item['sections'])}
+                for item in snapshot['guidelines']
+            ],
+        }
         self.fingerprints = OrderedDict()
         self.sources = OrderedDict()
         self.lock = RLock()
-        self.semantic_key = digest(json_bytes({**self.static, 'entries': sorted(self.semantic_entries, key=json_bytes)}))
+        self.semantic_key = digest(
+            json_bytes({**self.static, 'entries': sorted(self.semantic_entries, key=json_bytes)})
+        )
 
     def matched_indices(self, source):
         if not self.entries or self.gate is not None and self.gate.search(source) is None:
@@ -99,7 +115,9 @@ class PolicyMatcher:
         return value
 
     def equivalent(self, other, source):
-        return self.semantic_key == other.semantic_key or self.fingerprint(source) == other.fingerprint(source)
+        return self.semantic_key == other.semantic_key or self.fingerprint(source) == other.fingerprint(
+            source
+        )
 
     def _fingerprint(self, source):
         indices = self.matched_indices(source)

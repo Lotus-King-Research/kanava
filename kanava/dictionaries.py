@@ -45,7 +45,9 @@ INDEX_PROFILE = {
     "entry_identity": "one-based logical CSV row including header",
     "query": "literal case-sensitive equality/substrings; trigram candidate index",
     "fts_detail": "column",
-    "duplicate_headwords": "retain each row; upstream compatibility result may collapse duplicate partial-match keys",
+    "duplicate_headwords": (
+        "retain each row; upstream compatibility result may collapse duplicate partial-match keys"
+    ),
 }
 
 
@@ -139,7 +141,8 @@ class IndexedPadma(DictionaryLookup):
         clauses, args = [], []
         if partial_match or description_match:
             if len(query) >= 3:
-                # A single trigram is supported with FTS detail=column. Exact literal filtering is authoritative.
+                # A single trigram is supported with FTS detail=column. Exact literal filtering is
+                # authoritative.
                 term = query[:3].replace('"', '""')
                 clauses.append("entry_no IN (SELECT rowid FROM search WHERE search MATCH ?)")
                 args.append(f'{column}:"{term}"')
@@ -227,7 +230,9 @@ class Dictionaries:
                     "package_commit": "eae8cd6aae13931f8744ca2970b12050323e6545",
                     "pyewts_version": "0.2.0",
                     "resources": resources,
-                    "query_normalization": "upstream trim; auto Wylie conversion adds final tsheg; source is never normalized",
+                    "query_normalization": (
+                        "upstream trim; auto Wylie conversion adds final tsheg; source is never normalized"
+                    ),
                     "literal_matching": True,
                     "duplicate_entries": "all original row identities retained",
                 },
@@ -522,10 +527,14 @@ class Dictionaries:
         count, skipped = 0, 0
         try:
             with sqlite3.connect(index) as db:
-                db.executescript("""PRAGMA journal_mode=OFF;
-                    CREATE TABLE entries(entry_no INTEGER PRIMARY KEY,headword TEXT NOT NULL,definition TEXT NOT NULL);
-                    CREATE INDEX headwords ON entries(headword);
-                    CREATE VIRTUAL TABLE search USING fts5(headword,definition,content='entries',content_rowid='entry_no',tokenize='trigram',detail='column');""")
+                db.executescript(
+                    "PRAGMA journal_mode=OFF;\n"
+                    "                    CREATE TABLE entries(entry_no INTEGER PRIMARY KEY,headword TEXT NOT "
+                    "NULL,definition TEXT NOT NULL);\n"
+                    "                    CREATE INDEX headwords ON entries(headword);\n"
+                    "                    CREATE VIRTUAL TABLE search USING fts5(headword,definition,"
+                    "content='entries',content_rowid='entry_no',tokenize='trigram',detail='column');"
+                )
                 with self.tsv_stream(raw_path) as stream:
                     csv.field_size_limit(MAX_EXPANDED)
                     reader = csv.reader(stream, delimiter="\t", strict=True)
@@ -568,7 +577,9 @@ class Dictionaries:
                 db.execute("INSERT INTO search(search) VALUES('optimize')")
                 db.commit()
                 if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    fail("INTEGRITY_CHECK_FAILED", "The new dictionary index failed its integrity check.", 500)
+                    fail(
+                        "INTEGRITY_CHECK_FAILED", "The new dictionary index failed its integrity check.", 500
+                    )
             index_hash, index_bytes = self.files.put(index)
             return index_hash, index_bytes, count, skipped
         except (UnicodeError, csv.Error, zipfile.BadZipFile, sqlite3.Error) as exc:
@@ -666,7 +677,10 @@ class Dictionaries:
                         Diagnostic(
                             code="DICTIONARY_EMPTY_ROWS",
                             path=label,
-                            message=f"{skipped} rows without a headword/description were excluded; raw data is retained.",
+                            message=(
+                                f"{skipped} rows without a headword/description were excluded; "
+                                "raw data is retained."
+                            ),
                             severity="notice",
                         )
                     )
@@ -724,9 +738,12 @@ class Dictionaries:
         finally:
             raw_path.unlink(missing_ok=True)
 
-    def search_in(self, db, query, *, sources=None, mode="exact", catalog_id=None, limit=50, offset=0, project_id=None):
+    def search_in(
+        self, db, query, *, sources=None, mode="exact", catalog_id=None, limit=50, offset=0, project_id=None
+    ):
         from .dictionary_access import constrain
         from .storage import AUDIT_ACTOR
+
         if project_id is not None or AUDIT_ACTOR.get() == 'agent':
             sources = constrain(self.r, db, project_id, sources)
         if mode not in {"exact", "partial", "description"} or not query.strip() or len(query) > 1000:
@@ -751,7 +768,10 @@ class Dictionaries:
                     {
                         "source_label": label,
                         "state": "not_in_catalog",
-                        "message": "Saved source is absent from this catalog. Its retained catalog/version remains available.",
+                        "message": (
+                            "Saved source is absent from this catalog. Its retained catalog/version remains "
+                            "available."
+                        ),
                     }
                 )
                 continue

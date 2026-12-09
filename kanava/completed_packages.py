@@ -140,7 +140,10 @@ class CompletedPackages:
                     if retained["package_sha256"] != fingerprint:
                         fail(
                             "COMPLETED_DUPLICATE_CHANGED",
-                            "This pinned work was already imported with different package content or passage links.",
+                            (
+                                "This pinned work was already imported with different package content or "
+                                "passage links."
+                            ),
                             409,
                         )
                     result = retained["result"]
@@ -179,9 +182,15 @@ class CompletedPackages:
                             "profile": "paired-text/2",
                             "package_ref": provenance,
                             "projection": (
-                                "golden texts remove one terminal LF; join LF within pairs; blank line between pairs"
-                                if m.adapter == "blazing-v1" else
-                                "exact adapter source payloads, including empty/whitespace objects; blank line between pairs"
+                                (
+                                    "golden texts remove one terminal LF; join LF within pairs; blank line "
+                                    "between pairs"
+                                )
+                                if m.adapter == "blazing-v1"
+                                else (
+                                    "exact adapter source payloads, including empty/whitespace objects; "
+                                    "blank line between pairs"
+                                )
                             ),
                             "source_container_ref": refs[m.source],
                         },
@@ -205,7 +214,9 @@ class CompletedPackages:
                     title=m.title,
                     original_import_id=original.import_id,
                     selected_source_edition_id=source_id,
-                    description="Imported reviewed working text; fine alignment and native review not performed.",
+                    description=(
+                        "Imported reviewed working text; fine alignment and native review not performed."
+                    ),
                     created_at=now(),
                     updated_at=now(),
                 )
@@ -219,7 +230,10 @@ class CompletedPackages:
                     if any(policy.get(k) != v for k, v in expected.items()):
                         fail(
                             "COMPLETED_POLICY_CHANGED",
-                            "The imported glossary or guidelines changed. Select the new collection revision.",
+                            (
+                                "The imported glossary or guidelines changed. Select the new collection "
+                                "revision."
+                            ),
                             409,
                         )
                 else:
@@ -240,14 +254,29 @@ class CompletedPackages:
                 self.r.save_setting(db, project_id, "glossary_selection", {"collection_id": policy_id}, 0)
                 if m.local_context:
                     local_id = key + "_instructions"
-                    self.s.policies.save_in(db, local_id, PolicyInput(
-                        name=m.title + " — project instructions", scope="project", scope_id=project_id,
-                        guidelines=Guidelines(context="\n\n".join(strict_text(checked["files"][p]) for p in m.local_context)),
-                    ), notify=False)
-                    self.r.record(db, local_id + "_provenance", "completed_policy", {
-                        "policy_id": local_id, "source_revision": m.source_revision,
-                        "input_refs": {p: refs[p] for p in m.local_context},
-                    })
+                    self.s.policies.save_in(
+                        db,
+                        local_id,
+                        PolicyInput(
+                            name=m.title + " — project instructions",
+                            scope="project",
+                            scope_id=project_id,
+                            guidelines=Guidelines(
+                                context="\n\n".join(strict_text(checked["files"][p]) for p in m.local_context)
+                            ),
+                        ),
+                        notify=False,
+                    )
+                    self.r.record(
+                        db,
+                        local_id + "_provenance",
+                        "completed_policy",
+                        {
+                            "policy_id": local_id,
+                            "source_revision": m.source_revision,
+                            "input_refs": {p: refs[p] for p in m.local_context},
+                        },
+                    )
                 edition = self.s.projects.add_edition_in(
                     db,
                     project_id,
@@ -326,7 +355,9 @@ class CompletedPackages:
                         policy_snapshot_ref=policy_ref,
                         updated_at=now(),
                     )
-                    self.s.editor.write_draft_in(db, draft)  # native persistence; deliberately no job callbacks
+                    self.s.editor.write_draft_in(
+                        db, draft
+                    )  # native persistence; deliberately no job callbacks
                     mappings.append(
                         {
                             "pair_id": pair["id"],
@@ -527,7 +558,10 @@ def audit_completed_packages(db):
             fail("BACKUP_INTEGRITY", "The completed package fingerprint differs from its retained input.")
         result = retained["result"]
         if len(result["mappings"]) != len(checked["pairs"]):
-            fail("BACKUP_INTEGRITY", "The completed package is missing links to the passages it created in Kanava.")
+            fail(
+                "BACKUP_INTEGRITY",
+                "The completed package is missing links to the passages it created in Kanava.",
+            )
         for sid, (mapping, pair) in enumerate(zip(result["mappings"], checked["pairs"], strict=True), 1):
             segment = db.execute(
                 "SELECT data FROM segments WHERE text_version_id=? AND segment_id=?",
@@ -537,12 +571,16 @@ def audit_completed_packages(db):
             if (
                 not segment
                 or json.loads(segment[0])["source_text"] != pair["source"]
-                or json.loads(segment[0]).get("source_content") != (contents[sid - 1].model_dump() if contents[sid - 1] else None)
+                or json.loads(segment[0]).get("source_content")
+                != (contents[sid - 1].model_dump() if contents[sid - 1] else None)
                 or mapping["pair_id"] != pair["id"]
                 or mapping["segment_id"] != sid
                 or baseline["extracted_payload"] != pair["target"]
             ):
-                fail("BACKUP_INTEGRITY", "A passage linked to the completed package differs from the original input.")
+                fail(
+                    "BACKUP_INTEGRITY",
+                    "A passage linked to the completed package differs from the original input.",
+                )
         expected_notes = {n["id"]: n for n in checked["notes"]}
         pairs_by_id = {p["id"]: p for p in checked["pairs"]}
         segments_by_pair = {p["id"]: i for i, p in enumerate(checked["pairs"], 1)}
@@ -562,5 +600,7 @@ def audit_completed_packages(db):
             if expected != json.loads(content(note["imported_note_ref"])):
                 fail("BACKUP_INTEGRITY", "An imported note lost its original identity/content.")
             paths = note_asset_paths(expected, pairs_by_id, checked["assets"])
-            if [(a["path"], a["bytes_ref"]) for a in note.get("assets", [])] != [(p, retained["file_refs"][p]) for p in paths]:
+            if [(a["path"], a["bytes_ref"]) for a in note.get("assets", [])] != [
+                (p, retained["file_refs"][p]) for p in paths
+            ]:
                 fail("BACKUP_INTEGRITY", "An imported note lost its retained resources.")

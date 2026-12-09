@@ -17,7 +17,16 @@ def register_job_routes(app, services):
     @app.get("/api/projects/{project_id}/jobs")
     def jobs(project_id: str):
         with r.connection() as db:
-            return [dict(row) for row in db.execute("SELECT id,run_id,kind,state,error,created_at,updated_at FROM jobs WHERE project_id=? ORDER BY created_at DESC", (project_id,))]
+            return [
+                dict(row)
+                for row in db.execute(
+                    (
+                        "SELECT id,run_id,kind,state,error,created_at,updated_at FROM jobs WHERE "
+                        "project_id=? ORDER BY created_at DESC"
+                    ),
+                    (project_id,),
+                )
+            ]
 
     @app.get("/api/jobs/{job_id}")
     def job_detail(job_id: str):
@@ -45,7 +54,12 @@ def register_job_routes(app, services):
                 except KanavaError:
                     providers[role] = None
         result = services.pipeline.cli.preflight(profile)
-        return {**result, "role": "translation", "provider": providers["translation"], "review_provider": providers["review"]}
+        return {
+            **result,
+            "role": "translation",
+            "provider": providers["translation"],
+            "review_provider": providers["review"],
+        }
 
 
 def register_job_usage_routes(app, services, histories):

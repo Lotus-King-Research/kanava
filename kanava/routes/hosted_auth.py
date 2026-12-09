@@ -17,13 +17,33 @@ from .static import DIST
 COOKIE = '__Host-kanava-session'
 # The Padma edge receives traffic from these Cloudflare origin-facing networks.
 # https://www.cloudflare.com/ips/
-_CLOUDFLARE_NETWORKS = tuple(ip_network(cidr) for cidr in (
-    '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '104.16.0.0/13', '104.24.0.0/14',
-    '108.162.192.0/18', '131.0.72.0/22', '141.101.64.0/18', '162.158.0.0/15', '172.64.0.0/13',
-    '173.245.48.0/20', '188.114.96.0/20', '190.93.240.0/20', '197.234.240.0/22', '198.41.128.0/17',
-    '2400:cb00::/32', '2405:8100::/32', '2405:b500::/32', '2606:4700::/32', '2803:f800::/32',
-    '2a06:98c0::/29', '2c0f:f248::/32',
-))
+_CLOUDFLARE_NETWORKS = tuple(
+    ip_network(cidr)
+    for cidr in (
+        '103.21.244.0/22',
+        '103.22.200.0/22',
+        '103.31.4.0/22',
+        '104.16.0.0/13',
+        '104.24.0.0/14',
+        '108.162.192.0/18',
+        '131.0.72.0/22',
+        '141.101.64.0/18',
+        '162.158.0.0/15',
+        '172.64.0.0/13',
+        '173.245.48.0/20',
+        '188.114.96.0/20',
+        '190.93.240.0/20',
+        '197.234.240.0/22',
+        '198.41.128.0/17',
+        '2400:cb00::/32',
+        '2405:8100::/32',
+        '2405:b500::/32',
+        '2606:4700::/32',
+        '2803:f800::/32',
+        '2a06:98c0::/29',
+        '2c0f:f248::/32',
+    )
+)
 
 
 def _login_address(request: Request) -> str:
@@ -62,7 +82,12 @@ def authenticate(accounts, request, *, session_only=False):
         fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
     if kind == 'agent':
         parts = authorization.split(' ', 1)
-        if len(parts) != 2 or parts[0].lower() != 'bearer' or not parts[1] or any(c.isspace() for c in parts[1]):
+        if (
+            len(parts) != 2
+            or parts[0].lower() != 'bearer'
+            or not parts[1]
+            or any(c.isspace() for c in parts[1])
+        ):
             fail('KANAVA_AUTHENTICATION_REQUIRED', 'Supply a valid agent bearer credential.', 401)
         token = parts[1]
     else:
@@ -72,7 +97,9 @@ def authenticate(accounts, request, *, session_only=False):
         fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
     request.scope['kanava.actor'] = 'agent' if kind == 'agent' else 'local-user'
     request.scope['kanava.account'] = account['id']
-    request.scope['kanava.credential_id'] = account.pop('legacy_credential_id', None) or account.get('credential', {}).get('id')
+    request.scope['kanava.credential_id'] = account.pop('legacy_credential_id', None) or account.get(
+        'credential', {}
+    ).get('id')
     return account
 
 
@@ -86,12 +113,18 @@ def register_auth_routes(app, accounts, authenticated):
         styles = sorted((DIST / 'assets').glob('*.css')) if (DIST / 'assets').is_dir() else []
         links = ''.join(f'<link rel="stylesheet" href="/assets/{p.name}">' for p in styles)
         notice = '<p role="alert">The username or password is incorrect.</p>' if error else ''
-        return HTMLResponse(f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>Sign in · Kanava</title>{links}<body><main style="max-width:24rem;margin:15vh auto;padding:24px">
-            <h1>Kanava</h1><form action="/auth/login" method="post">{notice}
-            <label class="field">Username<input name="username" autocomplete="username" required autofocus></label>
-            <label class="field">Password<input type="password" name="password" autocomplete="current-password" required></label>
-            <button class="primary" type="submit">Sign in</button></form></main></body></html>''')
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+            f'            <title>Sign in · Kanava</title>{links}<body>'
+            '<main style="max-width:24rem;margin:15vh auto;padding:24px">\n'
+            f'            <h1>Kanava</h1><form action="/auth/login" method="post">{notice}\n'
+            '            <label class="field">Username'
+            '<input name="username" autocomplete="username" required autofocus></label>\n'
+            '            <label class="field">Password<input type="password" name="password" '
+            'autocomplete="current-password" required></label>\n'
+            '            <button class="primary" type="submit">Sign in</button></form></main></body></html>'
+        )
 
     @app.post('/auth/login')
     async def login(request: Request):
@@ -102,20 +135,30 @@ def register_auth_routes(app, accounts, authenticated):
             fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
         is_json = request.headers.get('content-type', '').startswith('application/json')
         try:
-            data = json.loads(body) if is_json else {key: value[0] for key, value in parse_qs(body.decode()).items()}
+            data = (
+                json.loads(body)
+                if is_json
+                else {key: value[0] for key, value in parse_qs(body.decode()).items()}
+            )
         except (ValueError, UnicodeError):
             fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
         if not isinstance(data, dict):
             fail('LOGIN_REQUEST_INVALID', 'Invalid login request.', 400)
         try:
-            token = await asyncio.to_thread(accounts.login, str(data.get('username', '')), str(data.get('password', '')),
-                                            _login_address(request))
+            token = await asyncio.to_thread(
+                accounts.login,
+                str(data.get('username', '')),
+                str(data.get('password', '')),
+                _login_address(request),
+            )
         except KanavaError as exc:
             if not is_json and exc.status == 401:
                 return RedirectResponse('/login?error=true', status_code=303)
             raise
         response = JSONResponse({'signed_in': True}) if is_json else RedirectResponse('/', status_code=303)
-        response.set_cookie(COOKIE, token, max_age=7 * 86400, secure=True, httponly=True, samesite='strict', path='/')
+        response.set_cookie(
+            COOKIE, token, max_age=7 * 86400, secure=True, httponly=True, samesite='strict', path='/'
+        )
         return response
 
     @app.get('/auth/session')
@@ -158,7 +201,10 @@ def register_auth_routes(app, accounts, authenticated):
         try:
             value = AgentGrantInput.model_validate_json(body)
         except (ValueError, ValidationError):
-            fail('AGENT_CREDENTIAL_INVALID', 'Supply a label, existing library, and explicit persistence choice.')
+            fail(
+                'AGENT_CREDENTIAL_INVALID',
+                'Supply a label, existing library, and explicit persistence choice.',
+            )
         return accounts.issue_agent(account['id'], **value.model_dump())
 
     @app.delete('/auth/agents/{credential_id}')

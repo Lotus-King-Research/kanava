@@ -3,6 +3,7 @@
 The small memory_* index is rebuildable. Original records, not this index, remain
 history authority. Hashes describe the exact UTF-8 translated string, not JSON.
 """
+
 from __future__ import annotations
 
 from .errors import fail
@@ -10,8 +11,13 @@ from .integrity import digest
 from .people import name_versions
 from .storage import KANAVA_AUTOMATION
 
-_ROLES = {'local-user': 'reviewer', 'agent': 'agent', 'ai': 'translator', 'translator-ai': 'translator',
-          KANAVA_AUTOMATION: KANAVA_AUTOMATION}
+_ROLES = {
+    'local-user': 'reviewer',
+    'agent': 'agent',
+    'ai': 'translator',
+    'translator-ai': 'translator',
+    KANAVA_AUTOMATION: KANAVA_AUTOMATION,
+}
 
 
 def install_schema(db):
@@ -40,7 +46,9 @@ class TranslationVersions:
         actor = self.r.document(db, ref).get('actor') if ref else None
         if actor is not None:
             return _ROLES.get(actor, 'unknown')
-        return {'ai': 'translator', 'ai_annotation': 'translator', 'agent': 'agent'}.get(value.get('origin'), 'unknown')
+        return {'ai': 'translator', 'ai_annotation': 'translator', 'agent': 'agent'}.get(
+            value.get('origin'), 'unknown'
+        )
 
     def provenance_author(self, db, value, seen=None):
         seen = set() if seen is None else seen
@@ -54,12 +62,17 @@ class TranslationVersions:
             seen.add(ref)
             provenance = self.r.document(db, ref)
             imported = provenance.get('extracted_payload')
-            if (value.get('client_id') == 'completed-package-import' and isinstance(imported, dict)
-                    and imported.get('text') == self.text(value)):
+            if (
+                value.get('client_id') == 'completed-package-import'
+                and isinstance(imported, dict)
+                and imported.get('text') == self.text(value)
+            ):
                 return 'imported'
             source = provenance.get('memory_record_id') or provenance.get('pair_revision_id')
             if source:
-                indexed = db.execute('SELECT author FROM memory_versions WHERE record_id=?', (source,)).fetchone()
+                indexed = db.execute(
+                    'SELECT author FROM memory_versions WHERE record_id=?', (source,)
+                ).fetchone()
                 return indexed[0] if indexed else self.provenance_author(db, self.r.load(db, source), seen)
             if origin == 'accepted_suggestion':
                 proposals = [self.r.load(db, p) for p in provenance.get('proposal_ids', [])]
@@ -72,8 +85,10 @@ class TranslationVersions:
         return self.saved_by(db, value) if origin in {'human', 'agent'} else 'unknown'
 
     def sync(self, db):
-        marker = db.execute("SELECT value FROM metadata WHERE key='memory_versions_cursor' AND EXISTS "
-                            "(SELECT 1 FROM metadata WHERE key='memory_versions_authors_v2')").fetchone()
+        marker = db.execute(
+            "SELECT value FROM metadata WHERE key='memory_versions_cursor' AND EXISTS "
+            "(SELECT 1 FROM metadata WHERE key='memory_versions_authors_v2')"
+        ).fetchone()
         if marker is None:
             # Rebuild earlier authorship projections from the retained drafts and accepted revisions.
             db.execute("DELETE FROM memory_versions")
@@ -82,36 +97,71 @@ class TranslationVersions:
         through = db.execute('SELECT coalesce(max(rowid),0) FROM records').fetchone()[0]
         if after == through:
             return
-        rows = db.execute("SELECT rowid,id,kind FROM records WHERE rowid>? AND rowid<=? "
-                          "AND kind IN ('draft','pair_revision') ORDER BY rowid", (after, through))
+        rows = db.execute(
+            "SELECT rowid,id,kind FROM records WHERE rowid>? AND rowid<=? "
+            "AND kind IN ('draft','pair_revision') ORDER BY rowid",
+            (after, through),
+        )
         latest = {}
         for row in rows:
             value = self.r.load(db, row['id'], kind=row['kind'])
             key = (value['translation_edition_id'], value['segment_id'])
             if key not in latest:
-                latest[key] = db.execute('SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                                         'ORDER BY cursor DESC LIMIT 1', key).fetchone()
+                latest[key] = db.execute(
+                    'SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
+                    'ORDER BY cursor DESC LIMIT 1',
+                    key,
+                ).fetchone()
             previous = latest[key]
             text_hash = digest(self.text(value))
             changed = previous is None or previous['text_sha256'] != text_hash
             author = self.provenance_author(db, value) if changed else previous['author']
             kind, origin = row['kind'], value.get('origin', '')
             saved_by = self.saved_by(db, value)
-            activity = 'AI translation' if origin == 'ai' else 'Accepted revision' if kind == 'pair_revision' else 'Saved draft'
+            activity = (
+                'AI translation'
+                if origin == 'ai'
+                else 'Accepted revision'
+                if kind == 'pair_revision'
+                else 'Saved draft'
+            )
             if kind == 'draft' and value.get('provenance_ref'):
                 provenance = self.r.document(db, value['provenance_ref'])
                 activity = {'undo': 'Undo', 'redo': 'Redo'}.get(provenance.get('action'), activity)
-                activity = {'ai_annotation': 'AI annotation', 'accepted_suggestion': 'Applied suggestion',
-                            'memory_reuse': 'Reused translation'}.get(origin, activity)
+                activity = {
+                    'ai_annotation': 'AI annotation',
+                    'accepted_suggestion': 'Applied suggestion',
+                    'memory_reuse': 'Reused translation',
+                }.get(origin, activity)
             if kind == 'draft' and not changed and previous['activity'] == 'Accepted revision':
                 activity = 'Accepted checkpoint'
             ordinal = previous['ordinal'] + 1 if previous else 1
-            latest[key] = {'ordinal': ordinal, 'text_sha256': text_hash, 'author': author, 'activity': activity}
-            db.execute('INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                       (row['rowid'], row['id'], *key, value['text_version_id'], ordinal,
-                        text_hash, author, saved_by, activity, changed))
-        db.execute("INSERT INTO metadata VALUES('memory_versions_cursor',?) "
-                   'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (str(through),))
+            latest[key] = {
+                'ordinal': ordinal,
+                'text_sha256': text_hash,
+                'author': author,
+                'activity': activity,
+            }
+            db.execute(
+                'INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    row['rowid'],
+                    row['id'],
+                    *key,
+                    value['text_version_id'],
+                    ordinal,
+                    text_hash,
+                    author,
+                    saved_by,
+                    activity,
+                    changed,
+                ),
+            )
+        db.execute(
+            "INSERT INTO metadata VALUES('memory_versions_cursor',?) "
+            'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            (str(through),),
+        )
 
     def _target(self, db, edition_id, segment_id):
         edition = self.w.edition(db, edition_id)
@@ -122,18 +172,33 @@ class TranslationVersions:
         value = self.r.load(db, row['record_id'])
         text = self.text(value)
         if (value['translation_edition_id'], value['segment_id'], value['text_version_id'], digest(text)) != (
-                row['edition_id'], row['segment_id'], row['version_id'], row['text_sha256']):
+            row['edition_id'],
+            row['segment_id'],
+            row['version_id'],
+            row['text_sha256'],
+        ):
             fail('INTEGRITY_CHECK_FAILED', 'The history index differs from its retained translation.', 500)
         pair = 'target_text' in value
-        return {'record_id': row['record_id'], 'cursor': row['cursor'], 'version': row['ordinal'],
-                'kind': 'accepted' if pair else 'draft', 'text': text, 'text_sha256': digest(text),
-                'record_sha256': self.r.reference(db, row['record_id']),
-                'timestamp': value['created_at'] if pair else value['updated_at'],
-                'author': row['author'], 'saved_by': self.saved_by(db, value),
-                'activity': 'Edited in response to a note' if row['activity'] == 'AI annotation' else row['activity'],
-                'text_changed': bool(row['text_changed']), 'current': row['record_id'] == current_id,
-                'accepted_revision': value.get('revision'), 'draft_sequence': value.get('sequence'),
-                'marks': self.s.editor.retained_marks(db, value) if pair else value.get('marks', [])}
+        return {
+            'record_id': row['record_id'],
+            'cursor': row['cursor'],
+            'version': row['ordinal'],
+            'kind': 'accepted' if pair else 'draft',
+            'text': text,
+            'text_sha256': digest(text),
+            'record_sha256': self.r.reference(db, row['record_id']),
+            'timestamp': value['created_at'] if pair else value['updated_at'],
+            'author': row['author'],
+            'saved_by': self.saved_by(db, value),
+            'activity': 'Edited in response to a note'
+            if row['activity'] == 'AI annotation'
+            else row['activity'],
+            'text_changed': bool(row['text_changed']),
+            'current': row['record_id'] == current_id,
+            'accepted_revision': value.get('revision'),
+            'draft_sequence': value.get('sequence'),
+            'marks': self.s.editor.retained_marks(db, value) if pair else value.get('marks', []),
+        }
 
     def page(self, edition_id, segment_id, before=0, limit=20):
         if before < 0 or not 1 <= limit <= 50:
@@ -141,35 +206,53 @@ class TranslationVersions:
         with self.r.transaction() as db:
             edition = self._target(db, edition_id, segment_id)
             self.sync(db)
-            current = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
-                                 (edition_id, segment_id)).fetchone()
+            current = db.execute(
+                'SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)
+            ).fetchone()
             if current is None:
-                current = db.execute('SELECT record_id FROM heads WHERE edition_id=? AND segment_id=?',
-                                     (edition_id, segment_id)).fetchone()
+                current = db.execute(
+                    'SELECT record_id FROM heads WHERE edition_id=? AND segment_id=?',
+                    (edition_id, segment_id),
+                ).fetchone()
             current_id = current[0] if current else None
-            total = db.execute('SELECT count(*) FROM memory_versions WHERE edition_id=? AND segment_id=?',
-                               (edition_id, segment_id)).fetchone()[0]
-            rows = db.execute('SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                              'AND (?=0 OR cursor<?) ORDER BY cursor DESC LIMIT ?',
-                              (edition_id, segment_id, before, before, limit + 1)).fetchall()
-            return {'edition_id': edition_id, 'edition_name': edition.name, 'segment_id': segment_id,
-                    'total': total, 'current_id': current_id,
-                    'items': [self.describe(db, row, current_id) for row in rows[:limit]],
-                    'next_before': rows[limit - 1]['cursor'] if len(rows) > limit else None}
+            total = db.execute(
+                'SELECT count(*) FROM memory_versions WHERE edition_id=? AND segment_id=?',
+                (edition_id, segment_id),
+            ).fetchone()[0]
+            rows = db.execute(
+                'SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
+                'AND (?=0 OR cursor<?) ORDER BY cursor DESC LIMIT ?',
+                (edition_id, segment_id, before, before, limit + 1),
+            ).fetchall()
+            return {
+                'edition_id': edition_id,
+                'edition_name': edition.name,
+                'segment_id': segment_id,
+                'total': total,
+                'current_id': current_id,
+                'items': [self.describe(db, row, current_id) for row in rows[:limit]],
+                'next_before': rows[limit - 1]['cursor'] if len(rows) > limit else None,
+            }
 
     def comparison(self, edition_id, segment_id, record_id):
         with self.r.transaction() as db:
             self._target(db, edition_id, segment_id)
             self.sync(db)
-            row = db.execute('SELECT * FROM memory_versions WHERE record_id=? AND edition_id=? AND segment_id=?',
-                             (record_id, edition_id, segment_id)).fetchone()
+            row = db.execute(
+                'SELECT * FROM memory_versions WHERE record_id=? AND edition_id=? AND segment_id=?',
+                (record_id, edition_id, segment_id),
+            ).fetchone()
             if row is None:
                 fail('NOT_FOUND', 'This version does not belong to the selected translation pair.', 404)
-            previous = db.execute('SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                                  'AND cursor<? ORDER BY cursor DESC LIMIT 1',
-                                  (edition_id, segment_id, row['cursor'])).fetchone()
-            return {'version': self.describe(db, row, None),
-                    'previous': self.describe(db, previous, None) if previous else None}
+            previous = db.execute(
+                'SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
+                'AND cursor<? ORDER BY cursor DESC LIMIT 1',
+                (edition_id, segment_id, row['cursor']),
+            ).fetchone()
+            return {
+                'version': self.describe(db, row, None),
+                'previous': self.describe(db, previous, None) if previous else None,
+            }
 
 
 def register_routes(app, services):

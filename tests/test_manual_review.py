@@ -14,11 +14,28 @@ from kanava.storage import identity
 
 def checkpoint(s, eid, text='Edited words.', segment_id=1):
     state = s.editor.state(eid, segment_id)
-    draft = s.editor.save(eid, segment_id, DraftSave(client_id='test', operation_id=identity(), text=text,
-        expected_sequence=state['draft']['sequence'] if state['draft'] else 0, expected_parent_revision=state['head']['revision'],
-        alignment=state['head']['alignment']))
-    return s.editor.commit(eid, segment_id, DraftCommit(operation_id=identity(), expected_sequence=draft['sequence'],
-        expected_parent_revision=state['head']['revision'], reason='Human checkpoint'))
+    draft = s.editor.save(
+        eid,
+        segment_id,
+        DraftSave(
+            client_id='test',
+            operation_id=identity(),
+            text=text,
+            expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
+            expected_parent_revision=state['head']['revision'],
+            alignment=state['head']['alignment'],
+        ),
+    )
+    return s.editor.commit(
+        eid,
+        segment_id,
+        DraftCommit(
+            operation_id=identity(),
+            expected_sequence=draft['sequence'],
+            expected_parent_revision=state['head']['revision'],
+            reason='Human checkpoint',
+        ),
+    )
 
 
 def review_jobs(s):
@@ -29,8 +46,15 @@ def review_jobs(s):
 @pytest.mark.parametrize('second_action', ['complete', 'pause', 'invalid', 'pause_retry'])
 def test_queued_compatible_reviews_share_source_without_changing_job_controls(library, second_action):
     s, project, eid, _ = library
-    s.management.update_project(project['project']['project_id'], ProjectManage(operation_id=identity(), expected_version=1,
-        title='Batch review', processing={'mode': 'batch', 'batch_size': 2}))
+    s.management.update_project(
+        project['project']['project_id'],
+        ProjectManage(
+            operation_id=identity(),
+            expected_version=1,
+            title='Batch review',
+            processing={'mode': 'batch', 'batch_size': 2},
+        ),
+    )
     s.projects.ensure_words(project['source_edition']['active_text_version_id'], 2)
     request = s.translations.prepare([eid], 2, identity())
     response = response_for(request)
@@ -44,8 +68,11 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     if second_action == 'pause':
         fixture.during_call = lambda _: worker.control(second_job, 'pause')
     if second_action == 'pause_retry':
-        fixture.during_call = lambda _: worker.control(second_job, 'pause') if len(fixture.calls) == 2 else None
+        fixture.during_call = lambda _: (
+            worker.control(second_job, 'pause') if len(fixture.calls) == 2 else None
+        )
     if second_action in {'invalid', 'pause_retry'}:
+
         def break_companion(operation, value):
             if hasattr(value, 'items'):
                 value.items[1]['findings'][0]['source_token_ids'] = [999]
@@ -58,8 +85,10 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     context = fixture.calls[0][1]['context']
     assert {'whole_source', 'policy'} <= context['shared'].keys()
     assert [item['context']['pair'] for item in context['items']] == [first['revision'], second['revision']]
-    assert [({**context['shared'], **item['context']})['target_base']['draft_sequence'] for item in context['items']] == [
-                first['draft']['sequence'], second['draft']['sequence']]
+    assert [
+        ({**context['shared'], **item['context']})['target_base']['draft_sequence']
+        for item in context['items']
+    ] == [first['draft']['sequence'], second['draft']['sequence']]
     assert len(s.editor.state(eid, 1)['reviews']) == 1
     if second_action in {'pause', 'pause_retry'}:
         assert worker.detail(second_job)['job']['state'] == 'paused'
@@ -69,8 +98,14 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     if second_action == 'invalid':
         assert worker.detail(second_job)['job']['state'] == 'queued'
         assert len(s.editor.state(eid, 2)['reviews']) == 1
-        assert fixture.calls[-1][1]['context']['pair']['pair_revision_id'] == second['revision']['pair_revision_id']
-        assert fixture.calls[-1][1]['previous_attempt_diagnostics']['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
+        assert (
+            fixture.calls[-1][1]['context']['pair']['pair_revision_id']
+            == second['revision']['pair_revision_id']
+        )
+        assert (
+            fixture.calls[-1][1]['previous_attempt_diagnostics']['error']['code']
+            == 'ALIGNMENT_REFERENCE_INVALID'
+        )
         assert len(s.editor.state(eid, 1)['reviews']) == 1
     assert worker.run_next()
     assert worker.detail(second_job)['job']['state'] == 'completed'
@@ -91,7 +126,9 @@ def test_manual_checkpoint_automatically_reviews_exact_revision_without_changing
     assert Pipeline(s, fixture).run_next()
     assert [c[0] for c in fixture.calls] == ['review']
     state = s.editor.state(eid, 1)
-    assert state['head'] == accepted['revision'] and state['draft'] == accepted['draft'] and not state['ready']
+    assert (
+        state['head'] == accepted['revision'] and state['draft'] == accepted['draft'] and not state['ready']
+    )
     assert state['reviews'][0]['reviewer_kind'] == 'ai' and state['reviews'][0]['execution_ref']
     assert state['proposals'][0]['state'] == 'pending'
     context = fixture.calls[0][1]['context']
@@ -107,9 +144,19 @@ def test_intervening_same_text_draft_cannot_rebase_review_suggestions(library):
     fixture = FixtureCli(s)
 
     def edit(_):
-        s.editor.save(eid, 1, DraftSave(client_id='second-window', operation_id='during-review',
-            text=accepted['draft']['text'], expected_sequence=accepted['draft']['sequence'], expected_parent_revision=2,
-            alignment=accepted['draft']['alignment'], marks=[{'start': 0, 'end': 6, 'kind': 'italic'}]))
+        s.editor.save(
+            eid,
+            1,
+            DraftSave(
+                client_id='second-window',
+                operation_id='during-review',
+                text=accepted['draft']['text'],
+                expected_sequence=accepted['draft']['sequence'],
+                expected_parent_revision=2,
+                alignment=accepted['draft']['alignment'],
+                marks=[{'start': 0, 'end': 6, 'kind': 'italic'}],
+            ),
+        )
 
     fixture.during_call = edit
     assert Pipeline(s, fixture).run_next()
@@ -130,7 +177,10 @@ def test_reviews_remain_bound_to_each_historical_manual_revision(library):
     state = s.editor.state(eid, 1)
     assert state['head'] == current['revision'] and state['reviews'] == []
     history = s.editor.history(eid, 1)
-    assert history[1]['pair_revision_id'] == old['revision']['pair_revision_id'] and len(history[1]['reviews']) == 1
+    assert (
+        history[1]['pair_revision_id'] == old['revision']['pair_revision_id']
+        and len(history[1]['reviews']) == 1
+    )
     assert state['proposals'][0]['state'] == 'conflicted'
     assert worker.run_next()
     assert len(s.editor.state(eid, 1)['reviews']) == 1
@@ -139,7 +189,9 @@ def test_reviews_remain_bound_to_each_historical_manual_revision(library):
 
 def test_review_queue_failure_rolls_back_checkpoint(library, monkeypatch):
     s, _, eid, pair = library
-    monkeypatch.setattr(s.editor, 'on_committed', lambda *args: (_ for _ in ()).throw(RuntimeError('queue fixture failure')))
+    monkeypatch.setattr(
+        s.editor, 'on_committed', lambda *args: (_ for _ in ()).throw(RuntimeError('queue fixture failure'))
+    )
     with pytest.raises(RuntimeError):
         checkpoint(s, eid)
     state = s.editor.state(eid, 1)
@@ -168,8 +220,17 @@ def test_manual_review_block_resume_does_not_duplicate_revision_or_findings(libr
 def test_initial_tokens_schedule_repair_for_previously_unbound_draft(library):
     s, project, eid, _ = library
     version = project['source_edition']['active_text_version_id']
-    draft = s.editor.save(eid, 2, DraftSave(operation_id='early', client_id='test', text='A manual translation.',
-        expected_sequence=0, expected_parent_revision=0))
+    draft = s.editor.save(
+        eid,
+        2,
+        DraftSave(
+            operation_id='early',
+            client_id='test',
+            text='A manual translation.',
+            expected_sequence=0,
+            expected_parent_revision=0,
+        ),
+    )
     assert draft['source_token_snapshot_id'] is None and s.realignment.list(eid, 2) == []
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'initial token fixture'})
@@ -218,7 +279,9 @@ def test_identical_checkpoint_reuses_attributed_review_without_preflight(library
     original = s.editor.state(eid, 1)['reviews'][0]
 
     second = checkpoint(s, eid)
-    monkeypatch.setattr(fixture, 'preflight', lambda *_: pytest.fail('Identical review should reuse retained evidence'))
+    monkeypatch.setattr(
+        fixture, 'preflight', lambda *_: pytest.fail('Identical review should reuse retained evidence')
+    )
     assert worker.run_next()
     assert len(fixture.calls) == 1
     state = s.editor.state(eid, 1)

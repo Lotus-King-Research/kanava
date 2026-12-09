@@ -50,16 +50,27 @@ def completed_segments(version, pairs, contents):
     segments, parts, cursor = [], [], 0
     for sid, (pair, content) in enumerate(zip(pairs, contents, strict=True), 1):
         if sid > 1:
-            parts.append(SourcePart(kind="separator", source_start=cursor, source_end=cursor + 2, segment_id=None))
+            parts.append(
+                SourcePart(kind="separator", source_start=cursor, source_end=cursor + 2, segment_id=None)
+            )
             cursor += 2
         end = cursor + len(pair["source"])
-        segments.append(Segment(
-            text_version_id=version.text_version_id, segment_id=sid, source_start=cursor,
-            source_end=end, source_text=pair["source"], source_sha256=digest(pair["source"]),
-            source_content=content, type="verse" if pair["format"] == "verse" else "prose",
-            initial_formatting=pair["format"] if pair["format"].startswith("h") else "body",
-            list_item_id=None, boundary_uncertain=False, boundary_reason=None,
-        ))
+        segments.append(
+            Segment(
+                text_version_id=version.text_version_id,
+                segment_id=sid,
+                source_start=cursor,
+                source_end=end,
+                source_text=pair["source"],
+                source_sha256=digest(pair["source"]),
+                source_content=content,
+                type="verse" if pair["format"] == "verse" else "prose",
+                initial_formatting=pair["format"] if pair["format"].startswith("h") else "body",
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        )
         parts.append(SourcePart(kind="segment", source_start=cursor, source_end=end, segment_id=sid))
         cursor = end
     return segments, parts

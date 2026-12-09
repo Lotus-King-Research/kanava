@@ -1,4 +1,5 @@
 """HTTP boundary shared by the native Review/Notes views and thin agent adapter."""
+
 from .review_contracts import (
     ReviewContextOpen,
     ReviewContextPage,
@@ -74,4 +75,5 @@ def routes(app, services):
     @app.get("/api/review-runs/{run_id}/terminology")
     def terminology(run_id: str, offset: int = 0, limit: int = 50):
         from .review_inventory import terminology_inventory
+
         return terminology_inventory(review, run_id, offset, limit)

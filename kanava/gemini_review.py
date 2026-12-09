@@ -1,4 +1,5 @@
 """Gemini transport for native AI review, with the same retained execution contract."""
+
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +27,12 @@ API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,160}")
 MAX_OUTPUT_TOKENS = 131_072
 MAX_HOPS = MAX_OUTPUT_TOKENS // 65_536  # Hydrogen's foreground streaming limit per hop.
-HOP_USAGE_FIELDS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens", "total_thought_tokens")
+HOP_USAGE_FIELDS = (
+    "total_input_tokens",
+    "total_cached_tokens",
+    "total_output_tokens",
+    "total_thought_tokens",
+)
 SETUP_INSTRUCTIONS = (
     'Keep this review policy and glossary as reference for subsequent turns. '
     'There are no passages in this setup turn. Return exactly {"items":[]} immediately. '
@@ -65,8 +71,10 @@ def wire_prompt(prompt):
     request_ids = {}
     if "items" in variable:
         request_ids = {index: row["request_id"] for index, row in enumerate(variable["items"], 1)}
-        variable["items"] = [dict(item_id=index, **{k: v for k, v in row.items() if k != "request_id"})
-                             for index, row in enumerate(variable["items"], 1)]
+        variable["items"] = [
+            dict(item_id=index, **{k: v for k, v in row.items() if k != "request_id"})
+            for index, row in enumerate(variable["items"], 1)
+        ]
     if "previous_attempt_diagnostics" in prompt:
         variable["previous_attempt_diagnostics"] = prompt["previous_attempt_diagnostics"]
     # Canonicalize the sections separately so all batch-specific fields follow the shared prefix.
@@ -96,9 +104,14 @@ def review_value(report, wire_model, output_model, request_ids):
         return output_model.model_validate(value.model_dump())
     if Counter(item.item_id for item in value.items) != Counter(request_ids.keys()):
         fail("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.")
-    return output_model.model_validate({"items": [
-        {**item.model_dump(exclude={"item_id"}), "request_id": request_ids[item.item_id]} for item in value.items
-    ]})
+    return output_model.model_validate(
+        {
+            "items": [
+                {**item.model_dump(exclude={"item_id"}), "request_id": request_ids[item.item_id]}
+                for item in value.items
+            ]
+        }
+    )
 
 
 def user_turn(text):
@@ -126,8 +139,11 @@ class GeminiReview:
         try:
             with os.fdopen(os.open(self.key_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
                 info = os.fstat(file.fileno())
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                        or stat.S_IMODE(info.st_mode) != 0o600):
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                ):
                     fail("AUTHENTICATION_REQUIRED", "The Gemini review key file must be owner-only.")
                 raw = file.read(162)
         except FileNotFoundError:
@@ -198,11 +214,16 @@ class GeminiReview:
             if not (key := self.key()):
                 fail("AUTHENTICATION_REQUIRED", "Add a Gemini API key in AI review settings.")
             request_started = True
-            report = asyncio.run(self._review(key, prompt_bytes.decode("utf-8"), schema, profile, evidence, cancel))
+            report = asyncio.run(
+                self._review(key, prompt_bytes.decode("utf-8"), schema, profile, evidence, cancel)
+            )
             try:
                 value = review_value(report, wire_model, output_model, request_ids)
             except ValidationError as exc:
-                fail("SCHEMA_INVALID", f"Gemini review failed the response contract ({len(exc.errors())} errors).")
+                fail(
+                    "SCHEMA_INVALID",
+                    f"Gemini review failed the response contract ({len(exc.errors())} errors).",
+                )
             status = "completed"
         except KanavaError as exc:
             error = exc.payload()
@@ -211,28 +232,48 @@ class GeminiReview:
             if exc.code == "EXECUTION_CANCELLED":
                 status = "cancelled"
         except (TimeoutError, httpx.TimeoutException):
-            error = KanavaError("EXECUTION_TIMEOUT", "Gemini review exceeded its configured time limit.").payload()
+            error = KanavaError(
+                "EXECUTION_TIMEOUT", "Gemini review exceeded its configured time limit."
+            ).payload()
         except httpx.RequestError:
             error = KanavaError("EXECUTION_FAILED", "Gemini review lost its API connection.").payload()
         except (KeyError, TypeError, ValueError):
-            error = KanavaError("EXECUTION_FAILED", "Gemini returned an invalid interaction response.").payload()
+            error = KanavaError(
+                "EXECUTION_FAILED", "Gemini returned an invalid interaction response."
+            ).payload()
         # Retain the last checkpoint's usage for diagnosis when a later hop is interrupted.
         usage = evidence.get("usage", {}) if evidence.get("status") != "requires_continuation" else {}
         if "setup_usage" in evidence:
-            usage = (combined_usage(evidence["setup_usage"], usage) if evidence.get("review_started")
-                     else evidence["setup_usage"])
+            usage = (
+                combined_usage(evidence["setup_usage"], usage)
+                if evidence.get("review_started")
+                else evidence["setup_usage"]
+            )
         output, thought = usage.get("total_output_tokens"), usage.get("total_thought_tokens")
-        tokens = reported_usage({
-            "input_tokens": usage.get("total_input_tokens"),
-            "output_tokens": output + thought if type(output) is int and type(thought) is int else None,
-            "cached_input_tokens": usage.get("total_cached_tokens"),
-            "reasoning_output_tokens": thought,
-        })
+        tokens = reported_usage(
+            {
+                "input_tokens": usage.get("total_input_tokens"),
+                "output_tokens": output + thought if type(output) is int and type(thought) is int else None,
+                "cached_input_tokens": usage.get("total_cached_tokens"),
+                "reasoning_output_tokens": thought,
+            }
+        )
         return attempt.finish(
-            value, error, status=status, stdout=evidence, stderr=b"", stdout_media_type=None, stderr_media_type=None,
-            token_usage=tokens, process_started=request_started, effective_model=evidence.get("model"),
-            context_evidence=("Complete request sent directly to Gemini, with attributed completion and validated JSON."
-                              if value is not None else "Gemini review completion was not verified."),
+            value,
+            error,
+            status=status,
+            stdout=evidence,
+            stderr=b"",
+            stdout_media_type=None,
+            stderr_media_type=None,
+            token_usage=tokens,
+            process_started=request_started,
+            effective_model=evidence.get("model"),
+            context_evidence=(
+                "Complete request sent directly to Gemini, with attributed completion and validated JSON."
+                if value is not None
+                else "Gemini review completion was not verified."
+            ),
         )
 
     async def _review(self, key, prompt, schema, profile, evidence, cancel):
@@ -242,7 +283,7 @@ class GeminiReview:
                 while not task.done():
                     if cancel and cancel.is_set():
                         fail("EXECUTION_CANCELLED", "The Gemini review request was cancelled.")
-                    await asyncio.wait({task}, timeout=.2)
+                    await asyncio.wait({task}, timeout=0.2)
                 return task.result()
             finally:
                 if not task.done():
@@ -251,8 +292,12 @@ class GeminiReview:
 
     async def _batch_input(self, client, body, headers, evidence):
         prompt = json.loads(body["input"])
-        setup = {**body, "input": [user_turn(SETUP_INSTRUCTIONS + json_bytes(prompt.pop("shared")).decode("utf-8"))],
-                 "stream": False, "generation_config": {**body["generation_config"], "max_output_tokens": 2048}}
+        setup = {
+            **body,
+            "input": [user_turn(SETUP_INSTRUCTIONS + json_bytes(prompt.pop("shared")).decode("utf-8"))],
+            "stream": False,
+            "generation_config": {**body["generation_config"], "max_output_tokens": 2048},
+        }
         # Never reuse a setup from a different model, schema, policy, or Google API key.
         setup_id = "gemini_setup_" + digest(json_bytes([setup, digest(headers["x-goog-api-key"])]))
         with self.r.connection() as db:
@@ -269,10 +314,18 @@ class GeminiReview:
             steps = interaction["steps"]
             if any(step["type"] not in {"thought", "model_output"} for step in steps):
                 fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an unexpected batch setup step.")
-            reply = "".join(part["text"] for step in steps if step["type"] == "model_output"
-                            for part in step["content"] if part["type"] == "text")
+            reply = "".join(
+                part["text"]
+                for step in steps
+                if step["type"] == "model_output"
+                for part in step["content"]
+                if part["type"] == "text"
+            )
             if json.loads(reply) != {"items": []}:
-                fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an invalid setup for the batch instructions.")
+                fail(
+                    "RESPONSE_ENVELOPE_INVALID",
+                    "Gemini returned an invalid setup for the batch instructions.",
+                )
             with self.r.transaction() as db:
                 row = db.execute("SELECT artifact_ref FROM records WHERE id=?", (setup_id,)).fetchone()
                 if row:
@@ -287,7 +340,10 @@ class GeminiReview:
         body = {
             "model": profile.model,
             "input": prompt,
-            "generation_config": {"thinking_level": profile.reasoning, "max_output_tokens": MAX_OUTPUT_TOKENS},
+            "generation_config": {
+                "thinking_level": profile.reasoning,
+                "max_output_tokens": MAX_OUTPUT_TOKENS,
+            },
             "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
             "stream": True,
             "store": False,
@@ -305,8 +361,14 @@ class GeminiReview:
                 parts.append(part)
                 hop_usage = usage_counts(interaction)
                 usage = combined_usage(usage, hop_usage) if hop else hop_usage
-                evidence.update({"id": interaction.get("id"), "model": profile.model,
-                                 "status": interaction.get("status"), "usage": usage})
+                evidence.update(
+                    {
+                        "id": interaction.get("id"),
+                        "model": profile.model,
+                        "status": interaction.get("status"),
+                        "usage": usage,
+                    }
+                )
                 if interaction.get("status") != "requires_continuation":
                     break
                 token = interaction.get("continuation_token")
@@ -340,13 +402,16 @@ class GeminiReview:
                 kind = event.get("event_type")
                 if kind in {"interaction.created", "interaction.completed", "interaction.status_update"}:
                     interaction.update(event.get("interaction", {}))
-                    interaction.update({k: event[k] for k in ("status", "usage", "continuation_token") if k in event})
+                    interaction.update(
+                        {k: event[k] for k in ("status", "usage", "continuation_token") if k in event}
+                    )
                     ended |= kind == "interaction.completed"
                 elif kind == "step.start":
                     step = event["step"]
                     if step["type"] == "model_output":
-                        outputs[event["index"]] = [part["text"] for part in step.get("content", [])
-                                                   if part.get("type") == "text"]
+                        outputs[event["index"]] = [
+                            part["text"] for part in step.get("content", []) if part.get("type") == "text"
+                        ]
                     elif step["type"] != "thought":
                         fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an unexpected review step.")
                 elif kind == "step.delta" and event["index"] in outputs:

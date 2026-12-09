@@ -359,7 +359,11 @@ class Writer:
                 )
                 prefix = "bo" if role == "source" else role
                 parts.append((p, v[prefix + "-spacing"] * 0.75))
-                if role == 'source' and unit.source_content and unit.source_content.kind in {'image', 'graphic'}:
+                if (
+                    role == 'source'
+                    and unit.source_content
+                    and unit.source_content.kind in {'image', 'graphic'}
+                ):
                     for asset in unit.source_content.assets:
                         image = self.image(asset.sha256, asset.alt)
                         if image is not None:
@@ -425,8 +429,12 @@ class Writer:
             return None
         p = self.document.add_paragraph()
         try:
-            picture = p.add_run().add_picture(io.BytesIO(raw), width=self.document.sections[0].page_width
-                                            - self.document.sections[0].left_margin - self.document.sections[0].right_margin)
+            picture = p.add_run().add_picture(
+                io.BytesIO(raw),
+                width=self.document.sections[0].page_width
+                - self.document.sections[0].left_margin
+                - self.document.sections[0].right_margin,
+            )
         except (ValueError, docx.image.exceptions.UnrecognizedImageError) as exc:
             raise UnrepresentableText('Word cannot display this retained image; use HTML or PDF.') from exc
         picture._inline.docPr.set('descr', alt)
@@ -438,8 +446,12 @@ def render(document, style, fonts, assets=None):
     strings += [text for unit in document.units for _, text in components(document, unit)]
     strings += [note_text(note) for note in document.annotations]
     strings += [mark.href for unit in document.units for mark in unit.target_marks if mark.href]
-    strings += [text for unit in document.units if unit.source_content for text in
-                [unit.source_content.heading or '', object_identity(unit.source_content)]]
+    strings += [
+        text
+        for unit in document.units
+        if unit.source_content
+        for text in [unit.source_content.heading or '', object_identity(unit.source_content)]
+    ]
     for text in strings:
         for character in text:
             value = ord(character)
@@ -450,6 +462,7 @@ def render(document, style, fonts, assets=None):
                 or value in {0xFFFE, 0xFFFF}
             ):
                 raise UnrepresentableText(
-                    f"Word cannot represent U+{value:04X}. The original text is retained; use Text or Markdown for an exact export."
+                    f"Word cannot represent U+{value:04X}. The original text is retained; "
+                    "use Text or Markdown for an exact export."
                 )
     return Writer(document, style["values"], fonts, assets).render()

@@ -3,6 +3,7 @@
 This does not claim equivalence with every document named 'KVP', nor correctness
 of arbitrary model word segmentation. Those are separate authorities.
 """
+
 import hashlib
 import json
 import os
@@ -20,8 +21,27 @@ def test_pinned_upstream_kvp_corpus(tmp_path):
         data = (corpus / Path(record['path']).name).read_bytes()
         assert hashlib.sha256(data).hexdigest() == record['sha256']
     assert hashlib.sha256((corpus / 'LICENSE').read_bytes()).hexdigest() == manifest['license_sha256']
-    result = subprocess.run([sys.executable, '-m', 'pytest', str(corpus), '-p', 'no:cacheprovider',
-        '--basetemp', str(tmp_path / 'upstream'), '-q'], cwd=root, capture_output=True, text=True, timeout=45,
-        env={**os.environ, 'PYTHONPATH': str(root / 'kanava/vendor'), 'PYTHONDONTWRITEBYTECODE': '1',
-             'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'})
+    result = subprocess.run(
+        [
+            sys.executable,
+            '-m',
+            'pytest',
+            str(corpus),
+            '-p',
+            'no:cacheprovider',
+            '--basetemp',
+            str(tmp_path / 'upstream'),
+            '-q',
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        env={
+            **os.environ,
+            'PYTHONPATH': str(root / 'kanava/vendor'),
+            'PYTHONDONTWRITEBYTECODE': '1',
+            'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1',
+        },
+    )
     assert result.returncode == 0, result.stdout + result.stderr

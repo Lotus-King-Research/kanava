@@ -1,4 +1,3 @@
-
 import json
 import os
 import threading
@@ -61,18 +60,43 @@ class FixtureCli:
         if self.transform_result:
             result = self.transform_result(operation, result)
         if operation == self.fail_operation or self.fail_request(operation, prompt):
-            error = {'code': getattr(self, 'fail_code', 'RATE_LIMITED'), 'message': 'Fixture recoverable failure'}
+            error = {
+                'code': getattr(self, 'fail_code', 'RATE_LIMITED'),
+                'message': 'Fixture recoverable failure',
+            }
         with self.s.workspace.repo.transaction() as db:
             r = self.s.workspace.repo
             response_ref = r.artifact(db, result)
-            execution = ExecutionRecord(attempt_id=identity('attempt_'), request_id=request_id, operation=operation, transport='fixture',
-                execution_profile_ref=r.artifact(db, profile), prompt_ref=r.artifact(db, prompt), response_schema_ref=r.artifact(db, model.model_json_schema()),
-                stdout_ref=response_ref, stderr_ref=r.artifact(db, b''), response_ref=response_ref, command=[], requested_model='fixture', requested_reasoning='fixture',
-                effective_model=None, effective_reasoning=None, context_verified=not error, context_evidence='Deterministic fixture; not live execution.',
-                exit_code=1 if error else 0, status='failed' if error else 'completed', started_at=now(), completed_at=now())
+            execution = ExecutionRecord(
+                attempt_id=identity('attempt_'),
+                request_id=request_id,
+                operation=operation,
+                transport='fixture',
+                execution_profile_ref=r.artifact(db, profile),
+                prompt_ref=r.artifact(db, prompt),
+                response_schema_ref=r.artifact(db, model.model_json_schema()),
+                stdout_ref=response_ref,
+                stderr_ref=r.artifact(db, b''),
+                response_ref=response_ref,
+                command=[],
+                requested_model='fixture',
+                requested_reasoning='fixture',
+                effective_model=None,
+                effective_reasoning=None,
+                context_verified=not error,
+                context_evidence='Deterministic fixture; not live execution.',
+                exit_code=1 if error else 0,
+                status='failed' if error else 'completed',
+                started_at=now(),
+                completed_at=now(),
+            )
             r.record(db, execution.attempt_id, 'execution', execution)
-            self.s.workspace.audit(db, request_id, 'execution.finished',
-                                   {'attempt_id': execution.attempt_id, 'status': execution.status, 'error': error})
+            self.s.workspace.audit(
+                db,
+                request_id,
+                'execution.finished',
+                {'attempt_id': execution.attempt_id, 'status': execution.status, 'error': error},
+            )
         return Result(execution, None if error else result, error)
 
     def value(self, request_id, operation, prompt, model):
@@ -88,9 +112,21 @@ class FixtureCli:
             proposals, cursor = [], 1
             for part in context['whole_source']['source_text'].split('\n\n'):
                 size = len(indexed_source(part))
-                address = {'first_atom': cursor, 'last_atom': cursor + size - 1} if model is IndexedSegmentationResponse else {'text': part}
-                proposals.append({**address, 'type': 'prose', 'formatting': 'body', 'list_item_id': None,
-                                  'boundary_uncertain': False, 'boundary_reason': None})
+                address = (
+                    {'first_atom': cursor, 'last_atom': cursor + size - 1}
+                    if model is IndexedSegmentationResponse
+                    else {'text': part}
+                )
+                proposals.append(
+                    {
+                        **address,
+                        'type': 'prose',
+                        'formatting': 'body',
+                        'list_item_id': None,
+                        'boundary_uncertain': False,
+                        'boundary_reason': None,
+                    }
+                )
                 cursor += size
             result = model.model_validate({'segments': proposals})
         elif operation == 'tokenization':
@@ -98,14 +134,48 @@ class FixtureCli:
         elif operation == 'translation':
             request = prompt['request']
             ids = [t['token_id'] for t in context['source_tokens']['tokens'] if t['kind'] != 'whitespace']
-            result = TranslationResponse.model_validate({'request_id': request_id, 'text_version_id': request['text_version_id'],
-                'target_segment_id': request['target_segment_id'], 'source_token_snapshot_id': request['source_token_snapshot_id'],
-                'outputs': [{'translation_edition_id': e['translation_edition_id'], 'target_language': e['target_language'],
-                    'target_text': 'Tibetan text.', 'alignment': [{'source_token_ids': ids, 'target_spans': [{'start': 0, 'end': 13}],
-                      'kind': 'lexical', 'reason': None, 'transliteration_tag': None, 'transliteration_profile_ref': None}], 'translation_issues': []} for e in request['edition_targets']]})
+            result = TranslationResponse.model_validate(
+                {
+                    'request_id': request_id,
+                    'text_version_id': request['text_version_id'],
+                    'target_segment_id': request['target_segment_id'],
+                    'source_token_snapshot_id': request['source_token_snapshot_id'],
+                    'outputs': [
+                        {
+                            'translation_edition_id': e['translation_edition_id'],
+                            'target_language': e['target_language'],
+                            'target_text': 'Tibetan text.',
+                            'alignment': [
+                                {
+                                    'source_token_ids': ids,
+                                    'target_spans': [{'start': 0, 'end': 13}],
+                                    'kind': 'lexical',
+                                    'reason': None,
+                                    'transliteration_tag': None,
+                                    'transliteration_profile_ref': None,
+                                }
+                            ],
+                            'translation_issues': [],
+                        }
+                        for e in request['edition_targets']
+                    ],
+                }
+            )
         elif operation == 'review':
-            result = ReviewResponse.model_validate({'outcome': getattr(self, 'review_outcome', 'changes_requested'), 'findings': [{'code': 'word_choice',
-                'note': 'Consider an alternative rendering.', 'source_token_ids': [1], 'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'}]})
+            result = ReviewResponse.model_validate(
+                {
+                    'outcome': getattr(self, 'review_outcome', 'changes_requested'),
+                    'findings': [
+                        {
+                            'code': 'word_choice',
+                            'note': 'Consider an alternative rendering.',
+                            'source_token_ids': [1],
+                            'target_spans': [{'start': 0, 'end': 7}],
+                            'suggestion': 'Written Tibetan',
+                        }
+                    ],
+                }
+            )
         else:
             raise AssertionError(operation)
         return result
@@ -116,8 +186,10 @@ def queued(tmp_path):
     s = Services(tmp_path)
     fixture = FixtureCli(s)
     p = Pipeline(s, fixture)
-    result = s.projects.create(ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
-        include_word_translation=True), 'import1')
+    result = s.projects.create(
+        ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True),
+        'import1',
+    )
     return s, p, fixture, result
 
 
@@ -170,6 +242,7 @@ def test_retained_literal_segmentation_request_resumes_without_migration(queued,
 
 def test_attempt_failure_history_keeps_errors_after_a_successful_retry(queued):
     services, pipeline, fixture, project = queued
+
     def invalid_first(operation, value):
         if operation == 'translation' and sum(op == 'translation' for op, _ in fixture.calls) == 1:
             value = value.model_copy(deep=True)
@@ -177,6 +250,7 @@ def test_attempt_failure_history_keeps_errors_after_a_successful_retry(queued):
             value.outputs[0].alignment[0].source_token_ids = []
             value.outputs[0].alignment[0].reason = 'its'
         return value
+
     fixture.transform_result = invalid_first
     assert pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
@@ -210,11 +284,14 @@ def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windo
             context = prompt['context']
             first, last = context['source_atoms'][0][0], context['source_atoms'][-1][0]
             requests.append((request_id, first, last))
-            assert context['window'] == {
-                1: {'final': False, 'carried_through': None},
-                4: {'final': False, 'carried_through': 5},
-                7: {'final': True, 'carried_through': 8},
-            }[first]
+            assert (
+                context['window']
+                == {
+                    1: {'final': False, 'carried_through': None},
+                    4: {'final': False, 'carried_through': 5},
+                    7: {'final': True, 'carried_through': 8},
+                }[first]
+            )
             if first > 1:
                 assert context['previous_passage']['text'] == line
                 assert context['whole_source']['source_text'].startswith(line)
@@ -227,15 +304,27 @@ def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windo
                 else:
                     assert repair['candidate'] is None
                     uncertain = repair['error']['code'] == 'PARTITION_INVALID'
-            return model.model_validate({
-                'segments': [{'first_atom': first, 'last_atom': defer_from - 1 if defer_from else last,
-                              'type': 'prose', 'formatting': 'h1' if first == 1 else 'body',
-                              'list_item_id': None, 'boundary_uncertain': uncertain, 'boundary_reason': None}],
-                'defer_from': defer_from,
-            })
+            return model.model_validate(
+                {
+                    'segments': [
+                        {
+                            'first_atom': first,
+                            'last_atom': defer_from - 1 if defer_from else last,
+                            'type': 'prose',
+                            'formatting': 'h1' if first == 1 else 'body',
+                            'list_item_id': None,
+                            'boundary_uncertain': uncertain,
+                            'boundary_reason': None,
+                        }
+                    ],
+                    'defer_from': defer_from,
+                }
+            )
 
     fixture = WindowCli(services)
-    fixture.fail_request = lambda op, prompt: op == 'segmentation' and prompt['context']['source_atoms'][0][0] == 4
+    fixture.fail_request = lambda op, prompt: (
+        op == 'segmentation' and prompt['context']['source_atoms'][0][0] == 4
+    )
     pipeline = Pipeline(services, fixture)
     assert pipeline.run_next()
     assert pipeline.detail(job)['job']['state'] == 'blocked'
@@ -254,9 +343,10 @@ def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windo
     with services.workspace.repo.connection() as db:
         manifest, _ = services.workspace.manifest(db, version)
         evidence = services.workspace.repo.document(db, manifest.provenance_ref)
-        assert [services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']] == [
-            requests[index][0] for index in (0, 2, 5)]
-    assert ''.join(text[part.source_start:part.source_end] for part in manifest.source_parts) == text
+        assert [
+            services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']
+        ] == [requests[index][0] for index in (0, 2, 5)]
+    assert ''.join(text[part.source_start : part.source_end] for part in manifest.source_parts) == text
     assert [segment.source_text for segment in manifest.segments] == [line] * 3
     assert manifest.segments[0].initial_formatting == 'h1'
 
@@ -276,17 +366,32 @@ def test_retry_replaces_legacy_invalid_window_and_its_dependents(tmp_path, monke
                 return super().value(request_id, operation, prompt, model)
             first = prompt['context']['source_atoms'][0][0]
             last = first + 2
-            return model.model_validate({
-                'segments': [{'first_atom': first, 'last_atom': last, 'type': 'prose', 'formatting': 'body',
-                              'list_item_id': None, 'boundary_uncertain': self.legacy and first == 4, 'boundary_reason': None}],
-                'defer_from': None if prompt['context']['window']['final'] else last + 1,
-            })
+            return model.model_validate(
+                {
+                    'segments': [
+                        {
+                            'first_atom': first,
+                            'last_atom': last,
+                            'type': 'prose',
+                            'formatting': 'body',
+                            'list_item_id': None,
+                            'boundary_uncertain': self.legacy and first == 4,
+                            'boundary_reason': None,
+                        }
+                    ],
+                    'defer_from': None if prompt['context']['window']['final'] else last + 1,
+                }
+            )
 
     fixture = WindowCli(services)
     pipeline = Pipeline(services, fixture)
     with monkeypatch.context() as old_release:
-        old_release.setattr('kanava.pipeline.validate_window', lambda value, first, last, final:
-                            validate_ranges(value.segments, first, value.defer_from - 1 if value.defer_from else last))
+        old_release.setattr(
+            'kanava.pipeline.validate_window',
+            lambda value, first, last, final: validate_ranges(
+                value.segments, first, value.defer_from - 1 if value.defer_from else last
+            ),
+        )
         assert pipeline.run_next()
     assert pipeline.detail(job)['run']['error']['code'] == 'VALIDATION_FAILED'
     fixture.legacy = False
@@ -298,8 +403,16 @@ def test_retry_replaces_legacy_invalid_window_and_its_dependents(tmp_path, monke
     with services.workspace.repo.connection() as db:
         manifest, _ = services.workspace.manifest(db, version)
         evidence = services.workspace.repo.document(db, manifest.provenance_ref)
-        assert [services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']] == [
-            windows[key] for key in ('segmentation:window:1', 'segmentation:window:4:recovery', 'segmentation:window:7:recovery')]
+        assert [
+            services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']
+        ] == [
+            windows[key]
+            for key in (
+                'segmentation:window:1',
+                'segmentation:window:4:recovery',
+                'segmentation:window:7:recovery',
+            )
+        ]
     assert [segment.source_text for segment in manifest.segments] == [line] * 3
 
 
@@ -308,8 +421,11 @@ def test_pasted_sources_can_keep_fixed_lines_with_model_assigned_styles(tmp_path
     client = TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'})
     line = 'བོད་ ཡིག།'
     text = f'\ufeff {line}\r\n\r\n{line}\r\n{line} \n'
-    response = client.post('/api/projects', json={'text': text, 'preserve_source_lines': True},
-                           headers={'X-Operation-ID': 'fixed-lines'})
+    response = client.post(
+        '/api/projects',
+        json={'text': text, 'preserve_source_lines': True},
+        headers={'X-Operation-ID': 'fixed-lines'},
+    )
     assert response.status_code == 200, response.text
     project = response.json()
 
@@ -318,8 +434,10 @@ def test_pasted_sources_can_keep_fixed_lines_with_model_assigned_styles(tmp_path
             if model is not SourceLineStyles:
                 return super().value(request_id, operation, prompt, model)
             assert prompt['context']['source_lines'] == [[1, line], [3, line], [4, line]]
-            styles = [{'line': number, 'formatting': formatting, 'type': kind, 'list_item_id': None}
-                      for number, formatting, kind in [(1, 'h1', 'prose'), (3, 'h2', 'prose'), (4, 'body', 'verse')]]
+            styles = [
+                {'line': number, 'formatting': formatting, 'type': kind, 'list_item_id': None}
+                for number, formatting, kind in [(1, 'h1', 'prose'), (3, 'h2', 'prose'), (4, 'body', 'verse')]
+            ]
             if sum(op == 'segmentation' for op, _ in self.calls) == 1:
                 styles.reverse()
             return model.model_validate({'lines': styles})
@@ -338,10 +456,15 @@ def test_pasted_sources_can_keep_fixed_lines_with_model_assigned_styles(tmp_path
     with services.workspace.repo.connection() as db:
         manifest, _ = services.workspace.manifest(db, version_id)
         assert [(s.source_text, s.initial_formatting, s.type) for s in manifest.segments] == [
-            (line, 'h1', 'prose'), (line, 'h2', 'prose'), (line, 'body', 'verse')]
-        assert ''.join(text[p.source_start:p.source_end] for p in manifest.source_parts) == text
-        assert all(services.workspace.latest_source_snapshot(db, version_id, s.segment_id).provider == 'botok'
-                   for s in manifest.segments)
+            (line, 'h1', 'prose'),
+            (line, 'h2', 'prose'),
+            (line, 'body', 'verse'),
+        ]
+        assert ''.join(text[p.source_start : p.source_end] for p in manifest.source_parts) == text
+        assert all(
+            services.workspace.latest_source_snapshot(db, version_id, s.segment_id).provider == 'botok'
+            for s in manifest.segments
+        )
 
 
 def test_job_control_rejects_a_changed_observed_state(queued):
@@ -357,7 +480,9 @@ def test_job_control_rejects_a_changed_observed_state(queued):
     assert pipeline.detail(job_id)['job']['state'] == 'queued'
 
 
-@pytest.mark.parametrize(('failure_code', 'state'), [('RATE_LIMITED', 'blocked'), ('EXECUTION_FAILED', 'failed')])
+@pytest.mark.parametrize(
+    ('failure_code', 'state'), [('RATE_LIMITED', 'blocked'), ('EXECUTION_FAILED', 'failed')]
+)
 def test_pause_keeps_a_failed_run_error_and_resume_resets_its_retry_budget(queued, failure_code, state):
     services, pipeline, fixture, project = queued
     job_id = project['job_id']
@@ -379,8 +504,9 @@ def test_pause_keeps_a_failed_run_error_and_resume_resets_its_retry_budget(queue
         assert resumed[key]['state'] == 'queued'
         assert resumed[key]['error'] is None
     with services.workspace.repo.connection() as db:
-        assert db.execute("SELECT 1 FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'",
-                          (job_id,)).fetchone()
+        assert db.execute(
+            "SELECT 1 FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'", (job_id,)
+        ).fetchone()
 
     fixture.fail_operation = None
     assert pipeline.run_next()
@@ -432,8 +558,11 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
     after_credential_refresh = datetime.fromtimestamp(at + 2, UTC).isoformat().replace('+00:00', 'Z')
     with monkeypatch.context() as clock:
         clock.setattr('kanava.pipeline.now', lambda: after_credential_refresh)
-        pipeline.update_run(PipelineRun.model_validate(blocked['run']), state='blocked',
-                         error=Diagnostic.model_validate(blocked['run']['error']))
+        pipeline.update_run(
+            PipelineRun.model_validate(blocked['run']),
+            state='blocked',
+            error=Diagnostic.model_validate(blocked['run']['error']),
+        )
     assert pipeline.detail(jid)['job']['updated_at'] == blocked['job']['updated_at']
     monkeypatch.setattr(fixture, 'preflight', original)
     pipeline.recover_codex_sign_in()
@@ -443,15 +572,20 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
     assert pipeline.run_next()
     finished = pipeline.detail(jid)
     assert finished['job']['state'] == 'completed'
-    assert next(step for step in finished['steps'] if step['operation'] == 'segmentation')['request_id'] == request_id
+    assert (
+        next(step for step in finished['steps'] if step['operation'] == 'segmentation')['request_id']
+        == request_id
+    )
 
 
 def test_pause_during_model_response_prevents_acceptance_and_resume_keeps_source(queued):
     s, pipeline, fixture, project = queued
+
     def pause(operation):
         if operation == 'translation':
             pipeline.control(project['job_id'], 'pause')
             fixture.during_call = None
+
     fixture.during_call = pause
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state'] == 'paused'
@@ -465,8 +599,14 @@ def test_pause_during_model_response_prevents_acceptance_and_resume_keeps_source
 def test_resumed_run_generates_phonetics_on_its_pinned_source_after_finish(queued):
     s, pipeline, fixture, project = queued
     pipeline.control(project['job_id'], 'pause')
-    branch = s.projects.derive_source(project['source_edition']['source_edition_id'], 'བོད་ ཡིག།',
-        'Working source', 'First correction', 1, 'derive-branch')
+    branch = s.projects.derive_source(
+        project['source_edition']['source_edition_id'],
+        'བོད་ ཡིག།',
+        'Working source',
+        'First correction',
+        1,
+        'derive-branch',
+    )
     job_id = branch['job_id']
     source = branch['source_edition']
     source_id, pinned_version = source['source_edition_id'], source['active_text_version_id']
@@ -481,13 +621,23 @@ def test_resumed_run_generates_phonetics_on_its_pinned_source_after_finish(queue
     run = pipeline.detail(job_id)['run']
     assert run['state'] == 'paused' and run['text_version_id'] == pinned_version
 
-    draft = s.source_editing.open(source_id, SourceDraftOpen(operation_id='open-source', base_text_version_id=pinned_version))
+    draft = s.source_editing.open(
+        source_id, SourceDraftOpen(operation_id='open-source', base_text_version_id=pinned_version)
+    )
     draft_id = draft['source_draft_id']
-    saved = s.source_editing.save(draft_id, SourceDraftSave(operation_id='edit-source',
-        expected_revision=draft['entity_version'], client_id='test', reason='Second correction',
-        passages=[SourcePassageEdit(segment_id=1, text='ཆོས་གསར།')]))
-    advanced = s.source_editing.finish(draft_id, SourceDraftAction(operation_id='finish-source',
-        expected_revision=saved['entity_version']))
+    saved = s.source_editing.save(
+        draft_id,
+        SourceDraftSave(
+            operation_id='edit-source',
+            expected_revision=draft['entity_version'],
+            client_id='test',
+            reason='Second correction',
+            passages=[SourcePassageEdit(segment_id=1, text='ཆོས་གསར།')],
+        ),
+    )
+    advanced = s.source_editing.finish(
+        draft_id, SourceDraftAction(operation_id='finish-source', expected_revision=saved['entity_version'])
+    )
     new_version = advanced['source_edition']['active_text_version_id']
     assert new_version != pinned_version and advanced['source_edition']['source_edition_id'] == source_id
     s.projects.ensure_words(new_version, 1)
@@ -500,7 +650,10 @@ def test_resumed_run_generates_phonetics_on_its_pinned_source_after_finish(queue
         phonetics = s.phonetics.current(db, pinned_version, 1)
         snapshot = s.workspace.latest_source_snapshot(db, pinned_version, 1)
         assert phonetics is not None
-        assert phonetics.text_version_id == pinned_version and phonetics.source_token_snapshot_id == snapshot.token_snapshot_id
+        assert (
+            phonetics.text_version_id == pinned_version
+            and phonetics.source_token_snapshot_id == snapshot.token_snapshot_id
+        )
         assert s.phonetics.current(db, new_version, 1) is None
 
 
@@ -508,12 +661,14 @@ def test_crash_after_atomic_translation_commit_reconciles_without_regeneration(q
     s, pipeline, fixture, project = queued
     original = pipeline.finish_step
     crashed = False
+
     def crash_after_commit(step, result):
         nonlocal crashed
         if step.operation == 'translation' and not crashed:
             crashed = True
             raise RuntimeError('Simulated service death between accepted commit and step checkpoint')
         return original(step, result)
+
     monkeypatch.setattr(pipeline, 'finish_step', crash_after_commit)
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state'] == 'failed'
@@ -531,8 +686,15 @@ def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monk
     services = Services(tmp_path)
     fixture = FixtureCli(services)
     pipeline = Pipeline(services, fixture)
-    project = services.projects.create(ProjectCreate(title='Batch recovery', text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
-        processing={'mode': 'batch', 'batch_size': 2}, include_word_translation=True), 'batch-import')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Batch recovery',
+            text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
+            processing={'mode': 'batch', 'batch_size': 2},
+            include_word_translation=True,
+        ),
+        'batch-import',
+    )
     job_id = project['job_id']
     execute = fixture.execute
     interrupted_attempt = None
@@ -563,7 +725,9 @@ def test_retained_review_request_recovers_under_legacy_key(queued, monkeypatch):
     _, pipeline, fixture, project = queued
     job_id = project['job_id']
     review_key = pipeline._review_key
-    monkeypatch.setattr(pipeline, '_review_key', lambda run, pair, policy, notes: 'review:' + pair.pair_revision_id)
+    monkeypatch.setattr(
+        pipeline, '_review_key', lambda run, pair, policy, notes: 'review:' + pair.pair_revision_id
+    )
     execute = fixture.execute
     interrupted_attempt = None
 
@@ -584,7 +748,10 @@ def test_retained_review_request_recovers_under_legacy_key(queued, monkeypatch):
     detail = pipeline.detail(job_id)
     assert detail['run']['state'] == 'completed'
     assert [op for op, _ in fixture.calls].count('review') == 4
-    assert any(step['attempt_ids'] == [interrupted_attempt] and step['state'] == 'completed' for step in detail['steps'])
+    assert any(
+        step['attempt_ids'] == [interrupted_attempt] and step['state'] == 'completed'
+        for step in detail['steps']
+    )
 
 
 def test_worker_library_lock_is_exclusive(queued):
@@ -608,37 +775,52 @@ def test_interactive_research_runs_between_translations_before_review(queued, mo
 
     from kanava.contracts import ResearchInput
     from kanava.integrity import digest
-    s,pipeline,fixture,project=queued
-    research_job=None
+
+    s, pipeline, fixture, project = queued
+    research_job = None
     generate = pipeline.phonetics.generate
 
     def enqueue(source_id, segment_id, **kwargs):
         nonlocal research_job
         result = generate(source_id, segment_id, **kwargs)
         if segment_id == 1 and research_job is None:
-            eid=project['editions'][0]['translation_edition_id']
-            research_job=s.research.prepare(project['project']['project_id'],ResearchInput(operation_id='interactive',action='lookup_word',
-                translation_edition_id=eid,segment_id=1,side='source',start=0,end=4,selected_text='བོད་',base_text_sha256=digest('བོད་ ཡིག།'),
-                expected_revision=1,expected_draft_sequence=0))
+            eid = project['editions'][0]['translation_edition_id']
+            research_job = s.research.prepare(
+                project['project']['project_id'],
+                ResearchInput(
+                    operation_id='interactive',
+                    action='lookup_word',
+                    translation_edition_id=eid,
+                    segment_id=1,
+                    side='source',
+                    start=0,
+                    end=4,
+                    selected_text='བོད་',
+                    base_text_sha256=digest('བོད་ ཡིག།'),
+                    expected_revision=1,
+                    expected_draft_sequence=0,
+                ),
+            )
         return result
 
     monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
     pipeline.run_next()
-    assert pipeline.detail(project['job_id'])['run']['state']=='queued'
-    assert pipeline.detail(project['job_id'])['run']['completed_segments']==0
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'queued'
+    assert pipeline.detail(project['job_id'])['run']['completed_segments'] == 0
     assert s.editor.state(project['editions'][0]['translation_edition_id'], 1)['head']
-    research_cli=ResearchCli(s)
-    pipeline.cli=research_cli
+    research_cli = ResearchCli(s)
+    pipeline.cli = research_cli
     pipeline.run_next()
-    assert pipeline.detail(research_job['job_id'])['job']['state']=='completed'
-    pipeline.cli=fixture
+    assert pipeline.detail(research_job['job_id'])['job']['state'] == 'completed'
+    pipeline.cli = fixture
     pipeline.run_next()
-    assert pipeline.detail(project['job_id'])['job']['state']=='completed'
-    assert len([c for c in fixture.calls if c[0]=='translation'])==2
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    assert len([c for c in fixture.calls if c[0] == 'translation']) == 2
 
 
 def test_mapping_requests_run_between_translation_passages(queued, monkeypatch):
     from test_realignment import MappingCli, request
+
     s, pipeline, fixture, project = queued
     item = None
 
@@ -678,18 +860,29 @@ def test_instructions_changed_during_first_translation_apply_to_its_review(queue
             updated = True
             with s.workspace.repo.connection() as db:
                 assert db.execute('SELECT count(*) FROM heads').fetchone()[0] == 0
-            s.policies.save('new-instructions', PolicyInput(
-                name='Instructions', scope='project', scope_id=project['project']['project_id'],
-                guidelines={'style': 'Use the newly revised instructions.'}), 'change-during-generation')
+            s.policies.save(
+                'new-instructions',
+                PolicyInput(
+                    name='Instructions',
+                    scope='project',
+                    scope_id=project['project']['project_id'],
+                    guidelines={'style': 'Use the newly revised instructions.'},
+                ),
+                'change-during-generation',
+            )
 
     fixture.during_call = change_instructions
     assert pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
-    first_translation = next(prompt['context'] for operation, prompt in fixture.calls if operation == 'translation')
+    first_translation = next(
+        prompt['context'] for operation, prompt in fixture.calls if operation == 'translation'
+    )
     reviews = [prompt['context'] for operation, prompt in fixture.calls if operation == 'review']
     assert len(reviews) == 4
     for context in reviews:
-        assert context['policy']['guidelines'][0]['sections']['style'] == 'Use the newly revised instructions.'
+        assert (
+            context['policy']['guidelines'][0]['sections']['style'] == 'Use the newly revised instructions.'
+        )
         assert context['whole_source']['source_text'] == 'བོད་ ཡིག།\n\nབོད་ ཡིག།'
     for edition in project['editions']:
         state = s.editor.state(edition['translation_edition_id'], 1)
@@ -705,15 +898,25 @@ def test_instructions_changed_during_first_translation_apply_to_its_review(queue
 
 def parallel_project(tmp_path, width, segments):
     services = Services(tmp_path)
-    project = services.projects.create(ProjectCreate(title='Bounded parallel fixture',
-        text='\n\n'.join(['བོད་ ཡིག།'] * segments), max_parallel_segments=width,
-        include_word_translation=True), 'parallel-import')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Bounded parallel fixture',
+            text='\n\n'.join(['བོད་ ཡིག།'] * segments),
+            max_parallel_segments=width,
+            include_word_translation=True,
+        ),
+        'parallel-import',
+    )
     return services, project
 
 
 def queue_project_corrections(services, title, segments):
-    project = services.projects.create(ProjectCreate(title=title,
-        text='\n\n'.join(['བོད་ ཡིག།'] * segments), auto_fix={'enabled': True, 'rounds': 1}), title)
+    project = services.projects.create(
+        ProjectCreate(
+            title=title, text='\n\n'.join(['བོད་ ཡིག།'] * segments), auto_fix={'enabled': True, 'rounds': 1}
+        ),
+        title,
+    )
     assert services.pipeline.run_next(repairs=False)
     return project['project']['project_id']
 
@@ -747,7 +950,9 @@ def test_corrections_start_in_another_project_and_keep_a_paused_claim_reserved(t
         assert worker.detail(older_job)['job']['state'] == 'running'
         worker.control(older_job, 'pause', expected_state='running')
         worker.control(older_job, 'resume', expected_state='paused')
-        assert not worker.run_next(repairs=True), 'The paused worker must return before its project is claimed again.'
+        assert not worker.run_next(repairs=True), (
+            'The paused worker must return before its project is claimed again.'
+        )
         assert worker.detail(older_job)['job']['state'] == 'queued'
         release.set()
         assert resumed.wait(10)
@@ -765,19 +970,38 @@ def test_correction_turns_use_retained_job_history(tmp_path):
     newer = queue_project_corrections(services, 'Newer project', 1)
     assert worker.run_next(repairs=True)
     with services.workspace.repo.connection() as db:
-        assert [row['project_id'] for row in db.execute("SELECT project_id FROM jobs WHERE kind='passage_fix' AND state='completed'")] == [older]
+        assert [
+            row['project_id']
+            for row in db.execute(
+                "SELECT project_id FROM jobs WHERE kind='passage_fix' AND state='completed'"
+            )
+        ] == [older]
     restarted = Pipeline(services, worker.cli)
     assert restarted.run_next(repairs=True)
     with services.workspace.repo.connection() as db:
-        assert [row['project_id'] for row in db.execute("SELECT project_id FROM jobs WHERE kind='passage_fix' AND state='queued'")] == [older]
-        assert db.execute("SELECT state FROM jobs WHERE project_id=? AND kind='passage_fix'", (newer,)).fetchone()[0] == 'completed'
+        assert [
+            row['project_id']
+            for row in db.execute("SELECT project_id FROM jobs WHERE kind='passage_fix' AND state='queued'")
+        ] == [older]
+        assert (
+            db.execute(
+                "SELECT state FROM jobs WHERE project_id=? AND kind='passage_fix'", (newer,)
+            ).fetchone()[0]
+            == 'completed'
+        )
 
 
 def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
     services = Services(tmp_path)
-    project = services.projects.create(ProjectCreate(title='Overlapping stages',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 6), processing={'mode': 'batch', 'batch_size': 2},
-        auto_fix={'enabled': True, 'rounds': 1}), 'overlapping-stages')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Overlapping stages',
+            text='\n\n'.join(['བོད་ ཡིག།'] * 6),
+            processing={'mode': 'batch', 'batch_size': 2},
+            auto_fix={'enabled': True, 'rounds': 1},
+        ),
+        'overlapping-stages',
+    )
     first_review, next_review = threading.Event(), threading.Event()
     release_first, release_all = threading.Event(), threading.Event()
     new_translation, repair_started = threading.Event(), threading.Event()
@@ -827,9 +1051,16 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
     from kanava.integrity import digest
 
     services = Services(tmp_path)
-    project = services.projects.create(ProjectCreate(title='Failure isolation',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': batch_size},
-        max_parallel_segments=1, include_word_translation=True), 'review-failure')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Failure isolation',
+            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+            processing={'mode': 'batch', 'batch_size': batch_size},
+            max_parallel_segments=1,
+            include_word_translation=True,
+        ),
+        'review-failure',
+    )
     failed_edition, other_edition = [e['translation_edition_id'] for e in project['editions']]
     fixture = FixtureCli(services)
     fixture.fail_code = 'EXECUTION_TIMEOUT'
@@ -839,17 +1070,32 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
         if operation != 'review':
             return False
         context = prompt['context']
-        pair = ({**context['shared'], **context['items'][0]['context']}['pair']
-                if 'items' in context else context['pair'])
+        pair = (
+            {**context['shared'], **context['items'][0]['context']}['pair']
+            if 'items' in context
+            else context['pair']
+        )
         return (pair['translation_edition_id'], pair['segment_id']) == (failed_edition, 1)
 
     def fail_and_queue(operation, prompt):
         failed = fails(operation, prompt)
         if yield_to_research and failed and sum(fails(op, p) for op, p in fixture.calls) == 3:
-            services.research.prepare(project['project']['project_id'], ResearchInput(
-                operation_id='research-after-exhaustion', action='lookup_word', translation_edition_id=failed_edition,
-                segment_id=1, side='source', start=0, end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
-                expected_revision=1, expected_draft_sequence=0))
+            services.research.prepare(
+                project['project']['project_id'],
+                ResearchInput(
+                    operation_id='research-after-exhaustion',
+                    action='lookup_word',
+                    translation_edition_id=failed_edition,
+                    segment_id=1,
+                    side='source',
+                    start=0,
+                    end=4,
+                    selected_text='བོད་',
+                    base_text_sha256=digest('བོད་ ཡིག།'),
+                    expected_revision=1,
+                    expected_draft_sequence=0,
+                ),
+            )
         return failed
 
     fixture.fail_request = fail_and_queue
@@ -871,7 +1117,10 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
             assert bool(passage['reviews']) == (edition != failed_edition or segment > batch_size)
     reviews = [prompt for operation, prompt in fixture.calls if fails(operation, prompt)]
     assert len(reviews) == 3
-    assert all((prompt['request'], prompt['context']) == (reviews[0]['request'], reviews[0]['context']) for prompt in reviews)
+    assert all(
+        (prompt['request'], prompt['context']) == (reviews[0]['request'], reviews[0]['context'])
+        for prompt in reviews
+    )
     assert len(reviews[0]['context'].get('items', [None])) == batch_size
     fixture.fail_request = lambda *_: False
     fixture.calls.clear()
@@ -879,7 +1128,10 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
     assert worker.run_next()
     assert worker.detail(project['job_id'])['job']['state'] == 'completed'
     assert len(fixture.calls) == 1 and fixture.calls[0][0] == 'review'
-    assert (fixture.calls[0][1]['request'], fixture.calls[0][1]['context']) == (reviews[0]['request'], reviews[0]['context'])
+    assert (fixture.calls[0][1]['request'], fixture.calls[0][1]['context']) == (
+        reviews[0]['request'],
+        reviews[0]['context'],
+    )
     assert fixture.calls[0][1]['previous_attempt_diagnostics']['error']['code'] == 'EXECUTION_TIMEOUT'
 
 
@@ -887,8 +1139,14 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
 def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(tmp_path, interrupt):
     services = Services(tmp_path)
     services.workspace.repo.account_id = 'account_test'
-    project = services.projects.create(ProjectCreate(title='Failure isolation',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'translation-failure')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Failure isolation',
+            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+            processing={'mode': 'batch', 'batch_size': 2},
+        ),
+        'translation-failure',
+    )
     fixture = FixtureCli(services)
     fixture.fail_code = 'EXECUTION_TIMEOUT'
     worker = Pipeline(services, fixture)
@@ -900,7 +1158,8 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
             return False
         if interrupt and not interrupted:
             interrupted = True
-            worker.stopping.set()  # Stop after the executor retained its evidence, before the step handles the result.
+            # Stop after the executor retained its evidence, before the step handles the result.
+            worker.stopping.set()
         return True
 
     fixture.fail_request = fails
@@ -919,8 +1178,12 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
     assert starts == ([1, 1, 3, 1] if interrupt else [1, 3, 1, 1])
     assert all(p == translations[0] for p, first in zip(translations, starts, strict=True) if first == 1)
     from kanava.history_pages import HistoryPages
+
     assert HistoryPages(services).job(project['job_id'], include_steps=False)['alert'] == {
-        'state': 'queued', 'attempts': 0, 'error': None}
+        'state': 'queued',
+        'attempts': 0,
+        'error': None,
+    }
 
     fixture.fail_request = lambda *_: False
     fixture.calls.clear()
@@ -933,8 +1196,14 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
 @pytest.mark.parametrize('interrupt', [False, True])
 def test_translation_batch_repair_receives_retained_candidate_and_validation_errors(tmp_path, interrupt):
     services = Services(tmp_path)
-    project = services.projects.create(ProjectCreate(title='Batch repair evidence',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'batch-repair')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Batch repair evidence',
+            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+            processing={'mode': 'batch', 'batch_size': 2},
+        ),
+        'batch-repair',
+    )
     fixture = FixtureCli(services)
     worker = Pipeline(services, fixture)
     original = None
@@ -975,8 +1244,14 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
 @pytest.mark.parametrize('failure', ['missing', 'duplicate', 'unexpected', 'malformed', 'invalid_anchor'])
 def test_review_batch_retries_only_bad_members_with_retained_bindings(tmp_path, interrupt, failure):
     services = Services(tmp_path)
-    project = services.projects.create(ProjectCreate(title='Review batch repair',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'review-batch')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Review batch repair',
+            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+            processing={'mode': 'batch', 'batch_size': 2},
+        ),
+        'review-batch',
+    )
     fixture = FixtureCli(services)
     worker = Pipeline(services, fixture)
     original = None
@@ -1012,7 +1287,9 @@ def test_review_batch_retries_only_bad_members_with_retained_bindings(tmp_path, 
     binding = reviews[0]['context']['items'][1 if failure == 'missing' else 0]
     assert retry['request']['request_id'] == binding['request_id']
     repair = retry['previous_attempt_diagnostics']
-    expected_code = 'ALIGNMENT_REFERENCE_INVALID' if failure == 'invalid_anchor' else 'RESPONSE_ENVELOPE_INVALID'
+    expected_code = (
+        'ALIGNMENT_REFERENCE_INVALID' if failure == 'invalid_anchor' else 'RESPONSE_ENVELOPE_INVALID'
+    )
     assert repair['error']['code'] == expected_code
     assert len(reviews) == 3  # Two original batches and one individual recovery; no valid review is repeated.
     eid = project['editions'][0]['translation_edition_id']
@@ -1020,42 +1297,66 @@ def test_review_batch_retries_only_bad_members_with_retained_bindings(tmp_path, 
     with services.workspace.repo.connection() as db:
         request = services.workspace.repo.load(db, binding['request_id'], kind='model_request')
         assert request == retry['request']
-        warning = db.execute("SELECT artifact_ref FROM events WHERE kind='pipeline.review_batch_warning'").fetchone()
+        warning = db.execute(
+            "SELECT artifact_ref FROM events WHERE kind='pipeline.review_batch_warning'"
+        ).fetchone()
         assert warning
         data = services.workspace.repo.document(db, warning[0])
         assert data['retry_request_ids'] == [binding['request_id']]
-    client = TestClient(create_app(tmp_path, enable_workers=False), base_url='http://127.0.0.1:8743',
-                        headers={'X-Kanava-Client': 'agent-cli'})
+    client = TestClient(
+        create_app(tmp_path, enable_workers=False),
+        base_url='http://127.0.0.1:8743',
+        headers={'X-Kanava-Client': 'agent-cli'},
+    )
     page = client.get(f"/api/jobs/{project['job_id']}/failures-page").json()
-    assert any(item.get('severity') == 'warning' and item['retry_request_ids'] == [binding['request_id']]
-               for item in page['items'])
-    assert client.get(f"/api/jobs/{project['job_id']}/failures-page?after={page['next_after']}").json()['items'] == []
+    assert any(
+        item.get('severity') == 'warning' and item['retry_request_ids'] == [binding['request_id']]
+        for item in page['items']
+    )
+    assert (
+        client.get(f"/api/jobs/{project['job_id']}/failures-page?after={page['next_after']}").json()['items']
+        == []
+    )
 
 
 @pytest.mark.parametrize('job_kind', ['pipeline', 'review'])
 @pytest.mark.parametrize('wake', ['automatic', 'retry', 'resume', 'pause_due'])
-def test_review_format_exhaustion_requeues_automatically_without_repeating_valid_work(tmp_path, monkeypatch, job_kind, wake):
+def test_review_format_exhaustion_requeues_automatically_without_repeating_valid_work(
+    tmp_path, monkeypatch, job_kind, wake
+):
     services = Services(tmp_path)
-    project = services.projects.create(ProjectCreate(title='Automatic format recovery',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 4 if job_kind == 'review' else 2},
-        auto_review=job_kind != 'review'), 'format-retry')
+    project = services.projects.create(
+        ProjectCreate(
+            title='Automatic format recovery',
+            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+            processing={'mode': 'batch', 'batch_size': 4 if job_kind == 'review' else 2},
+            auto_review=job_kind != 'review',
+        ),
+        'format-retry',
+    )
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
     worker = Pipeline(services, fixture)
     if job_kind == 'review':
         # Use the normal post-commit review queue, including companion jobs.
         assert worker.run_next()
-        services.management.update_pipeline(project['project']['project_id'], ProjectPipelineUpdate(
-            operation_id='enable-reviews', stage='auto_review', enabled=True))
+        services.management.update_pipeline(
+            project['project']['project_id'],
+            ProjectPipelineUpdate(operation_id='enable-reviews', stage='auto_review', enabled=True),
+        )
         with services.workspace.repo.transaction() as db:
-            job_id = db.execute("SELECT id FROM jobs WHERE kind='review' ORDER BY created_at,id LIMIT 1").fetchone()[0]
+            job_id = db.execute(
+                "SELECT id FROM jobs WHERE kind='review' ORDER BY created_at,id LIMIT 1"
+            ).fetchone()[0]
     else:
         job_id = project['job_id']
     clock = 1000.0
     monkeypatch.setattr('kanava.pipeline.time.time', lambda: clock)
     fixture.fail_code = 'SCHEMA_INVALID'
-    fixture.fail_request = lambda operation, prompt: operation == 'review' and (
-        'items' in prompt['context'] or prompt['context']['pair']['segment_id'] == 1)
+    fixture.fail_request = lambda operation, prompt: (
+        operation == 'review'
+        and ('items' in prompt['context'] or prompt['context']['pair']['segment_id'] == 1)
+    )
     assert worker.run_next()
     detail = worker.detail(job_id)
     assert detail['job']['state'] == 'queued' and detail['run']['current_stage'] == 'review_retry_wait'
@@ -1071,13 +1372,17 @@ def test_review_format_exhaustion_requeues_automatically_without_repeating_valid
     calls_before_wait = len(fixture.calls)
     assert not worker.run_next()  # Neither this job nor its owned companions can spin during the delay.
     assert len(fixture.calls) == calls_before_wait
-    other = services.projects.create(ProjectCreate(title='Other work continues', text='བོད་ ཡིག།', auto_review=False), 'other-work')
+    other = services.projects.create(
+        ProjectCreate(title='Other work continues', text='བོད་ ཡིག།', auto_review=False), 'other-work'
+    )
     assert worker.run_next() and worker.detail(other['job_id'])['job']['state'] == 'completed'
     calls_before_wait = len(fixture.calls)
     if wake == 'automatic':
         clock += 3600
     elif wake == 'retry':
-        worker.control(job_id, 'retry', expected_state='queued')  # Explicit retry bypasses the future deadline.
+        worker.control(
+            job_id, 'retry', expected_state='queued'
+        )  # Explicit retry bypasses the future deadline.
     else:
         worker.control(job_id, 'pause', expected_state='queued')
         if wake == 'pause_due':
@@ -1111,8 +1416,10 @@ def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monke
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
     failed_at = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
     clock = failed_at
-    monkeypatch.setattr('kanava.pipeline.now', lambda: datetime.fromtimestamp(
-        clock, UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z'))
+    monkeypatch.setattr(
+        'kanava.pipeline.now',
+        lambda: datetime.fromtimestamp(clock, UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
+    )
     os.utime(auth, (failed_at - 1, failed_at - 1))
 
     class RefreshingCli(FixtureCli):
@@ -1122,7 +1429,11 @@ def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monke
             if operation == 'review':
                 review_started.set()
                 assert finish_review.wait(15)
-            if operation == 'translation' and prompt['request']['target_segment_id'] == 2 and not self.signed_in:
+            if (
+                operation == 'translation'
+                and prompt['request']['target_segment_id'] == 2
+                and not self.signed_in
+            ):
                 assert review_started.wait(15)
                 fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
             return super().execute(request_id, operation, prompt, *args, **kwargs)
@@ -1257,12 +1568,14 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
         @staticmethod
         def _await_cancel(cancel):
             for _ in range(100):
-                if cancel.wait(.05):
+                if cancel.wait(0.05):
                     return True
             return False
 
     fixture = BlockingCli(services)
-    fixture.fail_request = lambda operation, prompt: fixture.blocked and operation == 'translation' and prompt['request']['target_segment_id'] == 3
+    fixture.fail_request = lambda operation, prompt: (
+        fixture.blocked and operation == 'translation' and prompt['request']['target_segment_id'] == 3
+    )
     pipeline = Pipeline(services, fixture)
     assert pipeline.run_next()
     detail = pipeline.detail(project['job_id'])
@@ -1278,8 +1591,9 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
     detail = pipeline.detail(project['job_id'])
     assert detail['run']['state'] == 'completed', detail
     assert detail['run']['completed_segments'] == 4
-    assert sorted(prompt['request']['target_segment_id'] for op, prompt in fixture.calls
-                  if op == 'translation') == [1, 2, 3, 3, 4]
+    assert sorted(
+        prompt['request']['target_segment_id'] for op, prompt in fixture.calls if op == 'translation'
+    ) == [1, 2, 3, 3, 4]
     with services.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 8
         assert db.execute("SELECT count(*) FROM records WHERE kind='review'").fetchone()[0] == 8
@@ -1292,7 +1606,10 @@ def test_parallel_default_keeps_existing_request_hashes_and_payloads(queued):
 
     _, pipeline, _, project = queued
     assert 'max_parallel_segments' not in ProjectCreate(text='བོད་').model_dump()
-    assert 'max_parallel_segments' not in ProcessInput(source_edition_id='source', edition_ids=['edition']).model_dump()
+    assert (
+        'max_parallel_segments'
+        not in ProcessInput(source_edition_id='source', edition_ids=['edition']).model_dump()
+    )
     for invalid in (0, 17):
         with pytest.raises(ValidationError):
             ProjectCreate(text='བོད་', max_parallel_segments=invalid)
@@ -1339,7 +1656,9 @@ def test_rolling_window_uses_free_slot_while_earliest_passage_remains_busy(tmp_p
     with ThreadPoolExecutor(max_workers=1) as driver:
         future = driver.submit(pipeline.run_next)
         try:
-            assert fixture.advanced.wait(timeout=5), 'A free slot must process passage 3 while passage 1 is still busy.'
+            assert fixture.advanced.wait(timeout=5), (
+                'A free slot must process passage 3 while passage 1 is still busy.'
+            )
             detail = pipeline.detail(project['job_id'])
             assert detail['run']['current_segment'] == 1
             assert services.editor.state(project['editions'][0]['translation_edition_id'], 2)['head']
@@ -1374,10 +1693,22 @@ def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yi
     def enqueue(source_id, segment_id, **kwargs):
         result = generate(source_id, segment_id, **kwargs)
         if segment_id == 2 and fixture.research_job is None:
-            fixture.research_job = services.research.prepare(project['project']['project_id'], ResearchInput(
-                operation_id='interactive-window', action='lookup_word', translation_edition_id=project['editions'][0]['translation_edition_id'],
-                segment_id=2, side='source', start=0,end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
-                expected_revision=1, expected_draft_sequence=0))
+            fixture.research_job = services.research.prepare(
+                project['project']['project_id'],
+                ResearchInput(
+                    operation_id='interactive-window',
+                    action='lookup_word',
+                    translation_edition_id=project['editions'][0]['translation_edition_id'],
+                    segment_id=2,
+                    side='source',
+                    start=0,
+                    end=4,
+                    selected_text='བོད་',
+                    base_text_sha256=digest('བོད་ ཡིག།'),
+                    expected_revision=1,
+                    expected_draft_sequence=0,
+                ),
+            )
             fixture.queued.set()
         return result
 
@@ -1395,7 +1726,9 @@ def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yi
     assert detail['job']['state'] == 'queued'
     assert services.editor.state(project['editions'][0]['translation_edition_id'], 1)['head']
     assert services.editor.state(project['editions'][0]['translation_edition_id'], 2)['head']
-    assert {prompt['request']['target_segment_id'] for op, prompt in fixture.calls if op == 'translation'} == {1, 2}
+    assert {
+        prompt['request']['target_segment_id'] for op, prompt in fixture.calls if op == 'translation'
+    } == {1, 2}
     pipeline.cli = ResearchCli(services)
     assert pipeline.run_next()
     assert pipeline.detail(fixture.research_job['job_id'])['job']['state'] == 'completed'
@@ -1437,10 +1770,22 @@ def test_interactive_job_runs_before_saved_review_backlog(tmp_path, monkeypatch)
         future = driver.submit(worker.run_next)
         try:
             assert reviewing.wait(15) and last_translation.wait(15)
-            research_job = services.research.prepare(project['project']['project_id'], ResearchInput(
-                operation_id='interactive-review-backlog', action='lookup_word', translation_edition_id=edition_id,
-                segment_id=4, side='source', start=0, end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
-                expected_revision=1, expected_draft_sequence=0))
+            research_job = services.research.prepare(
+                project['project']['project_id'],
+                ResearchInput(
+                    operation_id='interactive-review-backlog',
+                    action='lookup_word',
+                    translation_edition_id=edition_id,
+                    segment_id=4,
+                    side='source',
+                    start=0,
+                    end=4,
+                    selected_text='བོད་',
+                    base_text_sha256=digest('བོད་ ཡིག།'),
+                    expected_revision=1,
+                    expected_draft_sequence=0,
+                ),
+            )
         finally:
             release.set()
         assert future.result(15)
@@ -1465,21 +1810,34 @@ def test_repair_projection_preserves_every_nonnull_value_without_mutation():
     class Candidate(BaseModel):
         data: dict
 
-    original = {'text': 'བོད་ \u00a0its', 'optional': None, 'empty': '', 'zero': 0, 'flag': False,
-                'list': [None, {'reason': None, 'source_token_ids': [], 'target_spans': [{'start': 0, 'end': 3}]}],
-                'nested': {'null': None, 'other': {'null': None, 'kept': 'exact'}}}
+    original = {
+        'text': 'བོད་ \u00a0its',
+        'optional': None,
+        'empty': '',
+        'zero': 0,
+        'flag': False,
+        'list': [None, {'reason': None, 'source_token_ids': [], 'target_spans': [{'start': 0, 'end': 3}]}],
+        'nested': {'null': None, 'other': {'null': None, 'kept': 'exact'}},
+    }
     candidate = Candidate(data=original)
     before = candidate.model_dump_json()
     repair = _repair_diagnostics(KanavaError('VALIDATION_FAILED', 'Fresh validation.'), candidate)
-    assert repair['candidate']['data'] == {'text': original['text'], 'empty': '', 'zero': 0, 'flag': False,
+    assert repair['candidate']['data'] == {
+        'text': original['text'],
+        'empty': '',
+        'zero': 0,
+        'flag': False,
         'list': [None, {'source_token_ids': [], 'target_spans': [{'start': 0, 'end': 3}]}],
-        'nested': {'other': {'kept': 'exact'}}}
+        'nested': {'other': {'kept': 'exact'}},
+    }
     assert candidate.model_dump_json() == before
     assert 'mean null' in repair['instruction'] and 'full response schema' in repair['instruction']
 
 
 @pytest.mark.parametrize('retained_valid,repair_timeout', [(False, False), (False, True), (True, False)])
-def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, monkeypatch, retained_valid, repair_timeout):
+def test_failed_step_reuses_completed_candidate_before_failed_preflight(
+    queued, monkeypatch, retained_valid, repair_timeout
+):
     from kanava.errors import KanavaError
 
     services, pipeline, fixture, project = queued
@@ -1496,7 +1854,11 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
     monkeypatch.setattr(services.translations, 'commit', validate)
 
     def invalid_first(operation, result):
-        if not retained_valid and operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 1:
+        if (
+            not retained_valid
+            and operation == 'translation'
+            and len([op for op, _ in fixture.calls if op == 'translation']) == 1
+        ):
             result = result.model_copy(deep=True)
             result.outputs[0].alignment[0].kind = 'source_implicit'
             result.outputs[0].alignment[0].source_token_ids = []
@@ -1504,7 +1866,9 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
         return result
 
     fixture.transform_result = invalid_first
-    fixture.fail_request = lambda operation, prompt: operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 2
+    fixture.fail_request = lambda operation, prompt: (
+        operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 2
+    )
     fixture.fail_code = 'CONTEXT_TOO_LARGE'
     assert pipeline.run_next()
     detail = pipeline.detail(project['job_id'])
@@ -1516,12 +1880,18 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
         retained = services.workspace.repo.load(db, step['attempt_ids'][0], ExecutionRecord, 'execution')
         retained_bytes = services.workspace.repo.content(db, retained.response_ref)
         original_candidate = json.loads(retained_bytes)
-        preflight_failure = services.workspace.repo.load(db, step['attempt_ids'][1], ExecutionRecord, 'execution')
+        preflight_failure = services.workspace.repo.load(
+            db, step['attempt_ids'][1], ExecutionRecord, 'execution'
+        )
         assert retained.status == 'completed' and retained.context_verified
         assert preflight_failure.status == 'failed'
     calls_before = len(fixture.calls)
     fixture.transform_result = None
-    fixture.fail_request = lambda operation, prompt: repair_timeout and operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 3
+    fixture.fail_request = lambda operation, prompt: (
+        repair_timeout
+        and operation == 'translation'
+        and len([op for op, _ in fixture.calls if op == 'translation']) == 3
+    )
     fixture.fail_code = 'EXECUTION_TIMEOUT'
     pipeline.control(project['job_id'], 'retry')
     assert pipeline.run_next()
@@ -1536,9 +1906,16 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
         assert repair['error']['code'] == 'VALIDATION_FAILED'
         if repair_timeout:
             assert resumed_translations[1]['previous_attempt_diagnostics'] == repair
-        assert repair['candidate']['outputs'][0]['target_text'] == original_candidate['outputs'][0]['target_text']
+        assert (
+            repair['candidate']['outputs'][0]['target_text']
+            == original_candidate['outputs'][0]['target_text']
+        )
         alignment = repair['candidate']['outputs'][0]['alignment'][0]
-        assert alignment['kind'] == 'source_implicit' and alignment['source_token_ids'] == [] and alignment['reason'] == 'its'
+        assert (
+            alignment['kind'] == 'source_implicit'
+            and alignment['source_token_ids'] == []
+            and alignment['reason'] == 'its'
+        )
         assert 'transliteration_tag' not in alignment
         original_prompt = next(prompt for op, prompt in fixture.calls if op == 'translation')
         assert resumed_translations[0]['context'] == original_prompt['context']
@@ -1549,7 +1926,9 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
 
 
 @pytest.mark.parametrize('legacy_model', ['gpt-6-astra', 'gpt-6.1-sol'])
-def test_legacy_translation_request_resumes_on_sol_max_without_rewriting_history(queued, monkeypatch, legacy_model):
+def test_legacy_translation_request_resumes_on_sol_max_without_rewriting_history(
+    queued, monkeypatch, legacy_model
+):
     from kanava.contracts import ExecutionProfile
 
     s, pipeline, fixture, project = queued

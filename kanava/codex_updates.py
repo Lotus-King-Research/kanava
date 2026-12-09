@@ -1,4 +1,5 @@
 """Refresh the managed Codex CLI before hosted workers start and nightly thereafter."""
+
 import asyncio
 import logging
 import os

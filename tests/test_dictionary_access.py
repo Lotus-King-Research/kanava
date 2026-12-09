@@ -24,18 +24,26 @@ def library(tmp_path):
     sha, _ = s.dictionaries.files.put(path)
     for label in ('first', 'second'):
         s.dictionaries.install(catalog.catalog_id, label, 0, raw_import_sha=sha)
-    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'dictionary-user'}) as client:
+    with TestClient(
+        app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'dictionary-user'}
+    ) as client:
         yield client, s
 
 
 def choose(client, scope, sources, version=0, **kwargs):
-    return client.put(f'/api/settings/{scope}/reference_dictionaries',
-                      json={'expected_version': version, 'data': {'sources': sources}}, **kwargs)
+    return client.put(
+        f'/api/settings/{scope}/reference_dictionaries',
+        json={'expected_version': version, 'data': {'sources': sources}},
+        **kwargs,
+    )
 
 
 def project(client, sources=(), operation='project'):
-    return client.post('/api/projects', headers={'X-Operation-Id': operation},
-                       json={'text': 'ཆོས་', 'auto_process': False, 'reference_dictionaries': list(sources)})
+    return client.post(
+        '/api/projects',
+        headers={'X-Operation-Id': operation},
+        json={'text': 'ཆོས་', 'auto_process': False, 'reference_dictionaries': list(sources)},
+    )
 
 
 def test_setup_defaults_deny_and_requires_organization_permission(library):
@@ -67,20 +75,35 @@ def test_agent_lookup_is_scoped_and_cannot_bypass_with_preferences_or_glossary_s
     pid = created['project']['project_id']
     eid = created['editions'][0]['translation_edition_id']
     agent = {'X-Kanava-Client': 'agent-cli'}
-    client.put('/api/settings/global/dictionary_preferences', json={
-        'expected_version': 0, 'data': {'selected_sources': ['second']}}).raise_for_status()
+    client.put(
+        '/api/settings/global/dictionary_preferences',
+        json={'expected_version': 0, 'data': {'selected_sources': ['second']}},
+    ).raise_for_status()
     assert client.get('/api/dictionaries/lookup', params={'q': 'chos'}, headers=agent).status_code == 403
     query = {'q': 'chos', 'project_id': pid, 'limit': 1}
     page = client.get('/api/dictionaries/lookup', params=query, headers=agent).json()
     assert page['matched'] == 2 and page['next_offset'] == 1
     assert {row['source_label'] for row in page['entries']} == {'first'}
-    assert client.get('/api/dictionaries/lookup', params={**query, 'sources': 'second'}, headers=agent).status_code == 403
+    assert (
+        client.get(
+            '/api/dictionaries/lookup', params={**query, 'sources': 'second'}, headers=agent
+        ).status_code
+        == 403
+    )
     # Human lookup preferences still work independently of agent permissions.
-    assert {row['source_label'] for row in client.get('/api/dictionaries/lookup', params={'q': 'chos'}).json()['entries']} == {'second'}
+    assert {
+        row['source_label']
+        for row in client.get('/api/dictionaries/lookup', params={'q': 'chos'}).json()['entries']
+    } == {'second'}
     search = f'/api/projects/{pid}/glossary/search'
     page = client.get(search, params={'edition_id': eid, 'query': 'chos'}, headers=agent).json()
     assert {row['source_label'] for row in page['entries']} == {'first'}
-    assert client.get(search, params={'edition_id': eid, 'collection': 'padma:second'}, headers=agent).status_code == 403
+    assert (
+        client.get(
+            search, params={'edition_id': eid, 'collection': 'padma:second'}, headers=agent
+        ).status_code
+        == 403
+    )
     assert choose(client, 'global', ['first'], 1, headers=agent).status_code == 403
     assert choose(client, pid, ['second'], 1, headers=agent).status_code == 403
     choose(client, 'global', [], 1).raise_for_status()
@@ -98,8 +121,20 @@ def test_research_and_model_policies_follow_permissions_and_queued_research_rech
     r = s.workspace.repo
     with r.transaction() as db:
         ref = r.artifact(db, {'actor': 'dictionary permission test'})
-    s.projects.segment(version, [SegmentProposal(text='ཆོས་', type='prose', formatting='body',
-        list_item_id=None, boundary_uncertain=False, boundary_reason=None)], ref)
+    s.projects.segment(
+        version,
+        [
+            SegmentProposal(
+                text='ཆོས་',
+                type='prose',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ],
+        ref,
+    )
     s.projects.tokenize(version, 1, ['ཆོས་'], ref)
     request = s.translations.prepare([eid], 1, 'translation-with-permissions')
     with r.connection() as db:
@@ -112,12 +147,27 @@ def test_research_and_model_policies_follow_permissions_and_queued_research_rech
         original_fingerprint = s.policies.fingerprint(retained, 'ཆོས་')
         matcher = PolicyMatcher(retained)
         assert matcher.fingerprint('ཆོས་') == original_fingerprint
+
     def research(operation):
-        result = s.research.prepare(pid, ResearchInput(operation_id=operation, action='lookup_word',
-            translation_edition_id=eid, segment_id=1, side='source', start=0, end=4,
-            selected_text='ཆོས་', base_text_sha256=digest('ཆོས་'), expected_revision=0, expected_draft_sequence=0))
+        result = s.research.prepare(
+            pid,
+            ResearchInput(
+                operation_id=operation,
+                action='lookup_word',
+                translation_edition_id=eid,
+                segment_id=1,
+                side='source',
+                start=0,
+                end=4,
+                selected_text='ཆོས་',
+                base_text_sha256=digest('ཆོས་'),
+                expected_revision=0,
+                expected_draft_sequence=0,
+            ),
+        )
         with r.connection() as db:
             return r.document(db, r.load(db, result['request_id'])['context_ref'])
+
     queued = research('enabled-research')
     entries = [row for row in queued['supplied_references'] if row['kind'] == 'dictionary_entry']
     assert len(entries) == 2 and {row['content']['source_label'] for row in entries} == {'first'}
@@ -129,4 +179,6 @@ def test_research_and_model_policies_follow_permissions_and_queued_research_rech
         assert s.policies.fingerprint(current, 'ཆོས་') != original_fingerprint
         assert not matcher.equivalent(PolicyMatcher(current), 'ཆོས་')
         assert execution_policy(r, db, pid, {})['instructions'] == NO_DICTIONARIES
-    assert not any(row['kind'] == 'dictionary_entry' for row in research('disabled-research')['supplied_references'])
+    assert not any(
+        row['kind'] == 'dictionary_entry' for row in research('disabled-research')['supplied_references']
+    )

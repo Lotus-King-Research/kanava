@@ -212,8 +212,13 @@ def prove(input_path, destination):
             "changed duplicate package: 409",
             "corrupt bytes: 422",
         ],
-        "policy_verification": "283 rows / eight exact cells; complete standard bytes; restored context identical",
-        "ui_proof": "Not run by this browser-free script; use tests/browser/completed-packages.spec.ts for the UI proof.",
+        "policy_verification": (
+            "283 rows / eight exact cells; complete standard bytes; restored context identical"
+        ),
+        "ui_proof": (
+            "Not run by this browser-free script; use tests/browser/completed-packages.spec.ts for the UI "
+            "proof."
+        ),
         "fresh_native_phase_d": "not performed; separate #22 slice",
         "semantic_review": "not performed",
     }

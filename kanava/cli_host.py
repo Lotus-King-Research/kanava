@@ -1,4 +1,5 @@
 """Minimal process guardian: a model process cannot outlive its owning Kanava service."""
+
 from __future__ import annotations
 
 import json
@@ -25,7 +26,12 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     status_path = specification.with_name("process.json")
-    status = {"host_pid": os.getpid(), "parent_pid": expected_parent, "started_at": time.time(), "state": "running"}
+    status = {
+        "host_pid": os.getpid(),
+        "parent_pid": expected_parent,
+        "started_at": time.time(),
+        "state": "running",
+    }
     temporary = status_path.with_suffix(".tmp")
     temporary.write_text(json.dumps(status))
     temporary.replace(status_path)
@@ -40,9 +46,14 @@ def main() -> int:
             os.killpg(os.getpgrp(), signal.SIGTERM)
         if deadline is not None and time.monotonic() >= deadline:
             os.killpg(os.getpgrp(), signal.SIGKILL)
-        time.sleep(.05)
-    status.update(state="finished", exit_code=process.returncode, interrupted=stopping,
-                  completed_monotonic=time.monotonic(), completed_at=time.time())
+        time.sleep(0.05)
+    status.update(
+        state="finished",
+        exit_code=process.returncode,
+        interrupted=stopping,
+        completed_monotonic=time.monotonic(),
+        completed_at=time.time(),
+    )
     temporary.write_text(json.dumps(status))
     temporary.replace(status_path)
     return process.returncode if process.returncode >= 0 else 128 - process.returncode

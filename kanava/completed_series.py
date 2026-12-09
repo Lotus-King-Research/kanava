@@ -118,7 +118,11 @@ def _field_prose(value):
 def _policy(m, files):
     policy = m.policy
     paths = [policy.glossary, policy.standard, *policy.context]
-    need(policy.revision == POLICY_REV, "policy", "The shared glossary and guidelines revision does not match the expected revision.")
+    need(
+        policy.revision == POLICY_REV,
+        "policy",
+        "The shared glossary and guidelines revision does not match the expected revision.",
+    )
     need(
         paths
         == [
@@ -410,7 +414,11 @@ def validate_series(package):
         transport = validate_transport(files, m.adapter, spec)
         need(m.source_revision == spec["revision"], "manifest.source_revision", "Wrong source pin.")
         for key in ["golden", "plan", "coverage", "notes", "note_document", "source_layers", "supplements"]:
-            need(getattr(m, key) == spec[key], "manifest." + key, "The links to the original input files do not match the package.")
+            need(
+                getattr(m, key) == spec[key],
+                "manifest." + key,
+                "The links to the original input files do not match the package.",
+            )
         need(
             m.source == "paired/source.md" and m.translation == "paired/translation.md",
             "manifest",

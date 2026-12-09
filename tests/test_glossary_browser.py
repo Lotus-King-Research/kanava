@@ -21,8 +21,18 @@ def glossary(tmp_path):
     pid = project['project']['project_id']
     eid = project['editions'][0]['translation_edition_id']
     for name in ['first', 'second']:
-        s.policies.save(name, PolicyInput(name=name, scope='project', scope_id=pid,
-            entries=[GlossaryEntry(entry_id=name, headword='བོད་', preferred=name, definition='Exact café é')]), name)
+        s.policies.save(
+            name,
+            PolicyInput(
+                name=name,
+                scope='project',
+                scope_id=pid,
+                entries=[
+                    GlossaryEntry(entry_id=name, headword='བོད་', preferred=name, definition='Exact café é')
+                ],
+            ),
+            name,
+        )
     return s, pid, eid
 
 
@@ -39,8 +49,19 @@ def test_collection_choice_is_project_authority_but_keeps_guidelines(glossary):
 
 def test_literal_search_covers_incomplete_rows_and_other_collections(glossary):
     s, pid, eid = glossary
-    save(s, 'first', TableSave(operation_id='partial', client_id='test', patches=[
-        TablePatch(entry_id='partial', before=None, after=['Unfinished', '', 'marmalade', '', '', '', '', ''])]))
+    save(
+        s,
+        'first',
+        TableSave(
+            operation_id='partial',
+            client_id='test',
+            patches=[
+                TablePatch(
+                    entry_id='partial', before=None, after=['Unfinished', '', 'marmalade', '', '', '', '', '']
+                )
+            ],
+        ),
+    )
     assert search(s, pid, eid, 'MARMALADE', 'first')['total'] == 1
     assert search(s, pid, eid, 'café', 'all')['total'] == 2
     assert search(s, pid, eid, '[not a pattern].*', 'all')['total'] == 0
@@ -54,10 +75,26 @@ def test_blank_draft_rows_can_continue_in_table_without_blocking_valid_terms(glo
     s, pid, eid = glossary
     policy = s.policies.revision('first', 1)['policy']
     content = {key: policy[key] for key in PolicyDraftContent.model_fields if key in policy}
-    content['entries'] += [{'entry_id': 'blank', 'headword': '', 'preferred': '', 'definition': 'Keep this unfinished note.'}]
-    draft = s.policy_drafts.save('draft', PolicyDraftSave(client_id='test', project_id=pid,
-        translation_edition_id=eid, expected_sequence=0, policy=PolicyDraftContent.model_validate(content)), 'save-draft')
-    applied = s.policy_drafts.action('draft', PolicyDraftAction(client_id='test', expected_sequence=draft['sequence']), 'apply-draft', 'apply')
+    content['entries'] += [
+        {'entry_id': 'blank', 'headword': '', 'preferred': '', 'definition': 'Keep this unfinished note.'}
+    ]
+    draft = s.policy_drafts.save(
+        'draft',
+        PolicyDraftSave(
+            client_id='test',
+            project_id=pid,
+            translation_edition_id=eid,
+            expected_sequence=0,
+            policy=PolicyDraftContent.model_validate(content),
+        ),
+        'save-draft',
+    )
+    applied = s.policy_drafts.action(
+        'draft',
+        PolicyDraftAction(client_id='test', expected_sequence=draft['sequence']),
+        'apply-draft',
+        'apply',
+    )
     assert applied['policy']['revision'] == 2
     assert len(applied['policy']['entries']) == 1
     table = read(s, 'first')
@@ -80,7 +117,12 @@ def test_padma_is_selectable_reference_and_search_keeps_its_provenance(glossary)
     assert matches['entries'][0]['data_sha256'] == sha
     assert search(s, pid, eid, 'bod', 'padma:mahavyutpatti')['total'] == 1
     with pytest.raises(KanavaError):
-        choose(s, pid, GlossarySelection(expected_version=0, collection_id='padma:mahavyutpatti'), 'no-dictionary-authority')
+        choose(
+            s,
+            pid,
+            GlossarySelection(expected_version=0, collection_id='padma:mahavyutpatti'),
+            'no-dictionary-authority',
+        )
 
 
 @pytest.mark.parametrize('query', ['bad\x00query', '\ud800', 'x' * 1001])
@@ -92,9 +134,16 @@ def test_invalid_query_has_an_attributed_error(glossary, query):
 
 def test_explicit_shared_glossary_choice_does_not_enable_excluded_shared_instructions(glossary):
     s, pid, eid = glossary
-    s.policies.save('shared', PolicyInput(name='Shared terms', scope='global', entries=[
-        GlossaryEntry(entry_id='shared-word', headword='ཆོས་', preferred='Dharma')],
-        guidelines={'style': 'An unrelated shared style.'}), 'create-shared')
+    s.policies.save(
+        'shared',
+        PolicyInput(
+            name='Shared terms',
+            scope='global',
+            entries=[GlossaryEntry(entry_id='shared-word', headword='ཆོས་', preferred='Dharma')],
+            guidelines={'style': 'An unrelated shared style.'},
+        ),
+        'create-shared',
+    )
     s.policies.select_shared(pid, [], 0, 'exclude-shared')
     before = s.policies.context(eid)['effective']['guidelines']
     choose(s, pid, GlossarySelection(expected_version=0, collection_id='shared'), 'use-shared')
@@ -115,9 +164,21 @@ def test_a_stale_project_choice_cannot_replace_a_newer_choice(glossary):
 
 def test_duplicate_and_selection_are_atomic_with_incomplete_rows_and_stable_replay(glossary):
     from kanava.glossary_browser import GlossaryCreate, create_collection
+
     s, pid, eid = glossary
-    save(s, 'first', TableSave(operation_id='partial-copy', client_id='test', patches=[
-        TablePatch(entry_id='unfinished', before=None, after=['', '', 'Retain me', '', '', '', '', ''])]))
+    save(
+        s,
+        'first',
+        TableSave(
+            operation_id='partial-copy',
+            client_id='test',
+            patches=[
+                TablePatch(
+                    entry_id='unfinished', before=None, after=['', '', 'Retain me', '', '', '', '', '']
+                )
+            ],
+        ),
+    )
     request = GlossaryCreate(name='A complete copy', source_id='first', expected_selection_version=0)
     result = create_collection(s, pid, request, 'copy-once')
     assert create_collection(s, pid, request, 'copy-once') == result
@@ -125,5 +186,10 @@ def test_duplicate_and_selection_are_atomic_with_incomplete_rows_and_stable_repl
     assert overview(s, pid, eid)['selected_id'] == result['selected_id']
     before = {p['policy_id'] for p in s.policies.list()}
     with pytest.raises(KanavaError):
-        create_collection(s, pid, GlossaryCreate(name='Stale copy', source_id='first', expected_selection_version=0), 'stale-copy')
+        create_collection(
+            s,
+            pid,
+            GlossaryCreate(name='Stale copy', source_id='first', expected_selection_version=0),
+            'stale-copy',
+        )
     assert {p['policy_id'] for p in s.policies.list()} == before

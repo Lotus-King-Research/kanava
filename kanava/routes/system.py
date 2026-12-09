@@ -20,8 +20,14 @@ def register_system_routes(app, services):
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": __version__, "revision": os.environ.get("KANAVA_REVISION"), "library": str(r.directory),
-                "worker_running": bool(services.pipeline.thread and services.pipeline.thread.is_alive()), "worker_error": services.pipeline.worker_error}
+        return {
+            "status": "ok",
+            "version": __version__,
+            "revision": os.environ.get("KANAVA_REVISION"),
+            "library": str(r.directory),
+            "worker_running": bool(services.pipeline.thread and services.pipeline.thread.is_alive()),
+            "worker_error": services.pipeline.worker_error,
+        }
 
     @app.get("/api/operations/{operation_id}")
     def operation_receipt(operation_id: str):
@@ -29,11 +35,18 @@ def register_system_routes(app, services):
             project = SHARED_PROJECT.get()
             if project and not project_for_keys(db, (('operations', operation_id),), {project: None}):
                 return {"found": False, "result": None}
-            row = db.execute("SELECT payload_hash,result_ref,created_at FROM operations WHERE idempotency_key=?", (operation_id,)).fetchone()
+            row = db.execute(
+                "SELECT payload_hash,result_ref,created_at FROM operations WHERE idempotency_key=?",
+                (operation_id,),
+            ).fetchone()
             if row is None:
                 return {"found": False, "result": None}
-            return {"found": True, "result": r.document(db, row["result_ref"]),
-                    "payload_hash": row["payload_hash"], "created_at": row["created_at"]}
+            return {
+                "found": True,
+                "result": r.document(db, row["result_ref"]),
+                "payload_hash": row["payload_hash"],
+                "created_at": row["created_at"],
+            }
 
     def request_models():
         models = {}
@@ -69,6 +82,13 @@ def register_artifact_routes(app, services):
             if digest(raw) != ref:
                 fail("INTEGRITY_CHECK_FAILED", "The retained artifact failed its hash check.", 500)
             media = image_media(raw)
-            return Response(raw, media_type=media or "application/octet-stream", headers={
-                "Content-Disposition": "inline" if media else "attachment", "Cache-Control": "private, no-store",
-                "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"})
+            return Response(
+                raw,
+                media_type=media or "application/octet-stream",
+                headers={
+                    "Content-Disposition": "inline" if media else "attachment",
+                    "Cache-Control": "private, no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "Content-Security-Policy": "default-src 'none'; sandbox",
+                },
+            )

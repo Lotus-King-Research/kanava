@@ -26,26 +26,51 @@ from kanava.integrity import (
 
 
 def version(text):
-    return TextVersion(text_version_id="text1", parent_text_version_id=None, version_reason="import",
-                       source_artifact_id="src1", source_text=text, source_sha256=digest(text), created_at="2026-09-14T00:00:00Z")
+    return TextVersion(
+        text_version_id="text1",
+        parent_text_version_id=None,
+        version_reason="import",
+        source_artifact_id="src1",
+        source_text=text,
+        source_sha256=digest(text),
+        created_at="2026-09-14T00:00:00Z",
+    )
 
 
 def proposal(text):
-    return SegmentProposal(text=text, type="prose", formatting="body", list_item_id=None,
-                           boundary_uncertain=False, boundary_reason=None)
+    return SegmentProposal(
+        text=text,
+        type="prose",
+        formatting="body",
+        list_item_id=None,
+        boundary_uncertain=False,
+        boundary_reason=None,
+    )
 
 
 def manifest(text, chunks):
     v = version(text)
     segments, parts = materialize_segments(v, [proposal(c) for c in chunks])
-    return v, Manifest(text_version_id=v.text_version_id, source_sha256=v.source_sha256,
-                       segmentation_profile_ref="1" * 64, provenance_ref="2" * 64,
-                       segments=segments, source_parts=parts, created_at=v.created_at)
+    return v, Manifest(
+        text_version_id=v.text_version_id,
+        source_sha256=v.source_sha256,
+        segmentation_profile_ref="1" * 64,
+        provenance_ref="2" * 64,
+        segments=segments,
+        source_parts=parts,
+        created_at=v.created_at,
+    )
 
 
 def group(left, right, kind="lexical", reason=None, **kwargs):
-    return AlignmentGroup(source_token_ids=left, target_token_ids=right, kind=kind, reason=reason,
-                          transliteration_tag=kwargs.get("tag"), transliteration_profile_ref=kwargs.get("profile"))
+    return AlignmentGroup(
+        source_token_ids=left,
+        target_token_ids=right,
+        kind=kind,
+        reason=reason,
+        transliteration_tag=kwargs.get("tag"),
+        transliteration_profile_ref=kwargs.get("profile"),
+    )
 
 
 def test_identity_partition_scalar_offsets_and_duplicate_text():
@@ -54,7 +79,7 @@ def test_identity_partition_scalar_offsets_and_duplicate_text():
     assert validate_manifest(v, m) == []
     assert m.segments[0].source_start == 3
     assert m.segments[0].source_end == 12
-    assert b"".join(text[p.source_start:p.source_end].encode() for p in m.source_parts) == text.encode()
+    assert b"".join(text[p.source_start : p.source_end].encode() for p in m.source_parts) == text.encode()
 
 
 @pytest.mark.parametrize("raw", [b"\xff", b"\xc0\x80", "\ud800"])
@@ -92,7 +117,18 @@ def test_false_boundary_uncertainty_requires_null_reason():
 def test_target_tokenizer_cjk_mixed_scripts_graphemes_and_contractions():
     text = "don't re-enterabc中文かな 🙂e\u0301"
     tokens = target_tokens(text, "ja", character_profile())
-    assert [t.text for t in tokens] == ["don't", " ", "re-enterabc", "中", "文", "か", "な", " ", "🙂", "e\u0301"]
+    assert [t.text for t in tokens] == [
+        "don't",
+        " ",
+        "re-enterabc",
+        "中",
+        "文",
+        "か",
+        "な",
+        " ",
+        "🙂",
+        "e\u0301",
+    ]
     assert tokens[-1].end == len(text)
     assert validate_tokens(text, tokens, character_profile()) == []
 
@@ -135,8 +171,12 @@ def test_alignment_accepts_surrounding_whitespace_and_punctuation_only_target():
     source = target_tokens("a;b", "bo", character_profile())
     target = target_tokens("; word ", "en", character_profile())
     proposals = [
-        ProposedAlignment(**group([1, 2], []).model_dump(exclude={"target_token_ids"}), target_spans=[Span(start=0, end=2)]),
-        ProposedAlignment(**group([3], []).model_dump(exclude={"target_token_ids"}), target_spans=[Span(start=1, end=7)]),
+        ProposedAlignment(
+            **group([1, 2], []).model_dump(exclude={"target_token_ids"}), target_spans=[Span(start=0, end=2)]
+        ),
+        ProposedAlignment(
+            **group([3], []).model_dump(exclude={"target_token_ids"}), target_spans=[Span(start=1, end=7)]
+        ),
     ]
     groups = canonical_alignment(proposals, target)
     assert [item.target_token_ids for item in groups] == [[1], [3]]
@@ -150,8 +190,11 @@ def test_alignment_accepts_surrounding_whitespace_and_punctuation_only_target():
 def test_grammar_implicit_and_punctuation_require_explicit_reason():
     source = target_tokens("a;", "bo", character_profile())
     target = target_tokens("the b.", "en", character_profile())
-    groups = [group([1], [3]), group([], [1], "target_grammar", "Definite article supplied for English."),
-              group([2], [4], "punctuation")]
+    groups = [
+        group([1], [3]),
+        group([], [1], "target_grammar", "Definite article supplied for English."),
+        group([2], [4], "punctuation"),
+    ]
     assert len(validate_alignment(source, target, groups, set())) == 1
     groups[1].reason = None
     with pytest.raises(KanavaError):
@@ -163,8 +206,9 @@ def test_grammar_implicit_and_punctuation_require_explicit_reason():
 def test_one_sided_punctuation_requires_an_actionable_reason(side, reason):
     source = target_tokens("a;" if side == "source" else "a", "bo", character_profile())
     target = target_tokens("b" if side == "source" else "b,", "en", character_profile())
-    punctuation = group([2] if side == "source" else [], [2] if side == "target" else [],
-                        "punctuation", reason)
+    punctuation = group(
+        [2] if side == "source" else [], [2] if side == "target" else [], "punctuation", reason
+    )
     groups = [group([1], [1]), punctuation]
     with pytest.raises(KanavaError) as error:
         validate_alignment(source, target, groups, set())

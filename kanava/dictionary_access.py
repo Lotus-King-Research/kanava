@@ -1,13 +1,18 @@
 """Organization and project permissions for agent reference dictionaries."""
+
 from .contracts import DictionaryCatalog, Project, ReferenceDictionarySelection
 from .errors import fail
 from .storage import AUDIT_ACTOR
 
 KEY = 'reference_dictionaries'
-NO_DICTIONARIES = ('Use the Organization glossary and your own language knowledge. '
-                   'Do not consult any other dictionary or glossary.')
-GLOSSARY_DEFINITION = ('Organization glossary means the governing terminology supplied in this policy. '
-                       'Reference dictionaries are the separately installed dictionaries by other authors.')
+NO_DICTIONARIES = (
+    'Use the Organization glossary and your own language knowledge. '
+    'Do not consult any other dictionary or glossary.'
+)
+GLOSSARY_DEFINITION = (
+    'Organization glossary means the governing terminology supplied in this policy. '
+    'Reference dictionaries are the separately installed dictionaries by other authors.'
+)
 
 
 def selected(r, db, scope):
@@ -24,12 +29,18 @@ def allowed(r, db, project_id):
 
 def policy(r, db, project_id):
     sources = allowed(r, db, project_id)
-    return {'organization_glossary': GLOSSARY_DEFINITION, 'allowed_sources': sources,
-            'instructions': NO_DICTIONARIES if not sources else (
-                'Use the Organization glossary and your own language knowledge. '
-                'You may consult only these Reference dictionaries: ' + ', '.join(sources) + '. '
-                'Do not consult any other dictionary or glossary. '
-                'Reference dictionaries do not override the Organization glossary.')}
+    return {
+        'organization_glossary': GLOSSARY_DEFINITION,
+        'allowed_sources': sources,
+        'instructions': NO_DICTIONARIES
+        if not sources
+        else (
+            'Use the Organization glossary and your own language knowledge. '
+            'You may consult only these Reference dictionaries: ' + ', '.join(sources) + '. '
+            'Do not consult any other dictionary or glossary. '
+            'Reference dictionaries do not override the Organization glossary.'
+        ),
+    }
 
 
 def validate(r, db, sources, *, project=False):
@@ -70,11 +81,16 @@ def overview(services, project_id=None):
         project, project_version = selected(r, db, project_id) if project_id else ([], 0)
         effective = allowed(r, db, project_id) if project_id else []
         catalog = services.dictionaries.catalog(db)
-        return {'organization': {'data': {'sources': organization}, 'version': organization_version},
-                'project': {'data': {'sources': project}, 'version': project_version},
-                'allowed_sources': effective,
-                'sources': [{'label': source.label, 'title': source.title} for source in catalog.entries
-                            if not project_id or source.label in organization]}
+        return {
+            'organization': {'data': {'sources': organization}, 'version': organization_version},
+            'project': {'data': {'sources': project}, 'version': project_version},
+            'allowed_sources': effective,
+            'sources': [
+                {'label': source.label, 'title': source.title}
+                for source in catalog.entries
+                if not project_id or source.label in organization
+            ],
+        }
 
 
 def constrain(r, db, project_id, sources):
@@ -90,8 +106,14 @@ def execution_policy(r, db, project_id, context):
     """Recheck queued research before delivery or acceptance after a permission change."""
     current = policy(r, db, project_id)
     references = context.get('supplied_references', context.get('consulted_references', []))
-    if any(item.get('kind') == 'dictionary_entry'
-           and item.get('content', {}).get('source_label') not in current['allowed_sources']
-           for item in references):
-        fail('DICTIONARY_ACCESS_CHANGED', 'Reference dictionary permissions changed. Start a new research request.', 409)
+    if any(
+        item.get('kind') == 'dictionary_entry'
+        and item.get('content', {}).get('source_label') not in current['allowed_sources']
+        for item in references
+    ):
+        fail(
+            'DICTIONARY_ACCESS_CHANGED',
+            'Reference dictionary permissions changed. Start a new research request.',
+            409,
+        )
     return current

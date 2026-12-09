@@ -296,7 +296,9 @@ def test_backup_preferences_sent_again_with_their_operation_apply_once(library):
     with pytest.raises(KanavaError) as reused:
         b.save_preferences({**data, "interval_minutes": 180}, prefs["version"], "backup-preferences-once")
     assert reused.value.code == "IDEMPOTENCY_CONFLICT"
-    later = b.save_preferences({**data, "interval_minutes": 180}, first["version"], "backup-preferences-twice")
+    later = b.save_preferences(
+        {**data, "interval_minutes": 180}, first["version"], "backup-preferences-twice"
+    )
     assert (later["data"]["interval_minutes"], later["version"]) == (180, first["version"] + 1)
     # Without an operation, a stale version is still refused.
     with pytest.raises(KanavaError):
@@ -310,7 +312,8 @@ def test_a_backup_preferences_replay_answers_before_checking_the_directory_again
     elsewhere.mkdir()
     data = {**prefs["preferences"], "directory": str(elsewhere)}
     first = b.save_preferences(data, prefs["version"], "backup-directory-once")
-    # The directory now resolves inside the live library; the committed save's answer is still its answer (#221).
+    # The directory now resolves inside the live library; the committed save's answer is still its answer
+    # (#221).
     elsewhere.rmdir()
     elsewhere.symlink_to(b.r.directory, target_is_directory=True)
     assert b.save_preferences(data, prefs["version"], "backup-directory-once") == first
@@ -355,7 +358,8 @@ def test_a_killed_backups_staging_copy_is_removed_but_a_running_backups_is_kept(
     killed = directory / ".kanava-backup-killed01"
 
     def leave_killed_copy():
-        # A run killed mid-backup leaves its marked staging folder, with a full database copy, and no lock on it.
+        # A run killed mid-backup leaves its marked staging folder, with a full database copy, and no lock on
+        # it.
         killed.mkdir()
         (killed / STAGING_MARK).touch()
         (killed / "kanava.sqlite3").write_bytes(b"\0" * 4096)
@@ -414,7 +418,8 @@ def test_a_run_whose_folder_lock_fails_leaves_its_copy_unmarked_so_no_sweep_take
         yield None
 
     def flaky(path, operation, *, dir_fd=None):
-        # Only the run's own folder lock fails, transiently; the directory's and the sweep's still work (#261).
+        # Only the run's own folder lock fails, transiently; the directory's and the sweep's still work
+        # (#261).
         if dir_fd is None and Path(path).name.startswith(STAGING):
             return failed()
         return folder_lock(path, operation, dir_fd=dir_fd)
@@ -480,11 +485,15 @@ def test_http_backup_download_upload_restore_and_preferences(tmp_path):
             "interval_minutes": 240,
             "directory": str(tmp_path / "custom-backups"),
         }
-        preferences = client.put(
-            "/api/backups/preferences",
-            headers={**headers, "X-Operation-Id": "preferences-before-backup"},
-            json={"data": archived, "expected_version": status["version"]},
-        ).raise_for_status().json()
+        preferences = (
+            client.put(
+                "/api/backups/preferences",
+                headers={**headers, "X-Operation-Id": "preferences-before-backup"},
+                json={"data": archived, "expected_version": status["version"]},
+            )
+            .raise_for_status()
+            .json()
+        )
         task = client.post("/api/backups", headers=headers).json()
         completed(s.backups, task)
         archive = client.get("/api/backups/" + task["task_id"] + "/download")

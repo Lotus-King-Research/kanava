@@ -3,6 +3,7 @@
 These supplement accepted-pair ReviewEvent; they never fabricate an accepted pair
 or a native worker ExecutionRecord for an external session.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -26,8 +27,12 @@ class FourPartReview(Model):
 
     @model_validator(mode="after")
     def substantive_fields(self):
-        if any(not getattr(self, name).strip() for name in ("question", "alternatives", "evidence", "decision")):
-            raise ValueError("All four review sections require nonblank prose; this checks structure, not interpretation.")
+        if any(
+            not getattr(self, name).strip() for name in ("question", "alternatives", "evidence", "decision")
+        ):
+            raise ValueError(
+                "All four review sections require nonblank prose; this checks structure, not interpretation."
+            )
         return self
 
 
@@ -130,7 +135,9 @@ class SegmentReviewSubmit(FourPartReview):
     @model_validator(mode="after")
     def edit_disposition(self):
         if (self.outcome == "correct") != (self.exact_edit is not None):
-            raise ValueError("A correction disposition needs its exact edit; other dispositions cannot apply wording.")
+            raise ValueError(
+                "A correction disposition needs its exact edit; other dispositions cannot apply wording."
+            )
         return self
 
 

@@ -1,4 +1,5 @@
 """Authenticated account and project routing around native library applications."""
+
 from __future__ import annotations
 
 import asyncio
@@ -55,15 +56,23 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         async with lock:
             if key not in apps:
                 account_root = root / 'accounts' / aid
-                inner = create_app(account_root / name, allowed_hosts=[urlsplit(origin).hostname],
-                                   allowed_origins=[origin], enable_workers=enable_workers)
+                inner = create_app(
+                    account_root / name,
+                    allowed_hosts=[urlsplit(origin).hostname],
+                    allowed_origins=[origin],
+                    enable_workers=enable_workers,
+                )
                 repo = inner.state.services.workspace.repo
                 repo.account_id = aid
                 repo.hosted_root = account_root
                 repo.hosted_server_root = root
-                # Usernames of the people who can open one of its projects, to name their work there (people.py).
-                repo.project_people = lambda project_id, aid=aid, name=name: accounts.project_people(aid, name, project_id)
-                # Which agent a hosted grant is, by its label, to say which agent reopened a passage (people.py).
+                # Usernames of the people who can open one of its projects, to name their work there
+                # (people.py).
+                repo.project_people = lambda project_id, aid=aid, name=name: accounts.project_people(
+                    aid, name, project_id
+                )
+                # Which agent a hosted grant is, by its label, to say which agent reopened a passage
+                # (people.py).
                 repo.agent_grant = accounts.agent_grant
                 inner.state.services.pipeline.cli.slots = slots
                 inner.state.services.pipeline.cli.review_slots = review_slots
@@ -94,10 +103,16 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         supplied = request.headers.get('origin')
         if supplied and supplied != origin:
             return JSONResponse({'code': 'ORIGIN_FORBIDDEN', 'message': 'Invalid origin.'}, status_code=403)
-        if request.method not in {'GET', 'HEAD', 'OPTIONS'} and request.headers.get('authorization', '')[:7].lower() != 'bearer ':
+        if (
+            request.method not in {'GET', 'HEAD', 'OPTIONS'}
+            and request.headers.get('authorization', '')[:7].lower() != 'bearer '
+        ):
             # Normal form login and cookie-authenticated writes require a same-origin browser request.
             if supplied != origin:
-                return JSONResponse({'code': 'ORIGIN_REQUIRED', 'message': 'A same-origin request is required.'}, status_code=403)
+                return JSONResponse(
+                    {'code': 'ORIGIN_REQUIRED', 'message': 'A same-origin request is required.'},
+                    status_code=403,
+                )
         try:
             if needs_routing_body(request.method, request.url.path):
                 authenticated(request)
@@ -118,7 +133,13 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         response.headers['X-Content-Type-Options'] = 'nosniff'
         # Same-origin form posts need their Origin; no-referrer turns it into null in Chromium.
         response.headers['Referrer-Policy'] = 'same-origin'
-        response.headers.setdefault('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        response.headers.setdefault(
+            'Content-Security-Policy',
+            (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;"
+                " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            ),
+        )
         return response
 
     @app.exception_handler(KanavaError)

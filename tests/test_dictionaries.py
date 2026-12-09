@@ -288,6 +288,7 @@ def test_lookup_reference_snapshot_survives_resource_switch(fixture):
     project = s.projects.create(ProjectCreate(title="Dictionary context", text="ཆོས་"), "project")
     from kanava.contracts import SettingSave
     from kanava.dictionary_access import save
+
     for scope in ('global', project['project']['project_id']):
         save(s, scope, SettingSave(expected_version=0, data={'sources': ['first']}))
     version = project["source_edition"]["active_text_version_id"]
@@ -404,16 +405,20 @@ def test_install_route_queues_only_sources_from_the_catalog(dictionary_http):
 
     task = client.post(path, headers=headers, json=body).raise_for_status().json()
     assert (task["action"], task["state"], task["labels"]) == ("install", "queued", ["first"])
-    queued, = client.get("/api/dictionaries").raise_for_status().json()["tasks"]
+    (queued,) = client.get("/api/dictionaries").raise_for_status().json()["tasks"]
     assert (queued["task_id"], queued["state"]) == (task["task_id"], "queued")
 
 
 def test_catalog_selection_route_refuses_to_replace_a_newer_selection(dictionary_http):
     client, _, catalog = dictionary_http
     overview = client.get("/api/dictionaries").raise_for_status().json()
-    alternate = next(item["catalog_id"] for item in overview["catalogs"] if item["catalog_id"] != catalog.catalog_id)
+    alternate = next(
+        item["catalog_id"] for item in overview["catalogs"] if item["catalog_id"] != catalog.catalog_id
+    )
     body = {"expected_version": overview["catalog_version"]}
-    selected = client.post(f"/api/dictionaries/catalogs/{alternate}/select", json=body).raise_for_status().json()
+    selected = (
+        client.post(f"/api/dictionaries/catalogs/{alternate}/select", json=body).raise_for_status().json()
+    )
     assert selected == {"catalog_id": alternate}
     refused = client.post(f"/api/dictionaries/catalogs/{catalog.catalog_id}/select", json=body)
     assert (refused.status_code, refused.json()["code"]) == (409, "REVISION_CONFLICT")
@@ -429,7 +434,11 @@ def test_catalog_refresh_route_queues_once_and_refuses_a_reused_operation_id(dic
 
     headers = {"X-Operation-Id": "refresh-catalog"}
     task = client.post(path, headers=headers).raise_for_status().json()
-    assert (task["action"], task["state"], task["catalog_id"]) == ("refresh_catalog", "queued", catalog.catalog_id)
+    assert (task["action"], task["state"], task["catalog_id"]) == (
+        "refresh_catalog",
+        "queued",
+        catalog.catalog_id,
+    )
     assert client.post(path, headers=headers).raise_for_status().json() == task
     tasks = client.get("/api/dictionaries").json()["tasks"]
     assert {item["task_id"] for item in tasks} == {existing["task_id"], task["task_id"]}

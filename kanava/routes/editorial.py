@@ -20,10 +20,18 @@ def register_editorial_routes(app, services):
     editorial = services.editorial
 
     @app.get('/api/projects/{project_id}/editorial/notes')
-    def notes(project_id: str, kind: str | None = None, state: str | None = None,
-              query: str = '', before: int = 0, limit: int = 40, segment_id: int | None = None):
-        return editorial.notes(project_id, kind=kind, state=state, query=query,
-                               before=before, limit=limit, segment_id=segment_id)
+    def notes(
+        project_id: str,
+        kind: str | None = None,
+        state: str | None = None,
+        query: str = '',
+        before: int = 0,
+        limit: int = 40,
+        segment_id: int | None = None,
+    ):
+        return editorial.notes(
+            project_id, kind=kind, state=state, query=query, before=before, limit=limit, segment_id=segment_id
+        )
 
     @app.get('/api/projects/{project_id}/editorial/resources/{kind}')
     def resources(project_id: str, kind: str, before: int = 0, limit: int = 40):
@@ -50,12 +58,28 @@ def register_editorial_routes(app, services):
         return editorial.variant_draft(project_id, annotation_id, body)
 
     @app.get('/api/projects/{project_id}/search')
-    def project_search(project_id: str, query: str, scope: str = 'all', after_key: str = '',
-                       after_start: int = 0, generation: int | None = None, limit: int = 30,
-                       text_version_id: str | None = None, translation_edition_id: str | None = None):
-        return services.project_search.search(project_id, query, scope=scope, after_key=after_key,
-            after_start=after_start, generation=generation, limit=limit,
-            text_version_id=text_version_id, translation_edition_id=translation_edition_id)
+    def project_search(
+        project_id: str,
+        query: str,
+        scope: str = 'all',
+        after_key: str = '',
+        after_start: int = 0,
+        generation: int | None = None,
+        limit: int = 30,
+        text_version_id: str | None = None,
+        translation_edition_id: str | None = None,
+    ):
+        return services.project_search.search(
+            project_id,
+            query,
+            scope=scope,
+            after_key=after_key,
+            after_start=after_start,
+            generation=generation,
+            limit=limit,
+            text_version_id=text_version_id,
+            translation_edition_id=translation_edition_id,
+        )
 
     @app.get('/api/projects/{project_id}/editorial/notes/{annotation_id}')
     def get_note(project_id: str, annotation_id: str):

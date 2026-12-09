@@ -33,9 +33,16 @@ def published(work, segmented, person_actor):
         request = translations.prepare(editions, segment_id, f'request-{segment_id}')
         response = response_for(request).model_dump()
         with w.repo.connection() as db:
-            snapshot = w.load_snapshot(db, request.source_token_snapshot_id, request.text_version_id, segment_id, 'source')
+            snapshot = w.load_snapshot(
+                db, request.source_token_snapshot_id, request.text_version_id, segment_id, 'source'
+            )
         for output in response['outputs']:
-            output['alignment'] = [{**output['alignment'][0], 'source_token_ids': [t.token_id for t in snapshot.tokens if t.kind != 'whitespace']}]
+            output['alignment'] = [
+                {
+                    **output['alignment'][0],
+                    'source_token_ids': [t.token_id for t in snapshot.tokens if t.kind != 'whitespace'],
+                }
+            ]
         response = TranslationResponse.model_validate(response)
         translations.commit(request.request_id, retain_execution(w, request, response), response)
         services.phonetics.generate(source, segment_id)
@@ -45,13 +52,20 @@ def published(work, segmented, person_actor):
 
 def capture(published, operation='capture', **changes):
     services, project, request = published
-    return services.publications.capture(project['project']['project_id'], request.model_copy(update=changes), operation)
+    return services.publications.capture(
+        project['project']['project_id'], request.model_copy(update=changes), operation
+    )
 
 
 def ready(published):
     services, _, request = published
     for segment_id in [1, 2]:
-        services.editor.ready(request.translation_edition_id, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'ready-{segment_id}')
+        services.editor.ready(
+            request.translation_edition_id,
+            segment_id,
+            ReadyInput(revision=1, acknowledge_findings=True),
+            f'ready-{segment_id}',
+        )
 
 
 def test_draft_pins_complete_ordered_source_editions_policies_and_fonts(published):
@@ -65,16 +79,26 @@ def test_draft_pins_complete_ordered_source_editions_policies_and_fonts(publishe
     assert len(doc.fonts) == 8 and all(f.content_ref for f in doc.fonts)
     with services.workspace.repo.connection() as db:
         assert services.workspace.repo.load(db, doc.document_id, PublicationDocument) == doc
-        assert services.workspace.repo.document(db, doc.policy_snapshot_ref)['translation_edition_id'] == request.translation_edition_id
+        assert (
+            services.workspace.repo.document(db, doc.policy_snapshot_ref)['translation_edition_id']
+            == request.translation_edition_id
+        )
     assert capture(published) == doc
     with pytest.raises(KanavaError) as exc:
         capture(published, layout='target')
     assert exc.value.code == 'IDEMPOTENCY_CONFLICT'
-    assert Services(services.workspace.repo.directory).publications.capture(project['project']['project_id'], request, 'capture') == doc
+    assert (
+        Services(services.workspace.repo.directory).publications.capture(
+            project['project']['project_id'], request, 'capture'
+        )
+        == doc
+    )
     audit_database(services.workspace.repo.path)
 
 
-@pytest.mark.parametrize('layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source'])
+@pytest.mark.parametrize(
+    'layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source']
+)
 def test_final_layout_components_and_human_ready_requirement(published, layout):
     kwargs = {'layout': layout, 'mode': 'final'}
     if layout == 'source':
@@ -89,30 +113,47 @@ def test_final_layout_components_and_human_ready_requirement(published, layout):
     assert not doc.diagnostics
     assert all((u.target_text is not None) == (layout != 'source') for u in doc.units)
     assert all((u.phonetic_text is not None) == ('phonetics' in layout) for u in doc.units)
-    assert all(u.ready_event_ref for u in doc.units) if layout != 'source' else not any(u.ready_event_ref for u in doc.units)
-
+    assert (
+        all(u.ready_event_ref for u in doc.units)
+        if layout != 'source'
+        else not any(u.ready_event_ref for u in doc.units)
+    )
 
 
 def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(published, monkeypatch):
-    """Weak spots E2: Publish counts what keeps the whole text from a final publication, not one preview page, and
-    says it in one word everywhere."""
+    (
+        """Weak spots E2: Publish counts what keeps the whole text from a final publication, not one """
+        "preview page, and\n"
+        "says it in one word everywhere."
+    )
     services, project, request = published
-    pid, repo, final = project['project']['project_id'], services.workspace.repo, request.model_copy(update={'mode': 'final'})
+    pid, repo, final = (
+        project['project']['project_id'],
+        services.workspace.repo,
+        request.model_copy(update={'mode': 'final'}),
+    )
 
     def stored():
         with repo.connection() as db:
-            return [db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('records', 'artifacts', 'operations')]
+            return [
+                db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                for table in ('records', 'artifacts', 'operations')
+            ]
 
     before = stored()
     with monkeypatch.context() as patched:
         # Counting reads one snapshot: the automated work and other windows can write meanwhile.
-        patched.setattr(repo, 'transaction', lambda *args, **kwargs: pytest.fail('Counting problems took the write lock.'))
+        patched.setattr(
+            repo, 'transaction', lambda *args, **kwargs: pytest.fail('Counting problems took the write lock.')
+        )
         found = services.publications.problems(pid, final)
     assert stored() == before and found['total_units'] == 2
     assert [(d['code'], d['path'], d['message']) for d in found['diagnostics']] == [
         ('NOT_READY', 'segments.1', 'Not Ready under the current instructions.'),
-        ('NOT_READY', 'segments.2', 'Not Ready under the current instructions.')]
-    # The problems a final publication is refused for, over the whole text, where a preview page holds one passage.
+        ('NOT_READY', 'segments.2', 'Not Ready under the current instructions.'),
+    ]
+    # The problems a final publication is refused for, over the whole text, where a preview page holds one
+    # passage.
     with pytest.raises(KanavaError) as refused:
         capture(published, 'not-ready', mode='final')
     assert refused.value.message == 'Final publication blocked. Resolve the listed problems for this layout.'
@@ -120,7 +161,10 @@ def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(
     assert len(services.publications.preview(pid, final, 0, 1)['diagnostics']) == 1
     page = services.publications.preview(pid, request, 1, 1)['html']
     assert 'Draft publication · 1 problem for a final publication in passage 2.' in page
-    assert 'Draft publication · 2 problems for a final publication in passages 1–2.' in services.publications.preview(pid, request)['html']
+    assert (
+        'Draft publication · 2 problems for a final publication in passages 1–2.'
+        in services.publications.preview(pid, request)['html']
+    )
     app = create_app(repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
     with TestClient(app, headers={'X-Kanava-Client': 'local'}) as client:
         over_http = client.post(f'/api/projects/{pid}/publication-problems', json=final.model_dump())
@@ -128,7 +172,11 @@ def test_problems_count_the_whole_text_saving_nothing_and_holding_no_write_lock(
     ready(published)
     assert services.publications.problems(pid, final)['diagnostics'] == []
     # A page counts its own passages, also when none has a problem (#393).
-    assert 'Draft publication · no problems for a final publication in passages 1–2.' in services.publications.preview(pid, request, 0, 2)['html']
+    assert (
+        'Draft publication · no problems for a final publication in passages 1–2.'
+        in services.publications.preview(pid, request, 0, 2)['html']
+    )
+
 
 def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text(published):
     import io
@@ -141,24 +189,41 @@ def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text
 
     ready(published)
     services, _, request = published
-    services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='draft',
-                         expected_sequence=0, expected_parent_revision=1, text='Fresh draft with ā and ཆོས།'))
+    services.editor.save(
+        request.translation_edition_id,
+        1,
+        DraftSave(
+            client_id='writer',
+            operation_id='draft',
+            expected_sequence=0,
+            expected_parent_revision=1,
+            text='Fresh draft with ā and ཆོས།',
+        ),
+    )
     with pytest.raises(KanavaError) as exc:
         capture(published, mode='final')
     assert 'UNACCEPTED_DRAFT' in {d.code for d in exc.value.diagnostics}
     doc = capture(published)
     assert doc.units[0].target_text == 'Fresh draft with ā and ཆོས།'
     assert doc.units[0].draft_ref and not doc.units[0].ready and doc.units[1].ready
-    snapshot = services.publications.render(doc.project_id, PublicationRender(
-        document_id=doc.document_id, formats=['html', 'pdf', 'docx', 'text', 'markdown']), 'clean-draft')
-    outputs = {fmt: services.publications.output(snapshot.publication_id, fmt)[1]
-               for fmt in ['html', 'pdf', 'docx', 'text', 'markdown']}
+    snapshot = services.publications.render(
+        doc.project_id,
+        PublicationRender(document_id=doc.document_id, formats=['html', 'pdf', 'docx', 'text', 'markdown']),
+        'clean-draft',
+    )
+    outputs = {
+        fmt: services.publications.output(snapshot.publication_id, fmt)[1]
+        for fmt in ['html', 'pdf', 'docx', 'text', 'markdown']
+    }
     soup = BeautifulSoup(outputs['html'], 'html.parser')
     assert not soup.select('.unit-state')
-    rendered = [soup.get_text(),
-                '\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(outputs['pdf'])).pages),
-                '\n'.join(p.text for p in docx.Document(io.BytesIO(outputs['docx'])).paragraphs),
-                outputs['text'].decode(), outputs['markdown'].decode()]
+    rendered = [
+        soup.get_text(),
+        '\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(outputs['pdf'])).pages),
+        '\n'.join(p.text for p in docx.Document(io.BytesIO(outputs['docx'])).paragraphs),
+        outputs['text'].decode(),
+        outputs['markdown'].decode(),
+    ]
     for text in rendered:
         assert 'draft publication' in text.lower()
         assert 'Fresh draft with ā and ཆོས།' in text
@@ -170,11 +235,24 @@ def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text
 def test_human_acknowledgement_of_new_policy_is_authority_for_final(published):
     ready(published)
     services, _, request = published
-    services.policies.save('policy', PolicyInput(name='Terminology', scope='global', entries=[GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')]), 'policy-save')
+    services.policies.save(
+        'policy',
+        PolicyInput(
+            name='Terminology',
+            scope='global',
+            entries=[GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')],
+        ),
+        'policy-save',
+    )
     with pytest.raises(KanavaError) as exc:
         capture(published, mode='final')
     assert 'POLICY_OUTDATED' in {d.code for d in exc.value.diagnostics}
-    services.editor.ready(request.translation_edition_id, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-new-policy')
+    services.editor.ready(
+        request.translation_edition_id,
+        1,
+        ReadyInput(revision=1, acknowledge_findings=True),
+        'ready-new-policy',
+    )
     assert not capture(published, mode='final').diagnostics
 
 
@@ -196,17 +274,63 @@ def test_typography_formatting_and_annotations_remain_frozen_after_changes(publi
     services, project, request = published
     pid = project['project']['project_id']
     version = project['source_edition']['active_text_version_id']
-    services.editor.formatting(version, 1, FormattingInput(operation_id='heading', expected_revision=0, old_formatting='body', new_formatting='h1', reason='Title'))
-    services.appearance.save(AppearanceSave(project_id=pid, layer='publication', expected_version=0, data={'values': {'bo-size': 28}}))
-    services.annotations.save(pid, 'note', AnnotationSave(operation_id='note-save', expected_revision=0,
-        annotation=AnnotationInput(type='research', body='A retained reference.', text_version_id=version, segment_id=1)))
+    services.editor.formatting(
+        version,
+        1,
+        FormattingInput(
+            operation_id='heading',
+            expected_revision=0,
+            old_formatting='body',
+            new_formatting='h1',
+            reason='Title',
+        ),
+    )
+    services.appearance.save(
+        AppearanceSave(
+            project_id=pid, layer='publication', expected_version=0, data={'values': {'bo-size': 28}}
+        )
+    )
+    services.annotations.save(
+        pid,
+        'note',
+        AnnotationSave(
+            operation_id='note-save',
+            expected_revision=0,
+            annotation=AnnotationInput(
+                type='research', body='A retained reference.', text_version_id=version, segment_id=1
+            ),
+        ),
+    )
     doc = capture(published, annotation_types=['research'])
     assert doc.units[0].formatting == 'h1' and doc.units[0].formatting_ref
     assert doc.annotations[0].data['body'] == 'A retained reference.'
-    services.editor.formatting(version, 1, FormattingInput(operation_id='body', expected_revision=1, old_formatting='h1', new_formatting='body', reason='Body'))
-    services.appearance.save(AppearanceSave(project_id=pid, layer='publication', expected_version=1, data={'values': {'bo-size': 32}}))
-    services.annotations.save(pid, 'note', AnnotationSave(operation_id='note-change', expected_revision=1,
-        annotation=AnnotationInput(type='research', body='Changed reference.', text_version_id=version, segment_id=1)))
+    services.editor.formatting(
+        version,
+        1,
+        FormattingInput(
+            operation_id='body',
+            expected_revision=1,
+            old_formatting='h1',
+            new_formatting='body',
+            reason='Body',
+        ),
+    )
+    services.appearance.save(
+        AppearanceSave(
+            project_id=pid, layer='publication', expected_version=1, data={'values': {'bo-size': 32}}
+        )
+    )
+    services.annotations.save(
+        pid,
+        'note',
+        AnnotationSave(
+            operation_id='note-change',
+            expected_revision=1,
+            annotation=AnnotationInput(
+                type='research', body='Changed reference.', text_version_id=version, segment_id=1
+            ),
+        ),
+    )
     with services.workspace.repo.connection() as db:
         retained = services.workspace.repo.load(db, doc.document_id, PublicationDocument)
         assert retained == doc
@@ -222,6 +346,7 @@ def test_unresolved_phonetics_block_final_but_remain_in_draft(published):
     with services.workspace.repo.transaction() as db:
         p = services.phonetics.current(db, project['source_edition']['active_text_version_id'], 1)
         from kanava.storage import identity
+
         p.phonetic_revision_id = identity('phonetic_')
         p.unresolved_token_ids = [1]
         p.units[0].unresolved = True
@@ -237,32 +362,52 @@ def test_http_capture_is_local_strict_and_retrievable(published):
     services, project, request = published
     app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
     with TestClient(app) as client:
-        response = client.post(f"/api/projects/{project['project']['project_id']}/publication-documents", json=request.model_dump(),
-                               headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'http-capture'})
+        response = client.post(
+            f"/api/projects/{project['project']['project_id']}/publication-documents",
+            json=request.model_dump(),
+            headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'http-capture'},
+        )
         assert response.status_code == 200, response.text
         doc = response.json()
         assert client.get('/api/publication-documents/' + doc['document_id']).json() == doc
-        bad = client.post(f"/api/projects/{project['project']['project_id']}/publication-documents", json={**request.model_dump(), 'extra': True},
-                          headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'bad'})
+        bad = client.post(
+            f"/api/projects/{project['project']['project_id']}/publication-documents",
+            json={**request.model_dump(), 'extra': True},
+            headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'bad'},
+        )
         assert bad.status_code == 422
     assert json.dumps(doc, ensure_ascii=False).find('བོད་') >= 0
 
 
-@pytest.mark.parametrize('layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source'])
+@pytest.mark.parametrize(
+    'layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source']
+)
 def test_html_and_text_exports_preserve_component_order_and_embedded_fonts(published, layout):
     from bs4 import BeautifulSoup
 
     from kanava.contracts import PublicationRender
+
     services, project, request = published
-    doc = capture(published, layout=layout, translation_edition_id=None if layout == 'source' else request.translation_edition_id)
-    snapshot = services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render')
+    doc = capture(
+        published,
+        layout=layout,
+        translation_edition_id=None if layout == 'source' else request.translation_edition_id,
+    )
+    snapshot = services.publications.render(
+        project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render'
+    )
     assert [o.format for o in snapshot.outputs] == ['html', 'text', 'markdown']
     html_output = services.publications.output(snapshot.publication_id, 'html')[1]
     soup = BeautifulSoup(html_output, 'html.parser')
     units = soup.select('.unit')
     assert len(units) == 2
-    expected = {'target': ['target'], 'target_phonetics': ['target', 'phonetic'],
-                'target_phonetics_source': ['target', 'phonetic', 'source'], 'source': ['source'], 'target_source': ['target', 'source']}[layout]
+    expected = {
+        'target': ['target'],
+        'target_phonetics': ['target', 'phonetic'],
+        'target_phonetics_source': ['target', 'phonetic', 'source'],
+        'source': ['source'],
+        'target_source': ['target', 'source'],
+    }[layout]
     assert [e['class'][0] for e in units[0].select('.target,.source,.phonetic')] == expected
     for unit, original in zip(units, doc.units, strict=True):
         if 'source' in expected:
@@ -277,7 +422,12 @@ def test_html_and_text_exports_preserve_component_order_and_embedded_fonts(publi
     text = services.publications.output(snapshot.publication_id, 'text')[1].decode()
     assert 'DRAFT PUBLICATION' in text
     assert ('བོད་ ཡིག།' in text) == ('source' in expected)
-    assert services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render') == snapshot
+    assert (
+        services.publications.render(
+            project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render'
+        )
+        == snapshot
+    )
     audit_database(services.workspace.repo.path)
 
 
@@ -285,12 +435,25 @@ def test_html_marks_and_markdown_cannot_execute_source_or_note_markup(published)
     from bs4 import BeautifulSoup
 
     from kanava.contracts import Mark, PublicationRender
+
     services, project, request = published
     text = '<script>alert(1)</script> ā & ཆོས།'
-    services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='markup', expected_sequence=0,
-                         expected_parent_revision=1, text=text, marks=[Mark(start=0, end=8, kind='bold'), Mark(start=4, end=15, kind='italic')]))
+    services.editor.save(
+        request.translation_edition_id,
+        1,
+        DraftSave(
+            client_id='writer',
+            operation_id='markup',
+            expected_sequence=0,
+            expected_parent_revision=1,
+            text=text,
+            marks=[Mark(start=0, end=8, kind='bold'), Mark(start=4, end=15, kind='italic')],
+        ),
+    )
     doc = capture(published)
-    snapshot = services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render')
+    snapshot = services.publications.render(
+        project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render'
+    )
     soup = BeautifulSoup(services.publications.output(snapshot.publication_id, 'html')[1], 'html.parser')
     node = soup.select_one('.target')
     assert node.get_text() == text and node.select('strong') and node.select('em')
@@ -317,22 +480,50 @@ def test_publication_keeps_editorial_replies_with_their_question(published):
         ('a-reply-b', 'note-z', 'Second answer'),
         ('a-reply-a', 'a-reply-c', 'Details on the first answer'),
     ]:
-        services.note_threads.post(pid, ThreadPost(operation_id='post-' + note_id, note_id=note_id,
-            edition_id=request.translation_edition_id, segment_id=1 if parent_id is None else None,
-            parent_id=parent_id, body=body, assigned_to='reviewer'))
+        services.note_threads.post(
+            pid,
+            ThreadPost(
+                operation_id='post-' + note_id,
+                note_id=note_id,
+                edition_id=request.translation_edition_id,
+                segment_id=1 if parent_id is None else None,
+                parent_id=parent_id,
+                body=body,
+                assigned_to='reviewer',
+            ),
+        )
 
     document = capture(published, annotation_types=['editorial'])
-    assert [a.annotation_id for a in document.annotations] == ['note-y', 'note-z', 'a-reply-c', 'a-reply-b', 'a-reply-a']
-    snapshot = services.publications.render(pid, PublicationRender(
-        document_id=document.document_id, formats=['html', 'text', 'markdown', 'docx']), 'render-thread')
-    outputs = {output.format: services.publications.output(snapshot.publication_id, output.format)[1]
-               for output in snapshot.outputs}
+    assert [a.annotation_id for a in document.annotations] == [
+        'note-y',
+        'note-z',
+        'a-reply-c',
+        'a-reply-b',
+        'a-reply-a',
+    ]
+    snapshot = services.publications.render(
+        pid,
+        PublicationRender(document_id=document.document_id, formats=['html', 'text', 'markdown', 'docx']),
+        'render-thread',
+    )
+    outputs = {
+        output.format: services.publications.output(snapshot.publication_id, output.format)[1]
+        for output in snapshot.outputs
+    }
     soup = BeautifulSoup(outputs['html'], 'html.parser')
     word = docx.Document(io.BytesIO(outputs['docx']))
-    for text in [soup.select_one('.notes').get_text(), outputs['text'].decode(), outputs['markdown'].decode(),
-                 '\n'.join(p.text for p in word.paragraphs)]:
-        entries = ['Which term should we use?', 'Editorial reply to note 2\nFirst answer',
-                   'Editorial reply to note 2\nSecond answer', 'Editorial reply to note 3\nDetails on the first answer']
+    for text in [
+        soup.select_one('.notes').get_text(),
+        outputs['text'].decode(),
+        outputs['markdown'].decode(),
+        '\n'.join(p.text for p in word.paragraphs),
+    ]:
+        entries = [
+            'Which term should we use?',
+            'Editorial reply to note 2\nFirst answer',
+            'Editorial reply to note 2\nSecond answer',
+            'Editorial reply to note 3\nDetails on the first answer',
+        ]
         positions = [text.index(entry) for entry in entries]
         assert positions == sorted(positions)
 
@@ -376,17 +567,33 @@ def test_paged_preview_keeps_publication_note_numbers_and_links(published):
         ('shared-note', 1, [2], 'Both passages'),
         ('later-note', 2, [], 'Second passage only'),
     ]:
-        services.annotations.save(pid, note_id, AnnotationSave(operation_id='save-' + note_id, expected_revision=0,
-            annotation=AnnotationInput(type='research', body=body, text_version_id=version_id if segment_id else None,
-                                       segment_id=segment_id, additional_segments=additional_segments)))
+        services.annotations.save(
+            pid,
+            note_id,
+            AnnotationSave(
+                operation_id='save-' + note_id,
+                expected_revision=0,
+                annotation=AnnotationInput(
+                    type='research',
+                    body=body,
+                    text_version_id=version_id if segment_id else None,
+                    segment_id=segment_id,
+                    additional_segments=additional_segments,
+                ),
+            ),
+        )
     request = request.model_copy(update={'annotation_types': ['research']})
     app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
     with TestClient(app, headers={'X-Kanava-Client': 'local'}) as client:
-        response = client.post(f'/api/projects/{pid}/publication-preview?start=1&limit=1', json=request.model_dump())
+        response = client.post(
+            f'/api/projects/{pid}/publication-preview?start=1&limit=1', json=request.model_dump()
+        )
         assert response.status_code == 200, response.text
         preview = BeautifulSoup(response.json()['html'], 'html.parser')
         document = capture(published, annotation_types=['research'])
-        snapshot = services.publications.render(pid, PublicationRender(document_id=document.document_id, formats=['html']), 'save-html')
+        snapshot = services.publications.render(
+            pid, PublicationRender(document_id=document.document_id, formats=['html']), 'save-html'
+        )
         response = client.get(f'/api/publications/{snapshot.publication_id}/preview')
         assert response.status_code == 200, response.text
         saved = BeautifulSoup(response.content, 'html.parser')
@@ -405,15 +612,20 @@ def test_paged_preview_keeps_publication_note_numbers_and_links(published):
 def test_render_failure_publishes_no_partial_artifacts_or_snapshot(published, monkeypatch):
     from kanava import publication_render
     from kanava.contracts import PublicationRender
+
     services, project, _ = published
     doc = capture(published)
     with services.workspace.repo.connection() as db:
         before = db.execute('SELECT count(*) FROM artifacts').fetchone()[0]
+
     def failure(*args, **kwargs):
         raise OSError('Fixture interrupted renderer')
+
     monkeypatch.setattr(publication_render, 'render_text', failure)
     with pytest.raises(OSError):
-        services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render')
+        services.publications.render(
+            project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render'
+        )
     with services.workspace.repo.connection() as db:
         assert db.execute("SELECT count(*) FROM records WHERE kind='publication'").fetchone()[0] == 0
         assert db.execute('SELECT count(*) FROM artifacts').fetchone()[0] == before
@@ -427,6 +639,7 @@ def test_rendered_outputs_survive_restart_restore_and_font_removal(published, mo
 
     import kanava.publications
     from kanava.contracts import PublicationRender
+
     services, project, _ = published
     doc = capture(published)
     render = PublicationRender(document_id=doc.document_id, formats=['html', 'docx'])
@@ -435,7 +648,14 @@ def test_rendered_outputs_survive_restart_restore_and_font_removal(published, mo
     original_word = services.publications.output(snapshot.publication_id, 'docx')[1]
     task = completed(services.backups, services.backups.enqueue('publication-backup'))
     target = tmp_path.parent / (tmp_path.name + '-publication-restore')
-    completed(services.backups, services.backups.enqueue('publication-restore', upload_id=upload(services.backups, task['archive_path']), destination=str(target)))
+    completed(
+        services.backups,
+        services.backups.enqueue(
+            'publication-restore',
+            upload_id=upload(services.backups, task['archive_path']),
+            destination=str(target),
+        ),
+    )
     restored = Services(target)
     assert restored.publications.output(snapshot.publication_id, 'html')[1] == original
     assert restored.publications.output(snapshot.publication_id, 'docx')[1] == original_word
@@ -452,8 +672,13 @@ def test_phonetic_exception_change_requires_new_phonetics_for_new_final_document
     services, project, request = published
     original = capture(published, mode='final', layout='target_phonetics_source')
     with services.workspace.repo.transaction() as db:
-        services.workspace.repo.save_setting(db, request.source_edition_id, 'phonetic_exceptions',
-                                            [{'entry_id': 'exception', 'source': 'བོད', 'phonetic': 'Bö'}], 0)
+        services.workspace.repo.save_setting(
+            db,
+            request.source_edition_id,
+            'phonetic_exceptions',
+            [{'entry_id': 'exception', 'source': 'བོད', 'phonetic': 'Bö'}],
+            0,
+        )
     with pytest.raises(KanavaError) as exc:
         capture(published, 'rebuild', mode='final', layout='target_phonetics_source')
     assert 'PHONETICS_OUTDATED' in {d.code for d in exc.value.diagnostics}
@@ -469,15 +694,54 @@ def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(publish
     services, project, request = published
     pid = project['project']['project_id']
     version = project['source_edition']['active_text_version_id']
-    services.annotations.save(pid, 'target-note', AnnotationSave(operation_id='note-save', expected_revision=0,
-        annotation=AnnotationInput(type='editorial', body='Check this rendering.', anchor_side='target', text_version_id=version,
-            translation_edition_id=request.translation_edition_id, segment_id=1, revision=1, start=0, end=7, anchor_text='Tibetan')))
+    services.annotations.save(
+        pid,
+        'target-note',
+        AnnotationSave(
+            operation_id='note-save',
+            expected_revision=0,
+            annotation=AnnotationInput(
+                type='editorial',
+                body='Check this rendering.',
+                anchor_side='target',
+                text_version_id=version,
+                translation_edition_id=request.translation_edition_id,
+                segment_id=1,
+                revision=1,
+                start=0,
+                end=7,
+                anchor_text='Tibetan',
+            ),
+        ),
+    )
     from kanava.contracts import DraftCommit
+
     head = services.editor.state(request.translation_edition_id, 1)['head']
-    services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='replace', expected_sequence=0,
-                         expected_parent_revision=1, text='Different text.', alignment=services.editor._head_alignment(head)))
-    services.editor.commit(request.translation_edition_id, 1, DraftCommit(operation_id='commit-replace', expected_sequence=1, expected_parent_revision=1, reason='Revised wording'))
-    services.editor.ready(request.translation_edition_id, 1, ReadyInput(revision=2, acknowledge_findings=True), 'ready-new-text')
+    services.editor.save(
+        request.translation_edition_id,
+        1,
+        DraftSave(
+            client_id='writer',
+            operation_id='replace',
+            expected_sequence=0,
+            expected_parent_revision=1,
+            text='Different text.',
+            alignment=services.editor._head_alignment(head),
+        ),
+    )
+    services.editor.commit(
+        request.translation_edition_id,
+        1,
+        DraftCommit(
+            operation_id='commit-replace',
+            expected_sequence=1,
+            expected_parent_revision=1,
+            reason='Revised wording',
+        ),
+    )
+    services.editor.ready(
+        request.translation_edition_id, 1, ReadyInput(revision=2, acknowledge_findings=True), 'ready-new-text'
+    )
     with pytest.raises(KanavaError) as exc:
         capture(published, mode='final', annotation_types=['editorial'])
     assert 'ANNOTATION_ANCHOR_UNRESOLVED' in {d.code for d in exc.value.diagnostics}
@@ -489,7 +753,8 @@ def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(publish
 @pytest.mark.parametrize('layout', ['target_source', 'target_phonetics_source'])
 @pytest.mark.parametrize(('paper_width', 'paper_height', 'target_size'), [(148, 210, 20), (210, 148, 24)])
 def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
-        published, layout, paper_width, paper_height, target_size):
+    published, layout, paper_width, paper_height, target_size
+):
     import io
 
     from pypdf import PdfReader
@@ -500,31 +765,44 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
     services, *_ = published
     original = capture(published, layout=layout)
     # Renderer-only boundary cases; these are never stored as accepted translations.
-    units = [original.units[0].model_copy(update={
-        'segment_id': index,
-        'target_text': f'Pair {index:03d} translation start.\n' + 'Extra translation line.\n' * (index % 3)
-                       + f'Pair {index:03d} translation end.',
-        'source_text': f'Pair {index:03d} Tibetan start བོད་ ཡིག།\nPair {index:03d} Tibetan end.',
-        'phonetic_text': f'Pair {index:03d} phonetics start bö yik.\nPair {index:03d} phonetics end.',
-        'target_marks': [],
-    }) for index in range(1, 25)]
+    units = [
+        original.units[0].model_copy(
+            update={
+                'segment_id': index,
+                'target_text': f'Pair {index:03d} translation start.\n'
+                + 'Extra translation line.\n' * (index % 3)
+                + f'Pair {index:03d} translation end.',
+                'source_text': f'Pair {index:03d} Tibetan start བོད་ ཡིག།\nPair {index:03d} Tibetan end.',
+                'phonetic_text': f'Pair {index:03d} phonetics start bö yik.\nPair {index:03d} phonetics end.',
+                'target_marks': [],
+            }
+        )
+        for index in range(1, 25)
+    ]
     document = original.model_copy(update={'units': units})
     with services.workspace.repo.connection() as db:
         style = services.workspace.repo.document(db, document.style_profile_ref)
-        style['values'].update({'paper-width': paper_width, 'paper-height': paper_height,
-                                'target-size': target_size})
-        fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts}
+        style['values'].update(
+            {'paper-width': paper_width, 'paper-height': paper_height, 'target-size': target_size}
+        )
+        fonts = {
+            font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts
+        }
     pdf, _ = render(render_html(document, style, fonts, for_pdf=True))
     pages = [' '.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(pdf)).pages]
     assert len(pages) >= 3
     assert not any(document.title in page for page in pages)
     for unit in units:
-        markers = [f'Pair {unit.segment_id:03d} translation start.',
-                   f'Pair {unit.segment_id:03d} translation end.',
-                   f'Pair {unit.segment_id:03d} Tibetan start', f'Pair {unit.segment_id:03d} Tibetan end.']
+        markers = [
+            f'Pair {unit.segment_id:03d} translation start.',
+            f'Pair {unit.segment_id:03d} translation end.',
+            f'Pair {unit.segment_id:03d} Tibetan start',
+            f'Pair {unit.segment_id:03d} Tibetan end.',
+        ]
         if 'phonetics' in layout:
-            markers.extend([f'Pair {unit.segment_id:03d} phonetics start',
-                            f'Pair {unit.segment_id:03d} phonetics end.'])
+            markers.extend(
+                [f'Pair {unit.segment_id:03d} phonetics start', f'Pair {unit.segment_id:03d} phonetics end.']
+            )
         locations = [[index for index, page in enumerate(pages) if marker in page] for marker in markers]
         assert all(len(found) == 1 for found in locations), (unit.segment_id, locations)
         assert all(found == locations[0] for found in locations), (unit.segment_id, locations)
@@ -537,14 +815,19 @@ def test_pdf_requires_a_full_page_for_bilingual_pairs(published, tmp_path):
 
     from kanava.publication_pdf import render
     from kanava.publication_render import render_html
+
     doc = capture(published, layout='target_phonetics_source')
     services, *_ = published
     text = '\n'.join(f'Line {i:03d}: The expanse of reality ā ś ṇ.' for i in range(60))
     unit = doc.units[0].model_copy(update={'target_text': text, 'target_marks': []})
-    doc = doc.model_copy(update={'units': [unit]})  # Explicit renderer fixture; never written as an accepted translation.
+    doc = doc.model_copy(
+        update={'units': [unit]}
+    )  # Explicit renderer fixture; never written as an accepted translation.
     with services.workspace.repo.connection() as db:
         style = services.workspace.repo.document(db, doc.style_profile_ref)
-        style['values'].update({'running-header': 'none', 'running-footer': 'edition', 'page-numbers': 'center'})
+        style['values'].update(
+            {'running-header': 'none', 'running-footer': 'edition', 'page-numbers': 'center'}
+        )
         fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in doc.fonts}
     with pytest.raises(KanavaError) as error:
         render(render_html(doc, style, fonts, for_pdf=True))
@@ -570,11 +853,16 @@ def test_pdf_requires_a_full_page_for_bilingual_pairs(published, tmp_path):
 def test_pdf_failure_keeps_a_multiformat_publication_absent(published, monkeypatch):
     from kanava import publication_pdf
     from kanava.contracts import PublicationRender
+
     services, project, _ = published
     doc = capture(published)
     monkeypatch.setattr(publication_pdf.shutil, 'which', lambda name: None)
     with pytest.raises(KanavaError) as exc:
-        services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id, formats=['html', 'pdf']), 'render')
+        services.publications.render(
+            project['project']['project_id'],
+            PublicationRender(document_id=doc.document_id, formats=['html', 'pdf']),
+            'render',
+        )
     assert exc.value.code == 'RENDERER_UNAVAILABLE'
     assert services.publications.list(project['project']['project_id']) == []
 
@@ -583,8 +871,11 @@ def test_running_header_cannot_escape_the_standalone_style_element(published):
     from bs4 import BeautifulSoup
 
     from kanava.publication_render import render_html
+
     services, *_ = published
-    doc = capture(published, include_metadata=True).model_copy(update={'title': '</style><script>alert(1)</script>'})
+    doc = capture(published, include_metadata=True).model_copy(
+        update={'title': '</style><script>alert(1)</script>'}
+    )
     with services.workspace.repo.connection() as db:
         style = services.workspace.repo.document(db, doc.style_profile_ref)
         style['values']['running-header'] = 'title'
@@ -597,9 +888,12 @@ def test_running_header_cannot_escape_the_standalone_style_element(published):
 
 def test_publication_history_and_preview_expose_only_retained_content(published):
     from kanava.contracts import PublicationRender
+
     services, project, _ = published
     doc = capture(published)
-    snapshot = services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'web-preview')
+    snapshot = services.publications.render(
+        project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'web-preview'
+    )
     app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
     with TestClient(app) as client:
         history = client.get(f"/api/projects/{project['project']['project_id']}/publication-history").json()
@@ -624,8 +918,11 @@ def test_saved_publication_preview_and_deletion_without_html_output(published):
 
     services, _, _ = published
     document = capture(published)
-    snapshot = services.publications.render(document.project_id, PublicationRender(
-        document_id=document.document_id, formats=['text']), 'text-only')
+    snapshot = services.publications.render(
+        document.project_id,
+        PublicationRender(document_id=document.document_id, formats=['text']),
+        'text-only',
+    )
     url = f'/api/publications/{snapshot.publication_id}'
     app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
     with TestClient(app) as client:
@@ -633,10 +930,14 @@ def test_saved_publication_preview_and_deletion_without_html_output(published):
         assert response.status_code == 200
         soup = BeautifulSoup(response.content, 'html.parser')
         assert not soup.select('.title,.meta')
-        assert [node.get_text() for node in soup.select('.unit .source')] == [u.source_text for u in document.units]
+        assert [node.get_text() for node in soup.select('.unit .source')] == [
+            u.source_text for u in document.units
+        ]
         assert client.get(url + '/outputs/html').status_code == 404
         for _ in range(2):
-            removed = client.delete(url, headers={'X-Kanava-Client': 'local', 'X-Operation-Id': 'delete-text'})
+            removed = client.delete(
+                url, headers={'X-Kanava-Client': 'local', 'X-Operation-Id': 'delete-text'}
+            )
             assert removed.status_code == 200 and removed.json()['deleted']
         assert client.get(url + '/preview').status_code == 404
         assert client.get(url + '/outputs/text').status_code == 404
@@ -658,8 +959,11 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
     final = capture(published, 'capture-final', mode='final')
 
     def save(document):
-        return services.publications.render(document.project_id, PublicationRender(
-            document_id=document.document_id, formats=['text']), f'render-{document.mode}')
+        return services.publications.render(
+            document.project_id,
+            PublicationRender(document_id=document.document_id, formats=['text']),
+            f'render-{document.mode}',
+        )
 
     draft_snapshot, snapshot = save(draft), save(final)
     branch = f'kanava/publish-{snapshot.publication_id}'
@@ -676,7 +980,11 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
                 assert request.url.params['head'] == 'Lotus-King-Research:' + branch
                 return httpx.Response(200, json=[])
             if path == f'/git/ref/heads/{branch}':
-                return httpx.Response(200, json={'object': {'sha': 'branch-sha'}}) if remote['branch'] else httpx.Response(404)
+                return (
+                    httpx.Response(200, json={'object': {'sha': 'branch-sha'}})
+                    if remote['branch']
+                    else httpx.Response(404)
+                )
             if path == '/git/ref/heads/main':
                 return httpx.Response(200, json={'object': {'sha': 'main-sha'}})
             if path == '/git/commits/main-sha':
@@ -688,7 +996,9 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
             if path == '/contents/public/reader-config.json':
                 return httpx.Response(200, content=b'{"works":[{"id":"existing"}]}')
             assert path == '/contents/public/index.html'
-            return httpx.Response(200, content=b'<script id="reader-config" type="application/json">{}</script>')
+            return httpx.Response(
+                200, content=b'<script id="reader-config" type="application/json">{}</script>'
+            )
         data = json.loads(request.content)
         if path == '/git/trees':
             assert not uploads and data['base_tree'] == 'main-tree'
@@ -709,12 +1019,19 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
     def client(**kwargs):
         return httpx.Client(transport=httpx.MockTransport(github), **kwargs)
 
-    monkeypatch.setattr(reader_publication, 'httpx', SimpleNamespace(Client=client, RequestError=httpx.RequestError))
+    monkeypatch.setattr(
+        reader_publication, 'httpx', SimpleNamespace(Client=client, RequestError=httpx.RequestError)
+    )
     native = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
     with TestClient(native) as app:
         headers = {'X-Kanava-Client': 'local', 'X-Operation-Id': 'reader-publication'}
         body = {'github_token': plain_token, 'restricted': True}
-        assert app.post(f'/api/publications/{draft_snapshot.publication_id}/reader', headers=headers, json=body).status_code == 409
+        assert (
+            app.post(
+                f'/api/publications/{draft_snapshot.publication_id}/reader', headers=headers, json=body
+            ).status_code
+            == 409
+        )
         path = f'/api/publications/{snapshot.publication_id}/reader'
         assert app.post(path, headers=headers, json=body).status_code == 502
         result = app.post(path, headers=headers, json=body)
@@ -728,7 +1045,10 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
     original, published_work = json.loads(uploads['public/reader-config.json'])['works']
     assert original == {'id': 'existing'} and published_work['restricted']
     assert uploads['public/reader-config.json'] in uploads['public/index.html']
-    assert '?work=existing' in uploads['public/sitemap.xml'] and published_work['id'] not in uploads['public/sitemap.xml']
+    assert (
+        '?work=existing' in uploads['public/sitemap.xml']
+        and published_work['id'] not in uploads['public/sitemap.xml']
+    )
     for role, name in [('source', 'source.md'), ('english', 'translation.md')]:
         path = published_work[role + 'Url'].split('/main/', 1)[1]
         assert path.endswith('/' + name) and 'schema: paired-text/2' in uploads[path]

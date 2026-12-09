@@ -49,7 +49,8 @@ def test_restoration_retains_history_and_does_not_rewrite_translation(work, segm
     assert editor.state(eid, 1)["ready"]  # Applicable instructions match the retained human decision again.
     with w.repo.connection() as db:
         event = db.execute(
-            "SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref WHERE e.kind='policy.restored'"
+            "SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref WHERE "
+            "e.kind='policy.restored'"
         ).fetchone()
         provenance = json.loads(event[0])
         assert provenance["actor"] == "local-user"
@@ -198,29 +199,49 @@ def test_usage_includes_the_directly_selected_global_glossary(tmp_path):
     )
     headers = {"X-Kanava-Client": "fixture"}
     policy_path = "/api/policies/selected-glossary"
-    policy = {"name": "Selected glossary", "scope": "global", "selected_only": True, "expected_revision": 0,
-              "entries": [{"entry_id": "dharma", "headword": "ཆོས་", "preferred": "Dharma"}]}
+    policy = {
+        "name": "Selected glossary",
+        "scope": "global",
+        "selected_only": True,
+        "expected_revision": 0,
+        "entries": [{"entry_id": "dharma", "headword": "ཆོས་", "preferred": "Dharma"}],
+    }
     with TestClient(app) as client:
         source = {"text": "ཆོས།", "auto_process": False}
-        assert client.post("/api/projects", headers={**headers, "X-Operation-Id": "other"},
-                           json={**source, "title": "Other project"}).is_success
-        project = client.post("/api/projects", headers={**headers, "X-Operation-Id": "create"},
-                              json={**source, "title": "Glossary project"}).json()
+        assert client.post(
+            "/api/projects",
+            headers={**headers, "X-Operation-Id": "other"},
+            json={**source, "title": "Other project"},
+        ).is_success
+        project = client.post(
+            "/api/projects",
+            headers={**headers, "X-Operation-Id": "create"},
+            json={**source, "title": "Glossary project"},
+        ).json()
         pid = project["project"]["project_id"]
         eid = project["editions"][0]["translation_edition_id"]
         assert client.put(policy_path, headers={**headers, "X-Operation-Id": "save"}, json=policy).is_success
-        assert client.put(f"/api/projects/{pid}/shared-policies", headers={**headers, "X-Operation-Id": "exclude"},
-                          json={"collection_ids": [], "expected_version": 0}).is_success
+        assert client.put(
+            f"/api/projects/{pid}/shared-policies",
+            headers={**headers, "X-Operation-Id": "exclude"},
+            json={"collection_ids": [], "expected_version": 0},
+        ).is_success
         assert client.get(f"{policy_path}/usage").json()["editions"] == []
 
-        assert client.put(f"/api/projects/{pid}/glossary", headers={**headers, "X-Operation-Id": "choose"},
-                          json={"collection_id": "selected-glossary", "expected_version": 0}).is_success
+        assert client.put(
+            f"/api/projects/{pid}/glossary",
+            headers={**headers, "X-Operation-Id": "choose"},
+            json={"collection_id": "selected-glossary", "expected_version": 0},
+        ).is_success
         context = client.get(f"/api/editions/{eid}/policy-context").json()["effective"]
         assert [entry["preferred"] for entry in context["entries"]] == ["Dharma"]
         usage = client.get(f"{policy_path}/usage").json()
         assert [edition["edition_id"] for edition in usage["editions"]] == [eid]
 
-        assert client.put(policy_path, headers={**headers, "X-Operation-Id": "retire"},
-                          json={**policy, "expected_revision": 1, "active": False}).is_success
+        assert client.put(
+            policy_path,
+            headers={**headers, "X-Operation-Id": "retire"},
+            json={**policy, "expected_revision": 1, "active": False},
+        ).is_success
         retired_usage = client.get(f"{policy_path}/usage").json()
         assert retired_usage == {**usage, "active": False}

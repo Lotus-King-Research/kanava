@@ -11,12 +11,23 @@ def sample_snapshot():
     words = ['a', 'ab', 'aba', 'ba', '[a]', 'a+b', 'བོད་', 'e\u0301', '🪷']
     rng = Random(1729)
     words += [''.join(rng.choices('abcབོད་🪷', k=rng.randint(1, 8))) for _ in range(140)]
-    entries = [{**GlossaryEntry(entry_id=f'term-{i}', headword=word, preferred=f'Rendering {i}',
-                aliases=['', word + 'x']).model_dump(), 'precedence': i % 3,
-                'collection_id': 'retained', 'collection_revision': 1}
-               for i, word in enumerate(words)]
-    return {'entries': entries, 'baseline': {'fidelity': 'exact'}, 'target_language': 'en',
-            'guidelines': [{'precedence': 0, 'sections': {'style': 'A retained style'}}]}
+    entries = [
+        {
+            **GlossaryEntry(
+                entry_id=f'term-{i}', headword=word, preferred=f'Rendering {i}', aliases=['', word + 'x']
+            ).model_dump(),
+            'precedence': i % 3,
+            'collection_id': 'retained',
+            'collection_revision': 1,
+        }
+        for i, word in enumerate(words)
+    ]
+    return {
+        'entries': entries,
+        'baseline': {'fidelity': 'exact'},
+        'target_language': 'en',
+        'guidelines': [{'precedence': 0, 'sections': {'style': 'A retained style'}}],
+    }
 
 
 def test_compiled_and_fallback_matchers_equal_literal_policy_contract(library):
@@ -58,8 +69,16 @@ def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(lib
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'fixture-ready')
     reviewed = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
     assert reviewed['ready'] and reviewed['reviewed'] and reviewed['was_ready']
-    s.policies.save('changed-style', PolicyInput(name='Changed policy fixture', scope='project',
-        scope_id=p['project']['project_id'], guidelines={'style': 'Different current instructions'}), 'change')
+    s.policies.save(
+        'changed-style',
+        PolicyInput(
+            name='Changed policy fixture',
+            scope='project',
+            scope_id=p['project']['project_id'],
+            guidelines={'style': 'Different current instructions'},
+        ),
+        'change',
+    )
     outdated = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
     assert not outdated['ready'] and outdated['was_ready'] and outdated['compatible_policy']
     current = s.policies.context(eid)['effective']
@@ -77,12 +96,31 @@ def test_policy_cache_is_bounded_without_truncating_matching():
 
 
 def test_glossary_checks_name_their_rendering_only_when_asked(library):
-    """The Review tab asks which rendering a check is about; model requests and retained records keep their shape (#393)."""
+    (
+        """The Review tab asks which rendering a check is about; model requests and retained records keep """
+        "their shape (#393)."
+    )
     s, _, _, _ = library
-    entries = [{**GlossaryEntry(entry_id='term-text', headword='ཡིག', preferred='text', allowed=['script'],
-                                discouraged=['texts']).model_dump(), 'precedence': 0,
-                'collection_id': 'retained', 'collection_revision': 1}]
-    snapshot = {'entries': entries, 'baseline': {'fidelity': 'exact'}, 'target_language': 'en', 'guidelines': []}
+    entries = [
+        {
+            **GlossaryEntry(
+                entry_id='term-text',
+                headword='ཡིག',
+                preferred='text',
+                allowed=['script'],
+                discouraged=['texts'],
+            ).model_dump(),
+            'precedence': 0,
+            'collection_id': 'retained',
+            'collection_revision': 1,
+        }
+    ]
+    snapshot = {
+        'entries': entries,
+        'baseline': {'fidelity': 'exact'},
+        'target_language': 'en',
+        'guidelines': [],
+    }
     plain = s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan texts.')
     assert [check['code'] for check in plain] == ['TERMINOLOGY_REVIEW', 'DISCOURAGED_RENDERING']
     assert all('form' not in check for check in plain)

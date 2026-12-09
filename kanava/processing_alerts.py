@@ -1,4 +1,5 @@
 """Durable exhaustion alerts; the hosted mail loop never holds a processing slot."""
+
 from __future__ import annotations
 
 import asyncio
@@ -24,24 +25,44 @@ MAX_AGE = 12 * 3600  # Resend remembers an idempotency key for twenty-four hours
 def queue_exhaustion(repo, db, run, code):
     if not getattr(repo, 'account_id', None):
         return
-    reset = db.execute("SELECT event_id FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset' "
-                       "ORDER BY sequence DESC LIMIT 1", (run.job_id,)).fetchone()
+    reset = db.execute(
+        "SELECT event_id FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset' "
+        "ORDER BY sequence DESC LIMIT 1",
+        (run.job_id,),
+    ).fetchone()
     alert_id = 'alert_' + digest(run.job_id + ':' + (reset[0] if reset else 'initial'))[:32]
     if db.execute('SELECT 1 FROM entities WHERE id=?', (alert_id,)).fetchone():
         return
     now = time.time()
-    repo.put_entity(db, alert_id, KIND, {
-        'alert_id': alert_id, 'account_id': repo.account_id, 'library': repo.directory.name,
-        'job_id': run.job_id, 'project_id': run.project_id, 'code': code, 'state': 'queued',
-        'created': now, 'available_at': now, 'attempts': 0,
-    }, 0)
+    repo.put_entity(
+        db,
+        alert_id,
+        KIND,
+        {
+            'alert_id': alert_id,
+            'account_id': repo.account_id,
+            'library': repo.directory.name,
+            'job_id': run.job_id,
+            'project_id': run.project_id,
+            'code': code,
+            'state': 'queued',
+            'created': now,
+            'available_at': now,
+            'attempts': 0,
+        },
+        0,
+    )
 
 
 def _private_text(path):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'r') as handle:
         info = os.fstat(handle.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
-                or info.st_uid != os.geteuid() or info.st_size > 16_384):
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_mode & 0o077
+            or info.st_uid != os.geteuid()
+            or info.st_size > 16_384
+        ):
             raise ValueError('Invalid private alert configuration file')
         return handle.read()
 
@@ -58,8 +79,11 @@ def _settings(root):
         key = _private_text(key_path).strip()
     sender, admin, recipients = data['from'], data['admin'], data['recipients']
     addresses = (sender, admin, *recipients.values())
-    if (not isinstance(key, str) or not key.startswith('re_') or not all(isinstance(a, str) and '@' in a and '\r' not in a and '\n' not in a
-                                           for a in addresses)):
+    if (
+        not isinstance(key, str)
+        or not key.startswith('re_')
+        or not all(isinstance(a, str) and '@' in a and '\r' not in a and '\n' not in a for a in addresses)
+    ):
         raise ValueError('Invalid Resend alert configuration')
     return key, sender, admin, recipients
 
@@ -67,10 +91,13 @@ def _settings(root):
 def _claim(repo, origin, sender, admin, recipient, at):
     recipients = list(dict.fromkeys(a for a in (recipient, admin) if a))
     with repo.connection() as db:
-        rows = db.execute("""SELECT id FROM entities WHERE project_id IS NULL AND kind=?
+        rows = db.execute(
+            """SELECT id FROM entities WHERE project_id IS NULL AND kind=?
             AND json_extract(data,'$.account_id')=? AND json_extract(data,'$.library')=?
             AND json_extract(data,'$.state')='queued' AND json_extract(data,'$.available_at')<=?
-            ORDER BY updated_at,id LIMIT 10""", (KIND, repo.account_id, repo.directory.name, at)).fetchall()
+            ORDER BY updated_at,id LIMIT 10""",
+            (KIND, repo.account_id, repo.directory.name, at),
+        ).fetchall()
     if not rows:
         return
     with repo.transaction() as db:
@@ -79,25 +106,41 @@ def _claim(repo, origin, sender, admin, recipient, at):
             if alert['state'] != 'queued' or alert['available_at'] > at:
                 continue
             link = origin + '/?' + urlencode({'project': alert['project_id']})
-            message = [{'from': sender, 'to': [address], 'subject': 'Kanava translation needs attention',
-                        'text': f"Translation exhausted its retries ({alert['code']}). Open Processing history: {link}"}
-                       for address in recipients]
+            message = [
+                {
+                    'from': sender,
+                    'to': [address],
+                    'subject': 'Kanava translation needs attention',
+                    'text': (
+                        f"Translation exhausted its retries ({alert['code']}). "
+                        f"Open Processing history: {link}"
+                    ),
+                }
+                for address in recipients
+            ]
             if at - alert['created'] >= MAX_AGE or alert['attempts'] >= MAX_ATTEMPTS:
                 alert.update(state='failed', error='DELIVERY_BUDGET_EXHAUSTED')
             elif alert.get('message') and alert['message'] != message:
                 alert.update(state='failed', error='DELIVERY_ADDRESS_CHANGED')
             else:
-                alert.update(message=message, missing_account_address=not recipient,
-                             attempts=alert['attempts'] + 1, available_at=at + 60)
+                alert.update(
+                    message=message,
+                    missing_account_address=not recipient,
+                    attempts=alert['attempts'] + 1,
+                    available_at=at + 60,
+                )
                 repo.put_entity(db, alert_id, KIND, alert, version)
                 return alert
             repo.put_entity(db, alert_id, KIND, alert, version)
 
 
 def latest_alert(repo, db, job_id):
-    row = db.execute("""SELECT artifact_ref FROM entities JOIN records ON records.id=entities.record_id
+    row = db.execute(
+        """SELECT artifact_ref FROM entities JOIN records ON records.id=entities.record_id
         WHERE entities.project_id IS NULL AND entities.kind=? AND json_extract(data,'$.job_id')=?
-        ORDER BY json_extract(data,'$.created') DESC LIMIT 1""", (KIND, job_id)).fetchone()
+        ORDER BY json_extract(data,'$.created') DESC LIMIT 1""",
+        (KIND, job_id),
+    ).fetchone()
     if row:
         alert = repo.document(db, row[0])
         summary = {key: alert.get(key) for key in ('state', 'attempts', 'error')}
@@ -121,17 +164,24 @@ def _finish(repo, alert_id, provider_ids, error, retryable):
 
 async def deliver_one(client, repo, origin, settings):
     key, sender, admin, recipients = settings
-    alert = await asyncio.to_thread(_claim, repo, origin, sender, admin, recipients.get(repo.account_id), time.time())
+    alert = await asyncio.to_thread(
+        _claim, repo, origin, sender, admin, recipients.get(repo.account_id), time.time()
+    )
     if not alert:
         return
     provider_ids, retryable = None, True
     try:
         async with asyncio.timeout(10):
-            response = await client.post('https://api.resend.com/emails/batch', json=alert['message'],
-                headers={'Authorization': f'Bearer {key}', 'Idempotency-Key': alert['alert_id']})
+            response = await client.post(
+                'https://api.resend.com/emails/batch',
+                json=alert['message'],
+                headers={'Authorization': f'Bearer {key}', 'Idempotency-Key': alert['alert_id']},
+            )
         if response.is_success:
             receipts = [item['id'] for item in response.json()['data']]
-            if len(receipts) != len(alert['message']) or not all(isinstance(receipt, str) and receipt for receipt in receipts):
+            if len(receipts) != len(alert['message']) or not all(
+                isinstance(receipt, str) and receipt for receipt in receipts
+            ):
                 raise ValueError('Missing delivery receipt')
             provider_ids, error = receipts, None
         else:
@@ -156,7 +206,11 @@ async def _deliver(root, origin, accounts, apps):
                 log.warning('Kanava Resend alert configuration is invalid.')
             if settings:
                 try:
-                    enabled = {account['id'] for account in await asyncio.to_thread(accounts.list) if account['enabled']}
+                    enabled = {
+                        account['id']
+                        for account in await asyncio.to_thread(accounts.list)
+                        if account['enabled']
+                    }
                 except Exception as exc:
                     enabled = set()
                     log.warning('Could not resolve Kanava alert accounts: %s', type(exc).__name__)

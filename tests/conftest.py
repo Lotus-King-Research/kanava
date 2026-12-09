@@ -34,7 +34,7 @@ def pytest_collection_modifyitems(config, items):
         raise pytest.UsageError(message)
 
     files = sorted({item.path for item in items})
-    selected = set(files[index - 1::total])
+    selected = set(files[index - 1 :: total])
     config.hook.pytest_deselected(items=[item for item in items if item.path not in selected])
     items[:] = [item for item in items if item.path in selected]
 
@@ -91,13 +91,23 @@ def work(tmp_path):
 @pytest.fixture
 def segmented(work):
     w, projects, policies, translations = work
-    result = projects.create(ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།",
-                                           include_word_translation=True), "import1")
+    result = projects.create(
+        ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།", include_word_translation=True), "import1"
+    )
     version = result["source_edition"]["active_text_version_id"]
     with w.repo.transaction() as db:
         provenance = w.repo.artifact(db, {"schema_version": 1, "actor": "test fixture"})
-    proposals = [SegmentProposal(text=text, type="prose", formatting="body", list_item_id=None,
-                                boundary_uncertain=False, boundary_reason=None) for text in ["བོད་ ཡིག།", "ཆོས།"]]
+    proposals = [
+        SegmentProposal(
+            text=text,
+            type="prose",
+            formatting="body",
+            list_item_id=None,
+            boundary_uncertain=False,
+            boundary_reason=None,
+        )
+        for text in ["བོད་ ཡིག།", "ཆོས།"]
+    ]
     projects.segment(version, proposals, provenance)
     projects.tokenize(version, 1, ["བོད་", "ཡིག", "།"], provenance)
     projects.tokenize(version, 2, ["ཆོས", "།"], provenance)
@@ -105,26 +115,72 @@ def segmented(work):
 
 
 def response_for(request, text="Tibetan text."):
-    return TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": request.text_version_id,
-          "target_segment_id": request.target_segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
-          "outputs": [{"translation_edition_id": t.translation_edition_id, "target_language": t.target_language,
-                       "target_text": text, "alignment": [
-                           {"source_token_ids": [1, 3], "target_spans": [{"start": 0, "end": len(text)}], "kind": "lexical",
-                            "reason": None, "transliteration_tag": None, "transliteration_profile_ref": None},
-                           {"source_token_ids": [4], "target_spans": [], "kind": "punctuation", "reason": "Tibetan terminal shad represented by target punctuation attached to the lexical group.",
-                            "transliteration_tag": None, "transliteration_profile_ref": None}], "translation_issues": []} for t in request.edition_targets]})
+    return TranslationResponse.model_validate(
+        {
+            "request_id": request.request_id,
+            "text_version_id": request.text_version_id,
+            "target_segment_id": request.target_segment_id,
+            "source_token_snapshot_id": request.source_token_snapshot_id,
+            "outputs": [
+                {
+                    "translation_edition_id": t.translation_edition_id,
+                    "target_language": t.target_language,
+                    "target_text": text,
+                    "alignment": [
+                        {
+                            "source_token_ids": [1, 3],
+                            "target_spans": [{"start": 0, "end": len(text)}],
+                            "kind": "lexical",
+                            "reason": None,
+                            "transliteration_tag": None,
+                            "transliteration_profile_ref": None,
+                        },
+                        {
+                            "source_token_ids": [4],
+                            "target_spans": [],
+                            "kind": "punctuation",
+                            "reason": (
+                                "Tibetan terminal shad represented by target punctuation attached to the "
+                                "lexical group."
+                            ),
+                            "transliteration_tag": None,
+                            "transliteration_profile_ref": None,
+                        },
+                    ],
+                    "translation_issues": [],
+                }
+                for t in request.edition_targets
+            ],
+        }
+    )
 
 
 def retain_execution(w, request, response):
     with w.repo.transaction() as db:
         ref = w.repo.artifact(db, response)
         empty = w.repo.artifact(db, b"")
-        attempt = ExecutionRecord(attempt_id=identity("attempt_"), request_id=request.request_id, operation="translation",
-                                 transport="fixture", execution_profile_ref=request.execution_profile_ref,
-                                 prompt_ref=request.prompt_snapshot_ref, response_schema_ref=w.repo.artifact(db, TranslationResponse.model_json_schema()),
-                                 stdout_ref=ref, stderr_ref=empty, response_ref=ref, command=[], requested_model="fixture",
-                                 requested_reasoning="fixture", effective_model=None, effective_reasoning=None, context_verified=True,
-                                 context_evidence="Deterministic test fixture; does not claim live model integration.", exit_code=0,
-                                 status="completed", started_at=now(), completed_at=now())
+        attempt = ExecutionRecord(
+            attempt_id=identity("attempt_"),
+            request_id=request.request_id,
+            operation="translation",
+            transport="fixture",
+            execution_profile_ref=request.execution_profile_ref,
+            prompt_ref=request.prompt_snapshot_ref,
+            response_schema_ref=w.repo.artifact(db, TranslationResponse.model_json_schema()),
+            stdout_ref=ref,
+            stderr_ref=empty,
+            response_ref=ref,
+            command=[],
+            requested_model="fixture",
+            requested_reasoning="fixture",
+            effective_model=None,
+            effective_reasoning=None,
+            context_verified=True,
+            context_evidence="Deterministic test fixture; does not claim live model integration.",
+            exit_code=0,
+            status="completed",
+            started_at=now(),
+            completed_at=now(),
+        )
         w.repo.record(db, attempt.attempt_id, "execution", attempt)
         return attempt.attempt_id

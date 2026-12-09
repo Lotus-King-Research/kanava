@@ -1,4 +1,5 @@
 """Closing translator questions retains evidence and requires a fresh AI review."""
+
 import pytest
 from test_review_annotations import note, process
 from test_review_annotations import notes_workflow as notes_workflow
@@ -17,7 +18,8 @@ def investigated(notes_workflow):
             for output in result.outputs:
                 output.translation_issues = [
                     TranslationIssue(code='ambiguous_reading', source_token_ids=[1], note='First reading?'),
-                    TranslationIssue(code='other_uncertainty', source_token_ids=[2], note='Second reading?')]
+                    TranslationIssue(code='other_uncertainty', source_token_ids=[2], note='Second reading?'),
+                ]
         elif operation == 'review':
             result.findings = []
         return result
@@ -25,8 +27,13 @@ def investigated(notes_workflow):
     fixture.transform_result = questions
     assert services.pipeline.run_next()
     eid = project['editions'][0]['translation_edition_id']
-    investigation = note(client, project, 'investigation', assigned_to='translator',
-                         body='Investigate the first reading; leave the English unchanged.')
+    investigation = note(
+        client,
+        project,
+        'investigation',
+        assigned_to='translator',
+        body='Investigate the first reading; leave the English unchanged.',
+    )
     assert Pipeline(services, NoteCli(services, edit=False)).run_next()
     thread = services.note_threads.comments(project['project']['project_id'], investigation['annotation_id'])
     assert thread['thread']['state'] == 'completed'
@@ -37,11 +44,15 @@ def investigated(notes_workflow):
     with services.workspace.repo.connection() as db:
         review, _ = services.pipeline.existing_review(db, PairRevision.model_validate(state['head']))
     assert review['outcome'] == 'pass' and not review['findings']
-    request = {'operation_id': 'resolve-first', 'expected_revision': state['head']['revision'],
-               'expected_draft_sequence': state['draft']['sequence'] if state['draft'] else 0,
-               'review_event_id': review['review_event_id'], 'issue_indexes': [0],
-               'evidence_annotation_ids': [evidence['annotation_id']],
-               'reason': 'The first reading is supported by the completed source investigation.'}
+    request = {
+        'operation_id': 'resolve-first',
+        'expected_revision': state['head']['revision'],
+        'expected_draft_sequence': state['draft']['sequence'] if state['draft'] else 0,
+        'review_event_id': review['review_event_id'],
+        'issue_indexes': [0],
+        'evidence_annotation_ids': [evidence['annotation_id']],
+        'reason': 'The first reading is supported by the completed source investigation.',
+    }
     return services, fixture, client, project, eid, state, request
 
 
@@ -57,8 +68,15 @@ def test_keeping_a_translator_point_settles_the_question_until_reopened(investig
     first, second = [p for p in before['points'] if any(v['kind'] == 'doubt' for v in p['voices'])]
 
     def decide(point, outcome, operation_id):
-        return client.post(f"{passage}/points/{point['point_id']}", headers=browser, json={
-            'operation_id': operation_id, 'outcome': outcome}).raise_for_status().json()
+        return (
+            client.post(
+                f"{passage}/points/{point['point_id']}",
+                headers=browser,
+                json={'operation_id': operation_id, 'outcome': outcome},
+            )
+            .raise_for_status()
+            .json()
+        )
 
     def unresolved():
         report = client.get(workflow).raise_for_status().json()
@@ -74,8 +92,15 @@ def test_keeping_a_translator_point_settles_the_question_until_reopened(investig
     decide(second, 'keep', 'keep-second')
     assert unresolved() == initial - 2
     assert client.get(passage).raise_for_status().json()['head'] == before['head']
-    ready = client.post(passage + '/ready', headers={**browser, 'X-Operation-Id': 'approve-answered'}, json={
-        'revision': before['head']['revision'], 'ready': True}).raise_for_status().json()
+    ready = (
+        client.post(
+            passage + '/ready',
+            headers={**browser, 'X-Operation-Id': 'approve-answered'},
+            json={'revision': before['head']['revision'], 'ready': True},
+        )
+        .raise_for_status()
+        .json()
+    )
     assert ready['ready'] and ready['kept'] == 0
 
 
@@ -90,13 +115,19 @@ def test_resolution_preserves_translation_history_and_requires_fresh_review(inve
     for field in ('target_text', 'alignment', 'source_token_snapshot_id', 'source_sha256'):
         assert head[field] == before['head'][field]
     assert head['translation_issues'] == before['head']['translation_issues'][1:]
-    assert [v['note'] for p in after['points'] for v in p['voices'] if v['kind'] == 'doubt'] == ['Second reading?']
+    assert [v['note'] for p in after['points'] for v in p['voices'] if v['kind'] == 'doubt'] == [
+        'Second reading?'
+    ]
     assert not after['ready']
     assert resolve(client, eid, request).json() == result  # Lost response retry is safe.
     with services.workspace.repo.connection() as db:
-        old = services.workspace.repo.load(db, before['head']['pair_revision_id'], PairRevision, 'pair_revision')
+        old = services.workspace.repo.load(
+            db, before['head']['pair_revision_id'], PairRevision, 'pair_revision'
+        )
         assert len(old.translation_issues) == 2
-        annotation, _ = services.workspace.repo.entity(db, result['resolution_annotation_id'], kind='annotation')
+        annotation, _ = services.workspace.repo.entity(
+            db, result['resolution_annotation_id'], kind='annotation'
+        )
         assert annotation['state'] == 'completed' and annotation['actor'] == 'agent'
         assert 'First reading?' in annotation['reference']['passage']
         assert annotation['issue_resolution']['issue_indexes'] == [0]
@@ -118,9 +149,14 @@ def test_editing_resolution_comment_preserves_its_evidence_links(investigated):
     before = client.get(f'/api/projects/{pid}/editorial/notes/{aid}').json()
     annotation = {k: v for k, v in before.items() if k in AnnotationInput.model_fields}
     annotation['body'] = 'The first reading follows the explicit construction. Passage 1.'
-    saved = client.put(f'/api/projects/{pid}/annotations/{aid}', json={
-        'operation_id': 'clarify-resolution-comment', 'expected_revision': before['entity_version'],
-        'annotation': annotation})
+    saved = client.put(
+        f'/api/projects/{pid}/annotations/{aid}',
+        json={
+            'operation_id': 'clarify-resolution-comment',
+            'expected_revision': before['entity_version'],
+            'annotation': annotation,
+        },
+    )
     assert saved.status_code == 200, saved.text
     after = saved.json()
     assert after['body'] == annotation['body']
@@ -129,15 +165,25 @@ def test_editing_resolution_comment_preserves_its_evidence_links(investigated):
     assert after['actor'] == before['actor']
 
 
-@pytest.mark.parametrize('changed', ['revision', 'draft', 'review', 'indexes', 'duplicate_indexes', 'evidence'])
+@pytest.mark.parametrize(
+    'changed', ['revision', 'draft', 'review', 'indexes', 'duplicate_indexes', 'evidence']
+)
 def test_resolution_rejects_stale_inputs_and_unverified_evidence(investigated, changed):
     services, _, client, project, eid, before, request = investigated
     if changed == 'revision':
         request['expected_revision'] += 1
     elif changed == 'draft':
-        services.editor.save(eid, 1, DraftSave(operation_id='human-draft', client_id='other',
-            expected_sequence=request['expected_draft_sequence'], expected_parent_revision=request['expected_revision'],
-            text='Human words remain.'))
+        services.editor.save(
+            eid,
+            1,
+            DraftSave(
+                operation_id='human-draft',
+                client_id='other',
+                expected_sequence=request['expected_draft_sequence'],
+                expected_parent_revision=request['expected_revision'],
+                text='Human words remain.',
+            ),
+        )
         request['expected_draft_sequence'] += 1
     elif changed == 'review':
         request['review_event_id'] = 'not-current'
@@ -161,8 +207,15 @@ def test_resolution_rejects_stale_inputs_and_unverified_evidence(investigated, c
 
 def test_reopened_investigation_requires_current_review_and_completed_evidence(investigated):
     services, _, client, project, eid, before, request = investigated
-    note(client, project, 'investigation', expected_revision=2, assigned_to='unassigned', state='open',
-         body='The reading remains unresolved.')
+    note(
+        client,
+        project,
+        'investigation',
+        expected_revision=2,
+        assigned_to='unassigned',
+        state='open',
+        body='The reading remains unresolved.',
+    )
     response = resolve(client, eid, request)
     assert response.status_code == 409 and response.json()['code'] == 'ISSUE_RESOLUTION_REVIEW_REQUIRED'
     process(client, project, 'review-reopened')

@@ -1,4 +1,5 @@
 """Portable unfinished policies, exact draft checkpoints, and reviewed three-way merges."""
+
 from __future__ import annotations
 
 from copy import deepcopy
@@ -58,7 +59,9 @@ class PolicyDrafts:
             return None
         base, record_id = self.s.policies.revision_in(db, policy.policy_id, policy.revision)
         if (base['scope'], base['scope_id']) != (policy.scope, policy.scope_id):
-            fail('POLICY_CONFLICT', 'A saved collection has a fixed scope; duplicate it to use another scope.')
+            fail(
+                'POLICY_CONFLICT', 'A saved collection has a fixed scope; duplicate it to use another scope.'
+            )
         return self.r.reference(db, record_id)
 
     def write_in(self, db, draft, version):
@@ -76,17 +79,41 @@ class PolicyDrafts:
             if exists:
                 draft, version = self.load_in(db, draft_id)
                 self.guard(draft, request)
-                if (draft.project_id, draft.translation_edition_id, draft.policy.policy_id, draft.policy.revision) != (request.project_id, request.translation_edition_id, request.policy.policy_id, request.policy.revision):
-                    fail('TARGET_MISMATCH', 'Use an explicit copy or conflict comparison to change a draft base.')
+                if (
+                    draft.project_id,
+                    draft.translation_edition_id,
+                    draft.policy.policy_id,
+                    draft.policy.revision,
+                ) != (
+                    request.project_id,
+                    request.translation_edition_id,
+                    request.policy.policy_id,
+                    request.policy.revision,
+                ):
+                    fail(
+                        'TARGET_MISMATCH',
+                        'Use an explicit copy or conflict comparison to change a draft base.',
+                    )
                 draft.policy = request.policy
             else:
                 if request.expected_sequence:
                     fail('REVISION_CONFLICT', 'These changes have not been saved in this library yet.', 409)
                 version = 0
-                draft = PolicyDraft(draft_id=draft_id, client_id=request.client_id, project_id=request.project_id,
-                    translation_edition_id=request.translation_edition_id, sequence=1, state='active', policy=request.policy,
-                    base_policy_ref=None, created_at=now(), updated_at=now())
-            draft.base_policy_ref = self.base_policy_ref(db, draft.policy, draft.project_id, draft.translation_edition_id)
+                draft = PolicyDraft(
+                    draft_id=draft_id,
+                    client_id=request.client_id,
+                    project_id=request.project_id,
+                    translation_edition_id=request.translation_edition_id,
+                    sequence=1,
+                    state='active',
+                    policy=request.policy,
+                    base_policy_ref=None,
+                    created_at=now(),
+                    updated_at=now(),
+                )
+            draft.base_policy_ref = self.base_policy_ref(
+                db, draft.policy, draft.project_id, draft.translation_edition_id
+            )
             result = self.write_in(db, draft, version).model_dump()
             self.r.finish_operation(db, operation_id, payload, result)
             return result
@@ -96,13 +123,22 @@ class PolicyDrafts:
             fail('SCHEMA_INVALID', 'Choose a valid page of collection drafts.')
         with self.r.connection() as db:
             edition = self.w.edition(db, edition_id)
-            rows = db.execute("""SELECT rowid,id,version,updated_at,json_extract(data,'$.client_id') client_id,
-                json_extract(data,'$.policy.policy_id') policy_id,json_extract(data,'$.policy.name') name,
-                json_extract(data,'$.policy.revision') base_revision,json_array_length(json_extract(data,'$.policy.entries')) entry_count
-                FROM entities WHERE kind='policy_draft' AND json_extract(data,'$.state')='active'
-                AND """ + DRAFT_SCOPE + """
+            rows = db.execute(
+                (
+                    "SELECT rowid,id,version,updated_at,json_extract(data,'$.client_id') client_id,\n"
+                    "                json_extract(data,'$.policy.policy_id') policy_id,json_extract(data,"
+                    "'$.policy.name') name,\n"
+                    "                json_extract(data,'$.policy.revision') base_revision,"
+                    "json_array_length(json_extract(data,'$.policy.entries')) entry_count\n"
+                    "                FROM entities WHERE kind='policy_draft' AND json_extract(data,'$.state')"
+                    "='active'\n"
+                    "                AND "
+                )
+                + DRAFT_SCOPE
+                + """
                 AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?""",
-                (not SHARED_PROJECT.get(), edition.project_id, edition_id, before, before, limit + 1)).fetchall()
+                (not SHARED_PROJECT.get(), edition.project_id, edition_id, before, before, limit + 1),
+            ).fetchall()
             items = [dict(row) for row in rows[:limit]]
             return {'items': items, 'next_before': items[-1]['rowid'] if len(rows) > limit else None}
 
@@ -113,15 +149,28 @@ class PolicyDrafts:
             if prior is not None:
                 return prior
             draft, version = self.load_in(db, draft_id)
-            if action == 'apply' and draft.state == 'applied' and draft.applied_from_sequence == request.expected_sequence:
+            if (
+                action == 'apply'
+                and draft.state == 'applied'
+                and draft.applied_from_sequence == request.expected_sequence
+            ):
                 result = self.r.document(db, draft.applied_result_ref)
             else:
                 self.guard(draft, request, owner=action != 'copy')
                 if action == 'copy':
-                    draft.recovered_from_ref = self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0])
-                    draft.project_id, draft.translation_edition_id = request.project_id, request.translation_edition_id
+                    draft.recovered_from_ref = self.r.reference(
+                        db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0]
+                    )
+                    draft.project_id, draft.translation_edition_id = (
+                        request.project_id,
+                        request.translation_edition_id,
+                    )
                     self.base_policy_ref(db, draft.policy, draft.project_id, draft.translation_edition_id)
-                    draft.draft_id, draft.client_id, draft.created_at = identity('policy_draft_'), request.client_id, now()
+                    draft.draft_id, draft.client_id, draft.created_at = (
+                        identity('policy_draft_'),
+                        request.client_id,
+                        now(),
+                    )
                     result = self.write_in(db, draft, 0).model_dump()
                 elif action == 'discard':
                     draft.state = 'discarded'
@@ -131,6 +180,7 @@ class PolicyDrafts:
                     content['expected_revision'] = content.pop('revision')
                     policy_id = content.pop('policy_id')
                     from .glossary_tables import apply_policy_draft
+
                     result = apply_policy_draft(self.s, db, policy_id, content)
                     draft.state, draft.applied_from_sequence = 'applied', draft.sequence
                     draft.applied_result_ref = self.r.artifact(db, result)
@@ -147,11 +197,22 @@ class PolicyDrafts:
             draft, _ = self.load_in(db, draft_id)
             self.guard(draft, request)
             local = draft.policy.model_dump()
-            blank = {**local, 'name': '', 'entries': [], 'guidelines': {k: '' for k in local['guidelines'] if k != 'prose_marks'}, 'active': True}
+            blank = {
+                **local,
+                'name': '',
+                'entries': [],
+                'guidelines': {k: '' for k in local['guidelines'] if k != 'prose_marks'},
+                'active': True,
+            }
             base = self.r.document(db, draft.base_policy_ref) if draft.base_policy_ref else blank
-            exists = db.execute("SELECT record_id FROM entities WHERE id=? AND kind='policy'", (local['policy_id'],)).fetchone()
+            exists = db.execute(
+                "SELECT record_id FROM entities WHERE id=? AND kind='policy'", (local['policy_id'],)
+            ).fetchone()
             current = self.r.load(db, exists[0], kind='policy') if exists else blank
-            if SHARED_PROJECT.get() and (current['scope'], current['scope_id']) != (local['scope'], local['scope_id']):
+            if SHARED_PROJECT.get() and (current['scope'], current['scope_id']) != (
+                local['scope'],
+                local['scope_id'],
+            ):
                 fail('NOT_FOUND', 'The requested collection does not belong to this draft.', 404)
             current_ref = self.r.reference(db, exists[0]) if exists else None
             conflicts = []
@@ -161,7 +222,15 @@ class PolicyDrafts:
                     return deepcopy(saved)
                 if saved == before or mine == saved:
                     return deepcopy(mine)
-                conflicts.append({'conflict_id': digest(json_bytes(path))[:24], 'path': path, 'base': before, 'local': mine, 'current': saved})
+                conflicts.append(
+                    {
+                        'conflict_id': digest(json_bytes(path))[:24],
+                        'path': path,
+                        'base': before,
+                        'local': mine,
+                        'current': saved,
+                    }
+                )
                 return deepcopy(mine)
 
             candidate = {**local, 'revision': current.get('revision', 0)}
@@ -173,28 +242,53 @@ class PolicyDrafts:
                 if any(part['marks'] for part in parts):
                     set_prose(candidate['guidelines'], key, merge(['guidelines', key, '__prose__'], *parts))
                 else:
-                    candidate['guidelines'][key] = merge(['guidelines', key], *(part['text'] for part in parts))
+                    candidate['guidelines'][key] = merge(
+                        ['guidelines', key], *(part['text'] for part in parts)
+                    )
             maps = [{e['entry_id']: e for e in value['entries']} for value in (base, local, current)]
-            order = list(dict.fromkeys([e['entry_id'] for e in current['entries']] + [e['entry_id'] for e in local['entries']] + list(maps[0])))
+            order = list(
+                dict.fromkeys(
+                    [e['entry_id'] for e in current['entries']]
+                    + [e['entry_id'] for e in local['entries']]
+                    + list(maps[0])
+                )
+            )
             entries = {}
             for eid in order:
                 a, b, c = (items.get(eid) for items in maps)
                 if a is not None and b is not None and c is not None:
-                    entry = {key: merge(['entries', eid, key], a.get(key), b[key], c.get(key)) for key in b if key != 'prose_marks'}
+                    entry = {
+                        key: merge(['entries', eid, key], a.get(key), b[key], c.get(key))
+                        for key in b
+                        if key != 'prose_marks'
+                    }
                     for key in ('definition', 'context', 'rationale'):
                         parts = [prose_part(value, key) for value in (a, b, c)]
                         if any(part['marks'] for part in parts):
-                            conflicts[:] = [item for item in conflicts if item['path'] != ['entries', eid, key]]
+                            conflicts[:] = [
+                                item for item in conflicts if item['path'] != ['entries', eid, key]
+                            ]
                             set_prose(entry, key, merge(['entries', eid, key, '__prose__'], *parts))
                     entries[eid] = entry
                 else:
                     entries[eid] = merge(['entries', eid], a, b, c)
             candidate['entries'] = [entries[eid] for eid in order if entries[eid] is not None]
             preview_id = identity('policy_merge_')
-            preview = {'schema_version': 1, 'preview_id': preview_id, 'draft_id': draft_id, 'draft_sequence': draft.sequence,
-                'draft_ref': self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0]),
-                'current_policy_ref': current_ref, 'current_revision': candidate['revision'], 'candidate': candidate,
-                'entry_order': order, 'conflicts': conflicts, 'created_at': now()}
+            preview = {
+                'schema_version': 1,
+                'preview_id': preview_id,
+                'draft_id': draft_id,
+                'draft_sequence': draft.sequence,
+                'draft_ref': self.r.reference(
+                    db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0]
+                ),
+                'current_policy_ref': current_ref,
+                'current_revision': candidate['revision'],
+                'candidate': candidate,
+                'entry_order': order,
+                'conflicts': conflicts,
+                'created_at': now(),
+            }
             self.r.record(db, preview_id, 'policy_merge_preview', preview)
             self.r.finish_operation(db, operation_id, payload, preview)
             return preview
@@ -210,7 +304,9 @@ class PolicyDrafts:
             preview = self.r.load(db, request.preview_id, kind='policy_merge_preview')
             if (preview['draft_id'], preview['draft_sequence']) != (draft_id, draft.sequence):
                 fail('REVISION_CONFLICT', 'Compare this exact draft again before merging.', 409)
-            current = db.execute("SELECT record_id FROM entities WHERE id=? AND kind='policy'", (draft.policy.policy_id,)).fetchone()
+            current = db.execute(
+                "SELECT record_id FROM entities WHERE id=? AND kind='policy'", (draft.policy.policy_id,)
+            ).fetchone()
             current_ref = self.r.reference(db, current[0]) if current else None
             if current_ref != preview['current_policy_ref']:
                 fail('REVISION_CONFLICT', 'Saved version changed. Compare again.', 409)
@@ -232,9 +328,13 @@ class PolicyDrafts:
                     candidate['guidelines'][path[1]] = chosen
                 else:
                     candidate[path[0]] = chosen
-            candidate['entries'] = [entries[eid] for eid in preview['entry_order'] if entries.get(eid) is not None]
+            candidate['entries'] = [
+                entries[eid] for eid in preview['entry_order'] if entries.get(eid) is not None
+            ]
             draft.policy = PolicyDraftContent.model_validate(candidate)
-            draft.base_policy_ref = self.base_policy_ref(db, draft.policy, draft.project_id, draft.translation_edition_id)
+            draft.base_policy_ref = self.base_policy_ref(
+                db, draft.policy, draft.project_id, draft.translation_edition_id
+            )
             draft.merge_preview_ref = self.r.reference(db, request.preview_id)
             result = self.write_in(db, draft, version).model_dump()
             self.r.finish_operation(db, operation_id, payload, result)

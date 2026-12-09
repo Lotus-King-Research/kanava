@@ -1,4 +1,5 @@
 """Commands for the shared project/pair note threads and their bounded AI work."""
+
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -13,8 +14,13 @@ class SourceNoteAnchor(Model):
 
 
 class PassageNoteAnchor(Model):
-    """The words a new passage note is about, as selected: in the Tibetan or in the translation. A translation anchor
-    names the accepted revision, or the working draft, its offsets count in; the annotation rules check them exactly."""
+    (
+        """The words a new passage note is about, as selected: in the Tibetan or in the translation. A """
+        "translation anchor\n"
+        "names the accepted revision, or the working draft, its offsets count in; the annotation rules check "
+        "them exactly."
+    )
+
     side: Literal['source', 'target']
     start: Offset
     end: Offset
@@ -33,8 +39,11 @@ class ThreadPost(Model):
     assigned_to: Literal['reviewer', 'translator', 'unassigned'] = 'translator'
     source_anchor: SourceNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
     anchor: PassageNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
-    # The passage point this note answers (passage_points.py): to the translator it is the point's question; to no one, a reply.
-    point_id: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The passage point this note answers (passage_points.py): to the translator it is the point's question;
+    # to no one, a reply.
+    point_id: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ThreadUpdate(Model):

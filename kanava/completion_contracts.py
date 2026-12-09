@@ -1,4 +1,5 @@
 """Strict additive contracts for editorial and completion workflows."""
+
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -107,7 +108,9 @@ class WorkspacePreferences(Model):
     sourceDraftId: Identity | None = None
     searchQuery: Annotated[str, Field(max_length=1000)] = ''
     searchScope: Literal['all', 'source', 'target', 'annotations'] = 'all'
-    passageFilter: Literal['all', 'untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready'] = 'all'
+    passageFilter: Literal[
+        'all', 'untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready'
+    ] = 'all'
     sidebar_width: Annotated[int, Field(ge=180, le=480)] | None = None
     inspector_width: Annotated[int, Field(ge=300, le=900)] | None = None
     sidebar_collapsed: bool = False

@@ -65,4 +65,6 @@ def register_backup_routes(app, services):
 
     @app.post('/api/backups/restore')
     def restore_backup(body: RestoreInput, x_operation_id: str = Header()):
-        return services.backups.enqueue(x_operation_id, upload_id=body.upload_id, destination=body.destination)
+        return services.backups.enqueue(
+            x_operation_id, upload_id=body.upload_id, destination=body.destination
+        )

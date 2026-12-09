@@ -11,12 +11,21 @@ from kanava.storage import Repository
 
 def test_read_private_resend_bundle(tmp_path, monkeypatch):
     bundle = tmp_path / 'resend-bundle.json'
-    data = {'key': 're_test', 'from': 'Kanava <kanava@alerts.example.com>',
-            'admin': 'admin@example.com', 'recipients': {'account_test': 'owner@example.com'}}
+    data = {
+        'key': 're_test',
+        'from': 'Kanava <kanava@alerts.example.com>',
+        'admin': 'admin@example.com',
+        'recipients': {'account_test': 'owner@example.com'},
+    }
     bundle.write_text(json.dumps(data))
     bundle.chmod(0o600)
     monkeypatch.setenv('KANAVA_RESEND_BUNDLE_FILE', str(bundle))
-    assert processing_alerts._settings(tmp_path) == (data['key'], data['from'], data['admin'], data['recipients'])
+    assert processing_alerts._settings(tmp_path) == (
+        data['key'],
+        data['from'],
+        data['admin'],
+        data['recipients'],
+    )
     bundle.chmod(0o644)
     with pytest.raises(ValueError, match='Invalid private alert configuration file'):
         processing_alerts._settings(tmp_path)
@@ -36,12 +45,19 @@ def test_exhaustion_alert_survives_retry_with_same_delivery_identity(tmp_path, m
     def response(request):
         assert request.url.path == '/emails/batch'
         calls.append((request.headers['Idempotency-Key'], json.loads(request.content)))
-        return httpx.Response(429) if len(calls) == 1 else httpx.Response(
-            200, json={'data': [{'id': 'owner-receipt'}, {'id': 'admin-receipt'}]})
+        return (
+            httpx.Response(429)
+            if len(calls) == 1
+            else httpx.Response(200, json={'data': [{'id': 'owner-receipt'}, {'id': 'admin-receipt'}]})
+        )
 
     async def deliver(repository):
-        settings = ('re_test', 'Kanava <kanava@alerts.example.com>', 'admin@example.com',
-                    {'account_test': 'owner@example.com'})
+        settings = (
+            're_test',
+            'Kanava <kanava@alerts.example.com>',
+            'admin@example.com',
+            {'account_test': 'owner@example.com'},
+        )
         async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
             await processing_alerts.deliver_one(client, repository, 'https://translate.example.com', settings)
 
@@ -49,7 +65,10 @@ def test_exhaustion_alert_survives_retry_with_same_delivery_identity(tmp_path, m
     asyncio.run(deliver(repo))
     with repo.connection() as db:
         assert processing_alerts.latest_alert(repo, db, run.job_id) == {
-            'state': 'queued', 'attempts': 1, 'error': 'RESEND_HTTP_429'}
+            'state': 'queued',
+            'attempts': 1,
+            'error': 'RESEND_HTTP_429',
+        }
 
     restarted = Repository(root)
     restarted.account_id = repo.account_id
@@ -61,4 +80,7 @@ def test_exhaustion_alert_survives_retry_with_same_delivery_identity(tmp_path, m
     assert 'https://translate.example.com/?project=project_test' in calls[0][1][0]['text']
     with restarted.connection() as db:
         assert processing_alerts.latest_alert(restarted, db, run.job_id) == {
-            'state': 'sent', 'attempts': 2, 'error': None}
+            'state': 'sent',
+            'attempts': 2,
+            'error': None,
+        }

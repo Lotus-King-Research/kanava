@@ -102,7 +102,9 @@ def test_foreign_scope_unknown_fields_and_conflicting_versions_fail(appearance_w
 def test_retired_pane_widths_are_kept_aside_not_lost():
     # Stage 3 left one inspector width: research-width and sidebar-width are retired values now.
     assert "research-width" not in appearance.INDEX and "sidebar-width" not in appearance.INDEX
-    migrated = appearance.migrate({"schema_version": 1, "values": {"inspector-width": 420, "research-width": 520, "sidebar-width": 240}})
+    migrated = appearance.migrate(
+        {"schema_version": 1, "values": {"inspector-width": 420, "research-width": 520, "sidebar-width": 240}}
+    )
     assert migrated["values"] == {"inspector-width": 420}
     assert migrated["retired_values"] == {"research-width": 520, "sidebar-width": 240}
 
@@ -157,7 +159,8 @@ def test_named_presets_create_rename_duplicate_and_apply_frozen_values(appearanc
         revisions = [
             json.loads(row[0])
             for row in db.execute(
-                "SELECT content FROM records JOIN artifacts ON artifact_ref=hash WHERE records.kind='appearance_preset'"
+                "SELECT content FROM records JOIN artifacts ON artifact_ref=hash WHERE "
+                "records.kind='appearance_preset'"
             )
         ]
     assert any(p["name"] == old["name"] for p in revisions)

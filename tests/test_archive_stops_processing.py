@@ -1,4 +1,5 @@
 """Archiving stops translation work: nothing new is written to, or reviewed in, archived work (#118)."""
+
 import pytest
 from conftest import response_for, retain_execution
 from test_pipeline import FixtureCli
@@ -11,8 +12,12 @@ from kanava.storage import identity
 
 def make_library(path, **settings):
     s = Services(path / 'library')
-    created = s.projects.create(ProjectCreate(title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True,
-                                              **settings), 'archive-import')
+    created = s.projects.create(
+        ProjectCreate(
+            title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True, **settings
+        ),
+        'archive-import',
+    )
     fixture = FixtureCli(s)
     s.pipeline.cli = fixture
     return s, created, fixture
@@ -26,15 +31,29 @@ def library(tmp_path):
 def archive_project(s, project_id, archived=True):
     with s.workspace.repo.connection() as db:
         project, version = s.workspace.repo.entity(db, project_id, kind='project')
-    s.management.update_project(project_id, ProjectManage(operation_id=f'archive-{archived}', expected_version=version,
-                                                          title=project['title'], archived=archived))
+    s.management.update_project(
+        project_id,
+        ProjectManage(
+            operation_id=f'archive-{archived}',
+            expected_version=version,
+            title=project['title'],
+            archived=archived,
+        ),
+    )
 
 
 def archive_edition(s, edition_id):
     with s.workspace.repo.connection() as db:
         edition, version = s.workspace.repo.entity(db, edition_id, kind='translation_edition')
-    s.management.update_edition(edition_id, EditionUpdate(operation_id='archive-' + edition_id, expected_version=version,
-                                                          name=edition['name'], archived=True))
+    s.management.update_edition(
+        edition_id,
+        EditionUpdate(
+            operation_id='archive-' + edition_id,
+            expected_version=version,
+            name=edition['name'],
+            archived=True,
+        ),
+    )
 
 
 def archive_source(s, source_id):
@@ -48,9 +67,14 @@ def written(s, edition_id):
     with s.workspace.repo.connection() as db:
         heads = db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (edition_id,)).fetchone()[0]
         # Reviews of any revision of the edition, so an edition with text but no review still counts zero.
-        reviews = db.execute("SELECT count(*) FROM events e JOIN revisions v ON e.entity_id=v.id "
-                             "WHERE v.edition_id=? AND e.kind='review.created'", (edition_id,)).fetchone()[0]
-        proposals = db.execute('SELECT count(*) FROM proposal_state WHERE edition_id=?', (edition_id,)).fetchone()[0]
+        reviews = db.execute(
+            "SELECT count(*) FROM events e JOIN revisions v ON e.entity_id=v.id "
+            "WHERE v.edition_id=? AND e.kind='review.created'",
+            (edition_id,),
+        ).fetchone()[0]
+        proposals = db.execute(
+            'SELECT count(*) FROM proposal_state WHERE edition_id=?', (edition_id,)
+        ).fetchone()[0]
     return heads, reviews, proposals
 
 
@@ -58,7 +82,9 @@ def test_archiving_the_project_during_a_model_call_stops_its_writes_until_restor
     s, created, fixture = library
     pid, job_id = created['project']['project_id'], created['job_id']
     editions = [e['translation_edition_id'] for e in created['editions']]
-    fixture.during_call = lambda operation: archive_project(s, pid) if operation == 'translation' and len(fixture.calls) == 2 else None
+    fixture.during_call = lambda operation: (
+        archive_project(s, pid) if operation == 'translation' and len(fixture.calls) == 2 else None
+    )
     assert s.pipeline.run_next()
     job = s.pipeline.detail(job_id)['job']
     assert job['state'] == 'blocked' and 'PROJECT_ARCHIVED' in job['error']
@@ -83,13 +109,19 @@ def test_an_edition_archived_before_processing_is_neither_translated_nor_reviewe
     assert written(s, archived) == (0, 0, 0)
     heads, reviews, _ = written(s, active)
     assert heads == 2 and reviews == 2
-    translation_targets = [[t['translation_edition_id'] for t in prompt['request']['edition_targets']]
-                           for operation, prompt in fixture.calls if operation == 'translation']
+    translation_targets = [
+        [t['translation_edition_id'] for t in prompt['request']['edition_targets']]
+        for operation, prompt in fixture.calls
+        if operation == 'translation'
+    ]
     assert translation_targets and all(targets == [active] for targets in translation_targets)
 
 
 def test_an_edition_archived_during_its_model_call_receives_nothing(library):
-    """The generation in flight never reaches the archived edition; its sibling keeps it as proposals, never a partial commit."""
+    (
+        """The generation in flight never reaches the archived edition; its sibling keeps it as proposals, """
+        "never a partial commit."
+    )
     s, created, fixture = library
     archived, active = [e['translation_edition_id'] for e in created['editions']]
     calls = []
@@ -102,7 +134,8 @@ def test_an_edition_archived_during_its_model_call_receives_nothing(library):
     fixture.during_call = archive_once
     assert s.pipeline.run_next()
     assert written(s, archived) == (0, 0, 0)
-    # The passage in flight waits as a proposal for the active edition; the next one is translated for it alone.
+    # The passage in flight waits as a proposal for the active edition; the next one is translated for it
+    # alone.
     first, second = s.editor.state(active, 1), s.editor.state(active, 2)
     assert first['head'] is None and [p['state'] for p in first['proposals']] == ['pending']
     assert first['proposals'][0]['new_text']
@@ -163,7 +196,9 @@ def test_an_archived_editions_discarded_output_is_not_judged(library):
             for output in value.outputs:
                 if output.translation_edition_id == archived:
                     output.translation_issues = [
-                        TranslationIssue(code='ambiguous_reading', note='Broken reference.', source_token_ids=[999])
+                        TranslationIssue(
+                            code='ambiguous_reading', note='Broken reference.', source_token_ids=[999]
+                        )
                     ]
         return value
 
@@ -179,8 +214,21 @@ def translate_first_by_hand(s, created, edition_id):
     version = created['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
-    s.projects.segment(version, [SegmentProposal(text='བོད་ ཡིག།', type='prose', formatting='body', list_item_id=None,
-                                                 boundary_uncertain=False, boundary_reason=None)] * 2, ref)
+    s.projects.segment(
+        version,
+        [
+            SegmentProposal(
+                text='བོད་ ཡིག།',
+                type='prose',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ]
+        * 2,
+        ref,
+    )
     s.projects.tokenize(version, 1, ['བོད་', 'ཡིག', '།'], ref)
     request = s.translations.prepare([edition_id], 1, identity())
     response = response_for(request)

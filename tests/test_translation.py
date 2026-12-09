@@ -23,7 +23,9 @@ def test_initial_two_editions_atomic_and_exact_retry(work, segmented):
         assert db.execute("SELECT count(*) FROM revisions").fetchone()[0] == 2
         assert db.execute("SELECT count(*) FROM heads").fetchone()[0] == 2
         for edition in segmented["editions"]:
-            policy = w.repo.document(db, w.head(db, edition["translation_edition_id"], 1)["policy_snapshot_ref"])
+            policy = w.repo.document(
+                db, w.head(db, edition["translation_edition_id"], 1)["policy_snapshot_ref"]
+            )
             assert policy["guidelines"] == []
             assert w.repo.content(db, request.context_snapshot_ref).find("ཆོས།".encode()) >= 0
 
@@ -45,7 +47,9 @@ def test_invalid_second_output_rolls_back_first_and_retains_failure(work, segmen
 
 
 @pytest.mark.parametrize("same_algorithm", [True, False])
-def test_pending_request_survives_regex_update_and_records_actual_version(work, segmented, monkeypatch, same_algorithm):
+def test_pending_request_survives_regex_update_and_records_actual_version(
+    work, segmented, monkeypatch, same_algorithm
+):
     w, _, _, t = work
     installed = TARGET_TOKENIZER["regex_version"]
     with monkeypatch.context() as old:
@@ -78,7 +82,10 @@ def test_two_generations_cannot_overwrite_first(work, segmented):
     r1, r2 = response_for(first), response_for(second, "Different words.")
     a1, a2 = retain_execution(w, first, r1), retain_execution(w, second, r2)
     with ThreadPoolExecutor(2) as pool:
-        calls = [pool.submit(t.commit, first.request_id, a1, r1), pool.submit(t.commit, second.request_id, a2, r2)]
+        calls = [
+            pool.submit(t.commit, first.request_id, a1, r1),
+            pool.submit(t.commit, second.request_id, a2, r2),
+        ]
         results = [f.result() for f in calls]
     assert sorted(r["kind"] for r in results) == ["accepted", "proposals"]
     with w.repo.connection() as db:

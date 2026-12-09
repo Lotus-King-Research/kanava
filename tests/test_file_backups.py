@@ -35,7 +35,10 @@ def test_individual_files_rebuild_history_drafts_resources_and_search(library, t
     assert state['draft']['text'] == 'Unreviewed edited text.'
     assert state['head']['target_text'] == 'Tibetan text.'
     with services.workspace.repo.connection() as original, restored.workspace.repo.connection() as db:
-        assert list(map(tuple, original.execute('SELECT rowid,id,artifact_ref FROM records')))[:10] == list(map(tuple, db.execute('SELECT rowid,id,artifact_ref FROM records')))[:10]
+        assert (
+            list(map(tuple, original.execute('SELECT rowid,id,artifact_ref FROM records')))[:10]
+            == list(map(tuple, db.execute('SELECT rowid,id,artifact_ref FROM records')))[:10]
+        )
         assert db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0] == 0
         assert db.execute("SELECT value FROM metadata WHERE key='memory_cursor'").fetchone() is None
         restored.memory.sync(db)
@@ -65,21 +68,24 @@ def test_corrupt_file_and_existing_destination_fail_safely(library, tmp_path):
 def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
     from kanava.accounts import Accounts
     from kanava.integrity import json_bytes
+
     root = tmp_path / 'original'
     accounts = Accounts(root)
     aid = accounts.create('mikko', 'long-example-password')
     editor = accounts.create('editor', 'other-example-password')
     library = root / 'accounts' / aid / 'library'
     services = Services(library)
-    project = services.projects.create(ProjectCreate(title='Shared project', text='ཆོས།', auto_process=False),
-                                       'create')['project']['project_id']
+    project = services.projects.create(
+        ProjectCreate(title='Shared project', text='ཆོས།', auto_process=False), 'create'
+    )['project']['project_id']
     accounts.add_project_editor(aid, 'library', project, 'editor')
     checkout = tmp_path / 'backup'
     export_library(library, checkout / 'accounts' / aid / 'library')
     identities, editors = accounts.backup_identities()
     identities = [entry | {'libraries': ['library'] if entry['id'] == aid else []} for entry in identities]
-    (checkout / 'accounts.json').write_bytes(json_bytes({'format': 'kanava-accounts-1', 'accounts': identities,
-                                                       'project_editors': editors}))
+    (checkout / 'accounts.json').write_bytes(
+        json_bytes({'format': 'kanava-accounts-1', 'accounts': identities, 'project_editors': editors})
+    )
     destination = tmp_path / 'recovered'
     restore_accounts(checkout, destination)
     recovered = Accounts(destination)
@@ -94,14 +100,19 @@ def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
 def test_account_restore_reports_invalid_shared_project_access(tmp_path):
     from kanava.accounts import Accounts
     from kanava.integrity import json_bytes
+
     accounts = Accounts(tmp_path / 'original')
     aid = accounts.create('mikko', 'long-example-password')
     identities = [entry | {'libraries': []} for entry in accounts.backup_identities()[0]]
     checkout = tmp_path / 'backup'
     checkout.mkdir()
-    for grant in ({'project_id': 'project_shared', 'member_id': aid, 'member_library': 'library'}, 'project_shared'):
-        (checkout / 'accounts.json').write_bytes(json_bytes({'format': 'kanava-accounts-1', 'accounts': identities,
-                                                           'project_editors': [grant]}))
+    for grant in (
+        {'project_id': 'project_shared', 'member_id': aid, 'member_library': 'library'},
+        'project_shared',
+    ):
+        (checkout / 'accounts.json').write_bytes(
+            json_bytes({'format': 'kanava-accounts-1', 'accounts': identities, 'project_editors': [grant]})
+        )
         with pytest.raises(KanavaError) as error:
             restore_accounts(checkout, tmp_path / 'recovered')
         assert error.value.code == 'BACKUP_SCHEMA'
@@ -112,13 +123,21 @@ def test_incomplete_browser_recovery_is_preserved_without_becoming_domain_author
     repo = work[0].repo
     Services(repo.directory)
     with repo.transaction() as db:
-        repo.put_entity(db, 'recovery_example', 'account_recovery',
-                        {'key': 'kanava-browser:test', 'value': {'policy_ref': '0' * 64, 'text': 'Unfinished work'}}, 0)
+        repo.put_entity(
+            db,
+            'recovery_example',
+            'account_recovery',
+            {'key': 'kanava-browser:test', 'value': {'policy_ref': '0' * 64, 'text': 'Unfinished work'}},
+            0,
+        )
     files = tmp_path / 'files'
     export_library(repo.directory, files)
     restore_library(files, tmp_path / 'recovered')
     with Services(tmp_path / 'recovered').workspace.repo.connection() as db:
-        assert 'Unfinished work' in db.execute("SELECT data FROM entities WHERE kind='account_recovery'").fetchone()[0]
+        assert (
+            'Unfinished work'
+            in db.execute("SELECT data FROM entities WHERE kind='account_recovery'").fetchone()[0]
+        )
 
 
 def test_git_export_keeps_one_read_snapshot_during_concurrent_edit(library, tmp_path, monkeypatch):

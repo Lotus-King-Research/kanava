@@ -28,13 +28,21 @@ def files(document, publication_id, assets, restricted):
     directory = f'publications/{work_id}/paired'
     raw = f'https://raw.githubusercontent.com/{REPOSITORY}/main'
     source_path, target_path = f'{directory}/source.md', f'{directory}/translation.md'
-    entry = {'id': work_id, 'repository': REPOSITORY, 'title': document.title,
-             'englishUrl': f'{raw}/{target_path}', 'sourceUrl': f'{raw}/{source_path}',
-             'sourceLanguage': 'bo', 'restricted': restricted}
+    entry = {
+        'id': work_id,
+        'repository': REPOSITORY,
+        'title': document.title,
+        'englishUrl': f'{raw}/{target_path}',
+        'sourceUrl': f'{raw}/{source_path}',
+        'sourceLanguage': 'bo',
+        'restricted': restricted,
+    }
     common = f'---\nschema: paired-text/2\ntext-id: {work_id}\n'
     source = [common + f'language: bo\nedition: {document.text_version_id}\n---']
-    target = [common + f'language: en\nsource-edition: {document.text_version_id}\n'
-              f'translation-edition: {publication_id}\n---']
+    target = [
+        common + f'language: en\nsource-edition: {document.text_version_id}\n'
+        f'translation-edition: {publication_id}\n---'
+    ]
     output = {}
     numbers = note_numbers(document)
     if len(numbers) > 1500:
@@ -45,8 +53,9 @@ def files(document, publication_id, assets, restricted):
         data = assets.get(ref)
         if not data:
             fail('READER_ASSET_MISSING', 'A retained publication image is unavailable for Padma Reader.', 409)
-        extension = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
-                     'image/gif': 'gif'}[image_media(data)]
+        extension = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif'}[
+            image_media(data)
+        ]
         path = f'{directory}/images/{ref}.{extension}'
         output[path] = data
         return f'![{markdown_text(" ".join(alt.split()))}]({raw}/{path})'
@@ -58,25 +67,36 @@ def files(document, publication_id, assets, restricted):
             source.append(heading)
             target.append(heading)
         pair_id = f'{work_id.upper()}-{unit.segment_id:06d}'
-        format_ = unit.formatting if unit.formatting in {'h1', 'h2', 'h3'} else (
-            'h3' if unit.formatting in {'h4', 'h5'} else unit.type)
+        format_ = (
+            unit.formatting
+            if unit.formatting in {'h1', 'h2', 'h3'}
+            else ('h3' if unit.formatting in {'h4', 'h5'} else unit.type)
+        )
         tibetan = [markdown_text(unit.source_text)]
         if source_object:
             tibetan.extend(image(asset.sha256, asset.alt) for asset in source_object.assets)
         english = marked_html(unit.target_text or '', unit.target_marks, escape=markdown_text)
         calls = ''.join(f'[^{number}]' for number, _ in notes.get(unit.segment_id, []))
-        source.append(f'<!-- pair: {pair_id} | format: {format_} -->\n\n' + '\n\n'.join(tibetan) + '\n\n<!-- /pair -->')
+        source.append(
+            f'<!-- pair: {pair_id} | format: {format_} -->\n\n' + '\n\n'.join(tibetan) + '\n\n<!-- /pair -->'
+        )
         target.append(f'<!-- pair: {pair_id} -->\n\n{english}{calls}\n\n<!-- /pair -->')
 
     for annotation in document.annotations:
         number = numbers[annotation.annotation_id]
         paragraphs = [markdown_text(note_label(annotation, numbers) + '\n' + note_text(annotation))]
-        paragraphs.extend(image(asset['bytes_ref'], asset['path']) for asset in annotation.data.get('assets', []))
+        paragraphs.extend(
+            image(asset['bytes_ref'], asset['path']) for asset in annotation.data.get('assets', [])
+        )
         content = '\n\n'.join(paragraphs).replace('\n', '\n    ')
         target.append(f'[^{number}]: {content}')
 
-    output.update({path: ('\n\n'.join(parts) + '\n').encode('utf-8')
-                   for path, parts in [(source_path, source), (target_path, target)]})
+    output.update(
+        {
+            path: ('\n\n'.join(parts) + '\n').encode('utf-8')
+            for path, parts in [(source_path, source), (target_path, target)]
+        }
+    )
     if any(len(output[path]) > TEXT_LIMIT for path in (source_path, target_path)):
         fail('READER_TEXT_TOO_LARGE', 'Padma Reader supports Markdown files up to 4 MiB each.', 409)
     return entry, target_path, output
@@ -101,7 +121,9 @@ def catalogue_files(config, index_html, entry):
     # Match Reader's build for a catalogue-only change. The embedded engines and font are already built.
     serialized = config.replace('<', r'\u003c').replace('\u2028', r'\u2028').replace('\u2029', r'\u2029')
     slot = r'(<script id="reader-config" type="application/json">)[\s\S]*?(</script>)'
-    index_html, replacements = re.subn(slot, lambda match: f'{match[1]}\n{serialized}\n{match[2]}', index_html)
+    index_html, replacements = re.subn(
+        slot, lambda match: f'{match[1]}\n{serialized}\n{match[2]}', index_html
+    )
     if replacements != 1:
         fail('READER_CATALOGUE_INVALID', 'The standalone Reader page is missing its catalogue slot.', 502)
     urls = [ORIGIN + '/']
@@ -111,9 +133,12 @@ def catalogue_files(config, index_html, entry):
         work_id = work.get('id')
         if isinstance(work_id, str) and re.fullmatch(r'[A-Za-z0-9._-]+', work_id):
             urls.append(f'{ORIGIN}/?work={work_id}')
-    sitemap = ['<?xml version="1.0" encoding="UTF-8"?>',
-               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-               *(f'  <url><loc>{url}</loc></url>' for url in urls), '</urlset>']
+    sitemap = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        *(f'  <url><loc>{url}</loc></url>' for url in urls),
+        '</urlset>',
+    ]
     return {CATALOG: config + '\n', INDEX: index_html, SITEMAP: '\n'.join(sitemap) + '\n'}
 
 
@@ -126,11 +151,23 @@ def github_request(client, method, path, *, accept=(), raw=False, **options):
             return None
         if not response.is_success:
             if response.status_code in {401, 403, 404}:
-                fail('READER_GITHUB_ACCESS', 'Use a GitHub credential with Contents and Pull requests write access to Reader.', 403)
-            fail('READER_GITHUB_FAILED', f'GitHub declined the Reader operation (HTTP {response.status_code}).', 502)
+                fail(
+                    'READER_GITHUB_ACCESS',
+                    'Use a GitHub credential with Contents and Pull requests write access to Reader.',
+                    403,
+                )
+            fail(
+                'READER_GITHUB_FAILED',
+                f'GitHub declined the Reader operation (HTTP {response.status_code}).',
+                502,
+            )
         return response.content.decode('utf-8') if raw else response.json()
     except (httpx.RequestError, ValueError):
-        fail('READER_GITHUB_FAILED', 'GitHub could not complete the Reader operation. Retry this saved publication.', 502)
+        fail(
+            'READER_GITHUB_FAILED',
+            'GitHub could not complete the Reader operation. Retry this saved publication.',
+            502,
+        )
 
 
 def publish(document, publication_id, assets, restricted, token):
@@ -139,15 +176,30 @@ def publish(document, publication_id, assets, restricted, token):
     entry, target_path, output = files(document, publication_id, assets, restricted)
     branch = f'kanava/publish-{publication_id}'
     title = 'docs: publish ' + ' '.join(document.title.split())[:180]
-    binding = digest(json_bytes({'entry': entry, 'files': {path: digest(data) for path, data in output.items()}}))
+    binding = digest(
+        json_bytes({'entry': entry, 'files': {path: digest(data) for path, data in output.items()}})
+    )
     message = f'{title}\n\nKanava publication: {publication_id}\nReader bundle: {binding}'
-    headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
-               'X-GitHub-Api-Version': '2026-03-10'}
-    with httpx.Client(base_url='https://api.github.com', headers=headers, timeout=10,
-                      follow_redirects=False, trust_env=False) as client:
+    headers = {
+        'Authorization': f'Bearer {token}',
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2026-03-10',
+    }
+    with httpx.Client(
+        base_url='https://api.github.com',
+        headers=headers,
+        timeout=10,
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+
         def find_request():
-            return github_request(client, 'GET', '/pulls', params={
-                'head': 'Lotus-King-Research:' + branch, 'base': 'main', 'state': 'all'})
+            return github_request(
+                client,
+                'GET',
+                '/pulls',
+                params={'head': 'Lotus-King-Research:' + branch, 'base': 'main', 'state': 'all'},
+            )
 
         def find_branch():
             return github_request(client, 'GET', f'/git/ref/heads/{branch}', accept=(404,))
@@ -157,7 +209,11 @@ def publish(document, publication_id, assets, restricted, token):
                 fail('READER_GITHUB_FAILED', 'GitHub could not create the Reader publication branch.', 502)
             commit = github_request(client, 'GET', f'/git/commits/{ref["object"]["sha"]}')
             if commit['message'] != message:
-                fail('READER_BRANCH_CONFLICT', 'The Reader branch already contains different publication content.', 409)
+                fail(
+                    'READER_BRANCH_CONFLICT',
+                    'The Reader branch already contains different publication content.',
+                    409,
+                )
 
         pulls = find_request()
         if not pulls:
@@ -167,32 +223,69 @@ def publish(document, publication_id, assets, restricted, token):
             else:
                 parent = github_request(client, 'GET', '/git/ref/heads/main')['object']['sha']
                 tree_base = github_request(client, 'GET', f'/git/commits/{parent}')['tree']['sha']
-                config = github_request(client, 'GET', f'/contents/{CATALOG}', params={'ref': parent}, raw=True)
+                config = github_request(
+                    client, 'GET', f'/contents/{CATALOG}', params={'ref': parent}, raw=True
+                )
                 index = github_request(client, 'GET', f'/contents/{INDEX}', params={'ref': parent}, raw=True)
-                tree = [{'path': path, 'mode': '100644', 'type': 'blob', 'content': value}
-                        for path, value in catalogue_files(config, index, entry).items()]
+                tree = [
+                    {'path': path, 'mode': '100644', 'type': 'blob', 'content': value}
+                    for path, value in catalogue_files(config, index, entry).items()
+                ]
                 for path, data in output.items():
                     if path.endswith('.md'):
                         blob = {'content': data.decode('utf-8')}
                     else:
-                        stored = github_request(client, 'POST', '/git/blobs', json={
-                            'content': base64.b64encode(data).decode('ascii'), 'encoding': 'base64'})
+                        stored = github_request(
+                            client,
+                            'POST',
+                            '/git/blobs',
+                            json={'content': base64.b64encode(data).decode('ascii'), 'encoding': 'base64'},
+                        )
                         blob = {'sha': stored['sha']}
                     tree.append({'path': path, 'mode': '100644', 'type': 'blob', **blob})
-                updated = github_request(client, 'POST', '/git/trees', json={'tree': tree, 'base_tree': tree_base})
-                commit = github_request(client, 'POST', '/git/commits', json={
-                    'message': message, 'tree': updated['sha'], 'parents': [parent]})
-                created = github_request(client, 'POST', '/git/refs', accept=(409, 422), json={
-                    'ref': 'refs/heads/' + branch, 'sha': commit['sha']})
+                updated = github_request(
+                    client, 'POST', '/git/trees', json={'tree': tree, 'base_tree': tree_base}
+                )
+                commit = github_request(
+                    client,
+                    'POST',
+                    '/git/commits',
+                    json={'message': message, 'tree': updated['sha'], 'parents': [parent]},
+                )
+                created = github_request(
+                    client,
+                    'POST',
+                    '/git/refs',
+                    accept=(409, 422),
+                    json={'ref': 'refs/heads/' + branch, 'sha': commit['sha']},
+                )
                 if created is None:
                     check_branch(find_branch())
-            request = github_request(client, 'POST', '/pulls', accept=(422,), json={
-                'base': 'main', 'head': branch, 'title': title,
-                'body': f'Publishes the paired Tibetan and English from final Kanava publication {publication_id}.',
-                'draft': False})
+            request = github_request(
+                client,
+                'POST',
+                '/pulls',
+                accept=(422,),
+                json={
+                    'base': 'main',
+                    'head': branch,
+                    'title': title,
+                    'body': (
+                        'Publishes the paired Tibetan and English from final Kanava '
+                        f'publication {publication_id}.'
+                    ),
+                    'draft': False,
+                },
+            )
             pulls = [request] if request else find_request()
         if not pulls:
-            fail('READER_GITHUB_FAILED', 'GitHub did not create a Reader pull request. Retry this saved publication.', 502)
+            fail(
+                'READER_GITHUB_FAILED',
+                'GitHub did not create a Reader pull request. Retry this saved publication.',
+                502,
+            )
         pull = pulls[0]
-    return {'pull_request_url': f'https://github.com/{REPOSITORY}/pull/{pull["number"]}',
-            'reader_url': ORIGIN + '/?' + urlencode({'work': entry['id'], 'file': target_path})}
+    return {
+        'pull_request_url': f'https://github.com/{REPOSITORY}/pull/{pull["number"]}',
+        'reader_url': ORIGIN + '/?' + urlencode({'work': entry['id'], 'file': target_path}),
+    }

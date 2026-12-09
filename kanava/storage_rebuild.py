@@ -47,8 +47,20 @@ REFERENCES = {
     "external_review_context": ("context_ref",),
 }
 # The receipt of a review page (external_reviews._page), shared by the live writer.
-PAGE_KEYS = frozenset({"context_id", "context_ref", "stage", "items", "offset", "total", "next_offset",
-                       "page_bytes", "byte_limit", "supplied_not_consulted"})
+PAGE_KEYS = frozenset(
+    {
+        "context_id",
+        "context_ref",
+        "stage",
+        "items",
+        "offset",
+        "total",
+        "next_offset",
+        "page_bytes",
+        "byte_limit",
+        "supplied_not_consulted",
+    }
+)
 # A saved batch input (batch_processing.compact_context) stays whole: a query reads it.
 BATCH_KEYS = frozenset({"shared", "items"})
 # What SQLite reports when another connection holds the database: only that is a library in use.
@@ -62,8 +74,13 @@ def _derived(name: str) -> bool:
 
 def _tables(schema: int) -> tuple[list[str], list[str]]:
     """(append-only, mutable) tables copied besides artifacts and their nodes."""
-    names = sorted(name for kind, name in expected_schema(schema) if kind == "table" and not _derived(name)
-                   and name not in {"artifacts", "artifact_nodes", "sqlite_sequence", "metadata"})
+    names = sorted(
+        name
+        for kind, name in expected_schema(schema)
+        if kind == "table"
+        and not _derived(name)
+        and name not in {"artifacts", "artifact_nodes", "sqlite_sequence", "metadata"}
+    )
     return [n for n in names if n in IMMUTABLE_TABLES], [n for n in names if n not in IMMUTABLE_TABLES]
 
 
@@ -81,7 +98,9 @@ def _value(db, ref: str) -> dict | list | None:
 
 def _classify(db) -> tuple[set[str], set[str], set[str]]:
     """Artifacts the live writer shares, operation receipts to inspect, and record/event content."""
-    authorities = {row[0] for row in db.execute("SELECT artifact_ref FROM records UNION SELECT artifact_ref FROM events")}
+    authorities = {
+        row[0] for row in db.execute("SELECT artifact_ref FROM records UNION SELECT artifact_ref FROM events")
+    }
     shared = set()
     for kind, fields in REFERENCES.items():
         for (ref,) in db.execute("SELECT artifact_ref FROM records WHERE kind=?", (kind,)):
@@ -98,8 +117,11 @@ def _classify(db) -> tuple[set[str], set[str], set[str]]:
         value = _value(db, ref)
         if isinstance(value, dict):
             corrections = [value.get("correction") or {}, *(value.get("correction_history") or [])]
-            shared.update(c["output_context_ref"] for c in corrections
-                          if isinstance(c, dict) and isinstance(c.get("output_context_ref"), str))
+            shared.update(
+                c["output_context_ref"]
+                for c in corrections
+                if isinstance(c, dict) and isinstance(c.get("output_context_ref"), str)
+            )
     receipts = {row[0] for row in db.execute("SELECT result_ref FROM operations")}
     return shared - authorities, receipts - authorities, authorities
 
@@ -118,8 +140,9 @@ def _shareable(data: bytes, media_type: str, ref: str, shared: set[str], receipt
     return keys != BATCH_KEYS
 
 
-def _copy_artifacts(db, schema: int, start: int, classification, until: int | None = None,
-                    commit=True) -> tuple[int, dict]:
+def _copy_artifacts(
+    db, schema: int, start: int, classification, until: int | None = None, commit=True
+) -> tuple[int, dict]:
     """Copy artifacts with rowid > start (up to `until`) into dst. Returns the last rowid copied."""
     shared, receipts, _ = classification
     stats = {"artifacts": 0, "shared": 0, "logical_bytes": 0}
@@ -138,16 +161,26 @@ def _copy_artifacts(db, schema: int, start: int, classification, until: int | No
                 fail("BACKUP_INTEGRITY", f"Artifact {ref} failed its SHA-256 check.")
         if digest(data) != ref:
             fail("BACKUP_INTEGRITY", f"Artifact {ref} failed its SHA-256 check.")
-        nodes = artifact_nodes.encode(data) if schema >= 2 and _shareable(data, media_type, ref, shared, receipts) else None
+        nodes = (
+            artifact_nodes.encode(data)
+            if schema >= 2 and _shareable(data, media_type, ref, shared, receipts)
+            else None
+        )
         if nodes:
-            db.executemany("INSERT OR IGNORE INTO dst.artifact_nodes VALUES(?,?,?)",
-                           [(key, size, body) for key, (size, body) in nodes.items()])
-            db.execute("INSERT INTO dst.artifacts(rowid,hash,content,media_type,created_at) VALUES(?,?,?,?,?)",
-                       (rowid, ref, b"", media_type, created_at))
+            db.executemany(
+                "INSERT OR IGNORE INTO dst.artifact_nodes VALUES(?,?,?)",
+                [(key, size, body) for key, (size, body) in nodes.items()],
+            )
+            db.execute(
+                "INSERT INTO dst.artifacts(rowid,hash,content,media_type,created_at) VALUES(?,?,?,?,?)",
+                (rowid, ref, b"", media_type, created_at),
+            )
             stats["shared"] += 1
         else:
-            db.execute("INSERT INTO dst.artifacts(rowid,hash,content,media_type,created_at) VALUES(?,?,?,?,?)",
-                       (rowid, ref, data, media_type, created_at))
+            db.execute(
+                "INSERT INTO dst.artifacts(rowid,hash,content,media_type,created_at) VALUES(?,?,?,?,?)",
+                (rowid, ref, data, media_type, created_at),
+            )
         stats["artifacts"] += 1
         stats["logical_bytes"] += len(data)
         start = rowid
@@ -160,23 +193,36 @@ def _copy_artifacts(db, schema: int, start: int, classification, until: int | No
 
 
 def _share_staged(db, start: int, classification) -> int:
-    """Share what an earlier pass copied whole (rowid <= start) because nothing named it for sharing yet, or because an
-    older build did not know the name, so a resumed rebuild ends as a fresh one would. Returns how many it shared."""
+    (
+        """Share what an earlier pass copied whole (rowid <= start) because nothing named it for sharing """
+        "yet, or because an\n"
+        "older build did not know the name, so a resumed rebuild ends as a fresh one would. Returns how many "
+        "it shared."
+    )
     shared, receipts, _ = classification
     count = 0
     for ref in sorted(shared | receipts):
-        row = db.execute("SELECT rowid,content,media_type FROM dst.artifacts WHERE hash=? AND rowid<=? AND length(content)>=?",
-                         (ref, start, artifact_nodes.THRESHOLD)).fetchone()
+        row = db.execute(
+            (
+                "SELECT rowid,content,media_type FROM dst.artifacts WHERE hash=? AND rowid<=? AND "
+                "length(content)>=?"
+            ),
+            (ref, start, artifact_nodes.THRESHOLD),
+        ).fetchone()
         if row is None:
             continue
         data = bytes(row[1])
         nodes = artifact_nodes.encode(data) if _shareable(data, row[2], ref, shared, receipts) else None
         if not nodes:
             continue
-        if not count:  # the stage is this rebuild's own: a row may go from whole to shared, its bytes never change
+        if (
+            not count
+        ):  # the stage is this rebuild's own: a row may go from whole to shared, its bytes never change
             db.execute("DROP TRIGGER dst.immutable_artifacts_UPDATE")
-        db.executemany("INSERT OR IGNORE INTO dst.artifact_nodes VALUES(?,?,?)",
-                       [(key, size, body) for key, (size, body) in nodes.items()])
+        db.executemany(
+            "INSERT OR IGNORE INTO dst.artifact_nodes VALUES(?,?,?)",
+            [(key, size, body) for key, (size, body) in nodes.items()],
+        )
         db.execute("UPDATE dst.artifacts SET content=x'' WHERE rowid=?", (row[0],))
         count += 1
     if count:
@@ -201,23 +247,39 @@ def _finish(db, schema: int, start: int) -> dict:
     db.execute("PRAGMA defer_foreign_keys=ON")
     classification = _classify(db)
     _, stats = _copy_artifacts(db, schema, start, classification, commit=False)
-    if schema >= 2 and db.execute(
-            "SELECT 1 FROM dst.artifacts a WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM dst.artifact_nodes) "
-            "AND a.hash IN (SELECT artifact_ref FROM main.records UNION SELECT artifact_ref FROM main.events) LIMIT 1").fetchone():
-        fail("REBUILD_STALE", f"An earlier pass shared content that is now a record or event. Remove {STAGE}/ and "
-             "run the rebuild again.", 409)
+    if (
+        schema >= 2
+        and db.execute(
+            "SELECT 1 FROM dst.artifacts a WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM "
+            "dst.artifact_nodes) "
+            "AND a.hash IN (SELECT artifact_ref FROM main.records UNION SELECT artifact_ref FROM "
+            "main.events) LIMIT 1"
+        ).fetchone()
+    ):
+        fail(
+            "REBUILD_STALE",
+            f"An earlier pass shared content that is now a record or event. Remove {STAGE}/ and "
+            "run the rebuild again.",
+            409,
+        )
     if schema >= 2:
         _share_staged(db, start, classification)
     appended, mutable = _tables(schema)
     for table in appended:
         columns = _columns(db, "dst", table)
         last = db.execute(f'SELECT coalesce(max(rowid),0) FROM dst."{table}"').fetchone()[0]
-        db.execute(f'INSERT INTO dst."{table}"(rowid,{columns}) SELECT rowid,{columns} FROM main."{table}" '
-                   "WHERE rowid>? ORDER BY rowid", (last,))
+        db.execute(
+            f'INSERT INTO dst."{table}"(rowid,{columns}) SELECT rowid,{columns} FROM main."{table}" '
+            "WHERE rowid>? ORDER BY rowid",
+            (last,),
+        )
     for table in mutable:
         columns = _columns(db, "dst", table)
         db.execute(f'DELETE FROM dst."{table}"')
-        db.execute(f'INSERT INTO dst."{table}"(rowid,{columns}) SELECT rowid,{columns} FROM main."{table}" ORDER BY rowid')
+        db.execute(
+            f'INSERT INTO dst."{table}"(rowid,{columns}) '
+            f'SELECT rowid,{columns} FROM main."{table}" ORDER BY rowid'
+        )
     db.execute("DELETE FROM dst.metadata")
     for key, value in db.execute("SELECT key,value FROM main.metadata").fetchall():
         if key != "schema_version" and not _derived(key):
@@ -245,7 +307,11 @@ def _compare(db, schema: int):
     columns = '"hash","media_type","created_at"'
     if _digest(db, "main", "artifacts", columns) != _digest(db, "dst", "artifacts", columns):
         fail("REBUILD_MISMATCH", "The rebuilt artifacts differ from the source.")
-    kept = {k: v for k, v in db.execute("SELECT key,value FROM main.metadata") if k != "schema_version" and not _derived(k)}
+    kept = {
+        k: v
+        for k, v in db.execute("SELECT key,value FROM main.metadata")
+        if k != "schema_version" and not _derived(k)
+    }
     rebuilt = {k: v for k, v in db.execute("SELECT key,value FROM dst.metadata") if k != "schema_version"}
     if kept != rebuilt:
         fail("REBUILD_MISMATCH", "The rebuilt library metadata differs from the source.")
@@ -259,10 +325,15 @@ def _marker(stage: Path, library_id: str) -> dict | None:
         marker = json.loads(path.read_text())
     except (FileNotFoundError, NotADirectoryError, ValueError, RecursionError):
         return None
-    if (isinstance(marker, dict) and marker.get("library_id") == library_id
-            and all(type(marker.get(key)) is int and marker[key] in SCHEMA_VERSIONS
-                    for key in ("source_schema", "schema"))
-            and marker["source_schema"] != marker["schema"]):
+    if (
+        isinstance(marker, dict)
+        and marker.get("library_id") == library_id
+        and all(
+            type(marker.get(key)) is int and marker[key] in SCHEMA_VERSIONS
+            for key in ("source_schema", "schema")
+        )
+        and marker["source_schema"] != marker["schema"]
+    ):
         return marker
     return None
 
@@ -320,7 +391,9 @@ def _clear_finished(library: Path, library_id: str, schema: int):
         is_done = leftover.name == done or leftover.name.startswith(done + "-")
         if not (is_done or leftover.name == partial or leftover.name.startswith(partial + "-")):
             continue
-        if _marker(leftover, library_id) is not None and not (is_done and (leftover / "kanava.sqlite3").exists()):
+        if _marker(leftover, library_id) is not None and not (
+            is_done and (leftover / "kanava.sqlite3").exists()
+        ):
             _remove_stage(leftover)
     stage = library / STAGE
     marker = _marker(stage, library_id)
@@ -329,7 +402,11 @@ def _clear_finished(library: Path, library_id: str, schema: int):
 
 
 def _library(db) -> tuple[int, str]:
-    rows = dict(db.execute("SELECT key,value FROM main.metadata WHERE key IN ('schema_version','library_id')").fetchall())
+    rows = dict(
+        db.execute(
+            "SELECT key,value FROM main.metadata WHERE key IN ('schema_version','library_id')"
+        ).fetchall()
+    )
     if rows.get("schema_version") not in {str(v) for v in SCHEMA_VERSIONS}:
         fail("LIBRARY_SCHEMA_UNSUPPORTED", "This library uses an unsupported database schema.", 409)
     if not rows.get("library_id"):
@@ -360,10 +437,13 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         db = sqlite3.connect(source.as_uri(), uri=True, isolation_level=None, timeout=1)
         # Nothing else may hold the database: a full checkpoint and leaving WAL mode both need that.
         try:
-            exclusive = (not db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-                         and db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete")
+            exclusive = (
+                not db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+                and db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+            )
             if exclusive:
-                # Another connection may still take a lock before this one does: that, too, is a library in use.
+                # Another connection may still take a lock before this one does: that, too, is a library in
+                # use.
                 db.execute("PRAGMA main.locking_mode=EXCLUSIVE")
                 db.execute("BEGIN EXCLUSIVE")
                 db.execute("COMMIT")  # the exclusive lock stays until this connection closes
@@ -381,8 +461,13 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         source_schema, library_id = _library(db)
         _clear_finished(library, library_id, source_schema)
         if source_schema == schema:
-            return {"library": str(library), "library_id": library_id, "source_schema": source_schema,
-                    "schema": schema, "unchanged": True}
+            return {
+                "library": str(library),
+                "library_id": library_id,
+                "source_schema": source_schema,
+                "schema": schema,
+                "unchanged": True,
+            }
         target = _stage(library, source_schema, schema, library_id)
         db.execute("ATTACH DATABASE ? AS dst", (f"{target.as_uri()}?mode=rw",))
         db.execute("PRAGMA foreign_keys=ON")
@@ -393,9 +478,14 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         done, bulk = _copy_artifacts(db, schema, done, classification, until=until)
         db.execute("COMMIT")
         final = _finish(db, schema, done)
-        report = {"library": str(library), "library_id": library_id, "source_schema": source_schema, "schema": schema,
-                  "copied_artifacts": bulk["artifacts"] + final["artifacts"],
-                  "copied_shared": bulk["shared"] + final["shared"]}
+        report = {
+            "library": str(library),
+            "library_id": library_id,
+            "source_schema": source_schema,
+            "schema": schema,
+            "copied_artifacts": bulk["artifacts"] + final["artifacts"],
+            "copied_shared": bulk["shared"] + final["shared"],
+        }
         if swap:
             _compare(db, schema)
         db.execute("DETACH DATABASE dst")
@@ -404,11 +494,23 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         try:
             report |= {
                 "artifacts": stored.execute("SELECT count(*) FROM artifacts").fetchone()[0],
-                "shared": stored.execute("SELECT count(*) FROM artifacts WHERE length(content)=0 AND hash IN "
-                                         "(SELECT hash FROM artifact_nodes)").fetchone()[0] if schema >= 2 else 0,
-                "stored_artifact_bytes": stored.execute("SELECT coalesce(sum(length(content)),0) FROM artifacts").fetchone()[0]
-                + (stored.execute("SELECT coalesce(sum(length(body)),0) FROM artifact_nodes").fetchone()[0] if schema >= 2 else 0),
-                "nodes": stored.execute("SELECT count(*) FROM artifact_nodes").fetchone()[0] if schema >= 2 else 0,
+                "shared": stored.execute(
+                    "SELECT count(*) FROM artifacts WHERE length(content)=0 AND hash IN "
+                    "(SELECT hash FROM artifact_nodes)"
+                ).fetchone()[0]
+                if schema >= 2
+                else 0,
+                "stored_artifact_bytes": stored.execute(
+                    "SELECT coalesce(sum(length(content)),0) FROM artifacts"
+                ).fetchone()[0]
+                + (
+                    stored.execute("SELECT coalesce(sum(length(body)),0) FROM artifact_nodes").fetchone()[0]
+                    if schema >= 2
+                    else 0
+                ),
+                "nodes": stored.execute("SELECT count(*) FROM artifact_nodes").fetchone()[0]
+                if schema >= 2
+                else 0,
             }
         finally:
             stored.close()
@@ -431,7 +533,9 @@ def _swap(db, library: Path, source: Path, target: Path, source_schema: int) -> 
     try:
         stage.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         if stage.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
-            fail("REBUILD_SWAP", "The rebuilt database could not be closed cleanly; nothing was replaced.", 500)
+            fail(
+                "REBUILD_SWAP", "The rebuilt database could not be closed cleanly; nothing was replaced.", 500
+            )
     finally:
         stage.close()
     if any(Path(f"{path}{suffix}").exists() for path in (source, target) for suffix in ("-wal", "-journal")):

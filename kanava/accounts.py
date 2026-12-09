@@ -1,4 +1,5 @@
 """Invite-only identities and revocable credentials, separate from translation libraries."""
+
 from __future__ import annotations
 
 import hashlib
@@ -53,30 +54,41 @@ class Accounts:
         self._login_locks = WeakValueDictionary()
         self._login_locks_guard = threading.Lock()
         with self.connection() as db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS accounts(
-                    id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL,
-                    password_hash TEXT NOT NULL, enabled INTEGER NOT NULL, created_at REAL NOT NULL, library TEXT NOT NULL DEFAULT 'library');
-                CREATE TABLE IF NOT EXISTS credentials(
-                    hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
-                    kind TEXT NOT NULL, expires_at REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS agent_grants(
-                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
-                    library TEXT NOT NULL, label TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,
-                    created_at REAL NOT NULL, last_used_at REAL, revoked_at REAL);
-                CREATE INDEX IF NOT EXISTS agent_grants_account ON agent_grants(account_id,created_at);
-                CREATE TABLE IF NOT EXISTS project_editors(
-                    owner_id TEXT NOT NULL REFERENCES accounts(id), owner_library TEXT NOT NULL, project_id TEXT NOT NULL,
-                    member_id TEXT NOT NULL REFERENCES accounts(id), member_library TEXT NOT NULL,
-                    PRIMARY KEY(owner_id,owner_library,project_id,member_id),
-                    UNIQUE(member_id,member_library,project_id), CHECK(owner_id<>member_id));
-                CREATE TABLE IF NOT EXISTS access_audit(
-                    sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL,
-                    account_id TEXT NOT NULL, credential_id TEXT, library TEXT, project_id TEXT,
-                    target_id TEXT, created_at REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT NOT NULL, attempted_at REAL NOT NULL);
-                CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,attempted_at);
-            ''')
+            db.executescript(
+                '\n'
+                '                CREATE TABLE IF NOT EXISTS accounts(\n'
+                '                    id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL,\n'
+                '                    password_hash TEXT NOT NULL, enabled INTEGER NOT NULL, created_at REAL '
+                'NOT NULL, library TEXT NOT NULL DEFAULT \'library\');\n'
+                '                CREATE TABLE IF NOT EXISTS credentials(\n'
+                '                    hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),'
+                '\n'
+                '                    kind TEXT NOT NULL, expires_at REAL NOT NULL);\n'
+                '                CREATE TABLE IF NOT EXISTS agent_grants(\n'
+                '                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),\n'
+                '                    library TEXT NOT NULL, label TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,\n'
+                '                    created_at REAL NOT NULL, last_used_at REAL, revoked_at REAL);\n'
+                '                CREATE INDEX IF NOT EXISTS agent_grants_account ON agent_grants(account_id,'
+                'created_at);\n'
+                '                CREATE TABLE IF NOT EXISTS project_editors(\n'
+                '                    owner_id TEXT NOT NULL REFERENCES accounts(id), owner_library TEXT NOT '
+                'NULL, project_id TEXT NOT NULL,\n'
+                '                    member_id TEXT NOT NULL REFERENCES accounts(id), member_library TEXT '
+                'NOT NULL,\n'
+                '                    PRIMARY KEY(owner_id,owner_library,project_id,member_id),\n'
+                '                    UNIQUE(member_id,member_library,project_id), CHECK(owner_id<>member_id))'
+                ';\n'
+                '                CREATE TABLE IF NOT EXISTS access_audit(\n'
+                '                    sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL,\n'
+                '                    account_id TEXT NOT NULL, credential_id TEXT, library TEXT, project_id '
+                'TEXT,\n'
+                '                    target_id TEXT, created_at REAL NOT NULL);\n'
+                '                CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT NOT NULL, attempted_at '
+                'REAL NOT NULL);\n'
+                '                CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,'
+                'attempted_at);\n'
+                '            '
+            )
             if 'library' not in {row[1] for row in db.execute('PRAGMA table_info(accounts)')}:
                 db.execute("ALTER TABLE accounts ADD COLUMN library TEXT NOT NULL DEFAULT 'library'")
         self.path.chmod(0o600)
@@ -104,7 +116,10 @@ class Accounts:
         aid = account_id or identity('account_')
         with self.connection() as db:
             try:
-                db.execute('INSERT INTO accounts(id,username,password_hash,enabled,created_at) VALUES(?,?,?,?,?)', (aid, username, encoded, 1, time.time()))
+                db.execute(
+                    'INSERT INTO accounts(id,username,password_hash,enabled,created_at) VALUES(?,?,?,?,?)',
+                    (aid, username, encoded, 1, time.time()),
+                )
             except sqlite3.IntegrityError:
                 fail('ACCOUNT_EXISTS', 'That account already exists.', 409)
         return aid
@@ -118,8 +133,10 @@ class Accounts:
                 fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
             db.execute('UPDATE accounts SET password_hash=? WHERE id=?', (encoded, row['id']))
             db.execute('DELETE FROM credentials WHERE account_id=?', (row['id'],))
-            db.execute('UPDATE agent_grants SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL',
-                       (time.time(), row['id']))
+            db.execute(
+                'UPDATE agent_grants SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL',
+                (time.time(), row['id']),
+            )
             db.commit()
 
     def login(self, username: str, password: str, ip: str):
@@ -128,23 +145,30 @@ class Accounts:
         address_key = 'failed:' + ip
         target_key = 'failed-user:' + ip + '/' + hashlib.sha256(username.encode()).hexdigest()
         keys = (address_key, target_key)
-        # Keep concurrent sign-ins from checking the same budget without holding a SQLite write lock during scrypt.
+        # Keep concurrent sign-ins from checking the same budget without holding a SQLite write lock during
+        # scrypt.
         with self._login_locks_guard:
             address_lock = self._login_locks.setdefault(address_key, threading.Lock())
         with address_lock, self.connection() as db:
             cutoff = time.time() - _LOGIN_WINDOW_SECONDS
-            exhausted = db.execute('SELECT 1 FROM login_attempts WHERE ip IN (?,?) AND attempted_at>=? '
-                                   'GROUP BY ip HAVING count(*)>=?', (*keys, cutoff, _LOGIN_FAILURE_LIMIT)).fetchone()
+            exhausted = db.execute(
+                'SELECT 1 FROM login_attempts WHERE ip IN (?,?) AND attempted_at>=? '
+                'GROUP BY ip HAVING count(*)>=?',
+                (*keys, cutoff, _LOGIN_FAILURE_LIMIT),
+            ).fetchone()
             if exhausted:
                 fail('LOGIN_RATE_LIMIT', 'Too many sign-in attempts. Try again in fifteen minutes.', 429)
             db.execute('DELETE FROM login_attempts WHERE attempted_at<?', (cutoff,))
-            row = db.execute('SELECT id,password_hash,enabled FROM accounts WHERE username=?',
-                             (username,)).fetchone()
+            row = db.execute(
+                'SELECT id,password_hash,enabled FROM accounts WHERE username=?', (username,)
+            ).fetchone()
             if password_matches(password, row['password_hash'] if row else '') and row and row['enabled']:
                 db.execute('DELETE FROM login_attempts WHERE ip IN (?,?)', keys)
                 return self.issue(row['id'], 'session', days=7)
             stamp = time.time()
-            db.execute('INSERT INTO login_attempts VALUES(?,?),(?,?)', (address_key, stamp, target_key, stamp))
+            db.execute(
+                'INSERT INTO login_attempts VALUES(?,?),(?,?)', (address_key, stamp, target_key, stamp)
+            )
         fail('LOGIN_FAILED', 'The username or password is incorrect.', 401)
 
     def issue(self, account_id: str, kind='agent', *, days=30):
@@ -153,13 +177,19 @@ class Accounts:
         token = secrets.token_urlsafe(32)
         with self.connection() as db:
             db.execute('DELETE FROM credentials WHERE expires_at<?', (time.time(),))
-            db.execute('INSERT INTO credentials VALUES(?,?,?,?)',
-                       (hashlib.sha256(token.encode()).hexdigest(), account_id, kind, time.time() + days * 86400))
+            db.execute(
+                'INSERT INTO credentials VALUES(?,?,?,?)',
+                (hashlib.sha256(token.encode()).hexdigest(), account_id, kind, time.time() + days * 86400),
+            )
         return token
 
     def existing_library(self, account_id: str, library: str) -> Path:
-        if (not isinstance(library, str) or not library or library in {'.', '..'}
-                or any(c in '/\\' or ord(c) < 32 or ord(c) == 127 for c in library)):
+        if (
+            not isinstance(library, str)
+            or not library
+            or library in {'.', '..'}
+            or any(c in '/\\' or ord(c) < 32 or ord(c) == 127 for c in library)
+        ):
             fail('LIBRARY_INVALID', 'Choose an existing account library.')
         libraries = (self.directory / 'accounts').resolve()
         owner = (libraries / account_id).resolve()
@@ -173,26 +203,48 @@ class Accounts:
     @staticmethod
     def _agent_metadata(row):
         return {key: row[key] for key in ('id', 'label', 'library', 'created_at', 'last_used_at')} | {
-            'kind': 'agent', 'expires_at': None, 'persistent': True,
+            'kind': 'agent',
+            'expires_at': None,
+            'persistent': True,
         }
 
     @staticmethod
     def _audit_access(db, audit, kind, account_id, *, library=None, project_id=None, target_id=None):
         if audit is not None:
             actor, credential_id = audit
-            db.execute('''INSERT INTO access_audit
-                (kind,actor,account_id,credential_id,library,project_id,target_id,created_at) VALUES(?,?,?,?,?,?,?,?)''',
-                (kind, actor, account_id, credential_id, library, project_id, target_id, time.time()))
+            db.execute(
+                (
+                    'INSERT INTO access_audit\n'
+                    '                (kind,actor,account_id,credential_id,library,project_id,target_id,'
+                    'created_at) VALUES(?,?,?,?,?,?,?,?)'
+                ),
+                (kind, actor, account_id, credential_id, library, project_id, target_id, time.time()),
+            )
 
     def issue_agent(self, account_id: str, *, label: str, library: str, persistent: bool = False):
         """Create an explicitly persistent agent grant; only this return contains its secret."""
         if persistent is not True:
-            fail('PERSISTENCE_REQUIRED', 'Explicitly authorize a persistent agent credential, valid until revoked.')
-        if not isinstance(label, str) or not label.strip() or len(label) > 160 or any(ord(c) < 32 for c in label):
+            fail(
+                'PERSISTENCE_REQUIRED',
+                'Explicitly authorize a persistent agent credential, valid until revoked.',
+            )
+        if (
+            not isinstance(label, str)
+            or not label.strip()
+            or len(label) > 160
+            or any(ord(c) < 32 for c in label)
+        ):
             fail('AGENT_LABEL_INVALID', 'Use a nonblank agent label of up to 160 characters.')
         stamp, token = time.time(), secrets.token_urlsafe(32)
-        grant = {'id': identity('agent_credential_'), 'account_id': account_id, 'label': label.strip(),
-                 'library': library, 'created_at': stamp, 'last_used_at': None, 'revoked_at': None}
+        grant = {
+            'id': identity('agent_credential_'),
+            'account_id': account_id,
+            'label': label.strip(),
+            'library': library,
+            'created_at': stamp,
+            'last_used_at': None,
+            'revoked_at': None,
+        }
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             account = db.execute('SELECT enabled FROM accounts WHERE id=?', (account_id,)).fetchone()
@@ -201,23 +253,46 @@ class Accounts:
             if not account['enabled']:
                 fail('ACCOUNT_DISABLED', 'The account is disabled.', 403)
             self.existing_library(account_id, library)
-            db.execute('INSERT INTO agent_grants(id,account_id,library,label,hash,created_at) VALUES(?,?,?,?,?,?)',
-                       (grant['id'], account_id, library, grant['label'], hashlib.sha256(token.encode()).hexdigest(), stamp))
+            db.execute(
+                'INSERT INTO agent_grants(id,account_id,library,label,hash,created_at) VALUES(?,?,?,?,?,?)',
+                (
+                    grant['id'],
+                    account_id,
+                    library,
+                    grant['label'],
+                    hashlib.sha256(token.encode()).hexdigest(),
+                    stamp,
+                ),
+            )
             db.commit()
         return {'token': token, 'account_id': account_id, 'credential': self._agent_metadata(grant)}
 
     @staticmethod
     def _legacy_agents(db, account_id):
-        return db.execute('''SELECT hash,expires_at FROM credentials WHERE account_id=? AND kind='agent' AND expires_at>?
-            ORDER BY expires_at,hash''', (account_id, time.time()))
+        return db.execute(
+            '''SELECT hash,expires_at FROM credentials WHERE account_id=? AND kind='agent' AND expires_at>?
+            ORDER BY expires_at,hash''',
+            (account_id, time.time()),
+        )
 
     def list_agents(self, account_id: str, *, audit=None):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            agents = [self._agent_metadata(row) | {'revoked_at': row['revoked_at']}
-                      for row in db.execute('SELECT * FROM agent_grants WHERE account_id=? ORDER BY created_at,id', (account_id,))]
-            agents.extend({'id': _legacy_agent_id(row['hash']), 'kind': 'agent', 'persistent': False,
-                           'expires_at': row['expires_at']} for row in self._legacy_agents(db, account_id))
+            agents = [
+                self._agent_metadata(row) | {'revoked_at': row['revoked_at']}
+                for row in db.execute(
+                    'SELECT * FROM agent_grants WHERE account_id=? ORDER BY created_at,id', (account_id,)
+                )
+            ]
+            agents.extend(
+                {
+                    'id': _legacy_agent_id(row['hash']),
+                    'kind': 'agent',
+                    'persistent': False,
+                    'expires_at': row['expires_at'],
+                }
+                for row in self._legacy_agents(db, account_id)
+            )
             self._audit_access(db, audit, 'agent.credentials_listed', account_id)
             db.commit()
             return agents
@@ -225,14 +300,29 @@ class Accounts:
     def revoke_agent(self, account_id: str, credential_id: str, *, audit=None):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            updated = db.execute('UPDATE agent_grants SET revoked_at=COALESCE(revoked_at,?) WHERE id=? AND account_id=?',
-                                 (time.time(), credential_id, account_id))
+            updated = db.execute(
+                'UPDATE agent_grants SET revoked_at=COALESCE(revoked_at,?) WHERE id=? AND account_id=?',
+                (time.time(), credential_id, account_id),
+            )
             if not updated.rowcount:
-                legacy_hash = next((row['hash'] for row in self._legacy_agents(db, account_id)
-                                    if _legacy_agent_id(row['hash']) == credential_id), None)
+                legacy_hash = next(
+                    (
+                        row['hash']
+                        for row in self._legacy_agents(db, account_id)
+                        if _legacy_agent_id(row['hash']) == credential_id
+                    ),
+                    None,
+                )
                 if legacy_hash is None:
-                    fail('AGENT_CREDENTIAL_MISSING', 'The agent credential does not exist in this account.', 404)
-                db.execute("DELETE FROM credentials WHERE hash=? AND account_id=? AND kind='agent'", (legacy_hash, account_id))
+                    fail(
+                        'AGENT_CREDENTIAL_MISSING',
+                        'The agent credential does not exist in this account.',
+                        404,
+                    )
+                db.execute(
+                    "DELETE FROM credentials WHERE hash=? AND account_id=? AND kind='agent'",
+                    (legacy_hash, account_id),
+                )
             self._audit_access(db, audit, 'agent.credential_revoked', account_id, target_id=credential_id)
             db.commit()
         return {'credential_id': credential_id, 'revoked': True}
@@ -240,15 +330,22 @@ class Accounts:
     def identify(self, token: str, kind: str):
         token_hash, stamp = hashlib.sha256(token.encode()).hexdigest(), time.time()
         with self.connection() as db:
-            row = db.execute('''SELECT a.id,a.username,a.library FROM credentials c JOIN accounts a ON a.id=c.account_id
+            row = db.execute(
+                '''SELECT a.id,a.username,a.library FROM credentials c JOIN accounts a ON a.id=c.account_id
                 WHERE c.hash=? AND c.kind=? AND c.expires_at>? AND a.enabled=1''',
-                (token_hash, kind, stamp)).fetchone()
+                (token_hash, kind, stamp),
+            ).fetchone()
             if row:
-                return dict(row) | ({'legacy_credential_id': _legacy_agent_id(token_hash)} if kind == 'agent' else {})
+                return dict(row) | (
+                    {'legacy_credential_id': _legacy_agent_id(token_hash)} if kind == 'agent' else {}
+                )
             if kind != 'agent':
                 return None
-            grant = db.execute('''SELECT g.*,a.username FROM agent_grants g JOIN accounts a ON a.id=g.account_id
-                WHERE g.hash=? AND g.revoked_at IS NULL AND a.enabled=1''', (token_hash,)).fetchone()
+            grant = db.execute(
+                '''SELECT g.*,a.username FROM agent_grants g JOIN accounts a ON a.id=g.account_id
+                WHERE g.hash=? AND g.revoked_at IS NULL AND a.enabled=1''',
+                (token_hash,),
+            ).fetchone()
             if not grant:
                 return None
             try:
@@ -257,17 +354,27 @@ class Accounts:
                 return None
             # Coarsen activity bookkeeping; every request still checks revocation.
             if grant['last_used_at'] is None or grant['last_used_at'] < stamp - 60:
-                db.execute('UPDATE agent_grants SET last_used_at=? WHERE id=? AND revoked_at IS NULL', (stamp, grant['id']))
+                db.execute(
+                    'UPDATE agent_grants SET last_used_at=? WHERE id=? AND revoked_at IS NULL',
+                    (stamp, grant['id']),
+                )
                 grant = dict(grant) | {'last_used_at': stamp}
-            return {'id': grant['account_id'], 'username': grant['username'], 'library': grant['library'],
-                    'credential': self._agent_metadata(grant)}
+            return {
+                'id': grant['account_id'],
+                'username': grant['username'],
+                'library': grant['library'],
+                'credential': self._agent_metadata(grant),
+            }
 
     def revoke(self, token: str):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             token_hash = hashlib.sha256(token.encode()).hexdigest()
             db.execute('DELETE FROM credentials WHERE hash=?', (token_hash,))
-            db.execute('UPDATE agent_grants SET revoked_at=COALESCE(revoked_at,?) WHERE hash=?', (time.time(), token_hash))
+            db.execute(
+                'UPDATE agent_grants SET revoked_at=COALESCE(revoked_at,?) WHERE hash=?',
+                (time.time(), token_hash),
+            )
             db.commit()
 
     def restore_identities(self, entries):
@@ -275,8 +382,17 @@ class Accounts:
             db.execute('BEGIN IMMEDIATE')
             for entry in entries:
                 # Passwords and tokens never enter the backup repo. Operator resets login after recovery.
-                db.execute('INSERT INTO accounts VALUES(?,?,?,?,?,?)',
-                           (entry['id'], entry['username'], 'reset-required', entry['enabled'], entry['created_at'], entry.get('library', 'library')))
+                db.execute(
+                    'INSERT INTO accounts VALUES(?,?,?,?,?,?)',
+                    (
+                        entry['id'],
+                        entry['username'],
+                        'reset-required',
+                        entry['enabled'],
+                        entry['created_at'],
+                        entry.get('library', 'library'),
+                    ),
+                )
             db.commit()
 
     def select_library(self, account_id, name):
@@ -285,34 +401,56 @@ class Accounts:
 
     def project_editors(self, owner_id, library, project_id, *, audit=None):
         with self.connection() as db:
-            editors = [dict(row) for row in db.execute('''
+            editors = [
+                dict(row)
+                for row in db.execute(
+                    '''
                 SELECT a.id,a.username,a.enabled FROM project_editors e JOIN accounts a ON a.id=e.member_id
                 WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? ORDER BY a.username
-            ''', (owner_id, library, project_id))]
-            self._audit_access(db, audit, 'project.editors_listed', owner_id, library=library, project_id=project_id)
+            ''',
+                    (owner_id, library, project_id),
+                )
+            ]
+            self._audit_access(
+                db, audit, 'project.editors_listed', owner_id, library=library, project_id=project_id
+            )
             return editors
 
     def project_people(self, owner_id, library, project_id):
-        """Who can open a project, by account: its owner and its editors, each while their account is enabled. Only
-        their usernames are ever shown, to name another person's work in the project (people.py)."""
+        (
+            """Who can open a project, by account: its owner and its editors, each while their account is """
+            "enabled. Only\n"
+            "their usernames are ever shown, to name another person's work in the project (people.py)."
+        )
         with self.connection() as db:
-            return {row['id']: row['username'] for row in db.execute('''
+            return {
+                row['id']: row['username']
+                for row in db.execute(
+                    '''
                 SELECT id,username FROM accounts WHERE id=? AND enabled=1
                 UNION SELECT a.id,a.username FROM project_editors e JOIN accounts a ON a.id=e.member_id
                 WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? AND a.enabled=1
-            ''', (owner_id, owner_id, library, project_id))}
+            ''',
+                    (owner_id, owner_id, library, project_id),
+                )
+            }
 
     def agent_grant(self, credential_id):
-        """The account and label of an agent grant, revoked or not, or None: to say which agent did something, by
-        the label its account gave it (people.py)."""
+        """
+        The account and label of an agent grant, revoked or not, or None: to say which agent did something, by
+        the label its account gave it (people.py).
+        """
         with self.connection() as db:
-            row = db.execute('SELECT account_id,label FROM agent_grants WHERE id=?', (credential_id,)).fetchone()
+            row = db.execute(
+                'SELECT account_id,label FROM agent_grants WHERE id=?', (credential_id,)
+            ).fetchone()
             return {'account_id': row['account_id'], 'label': row['label']} if row else None
 
     @staticmethod
     def _project_member(db, owner_id, username):
-        member = db.execute('SELECT id,library FROM accounts WHERE username=? AND enabled=1',
-                            (username.strip().lower(),)).fetchone()
+        member = db.execute(
+            'SELECT id,library FROM accounts WHERE username=? AND enabled=1', (username.strip().lower(),)
+        ).fetchone()
         if not member or member['id'] == owner_id:
             fail('PROJECT_EDITOR_INVALID', 'Enter the username of another active Kanava account.', 404)
         return dict(member)
@@ -327,45 +465,91 @@ class Accounts:
             db.execute('BEGIN IMMEDIATE')
             member = self._project_member(db, owner_id, username)
             if member_library is not None and member['library'] != member_library:
-                fail('PROJECT_EDITOR_CONFLICT', 'This account switched libraries while access was being added. Try again.', 409)
+                fail(
+                    'PROJECT_EDITOR_CONFLICT',
+                    'This account switched libraries while access was being added. Try again.',
+                    409,
+                )
             try:
-                db.execute('''INSERT INTO project_editors VALUES(?,?,?,?,?)
-                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO UPDATE SET member_library=excluded.member_library''',
-                           (owner_id, library, project_id, member['id'], member['library']))
+                db.execute(
+                    (
+                        'INSERT INTO project_editors VALUES(?,?,?,?,?)\n'
+                        '                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO '
+                        'UPDATE SET member_library=excluded.member_library'
+                    ),
+                    (owner_id, library, project_id, member['id'], member['library']),
+                )
             except sqlite3.IntegrityError:
-                fail('PROJECT_EDITOR_CONFLICT', 'This account already has access to a project with this identity.', 409)
-            self._audit_access(db, audit, 'project.editor_added', owner_id, library=library, project_id=project_id,
-                               target_id=member['id'])
+                fail(
+                    'PROJECT_EDITOR_CONFLICT',
+                    'This account already has access to a project with this identity.',
+                    409,
+                )
+            self._audit_access(
+                db,
+                audit,
+                'project.editor_added',
+                owner_id,
+                library=library,
+                project_id=project_id,
+                target_id=member['id'],
+            )
             db.commit()
 
     def remove_project_editor(self, owner_id, library, project_id, member_id, *, audit=None):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            removed = db.execute('''DELETE FROM project_editors WHERE owner_id=? AND owner_library=? AND project_id=?
-                AND member_id=? RETURNING member_id''', (owner_id, library, project_id, member_id)).fetchone()
-            self._audit_access(db, audit, 'project.editor_removed', owner_id, library=library, project_id=project_id,
-                               target_id=removed['member_id'] if removed else None)
+            removed = db.execute(
+                '''DELETE FROM project_editors WHERE owner_id=? AND owner_library=? AND project_id=?
+                AND member_id=? RETURNING member_id''',
+                (owner_id, library, project_id, member_id),
+            ).fetchone()
+            self._audit_access(
+                db,
+                audit,
+                'project.editor_removed',
+                owner_id,
+                library=library,
+                project_id=project_id,
+                target_id=removed['member_id'] if removed else None,
+            )
             db.commit()
 
     def shared_projects(self, member_id, library):
         with self.connection() as db:
-            return [dict(row) for row in db.execute('''
+            return [
+                dict(row)
+                for row in db.execute(
+                    '''
                 SELECT e.owner_id,e.owner_library,e.project_id,a.username AS owner
                 FROM project_editors e JOIN accounts a ON a.id=e.owner_id
                 WHERE e.member_id=? AND e.member_library=? AND a.enabled=1
                 ORDER BY e.owner_id,e.owner_library,e.project_id
-            ''', (member_id, library))]
+            ''',
+                    (member_id, library),
+                )
+            ]
 
     def backup_identities(self):
         with self.connection() as db:
             db.execute('BEGIN')
             accounts = [dict(row) for row in db.execute(_ACCOUNT_INVENTORY)]
-            editors = [dict(row) for row in db.execute('SELECT * FROM project_editors ORDER BY owner_id,owner_library,project_id,member_id')]
+            editors = [
+                dict(row)
+                for row in db.execute(
+                    'SELECT * FROM project_editors ORDER BY owner_id,owner_library,project_id,member_id'
+                )
+            ]
             return accounts, editors
 
     def restore_project_access(self, entries):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            db.executemany('INSERT INTO project_editors VALUES(:owner_id,:owner_library,:project_id,:member_id,:member_library)',
-                           entries)
+            db.executemany(
+                (
+                    'INSERT INTO project_editors VALUES(:owner_id,:owner_library,:project_id,:member_id,'
+                    ':member_library)'
+                ),
+                entries,
+            )
             db.commit()

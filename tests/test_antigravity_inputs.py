@@ -12,10 +12,29 @@ def delivered(files, log):
     events, records = [], []
     for index, (path, part) in enumerate(files.items(), 1):
         info = {'name': 'read_file', 'parameters': {'Path': path}}
-        events.append({'event': 'step_update', 'step_update': {
-            'conversation_id': 'review-context', 'step_index': index, 'step_type': 'tool', 'state': 'DONE', 'tool_info': info}})
-        records.append({'step_index': index, 'type': 'GENERIC', 'status': 'DONE', 'source': 'MODEL',
-            'content': 'Created At: test\nShowing lines 1-1 of 1\n1: ' + part['data'].decode('utf-8') + '\n(no newline at end of file)'})
+        events.append(
+            {
+                'event': 'step_update',
+                'step_update': {
+                    'conversation_id': 'review-context',
+                    'step_index': index,
+                    'step_type': 'tool',
+                    'state': 'DONE',
+                    'tool_info': info,
+                },
+            }
+        )
+        records.append(
+            {
+                'step_index': index,
+                'type': 'GENERIC',
+                'status': 'DONE',
+                'source': 'MODEL',
+                'content': 'Created At: test\nShowing lines 1-1 of 1\n1: '
+                + part['data'].decode('utf-8')
+                + '\n(no newline at end of file)',
+            }
+        )
     log.write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records))
     return events
 
@@ -67,7 +86,11 @@ def file_cli(tmp_path, monkeypatch):
     import textwrap
 
     script = tmp_path / 'agy'
-    script.write_text('#!' + sys.executable + '\n' + textwrap.dedent('''\
+    script.write_text(
+        '#!'
+        + sys.executable
+        + '\n'
+        + textwrap.dedent('''\
         import json, os, sys
         from pathlib import Path
         args = sys.argv
@@ -124,7 +147,8 @@ def file_cli(tmp_path, monkeypatch):
             print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid}}))
             raise SystemExit(0)
         print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid,'structured_output':response}}))
-        '''))
+        ''')  # noqa: E501
+    )
     script.chmod(0o700)
     state = tmp_path / 'file-review-state.json'
     state.write_text(json.dumps({'calls': 0, 'mode': 'valid'}))
@@ -135,7 +159,9 @@ def file_cli(tmp_path, monkeypatch):
     return state
 
 
-@pytest.mark.parametrize('mode', ['valid', 'missing', 'altered', 'outside', 'null_finding', 'malformed_inner'])
+@pytest.mark.parametrize(
+    'mode', ['valid', 'missing', 'altered', 'outside', 'null_finding', 'malformed_inner']
+)
 def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_path, file_cli, mode):
     from kanava.antigravity_review import AntigravityReview
     from kanava.api import Services
@@ -146,14 +172,21 @@ def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_
     state['mode'] = mode
     file_cli.write_text(json.dumps(state))
     services = Services(tmp_path / 'library')
-    prompt = {'context': {'items': [{'request_id': f'item-{n}'} for n in range(20)],
-                           'whole_source': 'བོད་' * 20000}}
-    result = AntigravityReview(services.workspace).execute('file-request', prompt, BatchResponse[ReviewItem],
-        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    prompt = {
+        'context': {'items': [{'request_id': f'item-{n}'} for n in range(20)], 'whole_source': 'བོད་' * 20000}
+    }
+    result = AntigravityReview(services.workspace).execute(
+        'file-request',
+        prompt,
+        BatchResponse[ReviewItem],
+        GeminiReviewProfile.from_execution(ExecutionProfile()),
+    )
     if mode != 'valid':
-        assert result.error['code'] == ('SCHEMA_INVALID' if mode in {'null_finding','malformed_inner'} else 'CONTEXT_UNVERIFIED')
+        assert result.error['code'] == (
+            'SCHEMA_INVALID' if mode in {'null_finding', 'malformed_inner'} else 'CONTEXT_UNVERIFIED'
+        )
         if mode == 'null_finding':
-            assert result.error['diagnostics'][0]['path']=='items.0.findings.0'
+            assert result.error['diagnostics'][0]['path'] == 'items.0.findings.0'
         assert not result.execution.context_verified and result.value is None
         return
     assert result.execution.status == 'completed' and result.execution.context_verified
@@ -162,18 +195,26 @@ def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_
     assert '--print' in args and '--input-format' not in args
     settings = json.loads(args[args.index('--settings') + 1])
     assert settings['toolPermission'] == 'request-review'
-    assert 'write_file(*)' in settings['permissions']['deny'] and 'command(*)' in settings['permissions']['deny']
+    assert (
+        'write_file(*)' in settings['permissions']['deny'] and 'command(*)' in settings['permissions']['deny']
+    )
     paths = json.loads(file_cli.read_text())['paths']
     assert settings['permissions']['allow'] == [f'read_file({path})' for path in paths]
     assert all(not Path(path).exists() for path in paths)
     with services.workspace.repo.connection() as db:
         assert services.workspace.repo.document(db, result.execution.prompt_ref) == prompt
-        row = db.execute("SELECT artifact_ref FROM events WHERE entity_id='file-request' AND kind='execution.finished'").fetchone()
-        assert services.workspace.repo.document(db, row[0])['input_delivery']['bytes'] == len(json_bytes(prompt))
+        row = db.execute(
+            "SELECT artifact_ref FROM events WHERE entity_id='file-request' AND kind='execution.finished'"
+        ).fetchone()
+        assert services.workspace.repo.document(db, row[0])['input_delivery']['bytes'] == len(
+            json_bytes(prompt)
+        )
 
 
-@pytest.mark.parametrize('missing_second,initial_failure', [(False,False),(True,False),(False,True)])
-def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_path, file_cli, missing_second, initial_failure):
+@pytest.mark.parametrize('missing_second,initial_failure', [(False, False), (True, False), (False, True)])
+def test_inline_truncation_automatically_retries_with_complete_input_files(
+    tmp_path, file_cli, missing_second, initial_failure
+):
     from test_pipeline import FixtureCli
 
     from kanava.api import Services
@@ -190,11 +231,14 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_p
     native = worker.cli.execute
     fixture = FixtureCli(services)
     original = fixture.execute
-    fixture.execute = lambda request, operation, *args, **kw: (
-        native if operation == 'review' else original)(request, operation, *args, **kw)
+    fixture.execute = lambda request, operation, *args, **kw: (native if operation == 'review' else original)(
+        request, operation, *args, **kw
+    )
     worker.cli = fixture
-    project = services.projects.create(ProjectCreate(text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
-        processing={'mode': 'batch', 'batch_size': 2}), 'file-fallback')
+    project = services.projects.create(
+        ProjectCreate(text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'batch', 'batch_size': 2}),
+        'file-fallback',
+    )
     assert worker.run_next()
     detail = worker.detail(project['job_id'])
     assert detail['job']['state'] == 'completed'
@@ -203,7 +247,9 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_p
     assert len(review['attempt_ids']) == attempts
     state = json.loads(file_cli.read_text())
     assert state['calls'] == attempts
-    assert state['file_calls'] == ([False,False,True] if initial_failure else [False] + [True] * (attempts - 1))
+    assert state['file_calls'] == (
+        [False, False, True] if initial_failure else [False] + [True] * (attempts - 1)
+    )
 
 
 def test_resumed_request_keeps_files_after_an_intermediate_missing_verdict(tmp_path, file_cli):
@@ -222,13 +268,21 @@ def test_resumed_request_keeps_files_after_an_intermediate_missing_verdict(tmp_p
     profile = GeminiReviewProfile.from_execution(ExecutionProfile())
     first = reviewer.execute('resumed-request', prompt, BatchResponse[ReviewItem], profile)
     assert first.error['code'] == 'REVIEW_INPUT_TRUNCATED'
-    second = reviewer.execute('resumed-request', {**prompt, 'previous_attempt_diagnostics': {'error': first.error}},
-        BatchResponse[ReviewItem], profile)
+    second = reviewer.execute(
+        'resumed-request',
+        {**prompt, 'previous_attempt_diagnostics': {'error': first.error}},
+        BatchResponse[ReviewItem],
+        profile,
+    )
     assert second.error['code'] == 'REVIEW_OUTPUT_MISSING'
     # A restarted worker reconstructs diagnostics from the latest durable failure.
     resumed = AntigravityReview(Services(directory).workspace)
-    third = resumed.execute('resumed-request', {**prompt, 'previous_attempt_diagnostics': {'error': second.error}},
-        BatchResponse[ReviewItem], profile)
+    third = resumed.execute(
+        'resumed-request',
+        {**prompt, 'previous_attempt_diagnostics': {'error': second.error}},
+        BatchResponse[ReviewItem],
+        profile,
+    )
     assert third.execution.status == 'completed'
     assert json.loads(file_cli.read_text())['file_calls'] == [False, True, True]
 
@@ -244,17 +298,21 @@ def test_quota_reclassification_preserves_observed_cutoff_after_usage_refresh(tm
     file_cli.write_text(json.dumps(state))
     services = Services(tmp_path / 'library')
     reviewer = AntigravityReview(services.workspace)
-    prompt = {'context':{'items':[{'request_id':'quota-cutoff-review'}]}}
+    prompt = {'context': {'items': [{'request_id': 'quota-cutoff-review'}]}}
     profile = GeminiReviewProfile.from_execution(ExecutionProfile())
     first = reviewer.execute('quota-cutoff', prompt, BatchResponse[ReviewItem], profile)
     assert first.error['code'] == 'RATE_LIMITED'
     state = json.loads(file_cli.read_text())
-    state['remaining_fraction'] = .5
+    state['remaining_fraction'] = 0.5
     file_cli.write_text(json.dumps(state))
     executable, env = connection(services.workspace.repo)
     selector = f'{profile.model}-{profile.reasoning}'
     assert not usage_status(services.workspace, executable, env, selector)['exhausted']
-    second = reviewer.execute('quota-cutoff', {**prompt,'previous_attempt_diagnostics':{'error':first.error}},
-        BatchResponse[ReviewItem], profile)
+    second = reviewer.execute(
+        'quota-cutoff',
+        {**prompt, 'previous_attempt_diagnostics': {'error': first.error}},
+        BatchResponse[ReviewItem],
+        profile,
+    )
     assert second.execution.status == 'completed'
-    assert json.loads(file_cli.read_text())['file_calls'] == [False,True]
+    assert json.loads(file_cli.read_text())['file_calls'] == [False, True]

@@ -51,8 +51,12 @@ def register_settings_routes(app, services):
         if uses_antigravity(r):
             with r.connection() as db:
                 usage, _ = r.setting(db, "global", "antigravity_usage", {})
-            return {"model": reviewer.model, "configured": True, "transport": "antigravity",
-                    **({"usage": usage} if usage else {})}
+            return {
+                "model": reviewer.model,
+                "configured": True,
+                "transport": "antigravity",
+                **({"usage": usage} if usage else {}),
+            }
         return GeminiReview(w).settings()
 
     @app.put("/api/settings/ai-review")
@@ -74,8 +78,18 @@ def register_settings_routes(app, services):
         data = body.data
         if key == 'reference_dictionaries':
             return save(services, scope, body)
-        if key not in {"appearance", "execution", "shared_policies", "phonetic_exceptions", "view", "dictionary_preferences"}:
-            fail("SCHEMA_INVALID", "This internal setting is only writable through its validated domain operation.")
+        if key not in {
+            "appearance",
+            "execution",
+            "shared_policies",
+            "phonetic_exceptions",
+            "view",
+            "dictionary_preferences",
+        }:
+            fail(
+                "SCHEMA_INVALID",
+                "This internal setting is only writable through its validated domain operation.",
+            )
         if key == "execution":
             if scope != "global":
                 fail("SCHEMA_INVALID", "Execution settings use the global scope.")
@@ -86,8 +100,10 @@ def register_settings_routes(app, services):
             with r.connection() as db:
                 active = model_catalog.resolve(r, db, "translation")
                 previous, _ = r.setting(db, "global", "execution", {})
-            if any(field in data and getattr(supplied, field) != getattr(active, field)
-                   for field in ("model", "reasoning", "transport")):
+            if any(
+                field in data and getattr(supplied, field) != getattr(active, field)
+                for field in ("model", "reasoning", "transport")
+            ):
                 fail("SCHEMA_INVALID", "Choose models and reasoning in Settings → Models.", 422)
             data = supplied.model_dump(exclude={"model", "reasoning"})
             if active.transport == "claude":
@@ -100,7 +116,10 @@ def register_settings_routes(app, services):
             data = DictionaryPreferences.model_validate(data).model_dump()
             with r.connection() as db:
                 catalog = services.dictionaries.catalog(db)
-                if data['selected_sources'] is not None and (len(data['selected_sources']) != len(set(data['selected_sources'])) or set(data['selected_sources']) - {entry.label for entry in catalog.entries}):
+                if data['selected_sources'] is not None and (
+                    len(data['selected_sources']) != len(set(data['selected_sources']))
+                    or set(data['selected_sources']) - {entry.label for entry in catalog.entries}
+                ):
                     fail('SCHEMA_INVALID', 'Choose distinct sources from the current dictionary catalog.')
         elif key == "phonetic_exceptions":
             if not isinstance(data, list):
@@ -120,9 +139,18 @@ def register_settings_routes(app, services):
         if key == "appearance":
             if not isinstance(data, dict):
                 fail("SCHEMA_INVALID", "Appearance preferences must be an object.")
-            return services.appearance.save(AppearanceSave(project_id=None if scope == "global" else scope, layer="global" if scope == "global" else "project", expected_version=body.expected_version, data=data))
+            return services.appearance.save(
+                AppearanceSave(
+                    project_id=None if scope == "global" else scope,
+                    layer="global" if scope == "global" else "project",
+                    expected_version=body.expected_version,
+                    data=data,
+                )
+            )
         with r.transaction() as db:
-            before = services.policies.review_context(db, "project", scope) if key == "shared_policies" else {}
+            before = (
+                services.policies.review_context(db, "project", scope) if key == "shared_policies" else {}
+            )
             version = r.save_setting(db, scope, key, data, body.expected_version)
             if key == "execution":
                 data = model_catalog.resolve(r, db, "translation").model_dump()

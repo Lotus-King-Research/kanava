@@ -8,7 +8,9 @@ from ..library import browse
 
 def register_library_routes(app, services):
     @app.get("/api/library")
-    def library(query: str = "", offset: int = 0, limit: int = 40, order: str = "activity", show: str = "active"):
+    def library(
+        query: str = "", offset: int = 0, limit: int = 40, order: str = "activity", show: str = "active"
+    ):
         return browse(services, query, offset, limit, order=order, show=show)
 
 
@@ -27,7 +29,8 @@ def register_desk_routes(app, services):
 
     @app.get('/api/library/waiting')
     def library_waiting():
-        # Waiting for you across every text (coherence review W4); the Library's band and agents read the same list.
+        # Waiting for you across every text (coherence review W4); the Library's band and agents read the same
+        # list.
         return desk.waiting(services)
 
     @app.get('/api/projects/{project_id}/place')

@@ -55,36 +55,76 @@ def register_passage_routes(app, services):
                 if read is fold:
                     install_folding(db)
                     source, target = f'kanava_fold({source})', f'kanava_fold({target})'
-                sql += (f" AND (instr({source},?)>0 OR segment_id IN (SELECT heads.segment_id FROM heads JOIN revisions ON heads.record_id=revisions.id"
-                        f" WHERE heads.edition_id=? AND instr({target},?)>0))")
+                sql += (
+                    f" AND (instr({source},?)>0 OR segment_id IN (SELECT heads.segment_id "
+                    "FROM heads JOIN revisions ON heads.record_id=revisions.id"
+                    f" WHERE heads.edition_id=? AND instr({target},?)>0))"
+                )
                 args += [needle, edition_id, needle]
             sql += " ORDER BY segment_id LIMIT ?"
             args.append(limit)
             rows = db.execute(sql, args).fetchall()
-            total = db.execute("SELECT count(*) FROM segments WHERE text_version_id=?", (edition.text_version_id,)).fetchone()[0]
+            total = db.execute(
+                "SELECT count(*) FROM segments WHERE text_version_id=?", (edition.text_version_id,)
+            ).fetchone()[0]
             result = []
             for row in rows:
                 head = w.head(db, edition_id, row[0])
                 draft = w.draft(db, edition_id, row[0])
                 segment = json.loads(row[1])
-                formatting, formatting_revision = r.setting(db, edition.text_version_id, f"formatting:{row[0]}", {"formatting": segment["initial_formatting"]})
-                result.append({"segment": segment, "head": head, "draft": draft, "marks": draft["marks"] if draft else services.editor.retained_marks(db, head), "formatting": formatting["formatting"], "formatting_revision": formatting_revision})
+                formatting, formatting_revision = r.setting(
+                    db,
+                    edition.text_version_id,
+                    f"formatting:{row[0]}",
+                    {"formatting": segment["initial_formatting"]},
+                )
+                result.append(
+                    {
+                        "segment": segment,
+                        "head": head,
+                        "draft": draft,
+                        "marks": draft["marks"] if draft else services.editor.retained_marks(db, head),
+                        "formatting": formatting["formatting"],
+                        "formatting_revision": formatting_revision,
+                    }
+                )
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
 
     @app.get('/api/editions/{edition_id}/reading-index')
-    def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all',
-                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None, items: bool = True):
+    def reading_index(
+        edition_id: str,
+        query: str = '',
+        scope: str = 'all',
+        status: str = 'all',
+        view: Literal['editor', 'reader'] | None = None,
+        recovered_segment: int | None = None,
+        items: bool = True,
+    ):
         # The index already contains JSON values, even for its largest documents.
         if view:
-            index, position, first_window = services.reading.opening(edition_id, query, scope, status, view, recovered_segment)
-            return JSONResponse({**index, 'workspace_position': position, 'first_window': jsonable_encoder(first_window)})
+            index, position, first_window = services.reading.opening(
+                edition_id, query, scope, status, view, recovered_segment
+            )
+            return JSONResponse(
+                {**index, 'workspace_position': position, 'first_window': jsonable_encoder(first_window)}
+            )
         # Without items, only the counts: what the Contents rail reads again after a change (weak spots T6).
         return JSONResponse(services.reading.index(edition_id, query, scope, status, items=items))
 
     @app.get('/api/editions/{edition_id}/unresolved')
-    def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '',
-                           scope: str = 'all', status: str = 'all', wrap: bool = False, include_index: bool = False):
-        return Passages(services).unresolved(edition_id, after, direction, query, scope, status, wrap=wrap, include_index=include_index)
+    def unresolved_passage(
+        edition_id: str,
+        after: int = 0,
+        direction: int = 1,
+        query: str = '',
+        scope: str = 'all',
+        status: str = 'all',
+        wrap: bool = False,
+        include_index: bool = False,
+    ):
+        return Passages(services).unresolved(
+            edition_id, after, direction, query, scope, status, wrap=wrap, include_index=include_index
+        )
 
     @app.post('/api/editions/{edition_id}/reading-window')
     def reading_window(edition_id: str, body: ReadingWindow):

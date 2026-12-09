@@ -1,4 +1,5 @@
 """Explicit synthetic search/history acceptance corpus; no model workers."""
+
 from __future__ import annotations
 
 import argparse
@@ -26,11 +27,31 @@ def main():
     s.editor.on_saved = None
     with s.workspace.repo.transaction() as db:
         for segment in range(1, 20001):
-            s.editor.save_in(db, eid, segment, DraftSave(client_id='scale', operation_id=f'scale-{segment}',
-                expected_sequence=0, expected_parent_revision=0, text=f'Retained scale translation {segment:05d}.'))
+            s.editor.save_in(
+                db,
+                eid,
+                segment,
+                DraftSave(
+                    client_id='scale',
+                    operation_id=f'scale-{segment}',
+                    expected_sequence=0,
+                    expected_parent_revision=0,
+                    text=f'Retained scale translation {segment:05d}.',
+                ),
+            )
         for sequence in range(1, 2001):
-            s.editor.save_in(db, eid, 1, DraftSave(client_id='scale', operation_id=f'history-{sequence}',
-                expected_sequence=sequence, expected_parent_revision=0, text=f'Retained scale history {sequence:05d}.'))
+            s.editor.save_in(
+                db,
+                eid,
+                1,
+                DraftSave(
+                    client_id='scale',
+                    operation_id=f'history-{sequence}',
+                    expected_sequence=sequence,
+                    expected_parent_revision=0,
+                    text=f'Retained scale history {sequence:05d}.',
+                ),
+            )
     cold = time.perf_counter()
     s.memory.search('Retained scale', edition_id=eid)
     s.project_search.search(pid, 'Retained scale')
@@ -50,13 +71,23 @@ def main():
             before = time.perf_counter()
             result = action()
             samples.append((time.perf_counter() - before) * 1000)
-        results[name] = {'milliseconds': samples, 'returned': len(result['entries']),
-                         'matched': result.get('matched', result.get('matching_documents'))}
+        results[name] = {
+            'milliseconds': samples,
+            'returned': len(result['entries']),
+            'matched': result.get('matched', result.get('matching_documents')),
+        }
         print(name, results[name], flush=True)
-    report = {'fixture': {**p['scale'], 'retained_translations': 22000, 'synthetic': True},
+    report = {
+        'fixture': {**p['scale'], 'retained_translations': 22000, 'synthetic': True},
         'machine': {'platform': platform.platform(), 'processor': platform.processor()},
-        'conditions': 'Warm local storage after explicit index construction; three serial trials per query; no model calls.',
-        'fixture_seconds': cold - started, 'initial_index_seconds': indexed - cold, 'queries': results}
+        'conditions': (
+            'Warm local storage after explicit index construction; three serial trials per query; no model '
+            'calls.'
+        ),
+        'fixture_seconds': cold - started,
+        'initial_index_seconds': indexed - cold,
+        'queries': results,
+    }
     report['budgets_passed'] = all(max(value['milliseconds']) < 300 for value in results.values())
     args.evidence.parent.mkdir(parents=True, exist_ok=True)
     args.evidence.write_text(json.dumps(report, indent=2) + '\n')
