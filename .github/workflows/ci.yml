@@ -102,7 +102,7 @@ jobs:
         run: docker run --rm kanava-ci python -m kanava serve --help
 
   typescript:
-    name: TypeScript format and lint
+    name: TypeScript format, lint and unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -115,6 +115,8 @@ jobs:
       - run: npm ci --ignore-scripts
       # The files and rules are in biome.jsonc; a warning fails the check too.
       - run: npx biome ci --reporter=github --error-on-warnings
+      # Unit tests of the frontend logic that runs without a browser (tests/unit).
+      - run: npm run test:unit
 
   required:
     name: Kanava tests
