@@ -895,6 +895,83 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
         assert all(found == locations[0] for found in locations), (unit.segment_id, locations)
 
 
+@pytest.mark.parametrize(('after_tibetan', 'between'), [(12, 18), (30, 12)])
+def test_pdf_spaces_passages_as_the_preview_does(published, after_tibetan, between):
+    """A passage's last line keeps its own space on paper as on screen: the larger of it and the space between
+    passages parts two passages, as Publish's preview shows them, never the two added together."""
+    import io
+
+    from pypdf import PdfReader
+
+    from kanava.publication_pdf import render
+    from kanava.publication_render import render_html
+
+    services, *_ = published
+    original = capture(published, layout='target_source')
+    # Renderer-only boundary cases; these are never stored as accepted translations.
+    units = [
+        original.units[0].model_copy(
+            update={
+                'segment_id': index,
+                'type': 'prose',
+                'target_text': f'Pair {index:03d} translation.',
+                'source_text': 'བོད་ཡིག།',
+                'target_marks': [],
+            }
+        )
+        for index in range(1, 7)
+    ]
+    document = original.model_copy(update={'units': units})
+    sizes = {'target-size': 20, 'target-leading': 1.5, 'bo-size': 24, 'bo-leading': 2}
+    with services.workspace.repo.connection() as db:
+        style = services.workspace.repo.document(db, document.style_profile_ref)
+        style['values'].update(
+            {
+                **sizes,
+                'paper-height': 420,
+                'target-spacing': 10,
+                'pair-spacing': 10,
+                'bo-spacing': after_tibetan,
+                'publication-unit-spacing': between,
+                'paragraph-rhythm': 1,
+            }
+        )
+        fonts = {
+            font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts
+        }
+    pdf, _ = render(render_html(document, style, fonts, for_pdf=True))
+    baselines = {}
+    for number, page in enumerate(PdfReader(io.BytesIO(pdf)).pages):
+        lines = {}
+
+        def visit(text, cm, tm, font, size, lines=lines):
+            # A line comes in pieces that share its baseline, in PDF points from the foot of the page.
+            y = round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5], 2)
+            lines[y] = lines.get(y, '') + text
+
+        page.extract_text(visitor_text=visit)
+        for y, text in lines.items():
+            for unit in units:
+                if f'Pair{unit.segment_id:03d}translation.' in ''.join(text.split()):
+                    baselines[unit.segment_id] = (number, y)
+    assert sorted(baselines) == [unit.segment_id for unit in units]
+    # One passage to the next, in CSS pixels: its translation line, the space within it, its Tibetan line,
+    # then the space between passages, which is the space after the Tibetan line where that is the larger.
+    pitch = (
+        sizes['target-size'] * sizes['target-leading']
+        + 10
+        + sizes['bo-size'] * sizes['bo-leading']
+        + max(after_tibetan, between * 4 / 3)
+    )
+    pitches = [
+        (baselines[index][1] - baselines[index + 1][1]) * 4 / 3
+        for index in range(1, len(units))
+        if baselines[index][0] == baselines[index + 1][0]
+    ]
+    assert len(pitches) >= 4
+    assert all(abs(found - pitch) < 0.75 for found in pitches), (pitch, pitches)
+
+
 def test_pdf_requires_a_full_page_for_bilingual_pairs(published, tmp_path):
     import io
 
