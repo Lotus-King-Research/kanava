@@ -277,6 +277,7 @@ export class TextViewport {
     this.retained = this.capturePosition();
     this.layout = layout;
     this.canvas.dataset.parts = String(this.parts);
+    this.canvas.dataset.layout = layout;
     if (this.position) this.position.layout = this.layout;
     for (const node of this.mounted.values()) this.observer.unobserve(node);
     this.mounted.clear();
@@ -347,6 +348,7 @@ export class TextViewport {
     this.layout =
       this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source';
     this.canvas.dataset.parts = String(this.parts);
+    this.canvas.dataset.layout = this.layout;
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
     const first = index.first_window;
     if (first?.text_version_id === index.text_version_id)
@@ -540,29 +542,25 @@ export class TextViewport {
       const parts = this.parts,
         heading = item.formatting.startsWith('h'),
         join = this.joins[i] ?? 'paragraph',
-        // No space is smaller than the reach of Tibetan letters past their line (--reader-floor).
-        floor =
-          Math.ceil(
-            ((Math.max(0, 1.14 - v('bo-leading') / 2) + Math.max(0, 0.906 - v('bo-leading') / 2)) *
-              v('bo-size')) /
-              4
-          ) * 4,
-        inner = Math.max(quarter(v('pair-spacing')), floor),
-        apart = Math.max(quarter(v('segment-spacing') * v('paragraph-rhythm') * 5), floor);
-      const line = Math.max(
-        parts > 1
-          ? quarter(Math.max(v('pair-spacing') * 2, v('segment-spacing') * v('verse-rhythm') * 4))
-          : quarter(v('segment-spacing') * v('verse-rhythm')),
-        floor
-      );
+        // Where a Tibetan line meets another line, the space keeps clear of how far its letters reach past it:
+        // between passages at the body Tibetan's size (--bo-rise, --bo-fall: --reader-floor in workbench.css),
+        // inside one at this passage's size and line spacing (--tibetan-rise, --tibetan-fall).
+        reach = (top: number, leading = v('bo-leading'), size = v('bo-size')) =>
+          Math.ceil(+(Math.max(0, top - leading / 2) * size).toFixed(6)),
+        leading = v(heading ? 'heading-bo-leading' : 'bo-leading'),
+        rise = reach(1.14, leading, Math.round(v('bo-size') * ratio)),
+        fall = reach(0.906, leading, Math.round(v('bo-size') * ratio)),
+        tibetan = this.layout === 'source' || this.layout.endsWith('_source'),
+        floor = this.layout === 'source' ? reach(1.14) + reach(0.906) : tibetan ? reach(0.906) : 0,
+        inner = quarter(v('pair-spacing')),
+        apart = quarter(v('segment-spacing') * v('paragraph-rhythm') * 5),
+        line = quarter(v('segment-spacing') * v('verse-rhythm') * (parts > 1 ? 4 : 1));
       const before =
         join === 'first' || join === 'lead'
           ? 0
           : heading
             ? quarter(v('heading-before'))
-            : join === 'line'
-              ? line
-              : apart;
+            : Math.max(join === 'line' ? line : apart, floor);
       const content =
         (this.layout !== 'source' ? lines(item.target_length || 22, 'target', ratio) : 0) +
         (this.layout.includes('phonetics') ? lines(item.source_length, 'phonetic') : 0) +
@@ -573,7 +571,8 @@ export class TextViewport {
         before +
         content +
         inner * (parts - 1) +
-        (this.reviewing ? inner + Math.round(v('control-height') * 0.75) : 0) +
+        (tibetan && parts > 1 ? Math.max(0, rise - inner) : 0) +
+        (this.reviewing ? Math.max(inner, tibetan ? fall : 0) + Math.round(v('control-height') * 0.75) : 0) +
         (heading ? quarter(v('heading-after')) : 0)
       );
     };

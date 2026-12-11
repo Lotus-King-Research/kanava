@@ -31,9 +31,10 @@ from .publication_content import (
     note_text,
     notes_by_segment,
     object_identity,
-    part_count,
+    reach,
     rhythm,
     space_before,
+    within,
 )
 
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
@@ -350,7 +351,7 @@ class Writer:
         v, publication = self.v, self.source
         # The Reader's spacing (publication_content.rhythm), as the PDF has it. Word adds the space after one
         # paragraph to the space before the next, so each gap is set once: above a passage, and within it.
-        space = rhythm(v, part_count(publication.layout))
+        space = rhythm(v, publication.layout)
         header = []
         if publication.include_metadata:
             title = self.paragraph(publication.title, "target", "h1", style="Title")
@@ -375,13 +376,14 @@ class Writer:
         attached = notes_by_segment(publication)
         previous = None
         for unit, join in zip(publication.units, joins(publication.units), strict=True):
-            lines = []
+            lines, roles = [], []
             if unit.source_content:
                 if unit.source_content.heading:
                     heading = self.paragraph(unit.source_content.heading, 'target', 'h2', style='Heading 2')
                     heading.paragraph_format.space_before = Pt(max(carry, space["heading-before"]) * 0.75)
                     carry, join = 0, "lead"
                 lines.append(self.paragraph(object_identity(unit.source_content), 'note'))
+                roles.append('note')
             for index, (role, text) in enumerate(components(publication, unit)):
                 style = (
                     "Heading " + unit.formatting[1]
@@ -392,6 +394,7 @@ class Writer:
                     text, role, unit.formatting, unit.target_marks if role == "target" else (), style=style
                 )
                 lines.append(p)
+                roles.append(role)
                 if (
                     role == 'source'
                     and unit.source_content
@@ -401,6 +404,7 @@ class Writer:
                         image = self.image(asset.sha256, asset.alt)
                         if image is not None:
                             lines.append(image)
+                            roles.append('image')
                 if index == 0:
                     self.bookmark(p, f"unit_{unit.segment_id}")
                 if unit.formatting == "citation":
@@ -423,11 +427,17 @@ class Writer:
                     link.append(p._p[-1])
                     p._p.append(link)
                 lines.append(p)
+                roles.append('note')
             before = space_before(join, previous is not None and previous.formatting.startswith("h"), space)
+            # A passage's Tibetan, at its own size and line spacing, sets how far it reaches past its line.
+            tibetan = self.metrics("source", unit.formatting)
+            local = {**space, **reach(tibetan["size"], tibetan["leading"])}
             for index, p in enumerate(lines):
                 p.paragraph_format.keep_with_next = index < len(lines) - 1 or unit.formatting.startswith("h")
                 p.paragraph_format.space_before = Pt((max(carry, before) if index == 0 else 0) * 0.75)
-                p.paragraph_format.space_after = Pt((space["inner"] if index < len(lines) - 1 else 0) * 0.75)
+                p.paragraph_format.space_after = Pt(
+                    (within(local, roles[index], roles[index + 1]) if index < len(lines) - 1 else 0) * 0.75
+                )
             carry, previous = 0, unit
         if publication.annotations:
             notes_heading = self.paragraph("Notes", "target", "h2", style="Heading 2")

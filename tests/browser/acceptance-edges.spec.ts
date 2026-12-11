@@ -113,14 +113,13 @@ for (const profile of typography)
     );
     await goToPassage(page, 2);
     await expect(page.locator('.reading-unit[data-segment="2"] .target-text')).toHaveText(text);
-    // However large and tight the Tibetan, no space lets its letters reach the next line (--reader-floor).
+    // However large and tight the Tibetan, no space lets its letters reach another line: the translation
+    // above it keeps clear of its marks (--tibetan-rise), while the space within a passage stays as set.
     const leading = profile.values['bo-leading'],
-      reach =
-        (Math.max(0, 1.14 - leading / 2) + Math.max(0, 0.906 - leading / 2)) * profile.values['bo-size'];
-    await expect(page.locator('.reading-unit[data-segment="2"]')).toHaveCSS(
-      'row-gap',
-      `${Math.max(12, Math.ceil(reach / 4) * 4)}px`
-    );
+      rise = Math.ceil(Math.max(0, 1.14 - leading / 2) * profile.values['bo-size']),
+      unit = page.locator('.reading-unit[data-segment="2"]');
+    await expect(unit).toHaveCSS('row-gap', '12px');
+    await expect(unit.locator('.source-text')).toHaveCSS('margin-top', `${Math.max(0, rise - 12)}px`);
     await page.screenshot({path: `test-results/typography-boundary-${profile.name}.png`});
     await page.getByRole('button', {name: 'Translate', exact: true}).click();
     await expect(target).toHaveText(text);

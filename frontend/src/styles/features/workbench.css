@@ -76,9 +76,25 @@
   /* The text block: its width is set by pane_layout.ts and never follows the inspector. Pairs stack by its width, not the window's. */
   .reading-canvas { position: relative; inline-size: var(--text-block, 100%); max-inline-size: 100%; min-height: 1px; margin-inline: auto; container: text / inline-size; }
   /* A passage's parts sit close and passages stand apart; the viewport sets data-join from each
-     passage's neighbour, so the lines of a stanza group and verse reads as verse (tokens.css). */
+     passage's neighbour, so the lines of a stanza group and verse reads as verse (tokens.css).
+     Where Tibetan ends each passage (data-layout), the next passage keeps clear of its stacks, and where
+     each passage is Tibetan alone, of its marks as well. The band of the passage you went to reaches no
+     further than halfway to the closest passage, so it never covers a neighbour. */
+  .continuous-reader .reading-canvas {
+    --reader-floor: var(--rhythm-flush);
+    --band-reach: min(var(--space-2), max(var(--reader-floor), min(var(--reader-line), var(--reader-apart))) / 2);
+  }
+  .continuous-reader .reading-canvas[data-layout$=_source] { --reader-floor: var(--bo-fall); }
+  .continuous-reader .reading-canvas[data-layout=source] { --reader-floor: calc(var(--bo-rise) + var(--bo-fall)); }
+  .continuous-reader .reading-canvas[data-parts='1'] { --band-reach: min(var(--space-2), max(var(--reader-floor), min(var(--reader-line-single), var(--reader-apart))) / 2); }
   .continuous-reader .segment-row.reading-unit {
-    --unit-before: var(--reader-apart);
+    --unit-before: max(var(--reader-apart), var(--reader-floor));
+    /* This passage's own Tibetan, as its .source-text sets it, and how far its letters reach past its line
+       (--bo-rise and --bo-fall in tokens.css, at this size and line spacing). */
+    --tibetan-size: var(--bo-size);
+    --tibetan-leading: var(--bo-leading);
+    --tibetan-rise: round(up, max(var(--rhythm-flush), (1.14 - var(--tibetan-leading) / 2) * var(--tibetan-size)), 1px);
+    --tibetan-fall: round(up, max(var(--rhythm-flush), (0.906 - var(--tibetan-leading) / 2) * var(--tibetan-size)), 1px);
     --unit-after: var(--rhythm-flush);
     position: absolute;
     left: 0;
@@ -94,15 +110,20 @@
     overflow-anchor: none;
   }
   .continuous-reader .segment-row.reading-unit:is([data-join=first], [data-join=lead]) { --unit-before: var(--rhythm-flush); }
-  .continuous-reader .segment-row.reading-unit[data-join=line] { --unit-before: var(--reader-line); }
-  .continuous-reader .reading-canvas[data-parts='1'] > .segment-row.reading-unit[data-join=line] { --unit-before: var(--reader-line-single); }
-  .continuous-reader .segment-row.reading-unit[data-format^=h] { --unit-before: var(--rhythm-heading-before); --unit-after: var(--rhythm-heading-after); }
+  .continuous-reader .segment-row.reading-unit[data-join=line] { --unit-before: max(var(--reader-line), var(--reader-floor)); }
+  .continuous-reader .reading-canvas[data-parts='1'] > .segment-row.reading-unit[data-join=line] { --unit-before: max(var(--reader-line-single), var(--reader-floor)); }
+  .continuous-reader .segment-row.reading-unit[data-format^=h] { --unit-before: var(--rhythm-heading-before); --unit-after: var(--rhythm-heading-after); --tibetan-size: round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); --tibetan-leading: var(--heading-bo-leading); }
+  .continuous-reader .segment-row.reading-unit[data-format=rubric] { --tibetan-size: round(var(--bo-size) * var(--rubric-scale), 1px); }
   .continuous-reader .segment-row.reading-unit[data-format^=h][data-join=first] { --unit-before: var(--rhythm-flush); }
   .continuous-reader .reading-unit :is(.source-text, .target-text, .phonetics) { min-height: 0; margin: 0; }
+  /* A passage's Tibetan, below its other texts, keeps its marks clear of the line above it, and what follows it
+     in the passage keeps clear of its stacks. */
+  .continuous-reader .reading-unit > :is(.source-text, .source-object):not(:first-child) { margin-block-start: max(var(--rhythm-flush), var(--tibetan-rise) - var(--reader-inner)); }
+  .continuous-reader .reading-unit > :is(.source-text, .source-object) + * { margin-block-start: max(var(--rhythm-flush), var(--tibetan-fall) - var(--reader-inner)); }
   /* The passage you went to: the editor's band and mark, reaching a step past the text on either side. It holds its band
      beneath its text, so it stands above its neighbours, as its footer must. */
   .continuous-reader .segment-row.reading-unit.active { isolation: isolate; z-index: var(--layer-raised); background: transparent; }
-  .continuous-reader .segment-row.reading-unit.active::before { content: ''; position: absolute; inset: calc(var(--unit-before) - var(--space-2)) calc(var(--space-4) * -1) calc(var(--unit-after) - var(--space-2)); z-index: var(--layer-beneath); border-radius: var(--radius-control); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--band); pointer-events: none; }
+  .continuous-reader .segment-row.reading-unit.active::before { content: ''; position: absolute; inset: calc(var(--unit-before) - var(--band-reach)) calc(var(--space-4) * -1) calc(var(--unit-after) - var(--band-reach)); z-index: var(--layer-beneath); border-radius: var(--radius-control); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--band); pointer-events: none; }
   .reading-unit-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
   .reading-unit-footer button:not(.icon-control) { min-height: var(--control-sm); padding: 0 var(--space-2); font-size: inherit; }
   /* Text only by default (H4): a passage's state and tools show under it while it is hovered or

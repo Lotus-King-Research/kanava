@@ -902,13 +902,14 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
 
 @pytest.mark.parametrize(
     ('pair', 'passages', 'prose', 'verse', 'leading'),
-    [(10, 8, 1, 0.75, 2), (4, 20, 1.2, 0.6, 2), (0, 0, 0, 0, 1.65)],
+    [(10, 8, 1, 0.75, 2), (4, 20, 1.2, 0.6, 2), (12, 4, 1, 0.75, 1.75), (0, 0, 0, 0, 1.65)],
 )
 def test_pdf_spaces_passages_as_the_reader_does(published, pair, passages, prose, verse, leading):
     """On paper as in the Reader, a passage's texts sit close and passages stand apart, set by the same
     controls in the same 4-pixel steps: the lines of a stanza sit between the two, and a stanza or a gap in
-    the passages opens a break. No space is so small that Tibetan letters reach the next line, and the
-    editor's own space after each kind of text stays on screen."""
+    the passages opens a break. Each control moves the text all the way down, and a space stops only where
+    Tibetan letters would reach the next line; the editor's own space after each kind of text stays on
+    screen."""
     import io
     import math
     import re
@@ -983,11 +984,12 @@ def test_pdf_spaces_passages_as_the_reader_does(published, pair, passages, prose
         # CSS round(value, 4px): the Reader's tokens set every space on the 4-pixel grid.
         return math.floor(value / 4 + 0.5) * 4
 
-    # Noto Serif Tibetan's marks and stacks pass a line set this tight by this much, so no space is smaller.
-    reach = (max(0, 1.14 - leading / 2) + max(0, 0.906 - leading / 2)) * sizes['bo-size']
-    floor = math.ceil(reach / 4) * 4
-    apart = max(step(passages * prose * 5), floor)
-    line = max(step(max(pair * 2, passages * verse * 4)), floor)
+    # Noto Serif Tibetan's marks rise and its stacks fall past a line set this tight by this much: the
+    # translation above a passage's Tibetan clears its marks, and the next passage its stacks.
+    rise = math.ceil(round(max(0, 1.14 - leading / 2) * sizes['bo-size'], 6))
+    fall = math.ceil(round(max(0, 0.906 - leading / 2) * sizes['bo-size'], 6))
+    apart = max(step(passages * prose * 5), fall)
+    line = max(step(passages * verse * 4), fall)
     space = {'paragraph': apart, 'break': apart, 'line': line}
     # One passage to the next, in CSS pixels: its translation line, the space within it, its Tibetan line,
     # then the space above the next passage.
@@ -995,7 +997,7 @@ def test_pdf_spaces_passages_as_the_reader_does(published, pair, passages, prose
     found = [(baselines[a][1] - baselines[b][1]) * 4 / 3 for a, b in zip(ids, ids[1:], strict=False)]
     expected = [
         sizes['target-size'] * sizes['target-leading']
-        + max(step(pair), floor)
+        + max(step(pair), rise)
         + sizes['bo-size'] * sizes['bo-leading']
         + space[join]
         for join in joins[1:]
@@ -1003,25 +1005,114 @@ def test_pdf_spaces_passages_as_the_reader_does(published, pair, passages, prose
     assert all(abs(a - b) < 0.75 for a, b in zip(found, expected, strict=True)), (expected, found)
 
 
-def test_no_space_lets_tibetan_letters_reach_the_next_line():
+def test_a_space_stops_only_where_tibetan_letters_would_reach_another_line():
     from kanava.appearance import DEFAULTS
-    from kanava.publication_content import reach, rhythm
+    from kanava.publication_content import reach, rhythm, within
 
     # Where the letters keep within their lines, as at the defaults, the controls alone set every space.
-    assert rhythm(DEFAULTS, 2) == {
+    space = rhythm(DEFAULTS, 'target_source')
+    assert {key: space[key] for key in ['inner', 'apart', 'line', 'heading-before', 'heading-after']} == {
         'inner': 12,
         'apart': 40,
         'line': 24,
         'heading-before': 32,
         'heading-after': 20,
     }
-    assert reach({**DEFAULTS, 'bo-leading': 2.3}) == 0
-    # Large Tibetan at its tightest line spacing reaches 28.5 px past its line, so nothing is set closer.
+    assert within(space, 'target', 'source') == 12
+    assert reach(DEFAULTS['bo-size'], 2.3) == {'rise': 0, 'fall': 0}
+    # The lines of a stanza follow Passages down: they no longer wait for twice the space within a passage.
+    assert rhythm({**DEFAULTS, 'segment-spacing': 4}, 'target_source')['line'] == 12
+    # Large Tibetan at its tightest line spacing: its marks rise 23 px past its line and its stacks fall 6 px.
+    # The translation above it keeps 23 px, what follows it 6 px, and the passage after it 6 px; where each
+    # passage is Tibetan alone, a passage keeps clear of both, and without Tibetan nothing stops a space.
     tight = {**DEFAULTS, 'bo-size': 72, 'bo-leading': 1.65, 'pair-spacing': 0, 'segment-spacing': 0}
-    assert round(reach(tight), 2) == 28.51
-    space = rhythm(tight, 2)
-    assert space['inner'] == space['apart'] == space['line'] == 32
-    assert rhythm(tight, 1)['line'] == 32
+    assert reach(72, 1.65) == {'rise': 23, 'fall': 6}
+    space = rhythm(tight, 'target_source')
+    assert space['inner'] == within(space, 'target', 'phonetic') == 0
+    assert within(space, 'target', 'source') == 23
+    assert within(space, 'source', 'note') == 6
+    assert space['apart'] == space['line'] == 6
+    assert rhythm(tight, 'source')['apart'] == rhythm(tight, 'source')['line'] == 29
+    assert rhythm(tight, 'target_phonetics')['line'] == rhythm(tight, 'target')['apart'] == 0
+
+
+def test_a_heading_keeps_its_own_tibetan_clear_of_its_translation(published):
+    """A heading's Tibetan is larger and set tighter than a passage's, so its marks reach further past its
+    line: on paper and in Word its translation keeps clear of them at the heading's own size, as the Reader
+    does (--tibetan-rise), and the space within a passage takes over above that."""
+    import io
+    import math
+
+    import docx
+    from pypdf import PdfReader
+
+    from kanava import publication_docx
+    from kanava.publication_pdf import render
+    from kanava.publication_render import docx_fonts, render_html
+
+    services, *_ = published
+    original = capture(published, layout='target_source')
+    units = [
+        original.units[0].model_copy(
+            update={
+                'segment_id': index,
+                'formatting': formatting,
+                'target_text': f'Pair {index:03d} translation.',
+                'source_text': 'བོད་ཡིག།',
+                'target_marks': [],
+                'list_item_id': None,
+                'source_content': None,
+            }
+        )
+        for index, formatting in [(1, 'h1'), (2, 'body')]
+    ]  # Renderer-only boundary case; never stored as an accepted translation.
+    document = original.model_copy(update={'units': units})
+    with services.workspace.repo.connection() as db:
+        style = services.workspace.repo.document(db, document.style_profile_ref)
+        fonts = {
+            font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts
+        }
+    sizes = {'bo-size': 24, 'bo-leading': 2, 'heading-bo-leading': 1.5, 'heading-scale': 1, 'h1-ratio': 1.85}
+    # The heading's Tibetan is set at 44 px, line spacing 1.5: its marks rise 18 px past its line, where a
+    # passage's, at 24 px and 2, rise 4 px.
+    heading = math.floor(24 * 1.85 + 0.5)
+    rise = {
+        'h1': math.ceil(round((1.14 - 1.5 / 2) * heading, 6)),
+        'body': math.ceil(round((1.14 - 2 / 2) * 24, 6)),
+    }
+    assert (heading, rise) == (44, {'h1': 18, 'body': 4})
+    distance, after = {}, {}
+    for pair in [0, 24]:
+        current = {**style, 'values': {**style['values'], **sizes, 'pair-spacing': pair}}
+        pdf, _ = render(render_html(document, current, fonts, for_pdf=True))
+        (page,) = PdfReader(io.BytesIO(pdf)).pages
+        lines = {}
+
+        def visit(text, cm, tm, font, size, lines=lines):
+            # A line comes in pieces that share its baseline, in PDF points from the foot of the page.
+            y = round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5], 2)
+            lines[y] = lines.get(y, '') + text
+
+        page.extract_text(visitor_text=visit)
+        baselines = {
+            index: y
+            for y, text in lines.items()
+            for index in [1, 2]
+            if f'Pair{index:03d}translation.' in ''.join(text.split())
+        }
+        # From the heading's translation to the next passage's, in CSS pixels.
+        distance[pair] = (baselines[1] - baselines[2]) * 4 / 3
+        content = publication_docx.render(document, current, docx_fonts(current, fonts))
+        word = docx.Document(io.BytesIO(content))
+        after[pair] = {
+            p.text: p.paragraph_format.space_after.pt for p in word.paragraphs if p.text.startswith('Pair ')
+        }
+    # Within 0 leaves the heading's translation 18 px above its Tibetan, Within 24 leaves 24 px.
+    assert abs(distance[24] - distance[0] - (24 - rise['h1'])) < 0.75, distance
+    assert after == {
+        0: {'Pair 001 translation.': rise['h1'] * 0.75, 'Pair 002 translation.': rise['body'] * 0.75},
+        24: {'Pair 001 translation.': 18, 'Pair 002 translation.': 18},
+    }
 
 
 def test_pdf_requires_a_full_page_for_bilingual_pairs(published, tmp_path):
