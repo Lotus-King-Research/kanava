@@ -100,6 +100,9 @@ test('the live preview runs on to the end of a long text', async ({page}) => {
     await expect(view.getByText('Unsaved · passages 1–75 of 75', {exact: true})).toBeVisible({timeout: 1000});
   }).toPass({timeout: 30000});
   await expect(preview.locator('article > .unit')).toHaveCount(75);
+  // The pages join without a seam: each page's first passage meets the passage before it, as in the whole text.
+  for (const index of [30, 60])
+    await expect(preview.locator('article > .unit').nth(index)).not.toHaveAttribute('data-join', 'first');
   await expect(preview.locator('article > .unit').last()).toContainText(lines[74]);
   await expect(preview.locator('article > .provenance')).toBeAttached();
   // The draft line counts the problems of every passage the preview holds, as Publish counts the whole text.

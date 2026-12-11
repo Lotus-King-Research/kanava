@@ -1,5 +1,7 @@
 """Logical publication components shared by every output format."""
 
+import math
+import re
 from pathlib import Path
 
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
@@ -102,6 +104,94 @@ def components(document, unit):
     if document.layout in {"source", "target_source", "target_phonetics_source"}:
         values.append(("source", unit.source_text))
     return values
+
+
+def part_count(layout):
+    """How many texts a passage shows in this layout (as `components` gives them)."""
+    return (
+        (layout != "source")
+        + ("phonetics" in layout)
+        + (layout in {"source", "target_source", "target_phonetics_source"})
+    )
+
+
+def _run(unit):
+    # A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that convention all count as
+    # one list.
+    if unit.list_item_id:
+        return "list " + (
+            re.sub(r"-\d+$", "", unit.list_item_id) if re.search(r"-\d+$", unit.list_item_id) else ""
+        )
+    return "verse" if unit.type == "verse" else ""
+
+
+def joins(units):
+    """How each passage meets the one before it, as the Reader sets it (`join` in frontend/src/viewport.ts):
+    the lines of a stanza and the items of a list sit close, paragraphs stand apart, a stanza, a list or a gap
+    in the passages opens a break, and the passage after a heading leads on from it."""
+    values, before = [], None
+    for unit in units:
+        if unit.formatting.startswith("h") or (unit.source_content and unit.source_content.heading):
+            join = "heading"
+        elif before is None:
+            join = "first"
+        elif before.segment_id != unit.segment_id - 1:
+            join = "break"
+        elif before.formatting.startswith("h"):
+            join = "lead"
+        else:
+            a, b = _run(before), _run(unit)
+            join = (
+                "line"
+                if a and a == b and before.formatting == unit.formatting
+                else "break"
+                if a or b
+                else "paragraph"
+            )
+        values.append(join)
+        before = unit
+    return values
+
+
+def quarter(value):
+    """CSS round(value, 4px): the nearest multiple of 4, a half going up."""
+    return math.floor(value / 4 + 0.5) * 4
+
+
+def reach(values):
+    """How far Tibetan letters reach past their line, in CSS pixels (--bo-reach in tokens.css). Noto Serif
+    Tibetan's marks rise 1.2 em and its stacks fall 0.85 em from the baseline, in a face 1.47 em up and
+    1.35 em down, so at line spacing L they pass the line by 1.14 - L/2 above and 0.906 - L/2 below."""
+    leading, size = values["bo-leading"], values["bo-size"]
+    return (max(0, 1.14 - leading / 2) + max(0, 0.906 - leading / 2)) * size
+
+
+def rhythm(values, parts):
+    """The Reader's spacing in CSS pixels, from the same controls (tokens.css): a passage's texts sit close,
+    passages stand apart, and the lines of a stanza sit between the two, closer still when each line is a
+    single text. No space is smaller than the reach of Tibetan letters, rounded up to the grid, so no setting
+    runs one line's letters into the next. The publication stylesheet derives the same values in CSS, so the
+    live preview can follow a control as it moves."""
+    floor = math.ceil(reach(values) / 4) * 4
+    return {
+        "inner": max(quarter(values["pair-spacing"]), floor),
+        "apart": max(quarter(values["segment-spacing"] * values["paragraph-rhythm"] * 5), floor),
+        "line": max(
+            quarter(max(values["pair-spacing"] * 2, values["segment-spacing"] * values["verse-rhythm"] * 4))
+            if parts > 1
+            else quarter(values["segment-spacing"] * values["verse-rhythm"]),
+            floor,
+        ),
+        "heading-before": quarter(values["heading-before"]),
+        "heading-after": quarter(values["heading-after"]),
+    }
+
+
+def space_before(join, after_heading, space):
+    """The space above a passage, in CSS pixels: a heading's own space after it belongs to what follows it."""
+    if join == "heading":
+        return space["heading-before"] + (space["heading-after"] if after_heading else 0)
+    return {"first": 0, "lead": space["heading-after"], "line": space["line"]}.get(join, space["apart"])
 
 
 def note_text(annotation):

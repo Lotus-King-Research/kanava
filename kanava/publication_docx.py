@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,15 +20,20 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
 from lxml import etree
 
+from .appearance import current
 from .publication_content import (
     component_language,
     components,
     draft_status,
+    joins,
     note_label,
     note_numbers,
     note_text,
     notes_by_segment,
     object_identity,
+    part_count,
+    rhythm,
+    space_before,
 )
 
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
@@ -171,15 +177,18 @@ class Writer:
             v[prefix + key] for key in ["-size", "-weight", "-family", "-leading"]
         )
         tracking = v.get(prefix + "-tracking", 0)
+        # Headings and rubrics in whole pixels, as the Reader sets them.
         if formatting.startswith("h") and role != "phonetic":
-            size *= v["heading-scale"] * v[formatting + "-ratio"]
+            size = math.floor(size * v["heading-scale"] * v[formatting + "-ratio"] + 0.5)
             weight = v["heading-weight"]
             if role != "source":
                 family, leading, tracking = v["heading-family"], v["heading-leading"], v["heading-tracking"]
+            else:
+                leading = v["heading-bo-leading"]
         # A rubric is small letters in both scripts; its face and weight are the translation's.
         rubric = formatting == "rubric" and role in {"source", "target"}
         if rubric:
-            size *= v["rubric-scale"]
+            size = math.floor(size * v["rubric-scale"] + 0.5)
             if role == "target":
                 family, weight = v["rubric-family"], v["rubric-weight"]
         if role == "note":
@@ -339,26 +348,40 @@ class Writer:
 
     def render(self):
         v, publication = self.v, self.source
+        # The Reader's spacing (publication_content.rhythm), as the PDF has it. Word adds the space after one
+        # paragraph to the space before the next, so each gap is set once: above a passage, and within it.
+        space = rhythm(v, part_count(publication.layout))
+        header = []
         if publication.include_metadata:
             title = self.paragraph(publication.title, "target", "h1", style="Title")
-            title.paragraph_format.space_after = Pt(v["heading-after"] * 0.75)
-            self.paragraph(
-                " · ".join(
-                    value
-                    for value in [publication.author, publication.edition_name, publication.source_name]
-                    if value
-                ),
-                "note",
+            title.paragraph_format.space_after = Pt(space["heading-after"] * 0.75)
+            header.append(
+                self.paragraph(
+                    " · ".join(
+                        value
+                        for value in [publication.author, publication.edition_name, publication.source_name]
+                        if value
+                    ),
+                    "note",
+                )
             )
         if publication.mode == "draft":
-            self.paragraph(f"Draft publication · {draft_status(publication)}", "note")
+            header.append(self.paragraph(f"Draft publication · {draft_status(publication)}", "note"))
+        # The opening lines lead on into the text as a heading does into its passage; the first passage's own
+        # space above it may be the larger.
+        for p in header[:-1]:
+            p.paragraph_format.space_after = Pt(space["heading-after"] * 0.75)
+        carry = space["heading-after"] if header else 0
         attached = notes_by_segment(publication)
-        for unit in publication.units:
+        previous = None
+        for unit, join in zip(publication.units, joins(publication.units), strict=True):
+            lines = []
             if unit.source_content:
                 if unit.source_content.heading:
-                    self.paragraph(unit.source_content.heading, 'target', 'h2', style='Heading 2')
-                self.paragraph(object_identity(unit.source_content), 'note')
-            parts = []
+                    heading = self.paragraph(unit.source_content.heading, 'target', 'h2', style='Heading 2')
+                    heading.paragraph_format.space_before = Pt(max(carry, space["heading-before"]) * 0.75)
+                    carry, join = 0, "lead"
+                lines.append(self.paragraph(object_identity(unit.source_content), 'note'))
             for index, (role, text) in enumerate(components(publication, unit)):
                 style = (
                     "Heading " + unit.formatting[1]
@@ -368,8 +391,7 @@ class Writer:
                 p = self.paragraph(
                     text, role, unit.formatting, unit.target_marks if role == "target" else (), style=style
                 )
-                prefix = "bo" if role == "source" else role
-                parts.append((p, v[prefix + "-spacing"] * 0.75))
+                lines.append(p)
                 if (
                     role == 'source'
                     and unit.source_content
@@ -378,13 +400,11 @@ class Writer:
                     for asset in unit.source_content.assets:
                         image = self.image(asset.sha256, asset.alt)
                         if image is not None:
-                            parts.append((image, v['bo-spacing'] * 0.75))
+                            lines.append(image)
                 if index == 0:
                     self.bookmark(p, f"unit_{unit.segment_id}")
-                    if unit.formatting.startswith("h"):
-                        p.paragraph_format.space_before = Pt(v["heading-before"] * 0.75)
                 if unit.formatting == "citation":
-                    p.paragraph_format.left_indent = Pt(v["pair-spacing"] * 0.75)
+                    p.paragraph_format.left_indent = Pt(8 * 0.75)
                     borders = element("pBdr")
                     borders.append(
                         element("left", val="single", sz="6", space="6", color=v["foreground"][1:])
@@ -402,22 +422,16 @@ class Writer:
                     self.run(p, str(number), "note", self.metrics("note"), underline=True)
                     link.append(p._p[-1])
                     p._p.append(link)
-                parts.append((p, 0))
-            for index, (p, spacing) in enumerate(parts):
-                p.paragraph_format.keep_with_next = index < len(parts) - 1 or unit.formatting.startswith("h")
-                p.paragraph_format.space_after = Pt(
-                    max(spacing, v["pair-spacing"] * 0.75)
-                    if index < len(parts) - 1
-                    else max(
-                        spacing,
-                        v["heading-after"] * 0.75
-                        if unit.formatting.startswith("h")
-                        else v["publication-unit-spacing"]
-                        * v["verse-rhythm" if unit.type == "verse" else "paragraph-rhythm"],
-                    )
-                )
+                lines.append(p)
+            before = space_before(join, previous is not None and previous.formatting.startswith("h"), space)
+            for index, p in enumerate(lines):
+                p.paragraph_format.keep_with_next = index < len(lines) - 1 or unit.formatting.startswith("h")
+                p.paragraph_format.space_before = Pt((max(carry, before) if index == 0 else 0) * 0.75)
+                p.paragraph_format.space_after = Pt((space["inner"] if index < len(lines) - 1 else 0) * 0.75)
+            carry, previous = 0, unit
         if publication.annotations:
-            self.paragraph("Notes", "target", "h2", style="Heading 2")
+            notes_heading = self.paragraph("Notes", "target", "h2", style="Heading 2")
+            notes_heading.paragraph_format.space_before = Pt(space["heading-before"] * 0.75)
             numbers = note_numbers(publication)
             for index, annotation in enumerate(publication.annotations, 1):
                 status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
@@ -476,4 +490,4 @@ def render(document, style, fonts, assets=None):
                     f"Word cannot represent U+{value:04X}. The original text is retained; "
                     "use Text or Markdown for an exact export."
                 )
-    return Writer(document, style["values"], fonts, assets).render()
+    return Writer(document, current(style["values"]), fonts, assets).render()

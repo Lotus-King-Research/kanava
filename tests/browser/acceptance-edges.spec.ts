@@ -40,11 +40,11 @@ const typography = [
   {
     name: 'compact',
     values: {
-      'bo-size': 16,
+      'bo-size': 10,
       'bo-leading': 1.65,
       'bo-weight': 100,
-      'target-size': 14,
-      'target-leading': 1.3,
+      'target-size': 10,
+      'target-leading': 1.2,
       'source-width': 25,
       'gutter': 16
     }
@@ -52,11 +52,11 @@ const typography = [
   {
     name: 'large-open',
     values: {
-      'bo-size': 40,
-      'bo-leading': 3,
+      'bo-size': 72,
+      'bo-leading': 4,
       'bo-weight': 900,
-      'target-size': 32,
-      'target-leading': 2.4,
+      'target-size': 56,
+      'target-leading': 3.5,
       'source-width': 70,
       'gutter': 16
     }
@@ -64,11 +64,11 @@ const typography = [
   {
     name: 'large-dense',
     values: {
-      'bo-size': 40,
+      'bo-size': 72,
       'bo-leading': 1.65,
       'bo-weight': 900,
-      'target-size': 32,
-      'target-leading': 1.3,
+      'target-size': 56,
+      'target-leading': 1.2,
       'source-width': 48,
       'gutter': 96
     }
@@ -113,6 +113,14 @@ for (const profile of typography)
     );
     await goToPassage(page, 2);
     await expect(page.locator('.reading-unit[data-segment="2"] .target-text')).toHaveText(text);
+    // However large and tight the Tibetan, no space lets its letters reach the next line (--reader-floor).
+    const leading = profile.values['bo-leading'],
+      reach =
+        (Math.max(0, 1.14 - leading / 2) + Math.max(0, 0.906 - leading / 2)) * profile.values['bo-size'];
+    await expect(page.locator('.reading-unit[data-segment="2"]')).toHaveCSS(
+      'row-gap',
+      `${Math.max(12, Math.ceil(reach / 4) * 4)}px`
+    );
     await page.screenshot({path: `test-results/typography-boundary-${profile.name}.png`});
     await page.getByRole('button', {name: 'Translate', exact: true}).click();
     await expect(target).toHaveText(text);

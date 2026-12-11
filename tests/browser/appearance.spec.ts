@@ -187,6 +187,31 @@ test('Publish typography goes size first, follows each change in place, is kept 
     )
   ).toBe(true);
   expect(asked).toEqual([]);
+  // Passages part as they do in the Reader, by the same controls; the editor rows' own spaces stay on screen.
+  const space = typography.locator('details.control-group[data-group="Space between"]');
+  await space.locator('summary').click();
+  await expect(space.locator('.field-label')).toHaveText([
+    'Passages',
+    'Prose passages',
+    'Verse passages',
+    'Within a passage',
+    'Before headings',
+    'After headings',
+    'Between notes'
+  ]);
+  done = saved();
+  const passages = space.locator('[data-parameter="segment-spacing"] input[type="number"]');
+  await passages.fill('16');
+  await passages.press('Tab');
+  expect((await done).ok()).toBeTruthy();
+  // 16 px × the prose ratio of 1 × 5, on the Reader's 4-pixel steps.
+  await expect(
+    publish
+      .frameLocator('iframe[title="Publication preview"]')
+      .locator('.unit:is([data-join=paragraph], [data-join=break])')
+      .first()
+  ).toHaveCSS('margin-top', '80px');
+  expect(asked).toEqual([]);
   // Kept for the person: another project's Publish starts from it, its typography already open.
   await page.goto('/');
   await chooseProject(page, new RegExp(second.title));

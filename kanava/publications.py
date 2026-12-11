@@ -39,11 +39,13 @@ def passages(first, last):
 
 
 class _UnsavedPreview(Exception):
-    def __init__(self, document, style, fonts, total, start, assets, note_numbers):
+    def __init__(self, document, style, fonts, total, start, assets, note_numbers, before=None):
         self.document, self.style, self.fonts = document, style, fonts
         self.total, self.start = total, start
         self.assets = assets
         self.note_numbers = note_numbers
+        # The passage before the page, so its first passage is spaced as in the whole text.
+        self.before = before
 
 
 class Publications:
@@ -423,6 +425,18 @@ class Publications:
         )
         if page is not None and not selected_segments:
             fail("SCHEMA_INVALID", "The preview page is outside this source.")
+        before = None
+        if page is not None and page[0] > 0:
+            # A page's first passage meets the one before it as in the whole text (publication_content.joins).
+            previous = manifest.segments[page[0] - 1]
+            formatting, _ = self.r.setting(db, version_id, f'formatting:{previous.segment_id}', None)
+            before = SimpleNamespace(
+                segment_id=previous.segment_id,
+                type=previous.type,
+                formatting=formatting['formatting'] if formatting else previous.initial_formatting,
+                list_item_id=previous.list_item_id,
+                source_content=previous.source_content,
+            )
         for segment in selected_segments:
             target = (
                 self.target(db, edition, segment, policy_changed)
@@ -487,6 +501,7 @@ class Publications:
             annotations=annotations,
             note_numbers=note_numbers,
             diagnostics=diagnostics,
+            before=before,
         )
 
     def capture(self, project_id: str, request: PublicationRequest, operation_id: str, *, _preview=None):
@@ -550,6 +565,7 @@ class Publications:
                     _preview[0],
                     self.assets(db, document),
                     held.note_numbers,
+                    held.before,
                 )
             self.r.record(db, document.document_id, 'publication_document', document)
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
@@ -585,6 +601,7 @@ class Publications:
                     numbers=result.note_numbers,
                     scope=passages(result.start + 1, result.start + shown),
                     live=True,
+                    before=result.before,
                 ).decode('utf-8'),
                 'values': result.style['values'],
                 'total_units': result.total,

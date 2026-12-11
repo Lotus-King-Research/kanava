@@ -13,17 +13,19 @@ from urllib.parse import urlsplit
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
-from .appearance import REGISTRY, validate
+from .appearance import REGISTRY, current
 from .contracts import Mark, PublicationDocument
 from .publication_content import (
     component_language,
     components,
     draft_status,
+    joins,
     note_label,
     note_numbers,
     note_text,
     notes_by_segment,
     object_identity,
+    part_count,
 )
 from .source_content import image_media
 
@@ -111,7 +113,7 @@ def binding(parameter, value):
 
 
 def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=False, live=False):
-    values = validate(style["values"], partial=False)
+    values = current(style["values"])
     if for_pdf and document and document.print_friendly_pdf:
         values.update(background="#ffffff", foreground="#000000")
     css = []
@@ -140,6 +142,24 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
             f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:{src};font-display:block}}'
         )
     css.append(":root{" + ";".join(f"{p.css}:{binding(p, values[p.key])}" for p in REGISTRY) + "}")
+    # A publication is set as the Reader sets the text (frontend/src/styles/tokens.css and workbench.css):
+    # the same rhythm from the same controls, on the same 4 px grid, and the same type. The rhythm stays in
+    # CSS, so Publish's live preview follows a control as it moves.
+    # No space is smaller than the reach of Tibetan letters past their line (publication_content.reach).
+    css.append(
+        ":root{--bo-reach:calc(max(0px,(1.14 - var(--bo-leading) / 2) * var(--bo-size)) + "
+        "max(0px,(0.906 - var(--bo-leading) / 2) * var(--bo-size)));"
+        "--reader-floor:round(up,var(--bo-reach),4px);"
+        "--reader-inner:max(round(var(--pair-spacing),4px),var(--reader-floor));"
+        "--reader-apart:max(round(var(--segment-spacing) * var(--paragraph-rhythm) * 5,4px),"
+        "var(--reader-floor));"
+        "--reader-line:max(round(max(var(--pair-spacing) * 2,"
+        "var(--segment-spacing) * var(--verse-rhythm) * 4),4px),var(--reader-floor));"
+        "--reader-line-single:max(round(var(--segment-spacing) * var(--verse-rhythm),4px),"
+        "var(--reader-floor));"
+        "--rhythm-heading-before:round(var(--heading-before),4px);"
+        "--rhythm-heading-after:round(var(--heading-after),4px)}"
+    )
     css.append(
         "\n"
         "*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}"
@@ -151,70 +171,75 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
         "article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) var(--margin-right) "
         "var(--margin-bottom) var(--margin-left)}\n"
         ".title{font-family:var(--heading-family),\"Noto Serif Tibetan\",serif;font-weight:var(--heading-"
-        "weight);font-size:calc(var(--target-size) * var(--heading-scale) * var(--h1-ratio));line-"
-        "height:var(--heading-leading);margin:0 0 var(--heading-after);overflow-wrap:anywhere}\n"
-        ".meta,.draft-status,.preview-note{font-size:var(--note-size);margin:0 0 var(--target-spacing);white-"
-        "space:pre-wrap}\n"
-        ".draft-status{border:1px solid currentColor;padding:var(--pair-spacing)}\n"
-        ".unit{margin:0 0 var(--publication-unit-spacing);break-inside:avoid;page-break-inside:avoid;"
-        "overflow-wrap:anywhere}\n"
-        ".unit p,.unit h1,.unit h2,.unit h3,.unit h4,.unit h5{margin:0;white-space:pre-wrap;hyphens:none;"
-        "orphans:2;widows:2}\n"
+        "weight);font-size:round(var(--target-size) * var(--heading-scale) * var(--h1-ratio),1px);line-"
+        "height:var(--heading-leading);margin:0 0 var(--rhythm-heading-after);overflow-wrap:anywhere}\n"
+        # The opening lines lead on into the text as a heading does into its passage.
+        ".meta,.draft-status,.preview-note{font-size:var(--note-size);margin:0 0 var(--rhythm-heading-after);"
+        "white-space:pre-wrap}\n"
+        ".draft-status{border:1px solid currentColor;padding:max(var(--reader-inner),4px)}\n"
+        # A passage's texts sit close and passages stand apart, by how each passage meets the one before
+        # it (data-join, as the Reader sets it): the lines of a stanza closer, a heading with its own space
+        # before it and the passage after it. Only the space above a passage is set, so no two spaces merge
+        # or add up unseen, and a page break takes it away.
+        ".unit{--unit-before:var(--reader-apart);margin:var(--unit-before) 0 0;break-inside:avoid;"
+        "page-break-inside:avoid;overflow-wrap:anywhere}\n"
+        ".unit[data-join=first]{--unit-before:0px}\n"
+        ".unit[data-join=lead]{--unit-before:var(--rhythm-heading-after)}\n"
+        ".unit[data-join=line]{--unit-before:var(--reader-line)}\n"
+        "article[data-parts=\"1\"]>.unit[data-join=line]{--unit-before:var(--reader-line-single)}\n"
+        ".unit[data-join=heading]{--unit-before:var(--rhythm-heading-before)}\n"
+        ".unit[data-join=heading][data-after=heading]{--unit-before:calc(var(--rhythm-heading-after) + "
+        "var(--rhythm-heading-before))}\n"
+        ".unit>*{margin:0}.unit>*+*{margin-top:var(--reader-inner)}\n"
+        ".unit p,.unit h1,.unit h2,.unit h3,.unit h4,.unit h5{white-space:pre-wrap;hyphens:none;orphans:2;"
+        "widows:2}\n"
         ".unit .source{font-family:var(--bo-family),serif;font-weight:var(--bo-weight);font-size:var(--bo-"
-        "size);line-height:var(--bo-leading);letter-spacing:var(--bo-tracking);margin-bottom:var(--bo-"
-        "spacing)}\n"
+        "size);line-height:var(--bo-leading);letter-spacing:var(--bo-tracking);font-synthesis:none}\n"
         ".unit .target{font-family:var(--target-family),\"Noto Serif Tibetan\",serif;font-"
         "weight:var(--target-weight);font-size:var(--target-size);line-height:var(--target-leading);letter-"
-        "spacing:var(--target-tracking);word-spacing:var(--target-word-spacing);margin-bottom:var(--target-"
-        "spacing)}\n"
+        "spacing:var(--target-tracking);word-spacing:var(--target-word-spacing)}\n"
         ".unit .phonetic{font-family:var(--phonetic-family),\"Noto Serif Tibetan\",serif;font-"
         "weight:var(--phonetic-weight);font-size:var(--phonetic-size);line-height:var(--phonetic-leading);"
-        "margin-bottom:var(--phonetic-spacing);color:color-mix(in srgb,var(--foreground) calc(var(--phonetic-"
-        "emphasis) * 100%),var(--background))}\n"
-        ".unit>*+*{margin-top:var(--pair-spacing)}\n"
+        "color:color-mix(in srgb,var(--foreground) calc(var(--phonetic-emphasis) * 100%),"
+        "var(--background))}\n"
         ".source-object-identity{font-size:var(--note-size)}.source-wrapper-heading{font-"
-        "family:var(--heading-family);font-weight:var(--heading-weight);font-size:calc(var(--target-size) * "
-        "var(--heading-scale) * var(--h2-ratio));line-height:var(--heading-leading);margin:var(--heading-"
-        "before) 0 var(--heading-after)}\n"
+        "family:var(--heading-family);font-weight:var(--heading-weight);font-size:round(var(--target-size) * "
+        "var(--heading-scale) * var(--h2-ratio),1px);line-height:var(--heading-leading);margin:var(--rhythm-"
+        "heading-before) 0 var(--rhythm-heading-after)}\n"
         ".source-facsimile{margin:0}.source-facsimile img{max-width:100%;height:auto}\n"
-        ".unit[data-type=verse]{margin-bottom:calc(var(--publication-unit-spacing) * var(--verse-rhythm))}\n"
-        ".unit[data-type=prose]{margin-bottom:calc(var(--publication-unit-spacing) * var(--paragraph-rhythm))"
-        "}\n"
-        ".unit[data-format^=h]{margin-top:var(--heading-before);margin-bottom:var(--heading-after);break-"
-        "after:avoid-page}\n"
+        ".unit[data-format^=h]{break-after:avoid-page}\n"
         ".unit[data-format^=h] .target{font-family:var(--heading-family),\"Noto Serif Tibetan\",serif;font-"
         "weight:var(--heading-weight);line-height:var(--heading-leading);letter-spacing:var(--heading-"
         "tracking)}\n"
-        ".unit[data-format^=h] .source{font-weight:var(--heading-weight)}\n"
-        ".unit[data-format=citation]{padding-inline-start:var(--pair-spacing);border-inline-start:1px solid "
-        "currentColor}\n"
+        ".unit[data-format^=h] .source{font-weight:var(--heading-weight);line-height:var(--heading-bo-"
+        "leading)}\n"
+        ".unit[data-format=citation]{padding-inline-start:8px;border-inline-start:1px solid currentColor}\n"
         ".unit[data-format=colophon] .target{font-style:italic}\n"
         ".unit[data-format=rubric] .target{font-family:var(--rubric-family),\"Noto Serif Tibetan\",serif;"
-        "font-style:var(--rubric-style);font-weight:var(--rubric-weight);font-size:calc(var(--target-size) * "
-        "var(--rubric-scale));font-synthesis:none}\n"
-        ".unit[data-format=rubric] .source{font-size:calc(var(--bo-size) * var(--rubric-scale))}\n"
+        "font-style:var(--rubric-style);font-weight:var(--rubric-weight);"
+        "font-size:round(var(--target-size) * var(--rubric-scale),1px);font-synthesis:none}\n"
+        ".unit[data-format=rubric] .source{font-size:round(var(--bo-size) * var(--rubric-scale),1px)}\n"
         ".unit[data-format=rubric] .source,.unit[data-format=rubric] .target{color:color-mix(in srgb,"
         "var(--foreground) calc(var(--rubric-emphasis) * 100%),var(--background))}\n"
         ".note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-"
-        "leading);margin-top:var(--heading-before)}\n"
+        "leading);margin-top:var(--rhythm-heading-before)}\n"
         ".notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}\n"
-        ".provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}"
+        ".provenance{font-size:var(--note-size);margin-top:var(--rhythm-heading-before);overflow-wrap:anywhere}"
         ".provenance pre{white-space:pre-wrap}\n"
-        # On paper a passage keeps the spacing Publish's preview shows: its last line's own margin merges
-        # with the space between passages, as on screen, rather than adding to it.
         "@media print{article{max-width:none;padding:0}.unit{break-inside:avoid-page}"
         ".provenance{display:none}a{text-decoration:none}}\n"
         "@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}\n"
     )
+    # Headings in whole pixels on each side's own size, as the Reader sets them.
     for rank in range(1, 6):
         for role, size in [("target", "target-size"), ("source", "bo-size")]:
             css.append(
                 f".unit[data-format=h{rank}] .{role}"
-                + "{font-size:calc(var(--"
+                + "{font-size:round(var(--"
                 + size
                 + ") * var(--heading-scale) * var(--h"
                 + str(rank)
-                + "-ratio))}"
+                + "-ratio),1px)}"
             )
     if live:
         css.append(LIVE)
@@ -304,6 +329,7 @@ def render_html(
     for_pdf=False,
     scope=None,
     live=False,
+    before=None,
 ):
     escape = html.escape
     font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
@@ -319,7 +345,7 @@ def render_html(
         + escape(document.title)
         + "</title><style>"
         + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf, live=live)
-        + "</style></head><body><article>",
+        + f'</style></head><body><article data-parts="{part_count(document.layout)}">',
     ]
     if scope is not None:
         parts.append(
@@ -344,15 +370,26 @@ def render_html(
     if numbers is None:
         numbers = note_numbers(document)
     attached = notes_by_segment(document, numbers)
-    for unit in document.units:
+    # A preview page's first passage meets the passage before the page.
+    flow = joins(([before] if before else []) + document.units)[1 if before else 0 :]
+    previous = before
+    for unit, join in zip(document.units, flow, strict=True):
         if unit.source_content and unit.source_content.heading:
             parts.append(
                 '<h2 class="source-wrapper-heading">' + escape(unit.source_content.heading) + '</h2>'
             )
+            # The heading above it is its own; the passage leads on from it.
+            join = "lead"
+        after = (
+            ' data-after="heading"'
+            if join == "heading" and previous is not None and previous.formatting.startswith("h")
+            else ""
+        )
         parts.append(
             f'<section class="unit" id="unit-{unit.segment_id}" data-segment="{unit.segment_id}" '
-            f'data-type="{unit.type}" data-format="{unit.formatting}">'
+            f'data-type="{unit.type}" data-format="{unit.formatting}" data-join="{join}"{after}>'
         )
+        previous = unit
         if unit.source_content:
             parts.append(
                 '<p class="source-object-identity">' + escape(object_identity(unit.source_content)) + '</p>'
@@ -484,7 +521,7 @@ def docx_face(content, weight, alias, bold, italic):
 
 
 def docx_fonts(style, fonts):
-    values = validate(style["values"], partial=False)
+    values = current(style["values"])
     requested = {(values[family], values[weight]) for family, weight in FONT_ROLES}
     requested |= {("Noto Serif Tibetan", values[weight]) for _, weight in FONT_ROLES}
     result = {}

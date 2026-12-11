@@ -540,12 +540,21 @@ export class TextViewport {
       const parts = this.parts,
         heading = item.formatting.startsWith('h'),
         join = this.joins[i] ?? 'paragraph',
-        inner = quarter(v('pair-spacing')),
-        apart = quarter(v('segment-spacing') * v('paragraph-rhythm') * 5);
-      const line =
+        // No space is smaller than the reach of Tibetan letters past their line (--reader-floor).
+        floor =
+          Math.ceil(
+            ((Math.max(0, 1.14 - v('bo-leading') / 2) + Math.max(0, 0.906 - v('bo-leading') / 2)) *
+              v('bo-size')) /
+              4
+          ) * 4,
+        inner = Math.max(quarter(v('pair-spacing')), floor),
+        apart = Math.max(quarter(v('segment-spacing') * v('paragraph-rhythm') * 5), floor);
+      const line = Math.max(
         parts > 1
           ? quarter(Math.max(v('pair-spacing') * 2, v('segment-spacing') * v('verse-rhythm') * 4))
-          : quarter(v('segment-spacing') * v('verse-rhythm'));
+          : quarter(v('segment-spacing') * v('verse-rhythm')),
+        floor
+      );
       const before =
         join === 'first' || join === 'lead'
           ? 0
