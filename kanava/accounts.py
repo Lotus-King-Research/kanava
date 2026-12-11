@@ -19,6 +19,11 @@ _PASSWORD_SLOTS = threading.BoundedSemaphore(2)
 _LOGIN_FAILURE_LIMIT = 10
 _LOGIN_WINDOW_SECONDS = 15 * 60
 _ACCOUNT_INVENTORY = 'SELECT id,username,enabled,created_at,library FROM accounts ORDER BY id'
+# A browser sign-in ends only after this long without use: every use renews it (Accounts.identify), at most
+# once in _SESSION_RENEWAL seconds, so it never ends while someone is working.
+SESSION_DAYS = 30
+SESSION_SECONDS = SESSION_DAYS * 86400
+_SESSION_RENEWAL = 3600
 
 
 def _legacy_agent_id(token_hash):
@@ -164,7 +169,7 @@ class Accounts:
             ).fetchone()
             if password_matches(password, row['password_hash'] if row else '') and row and row['enabled']:
                 db.execute('DELETE FROM login_attempts WHERE ip IN (?,?)', keys)
-                return self.issue(row['id'], 'session', days=7)
+                return self.issue(row['id'], 'session', days=SESSION_DAYS)
             stamp = time.time()
             db.execute(
                 'INSERT INTO login_attempts VALUES(?,?),(?,?)', (address_key, stamp, target_key, stamp)
@@ -331,14 +336,24 @@ class Accounts:
         token_hash, stamp = hashlib.sha256(token.encode()).hexdigest(), time.time()
         with self.connection() as db:
             row = db.execute(
-                '''SELECT a.id,a.username,a.library FROM credentials c JOIN accounts a ON a.id=c.account_id
+                '''SELECT a.id,a.username,a.library,c.expires_at FROM credentials c
+                JOIN accounts a ON a.id=c.account_id
                 WHERE c.hash=? AND c.kind=? AND c.expires_at>? AND a.enabled=1''',
                 (token_hash, kind, stamp),
             ).fetchone()
             if row:
-                return dict(row) | (
-                    {'legacy_credential_id': _legacy_agent_id(token_hash)} if kind == 'agent' else {}
-                )
+                account = {key: row[key] for key in ('id', 'username', 'library')}
+                if kind == 'agent':
+                    return account | {'legacy_credential_id': _legacy_agent_id(token_hash)}
+                if row['expires_at'] < stamp + SESSION_SECONDS - _SESSION_RENEWAL:
+                    # In use: the sign-in runs SESSION_DAYS from now; the caller renews its cookie to match.
+                    db.execute(
+                        '''UPDATE credentials SET expires_at=?
+                        WHERE hash=? AND kind='session' AND expires_at>?''',
+                        (stamp + SESSION_SECONDS, token_hash, stamp),
+                    )
+                    account['renewed'] = True
+                return account
             if kind != 'agent':
                 return None
             grant = db.execute(

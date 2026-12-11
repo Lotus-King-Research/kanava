@@ -26,7 +26,7 @@ from .routes.hosted_account import RecoveryStore as RecoveryStore
 from .routes.hosted_account import register_account_routes
 from .routes.hosted_auth import COOKIE as COOKIE
 from .routes.hosted_auth import AgentGrantInput as AgentGrantInput
-from .routes.hosted_auth import authenticate, register_auth_routes
+from .routes.hosted_auth import authenticate, register_auth_routes, session_cookie
 from .routes.hosted_dispatch import register_dispatch_routes
 from .routes.hosted_library import ProjectEditorInput as ProjectEditorInput
 from .routes.hosted_library import register_shared_routes
@@ -121,6 +121,11 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             response = await next_call(request)
         except KanavaError as exc:
             response = JSONResponse(exc.payload(), status_code=exc.status)
+        if request.scope.get('kanava.session_renewed') and not any(
+            value.startswith(COOKIE + '=') for value in response.headers.getlist('set-cookie')
+        ):
+            # The server renewed a sign-in in use; its cookie runs as long. Signing out clears it instead.
+            session_cookie(response, request.cookies.get(COOKIE, ''))
         if request.url.path.startswith('/assets/'):
             response.headers['Cache-Control'] = 'public,max-age=3600'
         elif request.url.path.startswith('/fonts/') and response.status_code in {200, 206, 304}:
