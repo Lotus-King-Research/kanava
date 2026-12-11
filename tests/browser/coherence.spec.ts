@@ -728,6 +728,19 @@ test.describe('Stage 4 · completeness', () => {
     await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
     await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
   });
+
+  test('W10: a Golden Edition started in the Library names no text open under it', async ({page}) => {
+    const p = await rhythm(page);
+    await place(page, 'Library');
+    const modal = await newProject(page, 'Golden Edition');
+    await modal.getByRole('button', {name: 'Continue to Golden Edition', exact: true}).click();
+    const golden = page.getByRole('region', {name: 'Golden Edition', exact: true});
+    await expect(golden).toBeVisible();
+    await expect(golden.locator('.place-parent')).toHaveCount(0);
+    await expect(golden.getByRole('button', {name: `Back to ${p.project.title}`, exact: true})).toHaveCount(
+      0
+    );
+  });
 });
 
 test.describe('Stage 0 · defects', () => {

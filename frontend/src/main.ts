@@ -3468,9 +3468,11 @@ export class Workbench {
       return true;
     }
     const switchingToGolden = name === 'golden' && !!this.project;
-    // A Golden Edition started from the open text, or that text's own, names it and closes back to it (W10). One opened
-    // from the Library belongs to another text: its header names no text it was not started from.
-    const startedHere = !options.project || options.project === this.project?.project.project_id;
+    // A Golden Edition started from the open text, or that text's own, names it and closes back to it (W10). One started
+    // in the Library, or another text's opened there, names no text it was not started from.
+    const startedHere = options.project
+      ? options.project === this.project?.project.project_id
+      : this.fullscreen?.name !== 'library';
     const returnTo =
       switchingToGolden && startedHere && this.project && this.edition
         ? {
