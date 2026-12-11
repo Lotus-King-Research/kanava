@@ -9,11 +9,14 @@
     "Kanava names no one."
 )
 
+from uuid import uuid4
+
 from fastapi.testclient import TestClient
 
 from kanava.api import create_app
 from kanava.contracts import SegmentProposal
 from kanava.hosted import COOKIE
+from tests import test_golden_edition as golden
 from tests import test_hosted as protocol
 from tests.test_hosted import ORIGIN, login
 
@@ -270,3 +273,115 @@ def test_an_agent_is_named_by_its_label_only_while_its_account_can_open_the_proj
     )
     assert [event.get('agent_label') for event in events] == ['Owner agent', None, None, None]
     assert not any('by_username' in event for event in events)
+
+
+def test_golden_readings_name_the_person_whose_save_recorded_them(hosted):
+    """
+    A Golden Edition names whoever recorded each reading and confirmed the review of the choices from their
+    own saves: another person by username, the person asking as You, and no account id, where the readings
+    are chosen, read one at a time and read later as the frozen source's evidence.
+    """
+    app, owner, first, second = hosted
+    login(owner)
+    answers = []
+
+    def call(client, method, path, body=None):
+        result = client.request(
+            method, '/api' + path, json=body, headers={**USER, 'X-Operation-Id': uuid4().hex}
+        )
+        assert result.status_code == 200, result.text
+        answers.append(result.text)
+        return result.json()
+
+    view = call(owner, 'POST', '/golden-editions', golden.payload([]))
+    services = app.state.libraries[first, 'library'].state.services
+    route = '/golden-editions/' + view['preparation_id']
+
+    def control(client, view, action):
+        view = call(
+            client, 'POST', route + '/control', {'expected_version': view['entity_version'], 'action': action}
+        )
+        if action == 'run':
+            assert services.pipeline.run_next()
+            view = call(client, 'GET', route)
+        assert view['state'] != 'blocked', view['error']
+        return view
+
+    for action in ('run', 'run', 'accept', 'run'):
+        view = control(owner, view, action)
+    assert view['stage'] == 'choose'
+    granted = owner.put(
+        f"/api/projects/{view['project_id']}/access", headers=USER, json={'username': 'second'}
+    )
+    assert granted.status_code == 200, granted.text
+    editor = TestClient(app, base_url=ORIGIN, cookies={COOKIE: app.state.accounts.issue(second, 'session')})
+
+    def record(client, view, variant_id):
+        body = {
+            'expected_version': view['entity_version'],
+            'variant_id': variant_id,
+            'reading': 0,
+            'reason': '',
+        }
+        return call(client, 'PUT', route + '/reading', body)
+
+    def who(client):
+        """Whom each recorded reading names, the same in the text and in the one-variant view."""
+        window = call(client, 'GET', route + '/text')
+        named = {
+            v['variant_id']: v['decision'].get('actor_username', 'you')
+            for v in window['variants']
+            if v['decision']
+        }
+        for variant_id, name in named.items():
+            single = call(client, 'GET', f'{route}/variant?variant_id={variant_id}')['variant']['decision']
+            assert single.get('actor_username', 'you') == name
+        return named
+
+    # The same reading recorded by each person is still each person's own; clearing and recording it again
+    # makes it the recorder's.
+    view = record(editor, view, 1)
+    view = record(owner, view, 2)
+    view = record(editor, view, 3)
+    assert who(owner) == {1: 'second', 2: 'you', 3: 'second'}
+    assert who(editor) == {1: 'you', 2: 'first', 3: 'you'}
+    view = call(
+        owner, 'POST', route + '/reading/clear', {'expected_version': view['entity_version'], 'variant_id': 3}
+    )
+    view = record(owner, view, 3)
+    # Continue keeps the base reading where none is recorded, and the review is confirmed: both the owner's.
+    for action in ('accept', 'accept'):
+        view = control(owner, view, action)
+    assert who(editor) == {1: 'you', 2: 'first', 3: 'first', 4: 'first'}
+    assert who(owner) == {1: 'second', 2: 'you', 3: 'you', 4: 'you'}
+
+    view = control(owner, view, 'run')
+    source_id, translation = view['result']['text_version_id'], view['result']['translation_edition_ids'][0]
+    with services.workspace.repo.connection() as db:
+        source = services.workspace.version(db, source_id)
+    segment = SegmentProposal(
+        text=source.source_text,
+        type='prose',
+        formatting='body',
+        list_item_id=None,
+        boundary_uncertain=False,
+        boundary_reason=None,
+    )
+    services.projects.segment(source_id, [segment], source.golden_edition_ref)
+    services.projects.tokenize(source_id, 1, [source.source_text], source.golden_edition_ref)
+    path = f'/editions/{translation}/segments/1/source-evidence'
+    mine, theirs = call(owner, 'GET', path), call(editor, 'GET', path)
+    assert 'actor_username' not in mine['review'] and theirs['review']['actor_username'] == 'first'
+    assert {v['variant_id']: v['decision'].get('actor_username', 'you') for v in mine['variants']} == {
+        1: 'second',
+        2: 'you',
+        3: 'you',
+        4: 'you',
+    }
+    assert {v['variant_id']: v['decision'].get('actor_username', 'you') for v in theirs['variants']} == {
+        1: 'you',
+        2: 'first',
+        3: 'first',
+        4: 'first',
+    }
+    assert not any(account in answer for answer in answers for account in (first, second))

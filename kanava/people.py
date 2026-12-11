@@ -23,6 +23,7 @@ import threading
 from collections import OrderedDict
 from contextlib import contextmanager
 
+from .integrity import digest, json_bytes
 from .storage import AUDIT_ACCOUNT, KANAVA_AUTOMATION
 
 PERSON = (
@@ -166,6 +167,43 @@ class People:
                     event['agent_label'] = found['label']
         return events
 
+    def golden(self, preparation_id):
+        """
+        Whose each recorded reading and review of the choices of a Golden Edition preparation is: the
+        account of the save that recorded that exact decision, keyed ('decision', variant id, digest) or
+        ('review', digest), or None where no person saved it. Read once, then only what was saved since; a
+        library replaced since (a restore) is read anew.
+        """
+        cache = self.repo.__dict__.setdefault('_golden_people', OrderedDict())
+        with _lock:
+            last, last_id, held, marks = cache.pop(preparation_id, None) or (0, None, {}, {})
+            if last:
+                row = self.db.execute('SELECT event_id FROM events WHERE sequence=?', (last,)).fetchone()
+                if row is None or row[0] != last_id:
+                    last, last_id, held, marks = 0, None, {}, {}
+            rows = self.db.execute(
+                '''SELECT e.sequence,e.event_id,a.content FROM events e
+                JOIN artifacts a ON a.hash=e.artifact_ref WHERE e.entity_id=?
+                AND e.kind='golden_preparation.saved' AND e.sequence>? ORDER BY e.sequence''',
+                (preparation_id, last),
+            )
+            for sequence, event_id, content in rows:
+                last, last_id, data = sequence, event_id, json.loads(content)
+                person = data.get('account_id') or self.owner if data.get('actor') == PERSON else None
+                draft = self.repo.load(self.db, data['record_id'])
+                saved = {('decision', key): value for key, value in draft.get('decisions', {}).items()}
+                if draft.get('review'):
+                    saved[('review',)] = draft['review']
+                saved = {key: digest(json_bytes(value)) for key, value in saved.items()}
+                for key, signature in saved.items():
+                    if held.get(key) != signature:
+                        marks[(*key, signature)] = person
+                held = saved
+            cache[preparation_id] = (last, last_id, held, marks)
+            while len(cache) > _EDITIONS:
+                cache.popitem(last=False)
+            return marks
+
 
 @contextmanager
 def people(services, project_id=None, edition_id=None):
@@ -296,3 +334,25 @@ def name_versions(services, edition_id, segment_id, versions):
                 ),
             )
     return versions
+
+
+def name_golden(services, project_id, preparation_id, decisions, review=None):
+    """
+    Name who recorded each Golden Edition reading ({variant id: decision or None}) and who confirmed the
+    review of the choices, where a person did: another person of a shared project by username
+    (`actor_username`, null once they can no longer open the project), never the person asking, who stays
+    You. The person is the account of the save that recorded that exact decision, as its event keeps it; no
+    account id leaves here.
+    """
+    items = {('decision', key): item for key, item in decisions.items() if item}
+    if review:
+        items[('review',)] = review
+    items = {key: item for key, item in items.items() if item.get('actor') == PERSON}
+    if not (items and project_id):
+        return decisions
+    with people(services, project_id=project_id) as found:
+        if found:
+            marks = found.golden(preparation_id)
+            for key, item in items.items():
+                found.name(item, 'actor', marks.get((*key, digest(json_bytes(item)))) or found.owner)
+    return decisions

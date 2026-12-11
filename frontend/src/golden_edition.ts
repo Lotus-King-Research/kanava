@@ -6,6 +6,7 @@ import {compact} from './breakpoints';
 import {goldenDeck} from './golden_deck';
 import {motion} from './motion';
 import type {SourceNoteAnchor} from './thread_composer';
+import {actorInSentence} from './thread_view';
 
 const stages = [
   ['discover', 'Find witnesses'],
@@ -63,10 +64,25 @@ interface Reading {
   text: string;
   attestations: Attestation[];
 }
-interface Decision {
-  reading: number;
+/** Who recorded a reading or reviewed the choices: a person ('local-user'), an agent, or Kanava's own model or
+ * strategy. The server names another person of a shared project (`actor_username`); the person asking stays you. */
+interface Recorded {
   actor: string;
+  actor_username?: string | null;
+  execution_ref?: string | null;
+  execution_refs?: string[];
+}
+interface Decision extends Recorded {
+  reading: number;
   reason: string;
+}
+/** Who recorded it, as a sentence names them (PRODUCT.md's naming table): you, another person by username, Kanava
+ * for its own model and strategy, or an agent. Never an actor code such as local-user. */
+export function recordedBy(record: Recorded) {
+  if (record.actor === 'local-user') return actorInSentence(record.actor_username);
+  if (record.execution_ref || record.execution_refs?.length || record.actor === 'edition-policy')
+    return 'Kanava';
+  return record.actor === 'kanava-automation' || record.actor === 'system' ? 'Kanava' : 'an agent';
 }
 interface Discussion extends SourceNoteAnchor {
   segment_id: number;
@@ -119,7 +135,7 @@ interface Evidence {
   base_witness_id: string;
   witnesses: Witness[];
   variants: Variant[];
-  review: {actor: string};
+  review: Recorded;
   discussion_edition_id: string;
 }
 interface Host {
@@ -1440,11 +1456,11 @@ export function prepareGoldenEdition(
         decision = site.decision;
       const recorded =
         decision && decision.reading === reading
-          ? el('p', 'golden-recorded', 'Recorded by ' + decision.actor)
+          ? el('p', 'golden-recorded', 'Recorded by ' + recordedBy(decision))
           : null;
       if (!canChoose()) {
         footer.hidden = !decision;
-        if (decision) footer.append(el('p', 'golden-recorded', 'Recorded by ' + decision.actor));
+        if (decision) footer.append(el('p', 'golden-recorded', 'Recorded by ' + recordedBy(decision)));
         if (decision?.reason) footer.append(el('p', 'golden-recorded-reason', decision.reason));
         return;
       }
@@ -1714,7 +1730,7 @@ export async function showSourceEvidence(
   reader.append(witnessFilter(evidence.witnesses, hidden, updateComparison), text, supportKey);
   split.append(reader, detail);
   root.append(
-    el('p', 'muted', (mode ?? evidence.strategy) + ' · Reviewed by ' + evidence.review.actor),
+    el('p', 'muted', (mode ?? evidence.strategy) + ' · Reviewed by ' + recordedBy(evidence.review)),
     split
   );
   function updateComparison() {
@@ -1745,7 +1761,7 @@ export async function showSourceEvidence(
     if (variant) {
       detail.append(readings);
       if (variant.decision)
-        detail.append(el('p', 'golden-recorded', 'Recorded by ' + variant.decision.actor));
+        detail.append(el('p', 'golden-recorded', 'Recorded by ' + recordedBy(variant.decision)));
       if (variant.decision?.reason) detail.append(el('p', 'golden-recorded-reason', variant.decision.reason));
       detail.append(
         button(
