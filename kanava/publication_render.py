@@ -145,20 +145,21 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
     # A publication is set as the Reader sets the text (frontend/src/styles/tokens.css and workbench.css):
     # the same rhythm from the same controls, on the same 4 px grid, and the same type. The rhythm stays in
     # CSS, so Publish's live preview follows a control as it moves.
-    # No space is smaller than the reach of Tibetan letters past their line (publication_content.reach).
+    # Each control moves the text all the way down; a space stops only where a Tibetan line meets another
+    # line, at how far its letters reach past it (publication_content.reach): above a passage's
+    # Tibetan, below it, and before a passage that follows one ending in Tibetan (data-layout).
     css.append(
-        ":root{--bo-reach:calc(max(0px,(1.14 - var(--bo-leading) / 2) * var(--bo-size)) + "
-        "max(0px,(0.906 - var(--bo-leading) / 2) * var(--bo-size)));"
-        "--reader-floor:round(up,var(--bo-reach),4px);"
-        "--reader-inner:max(round(var(--pair-spacing),4px),var(--reader-floor));"
-        "--reader-apart:max(round(var(--segment-spacing) * var(--paragraph-rhythm) * 5,4px),"
-        "var(--reader-floor));"
-        "--reader-line:max(round(max(var(--pair-spacing) * 2,"
-        "var(--segment-spacing) * var(--verse-rhythm) * 4),4px),var(--reader-floor));"
-        "--reader-line-single:max(round(var(--segment-spacing) * var(--verse-rhythm),4px),"
-        "var(--reader-floor));"
+        ":root{--bo-rise:round(up,max(0px,(1.14 - var(--bo-leading) / 2) * var(--bo-size)),1px);"
+        "--bo-fall:round(up,max(0px,(0.906 - var(--bo-leading) / 2) * var(--bo-size)),1px);"
+        "--reader-floor:0px;"
+        "--reader-inner:round(var(--pair-spacing),4px);"
+        "--reader-apart:round(var(--segment-spacing) * var(--paragraph-rhythm) * 5,4px);"
+        "--reader-line:round(var(--segment-spacing) * var(--verse-rhythm) * 4,4px);"
+        "--reader-line-single:round(var(--segment-spacing) * var(--verse-rhythm),4px);"
         "--rhythm-heading-before:round(var(--heading-before),4px);"
         "--rhythm-heading-after:round(var(--heading-after),4px)}"
+        "article[data-layout$=_source]{--reader-floor:var(--bo-fall)}"
+        "article[data-layout=source]{--reader-floor:calc(var(--bo-rise) + var(--bo-fall))}"
     )
     css.append(
         "\n"
@@ -181,16 +182,27 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
         # it (data-join, as the Reader sets it): the lines of a stanza closer, a heading with its own space
         # before it and the passage after it. Only the space above a passage is set, so no two spaces merge
         # or add up unseen, and a page break takes it away.
-        ".unit{--unit-before:var(--reader-apart);margin:var(--unit-before) 0 0;break-inside:avoid;"
-        "page-break-inside:avoid;overflow-wrap:anywhere}\n"
+        ".unit{--unit-before:max(var(--reader-apart),var(--reader-floor));margin:var(--unit-before) 0 0;"
+        "break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere}\n"
         ".unit[data-join=first]{--unit-before:0px}\n"
         ".unit[data-join=lead]{--unit-before:var(--rhythm-heading-after)}\n"
-        ".unit[data-join=line]{--unit-before:var(--reader-line)}\n"
-        "article[data-parts=\"1\"]>.unit[data-join=line]{--unit-before:var(--reader-line-single)}\n"
+        ".unit[data-join=line]{--unit-before:max(var(--reader-line),var(--reader-floor))}\n"
+        "article[data-parts=\"1\"]>.unit[data-join=line]{--unit-before:max(var(--reader-line-single),"
+        "var(--reader-floor))}\n"
         ".unit[data-join=heading]{--unit-before:var(--rhythm-heading-before)}\n"
         ".unit[data-join=heading][data-after=heading]{--unit-before:calc(var(--rhythm-heading-after) + "
         "var(--rhythm-heading-before))}\n"
         ".unit>*{margin:0}.unit>*+*{margin-top:var(--reader-inner)}\n"
+        # A passage's Tibetan keeps its marks clear of the line above it, and what follows it keeps clear of
+        # its stacks, by how far its letters reach past its line at its own size and line spacing (the
+        # headings' sizes are set below).
+        ".unit{--tibetan-size:var(--bo-size);--tibetan-leading:var(--bo-leading);"
+        "--tibetan-rise:round(up,max(0px,(1.14 - var(--tibetan-leading) / 2) * var(--tibetan-size)),1px);"
+        "--tibetan-fall:round(up,max(0px,(0.906 - var(--tibetan-leading) / 2) * var(--tibetan-size)),1px)}"
+        ".unit[data-format^=h]{--tibetan-leading:var(--heading-bo-leading)}"
+        ".unit[data-format=rubric]{--tibetan-size:round(var(--bo-size) * var(--rubric-scale),1px)}\n"
+        ".unit>*+.source{margin-top:max(var(--reader-inner),var(--tibetan-rise))}"
+        ".unit>.source+*{margin-top:max(var(--reader-inner),var(--tibetan-fall))}\n"
         ".unit p,.unit h1,.unit h2,.unit h3,.unit h4,.unit h5{white-space:pre-wrap;hyphens:none;orphans:2;"
         "widows:2}\n"
         ".unit .source{font-family:var(--bo-family),serif;font-weight:var(--bo-weight);font-size:var(--bo-"
@@ -232,6 +244,12 @@ def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=Fa
     )
     # Headings in whole pixels on each side's own size, as the Reader sets them.
     for rank in range(1, 6):
+        css.append(
+            f".unit[data-format=h{rank}]"
+            + "{--tibetan-size:round(var(--bo-size) * var(--heading-scale) * var(--h"
+            + str(rank)
+            + "-ratio),1px)}"
+        )
         for role, size in [("target", "target-size"), ("source", "bo-size")]:
             css.append(
                 f".unit[data-format=h{rank}] .{role}"
@@ -345,7 +363,8 @@ def render_html(
         + escape(document.title)
         + "</title><style>"
         + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf, live=live)
-        + f'</style></head><body><article data-parts="{part_count(document.layout)}">',
+        + f'</style></head><body><article data-parts="{part_count(document.layout)}" '
+        + f'data-layout="{document.layout}">',
     ]
     if scope is not None:
         parts.append(

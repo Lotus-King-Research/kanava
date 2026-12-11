@@ -158,33 +158,56 @@ def quarter(value):
     return math.floor(value / 4 + 0.5) * 4
 
 
-def reach(values):
-    """How far Tibetan letters reach past their line, in CSS pixels (--bo-reach in tokens.css). Noto Serif
-    Tibetan's marks rise 1.2 em and its stacks fall 0.85 em from the baseline, in a face 1.47 em up and
-    1.35 em down, so at line spacing L they pass the line by 1.14 - L/2 above and 0.906 - L/2 below."""
-    leading, size = values["bo-leading"], values["bo-size"]
-    return (max(0, 1.14 - leading / 2) + max(0, 0.906 - leading / 2)) * size
+def reach(size, leading):
+    """How far Tibetan letters reach past their line, in whole CSS pixels (--bo-rise and --bo-fall in
+    tokens.css, --tibetan-rise and --tibetan-fall at a passage's own size): Noto Serif Tibetan's marks rise
+    1.2 em and its stacks fall 0.85 em from the baseline, in a face 1.47 em up and 1.35 em down, so at line
+    spacing L they pass the line by 1.14 - L/2 above (none from 2.28) and 0.906 - L/2 below (none from
+    1.82). Rounded up as CSS round(up, …, 1px) is, after six places, so float error never adds a pixel."""
+
+    def past(top):
+        return math.ceil(round(max(0, top - leading / 2) * size, 6))
+
+    return {"rise": past(1.14), "fall": past(0.906)}
 
 
-def rhythm(values, parts):
-    """The Reader's spacing in CSS pixels, from the same controls (tokens.css): a passage's texts sit close,
-    passages stand apart, and the lines of a stanza sit between the two, closer still when each line is a
-    single text. No space is smaller than the reach of Tibetan letters, rounded up to the grid, so no setting
-    runs one line's letters into the next. The publication stylesheet derives the same values in CSS, so the
-    live preview can follow a control as it moves."""
-    floor = math.ceil(reach(values) / 4) * 4
+def rhythm(values, layout):
+    """The Reader's spacing in CSS pixels, from the same controls (tokens.css and workbench.css): a passage's
+    texts sit close, passages stand apart, and the lines of a stanza sit between the two, closer still
+    when each line is a single text. Each control moves the text all the way down. A space stops only
+    where a Tibetan line meets another line, at how far its letters reach past it, so no setting runs one
+    line's letters into the next: a passage's Tibetan, below its other texts, keeps its marks clear of the
+    line above it ("rise"), what follows it keeps clear of its stacks ("fall"), and a passage after one
+    that ends in Tibetan keeps clear of its stacks, and of its marks too when each passage is Tibetan
+    alone ("floor"). The publication stylesheet derives the same values in CSS, so the live preview can
+    follow a control as it moves."""
+    parts, tibetan = part_count(layout), reach(values["bo-size"], values["bo-leading"])
+    floor = (
+        tibetan["rise"] + tibetan["fall"]
+        if layout == "source"
+        else tibetan["fall"]
+        if layout in {"target_source", "target_phonetics_source"}
+        else 0
+    )
     return {
-        "inner": max(quarter(values["pair-spacing"]), floor),
+        "inner": quarter(values["pair-spacing"]),
+        **tibetan,
         "apart": max(quarter(values["segment-spacing"] * values["paragraph-rhythm"] * 5), floor),
         "line": max(
-            quarter(max(values["pair-spacing"] * 2, values["segment-spacing"] * values["verse-rhythm"] * 4))
-            if parts > 1
-            else quarter(values["segment-spacing"] * values["verse-rhythm"]),
-            floor,
+            quarter(values["segment-spacing"] * values["verse-rhythm"] * (4 if parts > 1 else 1)), floor
         ),
         "heading-before": quarter(values["heading-before"]),
         "heading-after": quarter(values["heading-after"]),
     }
+
+
+def within(space, upper, lower):
+    """The space between two lines of one passage, by their roles: the space within a passage, or more where a
+    Tibetan line meets the other, so its marks clear the line above it and its stacks the line below it. Give
+    space the passage's own reach() where its Tibetan is not the body's size, as a heading's is."""
+    return max(
+        space["inner"], space["rise"] if lower == "source" else 0, space["fall"] if upper == "source" else 0
+    )
 
 
 def space_before(join, after_heading, space):
