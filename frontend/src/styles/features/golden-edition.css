@@ -208,7 +208,16 @@
   .golden-reading-differs { background: linear-gradient(var(--accent-text), var(--accent-text)) 0 82% / 100% var(--indicator) no-repeat; }
   .golden-reading-omitted { color: var(--muted); font-style: italic; }
   .golden-reading-sources { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--ink); font-size: var(--text-sm); list-style: none; }
-  .golden-source-hidden { color: var(--muted); }
+  .golden-source-hidden, .golden-source-added { color: var(--muted); }
+  /* A reading of one's own: over a selection in the text, under a variant's readings, and its form in the inspector. */
+  .golden-add-control, .golden-add-reading { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .golden-add-control svg, .golden-add-reading svg { inline-size: var(--icon); block-size: var(--icon); flex: none; }
+  .golden-add-reading { justify-self: start; }
+  .golden-add-note { margin: 0 0 var(--space-4); font-size: var(--text-sm); }
+  .golden-add-words { margin: 0; overflow-wrap: anywhere; }
+  .golden-add-ending[lang=bo] { font-size: var(--text-bo-sm); line-height: 1; }
+  .golden-add-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+  ::highlight(golden-adding) { background-color: var(--selected); }
   .golden-source-more {
     display: grid;
     grid-template-rows: 0fr;

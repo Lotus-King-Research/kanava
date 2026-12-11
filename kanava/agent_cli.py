@@ -508,6 +508,13 @@ _WRITES = {
         "Record a Golden Edition reading decision.",
         operation_id="required",
     ),
+    "golden-reading-add": _Write(
+        "POST",
+        "/api/golden-editions/{preparation_id}/readings",
+        "GoldenReading",
+        "Add your own reading at a Golden Edition variant, or at words the witnesses agree on.",
+        operation_id="required",
+    ),
     "golden-reading-clear": _Write(
         "POST",
         "/api/golden-editions/{preparation_id}/reading/clear",

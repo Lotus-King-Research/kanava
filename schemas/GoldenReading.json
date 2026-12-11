@@ -1,0 +1,60 @@
+{
+  "additionalProperties": false,
+  "description": "Add the editor's own reading: at a variant (`variant_id`), or at words the witnesses agree on, given by\nwhere they are in the edition text as it reads now (`start`, `end`), widened to whole syllables, which\nbecome a variant of their own. It joins the readings there to choose from; it is not chosen.",
+  "properties": {
+    "expected_version": {
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "text": {
+      "maxLength": 2000,
+      "title": "Text",
+      "type": "string"
+    },
+    "variant_id": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Variant Id"
+    },
+    "start": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Start"
+    },
+    "end": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "End"
+    }
+  },
+  "required": [
+    "expected_version",
+    "text"
+  ],
+  "title": "GoldenReading",
+  "type": "object"
+}

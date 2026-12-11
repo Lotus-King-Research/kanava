@@ -2,6 +2,7 @@ import {api, ApiError, button, el, field, report} from './client';
 import {readingDifferences} from './golden_diff';
 import {clearDraft, draftReason, keepDraft, readingDraft} from './golden_drafts';
 import {motion} from './motion';
+import {actorInSentence} from './thread_view';
 
 /** The Deck: choosing readings one variant at a time, made for a phone. The phrase around the variant sits on top
  * with the reading in place. The readings are tiles under the thumb. Skip leaves the variant open, and Undo withdraws
@@ -15,10 +16,21 @@ interface Attestation {
   locators: string[];
   located?: boolean;
 }
+/** An editor's own reading: no witness has it. Who added it is named as a recorded reading's recorder is. */
+export interface Added {
+  reading_id: string;
+  actor: string;
+  actor_username?: string | null;
+  added_at: string;
+}
 interface Reading {
   text: string;
   attestations: Attestation[];
+  added?: Added;
 }
+/** Who added a reading of their own, as a sentence names them: you, another person by username, or an agent. */
+export const addedBy = (added: Added) =>
+  'Added by ' + (added.actor === 'local-user' ? actorInSentence(added.actor_username) : 'an agent');
 interface Decision {
   reading: number;
   actor: string;
@@ -26,6 +38,7 @@ interface Decision {
 }
 interface Site {
   variant_id: number;
+  site?: string;
   reading: number;
   readings: Reading[];
   decision: Decision | null;
@@ -181,7 +194,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       if (keep) ({pick, reason, other} = keep);
       else {
         // A pick not yet recorded comes back with its card, wherever it was made (here, the Text view, another window).
-        const kept = site ? readingDraft(preparationId, site.variant_id) : undefined;
+        const kept = site ? readingDraft(preparationId, site) : undefined;
         pick = kept?.reading ?? site?.reading ?? 0;
         ({reason, other} = reasonFields(site ? draftReason(site, pick, kept) : ''));
       }
@@ -366,9 +379,11 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       const names = el(
         'span',
         'golden-deck-names',
-        reading.attestations
-          .map(a => shortName(witnesses.find(w => w.witness_id === a.witness_id)?.name ?? a.witness_id))
-          .join('\n')
+        reading.added
+          ? addedBy(reading.added)
+          : reading.attestations
+              .map(a => shortName(witnesses.find(w => w.witness_id === a.witness_id)?.name ?? a.witness_id))
+              .join('\n')
       );
       tile.append(word, dots, check, names);
       tiles.append(tile);
@@ -416,7 +431,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     if (!view?.variant || busy()) return;
     pick = index;
     // A reason written for this reading before comes back; otherwise the one the witnesses suggest.
-    const written = draftReason(view.variant, index, readingDraft(preparationId, view.variant.variant_id));
+    const written = draftReason(view.variant, index, readingDraft(preparationId, view.variant));
     ({reason, other} = reasonFields(
       written || (index === view.variant.reading ? '' : suggestion(view.variant, index))
     ));
@@ -457,7 +472,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       if (!ended) sync();
     }
     if (ended) return;
-    clearDraft(preparationId, site.variant_id);
+    clearDraft(preparationId, site);
     host.changed(next);
     navigator.vibrate?.(8);
     // Undo withdraws only what was recorded here; it never restores someone else's decision under this name.
@@ -568,6 +583,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
         );
       if (text) word.lang = 'bo';
       group.append(word);
+      if (reading.added) group.append(el('div', 'golden-deck-source-witness muted', addedBy(reading.added)));
       for (const attestation of reading.attestations) {
         const witness = witnesses.find(w => w.witness_id === attestation.witness_id),
           row = el('div', 'golden-deck-source-witness');

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from kanava.api import create_app
 from kanava.contracts import PolicyInput, SegmentProposal
 from kanava.golden import Choices, ReviewedBatch, WitnessChecks
-from kanava.golden_collation import WitnessText, collate, edition_text
+from kanava.golden_collation import WitnessText, agreed_attestations, collate, edition_text
 from kanava.review_context import ReviewContext
 
 BASE = "དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། ཕྱྭ་པ་ཚོས་ཀྱི་སེང་གེ།"
@@ -554,3 +554,243 @@ def test_a_witness_without_a_page_map_says_so_rather_than_seem_to_place_the_read
     assert place_in(mapped, 8, 12) == {"locators": ["f. 1a", "f. 1b"], "located": True}
     assert place_in({"locator": "vol. 1"}, 12, 14) == {"locators": ["vol. 1"], "located": False}
     assert place_in({}, 12, 14) == {"locators": [], "located": False}
+
+
+def refused(client, method, path, body):
+    result = client.request(
+        method,
+        "/api" + path,
+        json=body,
+        headers={"x-kanava-client": "test-editor", "x-operation-id": uuid4().hex},
+    )
+    assert not result.is_success, result.text
+    return result.status_code, result.json()["code"]
+
+
+def test_editors_add_readings_of_their_own_at_a_variant_and_where_the_witnesses_agree(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    services = app.state.services
+    view = api(client, "POST", "/golden-editions", payload([]))
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, services, route, view, action)
+    assert (view["stage"], view["variant_count"]) == ("choose", 4)
+
+    # At a variant: it joins the witnesses' readings, after them, and nothing is chosen for the editor.
+    view = api(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": view["entity_version"], "variant_id": 1, "text": "ཝཱ་"},
+    )
+    assert (view["added"]["variant_id"], view["added"]["reading"], view["variant_count"]) == (1, 2, 4)
+    assert "added_readings" not in view and "added_sites" not in view
+    window = api(client, "GET", route + "/text")
+    first = window["variants"][0]
+    assert [reading["text"] for reading in first["readings"]] == ["ཝ་", "བ་", "ཝཱ་"]
+    assert (
+        first["readings"][2]["attestations"] == [] and first["readings"][2]["added"]["actor"] == "local-user"
+    )
+    assert (first["decision"], first["reading"], window["text"]) == (None, 0, BASE)
+    # Recollation would leave it without its place.
+    recollate = {"expected_version": view["entity_version"], "action": "recollate"}
+    assert refused(client, "POST", route + "/control", recollate) == (409, "REVISION_CONFLICT")
+
+    # A reading recorded at the third variant stays with it when a variant is added before it.
+    view = api(
+        client,
+        "PUT",
+        route + "/reading",
+        {
+            "expected_version": view["entity_version"],
+            "variant_id": 3,
+            "reading": 1,
+            "reason": "Beijing spells it so.",
+        },
+    )
+    # Where the witnesses agree: the words, widened to whole syllables, become a variant of their own.
+    start = BASE.index("པཾ་ཀ")
+    words = {"expected_version": view["entity_version"], "start": start, "end": start + len("པཾ་ཀ")}
+    view = api(client, "POST", route + "/readings", words | {"text": "པདྨ་ཀ་"})
+    assert (view["added"]["variant_id"], view["added"]["reading"]) == (3, 1)
+    assert (view["variant_count"], view["decision_count"]) == (5, 1)
+    window = api(client, "GET", route + "/text")
+    assert [site["variant_id"] for site in window["variants"]] == [1, 2, 3, 4, 5]
+    added = window["variants"][2]
+    assert [reading["text"] for reading in added["readings"]] == ["པཾ་ཀ་", "པདྨ་ཀ་"]
+    assert (added["decision"], added["needs_review"], added["site"]) == (None, True, view["added"]["site"])
+    # Every witness has the words, each where it has them.
+    places = {a["witness_id"]: a for a in added["readings"][0]["attestations"]}
+    assert set(places) == {"shechen", "beijing"}
+    assert BASE[places["shechen"]["start"] : places["shechen"]["end"]] == "པཾ་ཀ་"
+    assert OTHER[places["beijing"]["start"] : places["beijing"]["end"]] == "པཾ་ཀ་"
+    moved = window["variants"][3]
+    assert (moved["decision"]["reading"], moved["decision"]["reason"]) == (1, "Beijing spells it so.")
+    assert window["text"] == BASE.replace("ཕྱྭ", "ཕྱ")
+    alone = api(client, "GET", route + "/variant?variant_id=3")
+    assert alone["variant"]["readings"][1]["added"]["actor"] == "local-user"
+    assert (alone["previous_id"], alone["next_id"], alone["open_count"]) == (2, 4, 4)
+    # Chosen like any other reading.
+    view = api(
+        client,
+        "PUT",
+        route + "/reading",
+        {"expected_version": view["entity_version"], "variant_id": 3, "reading": 1, "reason": "The metre."},
+    )
+    edition = BASE.replace("པཾ་ཀ་", "པདྨ་ཀ་").replace("ཕྱྭ", "ཕྱ")
+    assert api(client, "GET", route + "/text")["text"] == edition
+
+    version = view["entity_version"]
+    crossing = BASE.index("བྷ་ཝ")
+    assert refused(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": version, "start": crossing, "end": crossing + len("བྷ་ཝ་བཛྲ"), "text": "བྷ་བཛྲ་"},
+    ) == (422, "VARIANT_OVERLAP")
+    space = BASE.index("། ") + 1
+    assert refused(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": version, "start": space, "end": space + 1, "text": "ཀ"},
+    ) == (422, "SCHEMA_INVALID")
+    assert refused(
+        client, "POST", route + "/readings", {"expected_version": version, "variant_id": 3, "text": "པདྨ་ཀ་"}
+    ) == (422, "WITNESS_READING")
+    assert refused(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": version, "variant_id": 1, "start": 0, "end": 3, "text": "ཀ་"},
+    ) == (422, "SCHEMA_INVALID")
+    assert refused(
+        client, "POST", route + "/readings", {"expected_version": version - 1, "variant_id": 1, "text": "ཀ་"}
+    ) == (409, "REVISION_CONFLICT")
+
+    # An agent adds through the same operation, in its own name.
+    view = api(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": version, "variant_id": 5, "text": "ཚོད་"},
+        identity="agent-cli",
+    )
+    assert api(client, "GET", route + "/text")["variants"][4]["readings"][2]["added"]["actor"] == "agent"
+
+    # Keep the base elsewhere and confirm the review: a reading added since voids it, so it is reviewed again.
+    for action in ("accept", "accept"):
+        view = step(client, services, route, view, action)
+    assert view["stage"] == "handoff" and view["review"]
+    view = api(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": view["entity_version"], "variant_id": 2, "text": "ཀ་"},
+    )
+    assert (view["stage"], view["review"]) == ("review", None)
+    for action in ("accept", "run"):
+        view = step(client, services, route, view, action)
+    source_id = view["result"]["text_version_id"]
+    with services.workspace.repo.connection() as db:
+        source = services.workspace.version(db, source_id)
+        assert source.source_text == edition
+        ref = source.golden_edition_ref
+    services.projects.segment(
+        source_id,
+        [
+            SegmentProposal(
+                text=source.source_text,
+                type="prose",
+                formatting="body",
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ],
+        ref,
+    )
+    services.projects.tokenize(source_id, 1, [source.source_text], ref)
+    translation_id = view["result"]["translation_edition_ids"][0]
+    evidence = api(client, "GET", f"/editions/{translation_id}/segments/1/source-evidence")
+    frozen = evidence["variants"][2]
+    assert frozen["site"] == added["site"] and frozen["decision"]["reading"] == 1
+    assert frozen["readings"][1]["added"]["actor"] == "local-user"
+    assert source.source_text[frozen["passage_start"] : frozen["passage_end"]] == "པདྨ་ཀ་"
+    assert [site["decision"]["reading"] for site in evidence["variants"]] == [0, 0, 1, 1, 0]
+
+
+def test_a_faithful_edition_takes_no_reading_of_ones_own(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    view = api(client, "POST", "/golden-editions", payload([]) | {"strategy": "faithful"})
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, app.state.services, route, view, action)
+    assert refused(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": view["entity_version"], "variant_id": 1, "text": "ཝཱ་"},
+    ) == (422, "WITNESS_READING")
+
+
+def test_agreed_words_are_placed_in_each_witness_from_the_variant_before_them():
+    base, other = WitnessText.from_text("shechen", BASE), WitnessText.from_text("beijing", OTHER)
+    variants = collate(base, [other])
+    for words in ("དང་པོ་", "བཛྲ། ", "པཾ་ཀ་ར། ", "ཀྱི་སེང་གེ།"):
+        lo = BASE.index(words)
+        first = next(index for index, start in enumerate(base.offsets) if start == lo)
+        last = next(index for index, start in enumerate(base.offsets) if start >= lo + len(words))
+        found = agreed_attestations(base, [other], variants, first, last, base.offsets[last])
+        assert [a["witness_id"] for a in found] == ["shechen", "beijing"]
+        assert [a["text"] for a in found] == [words, words]
+        assert OTHER[found[1]["start"] : found[1]["end"]] == words
+
+
+def test_a_variant_added_during_review_returns_the_edition_to_choosing(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    services = app.state.services
+    view = api(client, "POST", "/golden-editions", payload([]))
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run", "accept"):
+        view = step(client, services, route, view, action)
+    assert (view["stage"], view["decision_count"]) == ("review", 4)
+    start = BASE.index("ཀ་ར")
+    view = api(
+        client,
+        "POST",
+        route + "/readings",
+        {"expected_version": view["entity_version"], "start": start, "end": start + 1, "text": "ཀཱ་"},
+    )
+    assert (view["stage"], view["variant_count"], view["decision_count"]) == ("choose", 5, 4)
+    view = api(
+        client,
+        "PUT",
+        route + "/reading",
+        {"expected_version": view["entity_version"], "variant_id": 3, "reading": 1, "reason": "The metre."},
+    )
+    for action in ("accept", "accept"):
+        view = step(client, services, route, view, action)
+    assert (view["stage"], view["decision_count"]) == ("handoff", 5)
+
+
+def test_an_editor_confirms_a_review_only_with_a_choice_at_every_variant(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    services = app.state.services
+    view = api(client, "POST", "/golden-editions", payload([]))
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run", "accept"):
+        view = step(client, services, route, view, action)
+    view = api(
+        client,
+        "POST",
+        route + "/reading/clear",
+        {"expected_version": view["entity_version"], "variant_id": 2},
+    )
+    assert (view["stage"], view["decision_count"]) == ("review", 3)
+    confirm = {"expected_version": view["entity_version"], "action": "accept"}
+    assert refused(client, "POST", route + "/control", confirm) == (422, "SOURCE_REVIEW_REQUIRED")

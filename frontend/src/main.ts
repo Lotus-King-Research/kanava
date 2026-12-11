@@ -1054,6 +1054,15 @@ export class Workbench {
         run: golden('goto-variant')
       },
       {
+        id: 'golden.add-reading',
+        title: 'Add a reading',
+        group: 'Edit',
+        keys: 'A',
+        aliases: ['Golden Edition', 'Own reading', 'Emendation', 'New variant', 'Conjecture'],
+        when: goldenText,
+        run: golden('add-reading')
+      },
+      {
         id: 'navigate',
         title: 'Contents',
         group: 'Go',
