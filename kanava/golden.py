@@ -17,6 +17,7 @@ from .golden_collation import (
     LEGACY_PROFILE,
     PROFILE,
     WitnessText,
+    agreed_attestations,
     collate,
     edition_text,
     passage_variants,
@@ -84,6 +85,20 @@ class GoldenClear(Model):
     variant_id: int = Field(ge=1)
 
 
+class GoldenReading(Model):
+    """
+    Add the editor's own reading: at a variant (`variant_id`), or at words the witnesses agree on, given by
+    where they are in the edition text as it reads now (`start`, `end`), widened to whole syllables, which
+    become a variant of their own. It joins the readings there to choose from; it is not chosen.
+    """
+
+    expected_version: int
+    text: str = Field(max_length=2000)
+    variant_id: int | None = Field(default=None, ge=1)
+    start: int | None = Field(default=None, ge=0)
+    end: int | None = Field(default=None, ge=0)
+
+
 class Choices(Model):
     choices: list[Choice]
 
@@ -138,11 +153,25 @@ def _page_starts(text: str, sites=()) -> list[int]:
     return starts
 
 
-def _review_issues(draft) -> dict[int, str]:
+def _issue_site(issue) -> str | None:
+    """
+    The site a review finding is at, or None for the work as a whole. A finding recorded before editors
+    could add sites names its variant by the collation's number, which is that variant's site.
+    """
+    if "site" in issue:
+        return issue["site"]
+    return str(issue["variant_id"]) if issue.get("variant_id") else None
+
+
+def _review_issues(draft, variants) -> dict[int, str]:
     """The review's findings by variant: a variant the review flagged needs the editor again."""
-    return {
-        issue["variant_id"]: issue["reason"] for issue in draft["review_issues"] if issue.get("variant_id")
-    }
+    places = {variant["site"]: variant["variant_id"] for variant in variants}
+    found = {}
+    for issue in draft["review_issues"]:
+        place = places.get(_issue_site(issue))
+        if place:
+            found[place] = issue["reason"]
+    return found
 
 
 def _variant_state(variant_id: int, decision, readings, issues: dict[int, str]) -> dict:
@@ -191,7 +220,14 @@ class GoldenEditions:
     def _view(self, db, draft, version):
         job = self._job(db, draft)
         batch = draft.get("last_batch")
-        return {key: value for key, value in draft.items() if key not in {"decisions", "review_batches"}} | {
+        issues = draft["review_issues"]
+        if draft.get("added_sites") and issues:
+            # Added sites move the variants after them on: each finding names its variant's place now.
+            places = {variant["site"]: variant["variant_id"] for variant in self._variants(db, draft)}
+            issues = [issue | {"variant_id": places.get(_issue_site(issue), 0)} for issue in issues]
+        hidden = {"decisions", "review_batches", "added_sites", "added_readings"}
+        return {key: value for key, value in draft.items() if key not in hidden} | {
+            "review_issues": issues,
             "entity_version": version,
             "state": job["state"],
             "error": json.loads(job["error"]) if job["error"] else None,
@@ -319,7 +355,9 @@ class GoldenEditions:
             if version != request.expected_version:
                 fail("REVISION_CONFLICT", "The source preparation advanced. Open its current revision.", 409)
             new_version = method(db, draft, version, request)
-            result = self._view(db, draft, new_version)
+            # A step may report what it made, as (version, {name: value}), kept with the operation.
+            new_version, made = new_version if isinstance(new_version, tuple) else (new_version, {})
+            result = self._view(db, draft, new_version) | made
             self.r.finish_operation(db, operation_id, payload, result)
         self.s.pipeline.wake.set()
         return result
@@ -376,9 +414,9 @@ class GoldenEditions:
             # One step, so it can be taken back as one: each reading it records carries the batch.
             batch, kept = identity("kept_"), 0
             for variant in self._variants(db, draft):
-                if str(variant["variant_id"]) in draft["decisions"]:
+                if variant["site"] in draft["decisions"]:
                     continue
-                draft["decisions"][str(variant["variant_id"])] = self._decision(
+                draft["decisions"][variant["site"]] = self._decision(
                     0, "Kept the base reading.", AUDIT_ACTOR.get()
                 ) | {"batch": batch}
                 kept += 1
@@ -392,6 +430,9 @@ class GoldenEditions:
                     "Run independent agent review or confirm the edition as an editor.",
                     403,
                 )
+            # A reading added during review can make a variant that has no choice yet.
+            if len(draft["decisions"]) != len(self._variants(db, draft)):
+                fail("SOURCE_REVIEW_REQUIRED", "Record a choice at every variant before review.")
             draft["review"] = self._review_record(draft, AUDIT_ACTOR.get(), [])
             draft["review_issues"] = []
             return self._advance(db, draft, version)
@@ -420,7 +461,7 @@ class GoldenEditions:
         draft["review"], draft["review_batches"] = None, {}
         # A finding at a reading that stays still needs the editor; one at a withdrawn reading is open anyway.
         draft["review_issues"] = [
-            issue for issue in draft["review_issues"] if str(issue.get("variant_id")) not in withdrawn
+            issue for issue in draft["review_issues"] if _issue_site(issue) not in withdrawn
         ]
         self._status(db, draft, "paused")
 
@@ -430,10 +471,10 @@ class GoldenEditions:
             AND json_extract(data,'$.translation_edition_id')=? LIMIT 1""",
             (draft["discussion_edition_id"],),
         ).fetchone()
-        if draft["decisions"] or notes:
+        if draft["decisions"] or draft.get("added_readings") or notes:
             fail(
                 "REVISION_CONFLICT",
-                "Recollation would change the sites used by existing decisions or Notes.",
+                "Recollation would change the sites used by existing decisions, added readings or Notes.",
                 409,
             )
 
@@ -445,11 +486,10 @@ class GoldenEditions:
         variants = self._variants(db, draft)
         if request.variant_id < 1 or request.variant_id > len(variants):
             fail("VARIANT_NOT_FOUND", "This variant is unavailable in the current collation.", 404)
-        self._validate_choice(draft, variants[request.variant_id - 1], request)
-        draft["decisions"][str(request.variant_id)] = self._decision(
-            request.reading, request.reason, AUDIT_ACTOR.get()
-        )
-        return self._reopen_review(db, draft, version, request.variant_id)
+        site = variants[request.variant_id - 1]
+        self._validate_choice(draft, site, request)
+        draft["decisions"][site["site"]] = self._decision(request.reading, request.reason, AUDIT_ACTOR.get())
+        return self._reopen_review(db, draft, version, site["site"])
 
     def _choosing(self, db, draft):
         if draft["stage"] not in {"choose", "review", "handoff"} or self._job(db, draft)["state"] in {
@@ -459,16 +499,15 @@ class GoldenEditions:
         }:
             fail("REVISION_CONFLICT", "Pause at the reading or review stage to choose a reading.", 409)
 
-    def _reopen_review(self, db, draft, version, variant_id):
+    def _reopen_review(self, db, draft, version, site=None):
         """
         A changed decision voids the review of the choices and returns a handed-off edition to review. The
         review's findings at the other variants stay with them until a review runs again: they still need
-        the editor, and the next run reconsiders them.
+        the editor, and the next run reconsiders them. So does a finding at an added reading's variant.
         """
         draft["review"], draft["review_batches"] = None, {}
-        draft["review_issues"] = [
-            issue for issue in draft["review_issues"] if issue.get("variant_id") != variant_id
-        ]
+        if site is not None:
+            draft["review_issues"] = [issue for issue in draft["review_issues"] if _issue_site(issue) != site]
         if draft["stage"] == "handoff":
             draft["stage"] = "review"
         self._status(db, draft, "paused")
@@ -479,11 +518,125 @@ class GoldenEditions:
 
     def _clear(self, db, draft, version, request):
         self._choosing(db, draft)
-        if request.variant_id > len(self._variants(db, draft)):
+        variants = self._variants(db, draft)
+        if request.variant_id > len(variants):
             fail("VARIANT_NOT_FOUND", "This variant is unavailable in the current collation.", 404)
-        if draft["decisions"].pop(str(request.variant_id), None) is None:
+        site = variants[request.variant_id - 1]["site"]
+        if draft["decisions"].pop(site, None) is None:
             return version
-        return self._reopen_review(db, draft, version, request.variant_id)
+        return self._reopen_review(db, draft, version, site)
+
+    def add_reading(self, draft_id, request, operation_id):
+        return self._mutate(draft_id, request, operation_id, self._add_reading)
+
+    def _add_reading(self, db, draft, version, request):
+        """
+        The editor's own reading joins the readings to choose from, after the witnesses' own: at a variant,
+        or at words every witness agrees on, which become a variant of their own with the base's words as
+        its first reading. Nothing is chosen for the editor, and the review of the choices no longer covers
+        what they choose among. Reports where the reading is, by its variant's place and its index there.
+        """
+        self._choosing(db, draft)
+        if draft["strategy"] == "faithful":
+            fail("WITNESS_READING", "This strategy keeps the base reading.")
+        variants = self._variants(db, draft)
+        if request.variant_id is not None:
+            if request.start is not None or request.end is not None:
+                fail("SCHEMA_INVALID", "Give the variant, or where the words are, not both.")
+            if request.variant_id > len(variants):
+                fail("VARIANT_NOT_FOUND", "This variant is unavailable in the current collation.", 404)
+            site, place = variants[request.variant_id - 1], request.variant_id
+        else:
+            site = self._agreed_site(db, draft, variants, request.start, request.end)
+            place = 1 + sum(
+                1 for item in variants if (item["start"], item["end"]) < (site["start"], site["end"])
+            )
+        form = unicodedata.normalize("NFC", request.text)
+        if any(unicodedata.normalize("NFC", reading["text"]) == form for reading in site["readings"]):
+            fail("WITNESS_READING", "That reading is already one of the readings here.")
+        if "site" not in site:
+            site["site"] = identity("site_")
+            draft.setdefault("added_sites", []).append(
+                {key: site[key] for key in ("site", "start", "end", "text", "attestations")}
+            )
+            draft["variant_count"] = len(variants) + 1
+            # A variant with no choice yet: choosing is not finished, so the edition is reviewed once it is.
+            draft["stage"] = "choose"
+        reading = {
+            "reading_id": identity("reading_"),
+            "site": site["site"],
+            "text": request.text,
+            "actor": AUDIT_ACTOR.get(),
+            "added_at": now(),
+        }
+        draft.setdefault("added_readings", []).append(reading)
+        added = {
+            "variant_id": place,
+            "site": site["site"],
+            "reading": len(site["readings"]),
+            "reading_id": reading["reading_id"],
+        }
+        return self._reopen_review(db, draft, version), {"added": added}
+
+    def _agreed_site(self, db, draft, variants, start, end):
+        """
+        The words at edition offsets [start, end), widened to whole syllables up to the next one's start
+        (short of the separator a variant there holds), as a site of their own: their place in the base and
+        in every witness. They must lie outside every variant.
+        """
+        if start is None or end is None:
+            fail("SCHEMA_INVALID", "Give the variant, or where the words are in the edition text.")
+        base_text = self.r.content(db, self._base(draft)["text_ref"]).decode()
+        text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
+        if not 0 <= start < end <= len(text):
+            fail("SCHEMA_INVALID", "Select words in the edition text.")
+
+        def crossed(lo, hi, low, high):
+            # A variant of no width is crossed only from inside: words may end or begin where it stands.
+            return (lo < high and low < hi) if low < high else lo < low < hi
+
+        shift = 0
+        for item in mapped:
+            if crossed(start, end, item["start"], item["end"]):
+                fail(
+                    "VARIANT_OVERLAP",
+                    f"These words reach into variant {item['variant_id']}. Add your reading there, or "
+                    "select only words outside it.",
+                )
+            if item["end"] <= start:
+                shift = item["base_end"] - item["end"]
+        base = WitnessText.from_text(draft["base_witness_id"], base_text)
+        first = bisect_right(base.ends, start + shift)
+        last = bisect_left(base.offsets, end + shift, 0, len(base.syllables))
+        if first >= last:
+            fail("SCHEMA_INVALID", "Select at least one syllable.")
+        lo = base.offsets[first]
+        hi = next(
+            (item["base_start"] for item in mapped if item["base_start"] >= base.ends[last - 1]),
+            base.offsets[last],
+        )
+        hi = min(hi, base.offsets[last])
+        if hi - lo > PAGE_SCALARS:
+            fail("SCHEMA_INVALID", "Select at most a page of words.")
+        for item in mapped:
+            if crossed(lo, hi, item["base_start"], item["base_end"]):
+                fail(
+                    "VARIANT_OVERLAP",
+                    f"These words reach into variant {item['variant_id']}. Add your reading there, or "
+                    "select only words outside it.",
+                )
+        others = [
+            WitnessText.from_text(item["witness_id"], self.r.content(db, item["text_ref"]).decode())
+            for item in draft["witnesses"]
+            if item["witness_id"] != draft["base_witness_id"]
+        ]
+        return {
+            "start": lo,
+            "end": hi,
+            "text": base_text[lo:hi],
+            "attestations": agreed_attestations(base, others, self._collation(db, draft), first, last, hi),
+            "readings": [{"text": base_text[lo:hi]}],
+        }
 
     @staticmethod
     def _decision(reading, reason, actor, execution_ref=None):
@@ -496,8 +649,62 @@ class GoldenEditions:
         if choice.reading and draft["strategy"] == "faithful":
             fail("WITNESS_READING", "This strategy keeps the base reading.")
 
-    def _variants(self, db, draft):
+    def _collation(self, db, draft):
         return self.r.document(db, draft["collation_ref"]) if draft["collation_ref"] else []
+
+    def _variants(self, db, draft):
+        """
+        The variants the editor chooses among, in text order: the collation's, with the readings editors
+        added at them after the witnesses' own, and the sites editors added where the witnesses agree, the
+        base's words first. Each keeps its decision under its stable `site` (the collation's number for the
+        variant, or the added site's id); its `variant_id` is its place in this order, as readers count.
+        """
+        variants = self._collation(db, draft)
+        if not draft.get("added_readings"):
+            return [variant | {"site": str(variant["variant_id"])} for variant in variants]
+        own = {}
+        for item in draft["added_readings"]:
+            own.setdefault(item["site"], []).append(
+                {
+                    "text": item["text"],
+                    "attestations": [],
+                    "added": {key: item[key] for key in ("reading_id", "actor", "added_at")},
+                }
+            )
+        sites = [
+            variant
+            | {
+                "site": str(variant["variant_id"]),
+                "readings": variant["readings"] + own.get(str(variant["variant_id"]), []),
+            }
+            for variant in variants
+        ] + [
+            {
+                "variant_id": 0,
+                "start": site["start"],
+                "end": site["end"],
+                "readings": [
+                    {"text": site["text"], "attestations": [dict(a) for a in site["attestations"]]},
+                    *own.get(site["site"], []),
+                ],
+                "site": site["site"],
+            }
+            for site in draft.get("added_sites", [])
+        ]
+        sites.sort(key=lambda variant: (variant["start"], variant["end"]))
+        for place, variant in enumerate(sites, 1):
+            variant["variant_id"] = place
+        return sites
+
+    @staticmethod
+    def _decided(draft, variants):
+        """The recorded decisions by each variant's place, as the edition text and its evidence count them."""
+        decisions = draft["decisions"]
+        return {
+            str(variant["variant_id"]): decisions[variant["site"]]
+            for variant in variants
+            if variant["site"] in decisions
+        }
 
     def window(self, draft_id, offset=0, variant_id=None, page=None):
         with self.r.connection() as db:
@@ -507,7 +714,7 @@ class GoldenEditions:
             base = self._base(draft)
             base_text = self.r.content(db, base["text_ref"]).decode()
             variants = self._variants(db, draft)
-            text, mapped = edition_text(base_text, variants, draft["decisions"])
+            text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
             if variant_id is not None:
                 if not 1 <= variant_id <= len(mapped):
                     fail("VARIANT_NOT_FOUND", "That variant is unavailable.", 404)
@@ -529,9 +736,9 @@ class GoldenEditions:
             selected = passage_variants(mapped, start, end, len(text))
             manifest, _ = self.w.manifest(db, draft["source_version_id"])
             discussion_start = [s.source_start for s in manifest.segments]
-            issues = _review_issues(draft)
+            issues = _review_issues(draft, variants)
             for variant in selected:
-                decision = draft["decisions"].get(str(variant["variant_id"]))
+                decision = draft["decisions"].get(variant["site"])
                 variant["decision"] = {**decision} if decision else None
                 variant.update(
                     _variant_state(variant["variant_id"], variant["decision"], variant["readings"], issues)
@@ -549,7 +756,8 @@ class GoldenEditions:
                 self.s,
                 draft.get("project_id"),
                 draft["preparation_id"],
-                {str(variant["variant_id"]): variant["decision"] for variant in selected},
+                {variant["site"]: variant["decision"] for variant in selected},
+                readings=[r["added"] for variant in selected for r in variant["readings"] if "added" in r],
             )
             return {
                 "text": text[start:end],
@@ -575,12 +783,13 @@ class GoldenEditions:
                 return None
             base_text = self.r.content(db, self._base(draft)["text_ref"]).decode()
             decisions = draft["decisions"]
-            text, mapped = edition_text(base_text, self._variants(db, draft), decisions)
-            issues = _review_issues(draft)
+            variants = self._variants(db, draft)
+            text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
+            issues = _review_issues(draft, variants)
             open_ids = [
                 site["variant_id"]
                 for site in mapped
-                if str(site["variant_id"]) not in decisions or site["variant_id"] in issues
+                if site["site"] not in decisions or site["variant_id"] in issues
             ]
             if variant_id is None and before > 0:
                 variant_id = next(
@@ -600,9 +809,8 @@ class GoldenEditions:
             if variant_id is None:
                 return view
             site = mapped[variant_id - 1]
-            decision = decisions.get(str(variant_id))
+            decision = decisions.get(site["site"])
             decision = {**decision} if decision else None
-            name_golden(self.s, draft.get("project_id"), draft["preparation_id"], {str(variant_id): decision})
             starts = _page_starts(text, [(item["start"], item["end"]) for item in mapped])
             witnesses = {item["witness_id"]: item for item in draft["witnesses"]}
             readings = [
@@ -613,11 +821,20 @@ class GoldenEditions:
                         for a in reading["attestations"]
                     ],
                 }
+                | ({"added": {**reading["added"]}} if "added" in reading else {})
                 for reading in site["readings"]
             ]
+            name_golden(
+                self.s,
+                draft.get("project_id"),
+                draft["preparation_id"],
+                {site["site"]: decision},
+                readings=[reading["added"] for reading in readings if "added" in reading],
+            )
             return view | {
                 "variant": {
                     "variant_id": variant_id,
+                    "site": site["site"],
                     "reading": site["reading"],
                     "readings": readings,
                     "decision": decision,
@@ -638,8 +855,25 @@ class GoldenEditions:
             segment = self.w.segment(db, edition.text_version_id, segment_id)
             evidence = source_evidence(self.w, db, source, segment)
         if evidence:
-            decisions = {str(variant["variant_id"]): variant["decision"] for variant in evidence["variants"]}
-            name_golden(self.s, edition.project_id, evidence["preparation_id"], decisions, evidence["review"])
+            # Frozen before editors could add sites, a variant's site is the collation's number for it.
+            decisions = {
+                variant.get("site", str(variant["variant_id"])): variant["decision"]
+                for variant in evidence["variants"]
+            }
+            readings = [
+                reading["added"]
+                for variant in evidence["variants"]
+                for reading in variant["readings"]
+                if "added" in reading
+            ]
+            name_golden(
+                self.s,
+                edition.project_id,
+                evidence["preparation_id"],
+                decisions,
+                evidence["review"],
+                readings,
+            )
         return evidence
 
     def _base(self, draft):
@@ -942,15 +1176,20 @@ class GoldenEditions:
 
     def _choose_automatically(self, worker, draft, version):
         with self.r.connection() as db:
-            variants = [
-                v for v in self._variants(db, draft) if str(v["variant_id"]) not in draft["decisions"]
-            ]
+            layout = self._variants(db, draft)
+        variants = [v for v in layout if v["site"] not in draft["decisions"]]
         if draft["strategy"] == "faithful":
             for variant in variants:
-                draft["decisions"][str(variant["variant_id"])] = self._decision(
+                draft["decisions"][variant["site"]] = self._decision(
                     0, "Faithful base strategy.", "edition-policy"
                 )
             return version
+        # The review's findings name each variant by its place now, as the batches do.
+        places = {variant["site"]: variant["variant_id"] for variant in layout}
+        feedback = [
+            item | {"variant_id": places.get(_issue_site(item), item["variant_id"])}
+            for item in draft.get("review_feedback", [])
+        ]
         for start in range(0, len(variants), 24):
             batch = variants[start : start + 24]
             value, execution = self._model(
@@ -968,7 +1207,7 @@ class GoldenEditions:
                     "strategy": draft["strategy"],
                     "witnesses": self._witness_metadata(draft),
                     "variants": self._model_batch(draft, batch),
-                    "review_feedback": draft.get("review_feedback", []),
+                    "review_feedback": feedback,
                 },
                 Choices,
             )
@@ -979,7 +1218,7 @@ class GoldenEditions:
                 self._validate_choice(draft, indexed[choice.variant_id], choice)
                 if choice.reading and not choice.reason.strip():
                     fail("WITNESS_READING", "Departures need an editorial reason.")
-                draft["decisions"][str(choice.variant_id)] = self._decision(
+                draft["decisions"][indexed[choice.variant_id]["site"]] = self._decision(
                     choice.reading, choice.reason, "agent", execution
                 )
             with self.r.transaction() as db:
@@ -995,20 +1234,20 @@ class GoldenEditions:
 
     @staticmethod
     def _review_record(draft, actor, executions):
+        selection = [
+            draft["source_version_id"],
+            draft["collation_ref"],
+            draft["strategy"],
+            draft["decisions"],
+            draft["base_witness_id"],
+            [w["text_ref"] for w in draft["witnesses"]],
+        ]
+        if draft.get("added_readings"):
+            # The readings editors added, and where: what the choices were made among.
+            selection.append([draft.get("added_sites", []), draft["added_readings"]])
         return {
             "actor": actor,
-            "selection_sha256": digest(
-                json_bytes(
-                    [
-                        draft["source_version_id"],
-                        draft["collation_ref"],
-                        draft["strategy"],
-                        draft["decisions"],
-                        draft["base_witness_id"],
-                        [w["text_ref"] for w in draft["witnesses"]],
-                    ]
-                )
-            ),
+            "selection_sha256": digest(json_bytes(selection)),
             "execution_refs": executions,
             "reviewed_at": now(),
         }
@@ -1018,14 +1257,14 @@ class GoldenEditions:
         issues = draft["review_issues"]
         if not issues or draft.get("review_feedback") or not {"choose", "review"} <= set(draft["automatic"]):
             return False
-        rejected = {str(issue["variant_id"]) for issue in issues}
+        rejected = {_issue_site(issue) for issue in issues}
         prior = {key: draft["decisions"].get(key) for key in rejected}
         # Only reconsider decisions made by the reading agent. Work-level issues
         # and choices recorded by editors return to the workbench.
         if any(not choice or not choice.get("execution_ref") for choice in prior.values()):
             return False
         draft["review_feedback"] = [
-            {**issue, "prior_decision": prior[str(issue["variant_id"])]} for issue in issues
+            {**issue, "prior_decision": prior[_issue_site(issue)]} for issue in issues
         ]
         for key in rejected:
             del draft["decisions"][key]
@@ -1038,9 +1277,10 @@ class GoldenEditions:
             variants = self._variants(db, draft)
         if len(draft["decisions"]) != len(variants):
             fail("SOURCE_REVIEW_REQUIRED", "Record a choice at every variant before review.")
+        sites = {variant["variant_id"]: variant["site"] for variant in variants}
         for start in range(0, max(1, len(variants)), 24):
             batch = variants[start : start + 24]
-            decisions = {str(v["variant_id"]): draft["decisions"][str(v["variant_id"])] for v in batch}
+            decisions = {str(v["variant_id"]): draft["decisions"][v["site"]] for v in batch}
             binding = digest(json_bytes([draft["collation_ref"], draft["strategy"], decisions]))
             if binding in draft["review_batches"]:
                 continue
@@ -1065,7 +1305,8 @@ class GoldenEditions:
             )
             if value.issues:
                 draft["review_issues"] = [
-                    issue.model_dump() | {"execution_ref": execution} for issue in value.issues
+                    issue.model_dump() | {"execution_ref": execution, "site": sites.get(issue.variant_id)}
+                    for issue in value.issues
                 ]
             else:
                 draft["review_batches"][binding] = execution
@@ -1119,7 +1360,9 @@ class GoldenEditions:
         ):
             fail("REVISION_CONFLICT", "The project's verified base changed during preparation.", 409)
         base = self.w.version(db, draft["source_version_id"])
-        text, variants = edition_text(base.source_text, self._variants(db, draft), draft["decisions"])
+        layout = self._variants(db, draft)
+        decisions = self._decided(draft, layout)
+        text, variants = edition_text(base.source_text, layout, decisions)
         evidence_ref = self.r.artifact(
             db,
             {
@@ -1132,7 +1375,7 @@ class GoldenEditions:
                 "base_witness_id": draft["base_witness_id"],
                 "witnesses": draft["witnesses"],
                 "variants": variants,
-                "decisions": draft["decisions"],
+                "decisions": decisions,
                 "review": draft["review"],
                 "discussion_edition_id": draft["discussion_edition_id"],
             },

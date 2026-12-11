@@ -168,7 +168,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Collection drafts | `collection-draft-save`, `collection-draft-apply`, `collection-draft-discard`, `collection-draft-copy`, `collection-draft-compare`, `collection-draft-merge`, `collection-checkpoint-recover` |
 | Guidelines presets | `guideline-preset-save`, `guideline-preset-use`, `guideline-preset-import` |
 | Phonetics | `phonetics-edit`, `phonetics-draft-save`, `phonetics-draft-accept`, `phonetics-draft-recover`, `phonetics-candidate-accept`, `phonetics-exceptions-save` |
-| Golden Edition | `golden-edition-create`, `golden-edition-sources-save`, `golden-edition-control`, `golden-reading-save`, `golden-reading-clear` |
+| Golden Edition | `golden-edition-create`, `golden-edition-sources-save`, `golden-edition-control`, `golden-reading-save`, `golden-reading-add`, `golden-reading-clear` |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
 | Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE`, `publication-preview`, `publication-capture`, `publication-render`, `publication-task-create`, `publication-task-control`, `publication-delete`, `publish-reader` |
 | Check publication problems | `publication-problems PROJECT --input FILE` (`PublicationRequest`) |
