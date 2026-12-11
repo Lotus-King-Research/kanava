@@ -1338,10 +1338,13 @@ export class PassageConversation implements ThreadOwner {
     this.doneList.hidden = !!this.filter;
     this.doneGroup.hidden = !done.length || !!this.filter;
     this.overflow.hidden = !this.moreNotes;
-    this.empty.hidden = !!threads.length || !!this.sourceAnchor;
-    this.empty.textContent = this.state?.head
-      ? 'Nothing is open on this passage.'
-      : 'Nothing has been said about this passage yet.';
+    this.empty.hidden = !!threads.length;
+    // A Golden Edition variant's notes are about these words of the source, for everyone preparing the edition.
+    this.empty.textContent = this.sourceAnchor
+      ? 'Nothing has been said about these words yet. A note here stays with them in the source.'
+      : this.state?.head
+        ? 'Nothing is open on this passage.'
+        : 'Nothing has been said about this passage yet.';
     this.standing.textContent = this.standingText();
     this.status.hidden = !this.standing.textContent && this.chips.hidden;
     this.renderWordDraftOffer();

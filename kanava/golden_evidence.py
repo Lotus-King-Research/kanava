@@ -5,7 +5,16 @@ from __future__ import annotations
 from bisect import bisect_right
 
 from .errors import fail
-from .golden_collation import passage_variants
+from .golden_collation import passage_variants, reading_form
+
+
+def place_in(witness, start, end):
+    """
+    Where a reading is in its witness: the page locators its range covers, and whether the witness has a
+    page map at all. Without one, the witness's own locator stands for the whole of it and does not place
+    the reading.
+    """
+    return {"locators": locators_at(witness, start, end), "located": bool(witness.get("locators"))}
 
 
 def locators_at(witness, start, end):
@@ -70,7 +79,7 @@ def source_evidence(workspace, db, source, segment):
                     "attestations": [
                         {
                             **attestation,
-                            "locators": locators_at(
+                            **place_in(
                                 witnesses[attestation["witness_id"]], attestation["start"], attestation["end"]
                             ),
                         }
@@ -80,7 +89,15 @@ def source_evidence(workspace, db, source, segment):
             )
         discussion = discussion_target(base.segments, starts, variant["base_start"], variant["base_end"])
         discussion["notes"] = discussion_notes(repo, db, edition_id, discussion)
-        comparison.append({**variant, "readings": readings, "decision": decision, "discussion": discussion})
+        comparison.append(
+            {
+                **variant,
+                "readings": readings,
+                "decision": decision,
+                "discussion": discussion,
+                "form": reading_form(variant["readings"]),
+            }
+        )
     relevant = {
         a["witness_id"]
         for variant in comparison

@@ -44,10 +44,13 @@ export class FloatingPanel {
   private position = () => {
     if (!this.open) return;
     const r = this.trigger.getBoundingClientRect(),
-      w = this.body.offsetWidth;
+      w = this.body.offsetWidth,
+      h = this.body.offsetHeight;
     this.body.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    // Under its control; above it when there is no room under it, so a control at the foot stays in view.
+    const above = r.bottom + 8 + h > innerHeight - 8 && r.top - 8 - h >= 8;
     this.body.style.top =
-      Math.min(r.bottom + 8, Math.max(8, innerHeight - this.body.offsetHeight - 8)) + 'px';
+      (above ? r.top - 8 - h : Math.min(r.bottom + 8, Math.max(8, innerHeight - h - 8))) + 'px';
   };
   private outside = (event: PointerEvent) => {
     if (!this.body.contains(event.target as Node) && !this.trigger.contains(event.target as Node))

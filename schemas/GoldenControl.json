@@ -1,5 +1,6 @@
 {
   "additionalProperties": false,
+  "description": "Steer the preparation. `accept` at choosing keeps the base reading at every open variant as one step\n(a batch); `withdraw_batch` takes back the readings that step recorded and are still as it left them,\nand returns to choosing.",
   "properties": {
     "expected_version": {
       "title": "Expected Version",
@@ -11,7 +12,8 @@
         "pause",
         "accept",
         "configure",
-        "recollate"
+        "recollate",
+        "withdraw_batch"
       ],
       "title": "Action",
       "type": "string"

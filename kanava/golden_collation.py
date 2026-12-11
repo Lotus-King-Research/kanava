@@ -13,8 +13,27 @@ from .errors import fail
 # Delimiters, page labels and whitespace are evidence in the retained sources.
 # Only lexical syllables participate in alignment.
 SYLLABLE = re.compile(r"ༀ|[\u0f40-\u0f6c\u0f71-\u0fbc]+")
+LETTER = re.compile(r"[\u0f40-\u0f6c\u0f71-\u0fbc]")
 PROFILE = "tibetan-syllables-nfc/2"
 LEGACY_PROFILE = "tibetan-syllables-nfc/1"
+
+
+def reading_form(readings: list[dict]) -> str | None:
+    """
+    How the readings at a variant differ when they spell the very same letters: "encoding" (ༀ against ཨོཾ,
+    the same syllable written with other code points), "spacing" (only a space differs, as after a
+    visarga) or "division" (the syllables are divided differently, a tsheg added or left out). None when
+    the letters themselves differ. The readings stay separate either way: which form the edition prints
+    is still the editor's choice.
+    """
+    forms = [unicodedata.normalize("NFC", reading["text"]).replace("ༀ", "ཨོཾ") for reading in readings]
+    if len(forms) < 2 or len({"".join(LETTER.findall(form)) for form in forms}) > 1:
+        return None
+    if len(set(forms)) == 1:
+        return "encoding"
+    if len({re.sub(r"\s+", "", form) for form in forms}) == 1:
+        return "spacing"
+    return "division"
 
 
 @dataclass(frozen=True)

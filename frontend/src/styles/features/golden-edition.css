@@ -107,6 +107,15 @@
     font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
   }
+  /* The folio is also the way to any page or variant by its number. */
+  .golden-folio-button { min-block-size: 0; padding: var(--space-1) var(--space-2); color: inherit; font: inherit; }
+  .golden-folio-button:hover { color: var(--ink); }
+  /* Laid out only while open: a closed popover keeps the browser's display: none. */
+  .golden-goto:popover-open { display: grid; gap: var(--space-3); }
+  .golden-goto-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-2); }
+  .golden-goto-row .field { margin: 0; }
+  .golden-goto-message { margin: 0; font-size: var(--text-sm); }
+  .golden-goto-message:empty { display: none; }
   .golden-legend {
     display: flex;
     grid-area: legend;
@@ -130,8 +139,13 @@
   .golden-key-swatch .golden-highlight { display: block; block-size: var(--space-3); }
   .golden-key-swatch .golden-mark[data-gap=true] { font-size: var(--text-lg); }
   .golden-desk .golden-variant-panel { min-inline-size: 0; }
-  .golden-variant-heading { font-variant-numeric: tabular-nums; line-height: calc(var(--text-bo-sm) * var(--leading-bo)); }
-  .golden-variant-heading[lang=bo] { font-family: var(--font-tibetan); font-size: var(--text-bo-sm); font-weight: 400; }
+  .golden-variant-heading { font-variant-numeric: tabular-nums; }
+  /* The inspector's context line: the variant's mark as the text draws it, then where it stands. */
+  .golden-variant-state { display: flex; align-items: center; gap: var(--space-2); }
+  .golden-variant-state[data-open=true] { color: var(--ink); }
+  .golden-variant-state .golden-key-swatch { inline-size: var(--space-4); }
+  .golden-variant-state .golden-highlight { block-size: var(--space-2); }
+  .golden-variant-heading[lang=bo] { font-family: var(--font-tibetan); font-size: var(--text-bo-sm); font-weight: 400; line-height: calc(var(--text-bo-sm) * var(--leading-bo)); }
   .golden-sheet-close { display: none; }
   .golden-decision .field { min-inline-size: 0; margin: 0 0 var(--space-2); }
   .golden-decision :is(input, select) { inline-size: 100%; min-inline-size: 0; }
@@ -190,6 +204,8 @@
     background: radial-gradient(circle closest-side, var(--accent-text) 50%, transparent 58%);
   }
   .golden-reading-text { min-inline-size: 0; }
+  /* The syllables a reading does not share with the others, marked as on the Choose view's tiles. */
+  .golden-reading-differs { background: linear-gradient(var(--accent-text), var(--accent-text)) 0 82% / 100% var(--indicator) no-repeat; }
   .golden-reading-omitted { color: var(--muted); font-style: italic; }
   .golden-reading-sources { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--ink); font-size: var(--text-sm); list-style: none; }
   .golden-source-hidden { color: var(--muted); }
@@ -206,6 +222,8 @@
     visibility: visible;
     transition-delay: var(--reveal-delay);
   }
+  /* Once open it stays open while the pointer is over the list (golden_edition.ts readingCards). */
+  .golden-reading[data-unfolded=true] .golden-source-more { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
   .golden-source-detail {
     display: flex;
     flex-wrap: wrap;
@@ -224,6 +242,11 @@
   @media (hover: none) {
     .golden-source-more { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
   }
+  /* A mark for missing text is a sliver; to a fingertip its target reaches past it on every side. */
+  @media (pointer: coarse) {
+    .golden-mark[data-gap=true] { position: relative; }
+    .golden-mark[data-gap=true]::after { content: ''; position: absolute; inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)); }
+  }
   .golden-witness-popover .golden-witness-filter { padding: 0; border: 0; }
   .golden-witness-popover .golden-actions { flex-direction: column; align-items: stretch; gap: var(--space-2); }
   .golden-witness-popover .field { margin: 0; }
@@ -232,58 +255,104 @@
   .golden-nobreak { white-space: nowrap; }
   .golden-mark { cursor: pointer; }
   /* A highlight is drawn, not filled: Tibetan's font box is far taller than its line, so a plain background would
-     cover the lines above and below. The mark's layers sit on the letters' own band: its fill, an outline when
-     selected or hovered, a dotted rule when it needs review and a dashed top edge when only hidden witnesses
-     support the chosen reading. */
+     cover the lines above and below. The mark's layers sit on the letters' own band. Where a variant stands is told
+     twice, by its wash and by the rule under its letters: amber and a solid accent rule while it needs the editor,
+     a quiet neutral band and a hairline once its reading is recorded. The variant the inspector shows is filled with
+     the accent and boxed, so it stands out among any number of marks; a dot marks a change not yet recorded, and a
+     dashed top edge a chosen reading that only hidden witnesses support. */
   .golden-highlight {
-    --mark: var(--variant-quiet);
-    --mark-edge: transparent;
+    --mark: transparent;
     --mark-rule: transparent;
+    --mark-rule-size: var(--focus-ring);
+    --mark-edge: transparent;
+    --mark-edge-size: var(--focus-ring);
     --mark-dash: transparent;
+    --mark-dot: transparent;
     --mark-band: 64%;
     --mark-top: 18%;
     --mark-bottom: 82%;
     box-decoration-break: clone;
     background:
+      radial-gradient(circle closest-side, var(--mark-dot) 90%, transparent) 100% 0 / .34em .34em no-repeat,
       repeating-linear-gradient(90deg, var(--mark-dash) 0 .2em, transparent .2em .32em) 0 var(--mark-top) / 100% 1px no-repeat,
-      repeating-linear-gradient(90deg, var(--mark-rule) 0 1px, transparent 1px .14em) 0 var(--mark-bottom) / 100% 1px no-repeat,
-      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-top) / 100% 1px no-repeat,
-      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-bottom) / 100% 1px no-repeat,
-      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 50% / 1px var(--mark-band) no-repeat,
-      linear-gradient(var(--mark-edge), var(--mark-edge)) 100% 50% / 1px var(--mark-band) no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-top) / 100% var(--mark-edge-size) no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-bottom) / 100% var(--mark-edge-size) no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 50% / var(--mark-edge-size) var(--mark-band) no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 100% 50% / var(--mark-edge-size) var(--mark-band) no-repeat,
+      linear-gradient(var(--mark-rule), var(--mark-rule)) 0 var(--mark-bottom) / 100% var(--mark-rule-size) no-repeat,
       linear-gradient(var(--mark), var(--mark)) 0 50% / 100% var(--mark-band) no-repeat;
   }
   .golden-key-swatch .golden-highlight { --mark-band: 100%; --mark-top: 0%; --mark-bottom: 100%; }
-  .golden-mark[data-density='0'] .golden-highlight { --mark: transparent; }
-  .golden-mark[data-density='2'] .golden-highlight { --mark: var(--variant-middle); }
-  .golden-mark[data-density='3'] .golden-highlight { --mark: var(--variant-dense); }
-  .golden-mark[data-open='true'] .golden-highlight { --mark-rule: var(--accent-text); }
+  .golden-mark[data-open='true'] .golden-highlight { --mark: var(--variant-open); --mark-rule: var(--accent-text); }
+  .golden-mark[data-open='false'] .golden-highlight { --mark: var(--variant-recorded); --mark-rule: var(--muted); --mark-rule-size: 1px; }
+  .golden-mark[data-draft='true'] .golden-highlight { --mark-dot: var(--accent-text); }
   .golden-mark[data-hidden-support='true'] .golden-highlight { --mark-dash: var(--accent-text); }
-  .golden-mark:not([aria-pressed='true']):hover .golden-highlight { --mark-edge: var(--border); }
-  .golden-mark:is([aria-pressed='true'], [data-selected='true']) .golden-highlight { --mark-edge: var(--accent-text); }
-  .golden-mark[data-gap='true'][aria-pressed='true'] { outline: 1px solid var(--accent-text); }
+  .golden-mark:not([aria-current='true'], [data-selected='true']):hover .golden-highlight { --mark-edge: var(--border); --mark-edge-size: 1px; }
   .golden-mark:focus-visible { outline: none; }
-  .golden-mark:focus-visible .golden-highlight { --mark-edge: var(--accent-text); --mark: var(--selected); }
+  .golden-mark:not([aria-current='true']):focus-visible .golden-highlight { --mark-edge: var(--ink); }
+  .golden-mark:is([aria-current='true'], [data-selected='true']) .golden-highlight {
+    --mark: var(--variant-selected);
+    --mark-edge: var(--accent-text);
+    --mark-edge-size: calc(var(--focus-ring) * 1.5);
+    --mark-rule: transparent;
+  }
+  /* Text only other witnesses have: a corner where it would stand, in the same colours as the marks. */
   .golden-mark[data-gap='true'] {
     display: inline-block;
-    inline-size: .35em;
-    min-block-size: .55em;
-    border: 0;
-    border-inline-start: 1px solid var(--accent-text);
-    border-block-end: 1px solid var(--accent-text);
+    inline-size: .5em;
+    min-block-size: .7em;
+    border: 0 solid var(--accent-text);
+    border-inline-start-width: var(--focus-ring);
+    border-block-end-width: var(--focus-ring);
     border-radius: 0;
-    background: transparent;
+    background: var(--variant-open);
   }
+  .golden-mark[data-gap='true'][data-open='false'] { border-color: var(--muted); border-inline-start-width: 1px; border-block-end-width: 1px; background: var(--variant-recorded); }
+  .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true']) { border-width: var(--focus-ring); border-color: var(--accent-text); background: var(--variant-selected); }
+  .golden-mark[data-gap='true'][data-draft='true'] { background-image: radial-gradient(circle closest-side, var(--accent-text) 90%, transparent); background-position: 100% 0; background-size: .3em .3em; background-repeat: no-repeat; }
   .golden-mark[data-gap='true'][data-hidden-support='true'] { border-block-start: 1px dashed var(--accent-text); }
+  .golden-mark[data-gap='true']:not([aria-current='true']):focus-visible { outline: var(--focus-ring) solid var(--ink); }
+  /* Where the inspector's variant is on the page: a bar in the margin beside its lines, which moves with it. */
+  .golden-reader { position: relative; }
+  .golden-current-line {
+    position: absolute;
+    inset-block-start: var(--line-top, 0);
+    /* Inside the page's own margin, which the scrolling body keeps at every width. */
+    inset-inline-start: calc(-1 * var(--space-2));
+    inline-size: calc(var(--focus-ring) * 1.5);
+    block-size: var(--line-height, 0);
+    background: var(--accent-text);
+    pointer-events: none;
+    transition: inset-block-start var(--motion-base) var(--motion-curve), block-size var(--motion-base) var(--motion-curve);
+  }
   .golden-error { color: var(--ink); border-inline-start: 1px solid var(--accent-text); padding-inline-start: var(--space-2); }
+  /* Above the readings: what review found here, and how readings that spell the same letters differ. */
+  .golden-review-issue, .golden-form-note { margin: 0 0 var(--space-3); font-size: var(--text-sm); }
+  .golden-review-issue { border-inline-start-width: var(--focus-ring); }
+  /* A change not recorded yet stays, across reloads, until it is recorded or discarded here. */
+  .golden-unsaved {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-block-end: var(--space-2);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+    border-inline-start: var(--focus-ring) solid var(--accent-text);
+    background: var(--raised);
+    font-size: var(--text-sm);
+  }
+  .golden-unsaved-text { color: var(--ink); }
+  .golden-discard { min-block-size: 0; }
+  /* The witness filter says when it hides any witness. */
+  .golden-view-controls > button[data-filtered=true] { color: var(--ink); border-color: var(--accent-text); }
   .golden-issue { white-space: normal; text-align: start; overflow-wrap: anywhere; }
   .golden-source-link { justify-self: start; font-size: var(--text-sm); }
 
-  /* The Text view's header needs about 72 interface ems on one line (title, views, witnesses, legend, progress and
-     Close). Narrower, at any interface text size and in every view, the views and controls take a second line under
-     the title. */
+  /* The Text view's header needs about 86 interface ems on one line (title, views, witnesses, legend, progress, Next
+     to review and Close). Narrower, at any interface text size and in every view, the views and controls take a second
+     line under the title, which keeps its whole name. */
   .fullscreen-view[data-view=golden] { container: golden-place / inline-size; }
-  @container golden-place (width < 72em) {
+  @container golden-place (width < 86em) {
     .fullscreen-header:has(.segmented:not([hidden])) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
@@ -295,6 +364,14 @@
     .fullscreen-header:has(.segmented:not([hidden])) .pane-actions > .icon-control { grid-column: 2; grid-row: 1; }
     .golden-view-activity { flex-wrap: wrap; }
   }
+  /* On one line, the views follow the title in every view, so the switcher never moves under the pointer when the
+     view changes; the Text view's own controls and progress sit at the far end, by Close. */
+  @container golden-place (width >= 86em) {
+    .fullscreen-header:has(.segmented:not([hidden])) .pane-heading { flex: none; }
+    .fullscreen-header:has(.segmented:not([hidden])) .pane-actions { flex: 1; margin-inline-start: var(--space-6); }
+    .golden-view-bar { flex: 1; }
+    .golden-view-controls { margin-inline-start: auto; }
+  }
   /* Narrower still, each step's choice goes under its name. */
   @container golden-place (width < 44em) {
     .golden-stage { grid-template-columns: var(--space-6) minmax(0, 1fr); }
@@ -303,11 +380,20 @@
 
   @media (width < 900px) {
     .golden-split, .golden-witness-fields { grid-template-columns: minmax(0, 1fr); }
-    .golden-canvas { grid-template-columns: var(--control-md) minmax(0, 1fr) var(--control-md); }
-    .golden-document-body { padding: var(--space-4) var(--space-2); }
+    /* The page turns go under the page, either side of the folio and as large as the Choose view's buttons: the text
+       takes the whole width, and the inspector's sheet stops above them, so turning stays in reach while it is open. */
+    .golden-canvas {
+      --golden-foot: calc(var(--control-lg) + var(--space-1));
+      grid-template-areas: "legend legend legend" "text text text" "previous folio next";
+      grid-template-columns: var(--golden-foot) minmax(0, 1fr) var(--golden-foot);
+      grid-template-rows: auto minmax(0, 1fr) var(--golden-foot);
+    }
+    .golden-canvas > .golden-turn { block-size: var(--golden-foot); }
+    .golden-folio { align-self: center; padding-block: 0; }
+    .golden-document-body { padding: var(--space-4) var(--space-3); }
     .golden-desk .golden-variant-panel {
       position: absolute;
-      inset-block: 0;
+      inset-block: 0 calc(var(--control-lg) + var(--space-1));
       inset-inline-end: 0;
       z-index: var(--layer-pane);
       max-inline-size: 90vw;

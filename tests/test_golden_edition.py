@@ -336,6 +336,9 @@ def test_text_pages_keep_their_numbers_and_contents(tmp_path):
     assert api(client, "GET", route + "/text?offset=" + str(middle["start"] + 9)) == middle
     last = pages[-1]["variants"][-1]["variant_id"]
     assert api(client, "GET", route + "/text?variant_id=" + str(last)) == pages[-1]
+    # A page asked for by its number, as the folio counts them.
+    assert api(client, "GET", route + "/text?page=2") == pages[1]
+    assert client.get("/api" + route + "/text?page=" + str(len(pages) + 1)).status_code == 422
 
 
 def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
@@ -381,6 +384,9 @@ def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
     )
     # Past the last open variant the walk wraps to the first open one; a decided variant is passed over.
     assert api(client, "GET", route + "/variant?after=4")["variant"]["variant_id"] == 2
+    # Backwards, the last open variant before the one given, wrapping round to the end.
+    assert api(client, "GET", route + "/variant?before=4")["variant"]["variant_id"] == 3
+    assert api(client, "GET", route + "/variant?before=2")["variant"]["variant_id"] == 4
     assert api(client, "GET", route + "/variant?variant_id=1")["variant"]["decision"]["reading"] == 0
     missing = client.get("/api" + route + "/variant?variant_id=9")
     assert missing.status_code == 404
@@ -414,3 +420,137 @@ def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
         )
     done = api(client, "GET", route + "/variant")
     assert (done["variant"], done["open_count"], done["decision_count"]) == (None, 0, 4)
+
+
+def test_pages_never_open_inside_a_variant():
+    from kanava.golden import _page_starts
+
+    text = "༄༅། །" + "བཀྲ་ཤིས་བདེ་ལེགས། །ཕུན་སུམ་ཚོགས། " * 200
+    boundary = _page_starts(text)[1]
+    # A variant across the page's natural end holds the page open to the variant's end, and no further
+    # than the next syllable.
+    site = (boundary - 6, boundary + 30)
+    starts = _page_starts(text, [site])
+    assert not [start for start in starts if site[0] < start < site[1]]
+    assert site[1] <= starts[1] < site[1] + 12
+    # A variant that ends where the page ends, or opens there, leaves the page as it was.
+    assert _page_starts(text, [(boundary - 6, boundary)])[1] == boundary
+    assert _page_starts(text, [(boundary, boundary + 12)])[1] == boundary
+    # Variants that follow one another hold the page open through all of them; an insertion holds nothing.
+    chain = [(boundary - 6, boundary + 10), (boundary + 10, boundary + 40), (boundary + 3, boundary + 3)]
+    held = _page_starts(text, chain)
+    assert not [start for start in held for low, high in chain if low < start < high]
+    assert held[1] >= boundary + 40
+
+
+def test_readings_that_spell_the_same_letters_say_how_they_differ():
+    from kanava.golden_collation import reading_form
+
+    def form(*texts):
+        return reading_form([{"text": text} for text in texts])
+
+    assert form("ༀ", "ཨོཾ") == "encoding"
+    assert form("ཧཿ ཨ", "ཧཿཨ") == "spacing"
+    assert form("གཡངས་", "གཡང་ས་") == "division"
+    assert form("ཕྱྭ་པ", "ཕྱ་པ") is None
+    assert form("ཀ་", "") is None
+    assert form("ཀ་") is None
+
+
+def test_each_variant_keeps_its_own_state_and_a_kept_base_step_can_be_taken_back(tmp_path, monkeypatch):
+    app = create_app(tmp_path, enable_workers=False)
+    services = app.state.services
+    client = TestClient(app, base_url="http://localhost")
+    view = api(client, "POST", "/golden-editions", payload([]), "state")
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, services, route, view, action)
+    assert view["stage"] == "choose" and view["last_batch"] is None
+
+    def choose(variant_id, reading, reason):
+        body = {
+            "expected_version": view["entity_version"],
+            "variant_id": variant_id,
+            "reading": reading,
+            "reason": reason,
+        }
+        return api(client, "PUT", route + "/reading", body)
+
+    def control(action):
+        return api(
+            client, "POST", route + "/control", {"expected_version": view["entity_version"], "action": action}
+        )
+
+    def variants():
+        return {v["variant_id"]: v for v in api(client, "GET", route + "/text")["variants"]}
+
+    # A recorded reading no longer needs the editor; the open variants still do, before any review.
+    view = choose(2, 1, "Attested in Beijing.")
+    assert {k: v["needs_review"] for k, v in variants().items()} == {1: True, 2: False, 3: True, 4: True}
+    assert api(client, "GET", route + "/variant?variant_id=2")["variant"]["needs_review"] is False
+
+    # Keeping the base at the rest is one step, and taking it back leaves the editor's own readings alone,
+    # including one recorded over a kept reading since.
+    view = control("accept")
+    assert view["stage"] == "review" and view["decision_count"] == 4
+    assert (view["last_batch"]["count"], view["last_batch"]["remaining"]) == (3, 3)
+    assert view["last_batch"]["actor"] == "local-user"
+    view = choose(3, 0, "Checked against the print.")
+    assert view["last_batch"]["remaining"] == 2
+    view = control("withdraw_batch")
+    assert (view["stage"], view["state"], view["decision_count"], view["last_batch"]) == (
+        "choose",
+        "paused",
+        2,
+        None,
+    )
+    assert {k: v["needs_review"] for k, v in variants().items()} == {1: True, 2: False, 3: False, 4: True}
+    refused = client.post(
+        "/api" + route + "/control",
+        json={"expected_version": view["entity_version"], "action": "withdraw_batch"},
+        headers={"x-kanava-client": "test-editor", "x-operation-id": uuid4().hex},
+    )
+    assert refused.status_code == 409
+
+    # A review finding marks its own variant; settling one leaves the other finding with its variant.
+    def review(_worker, _draft, role, _instructions, _context, _output):
+        with services.workspace.repo.transaction() as db:
+            ref = services.workspace.repo.artifact(db, {"role": role})
+        issues = [
+            {"variant_id": 1, "reason": "Check the spelling."},
+            {"variant_id": 4, "reason": "Check the witness."},
+        ]
+        return ReviewedBatch(issues=issues), ref
+
+    monkeypatch.setattr(services.golden, "_model", review)
+    view = control("accept")
+    view = control("run")
+    assert services.pipeline.run_next()
+    view = api(client, "GET", route)
+    assert view["state"] == "blocked"
+    flagged = {k: (v["needs_review"], v["review_issue"]) for k, v in variants().items()}
+    assert flagged == {
+        1: (True, "Check the spelling."),
+        2: (False, None),
+        3: (False, None),
+        4: (True, "Check the witness."),
+    }
+    view = choose(1, 0, "Spelling checked.")
+    assert [k for k, v in variants().items() if v["needs_review"]] == [4]
+    assert [issue["variant_id"] for issue in view["review_issues"]] == [4]
+    assert (
+        api(client, "GET", route + "/variant?variant_id=4")["variant"]["review_issue"] == "Check the witness."
+    )
+
+
+def test_a_witness_without_a_page_map_says_so_rather_than_seem_to_place_the_reading():
+    from kanava.golden_evidence import place_in
+
+    mapped = {
+        "locator": "vol. 1",
+        "locators": [{"start": 0, "locator": "f. 1a"}, {"start": 10, "locator": "f. 1b"}],
+    }
+    assert place_in(mapped, 12, 14) == {"locators": ["f. 1b"], "located": True}
+    assert place_in(mapped, 8, 12) == {"locators": ["f. 1a", "f. 1b"], "located": True}
+    assert place_in({"locator": "vol. 1"}, 12, 14) == {"locators": ["vol. 1"], "located": False}
+    assert place_in({}, 12, 14) == {"locators": [], "located": False}
