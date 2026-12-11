@@ -209,7 +209,7 @@ export async function api<T>(
   return response.json() as Promise<T>;
 }
 let signedOut: 'no' | 'asking' | 'told' = 'no';
-/** A hosted request was refused because the sign-in ended (it lasts seven days; signing out elsewhere ends it too). Asks
+/** A hosted request was refused because the sign-in ended (30 days unused; signing out elsewhere ends it too). Asks
  * once to sign in again, then keeps a notice with the same action. Text not saved yet stays in this browser's recovery
  * store, which offers it back after signing in, at the same place (#401). */
 export function sessionEnded() {

@@ -181,7 +181,7 @@ Pages are put together from one kit (`frontend/src/page_kit.ts`, `actionBar`, `a
 
 ## Saving and recovery
 
-Every edit saves itself and waits for the library's acknowledgement. A failed save of a translation, note, word boundaries or form is kept in this browser and offered back; the bar says **Not saved** until a save succeeds. A passage changed in another window shows both versions to compare. Each window holds its own recovery identity (a Web Lock), so two open windows never overwrite each other's unsaved work; a new window can take over the identity, and the recovery, of one that has closed. Hosted, a request refused because the sign-in has ended says so once (**Signed out**) and offers **Sign in again**; signing in returns the window to the same place, where what was not saved is offered back. Undo stays the safety net.
+Every edit saves itself and waits for the library's acknowledgement. A failed save of a translation, note, word boundaries or form is kept in this browser and offered back; the bar says **Not saved** until a save succeeds. A passage changed in another window shows both versions to compare. Each window holds its own recovery identity (a Web Lock), so two open windows never overwrite each other's unsaved work; a new window can take over the identity, and the recovery, of one that has closed. Hosted, a sign-in lasts as long as it is used and ends only after 30 days unused; a request refused because the sign-in has ended says so once (**Signed out**) and offers **Sign in again**; signing in returns the window to the same place, where what was not saved is offered back. Undo stays the safety net.
 
 ## One name for one thing
 
