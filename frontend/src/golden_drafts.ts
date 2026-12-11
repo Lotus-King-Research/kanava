@@ -8,6 +8,8 @@ export interface ReadingDraft {
 }
 interface Site {
   variant_id: number;
+  /** The variant's stable key: its place (`variant_id`) moves on when an editor adds a variant before it. */
+  site?: string;
   /** The edition's reading at the variant now. */
   reading: number;
   decision: {reading: number; reason: string} | null;
@@ -16,8 +18,10 @@ interface Site {
 /** Changes not yet recorded, by variant, kept in this browser per account and preparation: another variant, a turned
  * page, the other view, Close or a reload never loses them, and the Text view and the Deck share them. Each change is
  * written at once and merged into what is stored, so two windows never wipe each other's drafts. Recording a reading
- * at the variant clears its draft. */
+ * at the variant clears its draft. A draft is kept under the variant's site, which stays when added variants renumber
+ * the ones after them (a collation variant's site is its first number, so older drafts still find it). */
 const key = (preparation: string) => 'golden-drafts:' + preparation;
+const siteKey = (site: Pick<Site, 'variant_id' | 'site'>) => site.site ?? String(site.variant_id);
 
 function stored(preparation: string): Record<string, ReadingDraft> {
   try {
@@ -34,8 +38,11 @@ const valid = (draft: ReadingDraft | undefined) =>
     ? draft
     : undefined;
 
-export function readingDraft(preparation: string, variant: number): ReadingDraft | undefined {
-  return valid(stored(preparation)[String(variant)]);
+export function readingDraft(
+  preparation: string,
+  site: Pick<Site, 'variant_id' | 'site'>
+): ReadingDraft | undefined {
+  return valid(stored(preparation)[siteKey(site)]);
 }
 
 /** The reason the editor would record with `reading`: what they wrote for it, else the recorded reason when it is the
@@ -55,7 +62,7 @@ export function pendingChange(site: Site, draft: ReadingDraft | undefined) {
 /** Keeps the editor's pick and reason at a variant. A draft that holds nothing beyond what is recorded is removed. */
 export function keepDraft(preparation: string, site: Site, reading: number, reason?: string) {
   const all = stored(preparation),
-    id = String(site.variant_id);
+    id = siteKey(site);
   const draft: ReadingDraft = {reading, reasons: {...(valid(all[id])?.reasons ?? {})}};
   if (reason !== undefined) draft.reasons[String(reading)] = reason;
   // Reasons equal to what is recorded (or empty where nothing is) add nothing.
@@ -68,10 +75,11 @@ export function keepDraft(preparation: string, site: Site, reading: number, reas
 }
 
 /** Drops the draft at a variant: once its reading is recorded, or when the editor discards it. */
-export function clearDraft(preparation: string, variant: number) {
-  const all = stored(preparation);
-  if (!(String(variant) in all)) return;
-  delete all[String(variant)];
+export function clearDraft(preparation: string, site: Pick<Site, 'variant_id' | 'site'>) {
+  const all = stored(preparation),
+    id = siteKey(site);
+  if (!(id in all)) return;
+  delete all[id];
   write(preparation, all);
 }
 
@@ -79,9 +87,7 @@ export function clearDraft(preparation: string, variant: number) {
 export function pendingVariants(preparation: string, sites: readonly Site[]) {
   const all = stored(preparation);
   return new Set(
-    sites
-      .filter(site => pendingChange(site, valid(all[String(site.variant_id)])))
-      .map(site => site.variant_id)
+    sites.filter(site => pendingChange(site, valid(all[siteKey(site)]))).map(site => site.variant_id)
   );
 }
 

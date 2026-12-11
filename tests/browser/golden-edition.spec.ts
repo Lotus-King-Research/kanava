@@ -474,3 +474,154 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(reader).toContainText(addition);
   await returnToLibrary();
 });
+
+test('Golden Edition takes a reading of one’s own where the witnesses agree and at a variant', async ({
+  page
+}) => {
+  const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n';
+  const agreed = 'གནས་ལུགས་འདི་ལས། སྣང་བ་མཐའ་དག་རང་གྲོལ། ';
+  const headers = () => ({'x-kanava-client': 'golden-workbench-test', 'x-operation-id': randomUUID()});
+  const start = await page.request.post('/api/golden-editions', {
+    headers: headers(),
+    data: {
+      title: 'Readings of one’s own',
+      automatic: [],
+      base_witness_id: 'base',
+      witnesses: [
+        {witness_id: 'base', name: 'Base witness', text: title + 'རིག་པའི་རང་བཞིན། ' + agreed},
+        {witness_id: 'other', name: 'Other witness', text: title + 'རིག་པའི་ངོ་བོ། ' + agreed}
+      ]
+    }
+  });
+  expect(start.ok()).toBe(true);
+  let preparation = await start.json();
+  const path = '/api/golden-editions/' + preparation.preparation_id;
+  for (const action of ['run', 'run', 'accept', 'run']) {
+    const control = await page.request.post(path + '/control', {
+      headers: headers(),
+      data: {action, expected_version: preparation.entity_version}
+    });
+    expect(control.ok()).toBe(true);
+    if (action === 'run') {
+      const step = await page.request.post('/__test/golden-edition/run', {headers: headers()});
+      expect(await step.json()).toEqual({processed: true});
+    }
+    preparation = await (await page.request.get(path)).json();
+    expect(preparation.state, preparation.error?.message).not.toBe('blocked');
+  }
+  expect(preparation.stage).toBe('choose');
+  const variants: number = preparation.variant_count;
+  const added = variants + 1;
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto('/?project=' + preparation.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  const reader = place.locator('.golden-text');
+  const inspector = place.getByRole('complementary', {name: 'Variant inspector'});
+  const heading = inspector.getByRole('heading', {level: 3});
+  const own = inspector.getByLabel('Your reading', {exact: true});
+  const hint = inspector.locator('.golden-add-hint');
+  const addReading = inspector.getByRole('button', {name: 'Add reading', exact: true});
+  const bubble = page.getByRole('toolbar', {name: 'Selection'});
+  const notice = page.locator('#notifications .notice');
+  await expect(heading).toHaveText('Variant 1 of ' + variants);
+  // Drags from the first of the words to the last, as an editor selects them.
+  const select = async (from: string, to: string) => {
+    const [x1, y1, x2, y2] = await reader.evaluate(
+      (root, [from, to]) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const nodes: [Node, number][] = [];
+        let all = '';
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          nodes.push([node, all.length]);
+          all += node.textContent;
+        }
+        const at = (offset: number): [Node, number] => {
+          let index = nodes.length - 1;
+          while (nodes[index][1] > offset) index--;
+          return [nodes[index][0], offset - nodes[index][1]];
+        };
+        const first = all.indexOf(from);
+        const range = document.createRange();
+        range.setStart(...at(first));
+        range.setEnd(...at(all.indexOf(to, first) + to.length));
+        const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
+        const [head, tail] = [rects[0], rects[rects.length - 1]];
+        return [head.left + 2, head.top + head.height / 2, tail.right - 2, tail.top + tail.height / 2];
+      },
+      [from, to]
+    );
+    await page.mouse.move(x1, y1);
+    await page.mouse.down();
+    await page.mouse.move(x2, y2, {steps: 8});
+    await page.mouse.up();
+  };
+
+  // Words that reach into a variant make no reading of their own: the editor is told where the variant is.
+  await select('བཞིན', 'གནས');
+  await bubble.getByRole('button', {name: 'Add a reading', exact: true}).click();
+  await expect(notice.filter({hasText: 'The selection reaches into variant 1.'})).toBeVisible();
+  await expect(own).toHaveCount(0);
+  // The refused selection stays for the editor to change; a drag that starts inside it would move its text.
+  await page.evaluate(() => getSelection()?.removeAllRanges());
+
+  // Where the witnesses agree, the selection becomes whole syllables, and those words are its first reading.
+  await select('གནས', 'ལུགས');
+  await expect(bubble).toBeVisible();
+  await bubble.getByRole('button', {name: 'Add a reading', exact: true}).click();
+  await expect(bubble).toBeHidden();
+  await expect(heading).toHaveText('Add a reading');
+  await expect(inspector.getByText('Where the witnesses agree', {exact: true})).toBeVisible();
+  await expect(own).toBeFocused();
+  await expect(own).toHaveValue('གནས་ལུགས་');
+  await expect(addReading).toBeDisabled();
+  await expect(hint).toHaveText('Change the words to make a reading of your own.');
+  // Without the tsheg that ends the words, the reading would run into the words after it.
+  await own.fill('གནས་ཚུལ');
+  await expect(addReading).toBeEnabled();
+  await expect(hint).toContainText('runs into the words after it');
+  await own.fill('གནས་ཚུལ་');
+  await expect(hint).toBeHidden();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  // The words became a variant after the others, with the new reading picked and previewed, not yet recorded.
+  await expect(heading).toHaveText(`Variant ${added} of ${added}`);
+  await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '1');
+  await expect(inspector.locator('.golden-reading[data-reading="1"]')).toContainText('Added by you');
+  await expect(reader).toContainText('གནས་ཚུལ་འདི་ལས');
+  await expect(inspector.getByText('Not recorded yet', {exact: true})).toBeVisible();
+  await inspector.locator('button[aria-keyshortcuts="Meta+Enter Control+Enter"]').click();
+  await expect
+    .poll(async () => {
+      const text = await (await page.request.get(path + '/text')).json();
+      const site = text.variants.find((item: {variant_id: number}) => item.variant_id === added);
+      return [
+        text.variants.length,
+        site.decision?.reading,
+        site.readings[1].text,
+        site.readings[1].added?.actor
+      ];
+    })
+    .toEqual([added, 1, 'གནས་ཚུལ་', 'local-user']);
+
+  // At a variant: the inspector opens the form, Escape puts it away, and A opens it again.
+  const mark = place.locator('.golden-mark[data-variant="1"]');
+  await mark.click();
+  await expect(heading).toHaveText(`Variant 1 of ${added}`);
+  await inspector.getByRole('button', {name: 'Add a reading', exact: true}).click();
+  await expect(heading).toHaveText('Add a reading');
+  await expect(inspector.getByText(`Variant 1 of ${added}`, {exact: true})).toBeVisible();
+  await expect(own).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(own).toHaveCount(0);
+  await expect(heading).toHaveText(`Variant 1 of ${added}`);
+  await expect(mark).toBeFocused();
+  await page.keyboard.press('a');
+  await expect(own).toBeFocused();
+  await own.fill('ཞི་བ');
+  await addReading.click();
+  await expect(heading).toHaveText(`Variant 1 of ${added}`);
+  await expect(inspector.getByRole('radio')).toHaveCount(3);
+  await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '2');
+  await expect(inspector.locator('.golden-reading[data-reading="2"]')).toContainText('Added by you');
+  await expect(reader).toContainText('ཞི་བ');
+});

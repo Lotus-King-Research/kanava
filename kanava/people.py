@@ -169,9 +169,10 @@ class People:
 
     def golden(self, preparation_id):
         """
-        Whose each recorded reading and review of the choices of a Golden Edition preparation is: the
-        account of the save that recorded that exact decision, keyed ('decision', variant id, digest) or
-        ('review', digest), or None where no person saved it. Read once, then only what was saved since; a
+        Whose each recorded reading, added reading and review of the choices of a Golden Edition preparation
+        is: the account of the save that recorded that exact decision or added that reading, keyed
+        ('decision', site, digest), ('reading', reading id, digest) or ('review', digest), or None where no
+        person saved it. Read once, then only what was saved since; a
         library replaced since (a restore) is read anew.
         """
         cache = self.repo.__dict__.setdefault('_golden_people', OrderedDict())
@@ -192,6 +193,9 @@ class People:
                 person = data.get('account_id') or self.owner if data.get('actor') == PERSON else None
                 draft = self.repo.load(self.db, data['record_id'])
                 saved = {('decision', key): value for key, value in draft.get('decisions', {}).items()}
+                # An added reading never changes: the save that first holds it added it.
+                for reading in draft.get('added_readings', []):
+                    saved[('reading', reading['reading_id'])] = reading['reading_id']
                 if draft.get('review'):
                     saved[('review',)] = draft['review']
                 saved = {key: digest(json_bytes(value)) for key, value in saved.items()}
@@ -336,23 +340,25 @@ def name_versions(services, edition_id, segment_id, versions):
     return versions
 
 
-def name_golden(services, project_id, preparation_id, decisions, review=None):
+def name_golden(services, project_id, preparation_id, decisions, review=None, readings=()):
     """
-    Name who recorded each Golden Edition reading ({variant id: decision or None}) and who confirmed the
-    review of the choices, where a person did: another person of a shared project by username
-    (`actor_username`, null once they can no longer open the project), never the person asking, who stays
-    You. The person is the account of the save that recorded that exact decision, as its event keeps it; no
-    account id leaves here.
+    Name who recorded each Golden Edition reading ({site: decision or None}), who added each of `readings`
+    (an added reading's `added`) and who confirmed the review of the choices, where a person did: another
+    person of a shared project by username (`actor_username`, null once they can no longer open the
+    project), never the person asking, who stays You. The person is the account of the save that recorded
+    that exact decision or added that reading, as its event keeps it; no account id leaves here.
     """
-    items = {('decision', key): item for key, item in decisions.items() if item}
+    items = {('decision', key): (item, item) for key, item in decisions.items() if item}
     if review:
-        items[('review',)] = review
-    items = {key: item for key, item in items.items() if item.get('actor') == PERSON}
+        items[('review',)] = (review, review)
+    for item in readings:
+        items[('reading', item['reading_id'])] = (item, item['reading_id'])
+    items = {key: pair for key, pair in items.items() if pair[0].get('actor') == PERSON}
     if not (items and project_id):
         return decisions
     with people(services, project_id=project_id) as found:
         if found:
             marks = found.golden(preparation_id)
-            for key, item in items.items():
-                found.name(item, 'actor', marks.get((*key, digest(json_bytes(item)))) or found.owner)
+            for key, (item, signed) in items.items():
+                found.name(item, 'actor', marks.get((*key, digest(json_bytes(signed)))) or found.owner)
     return decisions

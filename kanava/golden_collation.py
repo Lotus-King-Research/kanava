@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -152,6 +152,42 @@ def collate(base: WitnessText, others: list[WitnessText]) -> list[dict]:
                 }
             )
     return variants
+
+
+def agreed_attestations(
+    base: WitnessText, others: list[WitnessText], variants: list[dict], first: int, last: int, end: int
+) -> list[dict]:
+    """
+    Where each witness has base syllables [first, last), words the collation found no variant in, up to
+    base offset `end` (the next syllable's start, or the separator a variant there holds). The collation's
+    last variant before them anchors each witness: past it, every witness spells the base syllable for
+    syllable until the next variant. A witness that does not, from that anchor, is left out rather than
+    placed by guess.
+    """
+    start = base.offsets[first]
+    anchor = None
+    for variant in variants:
+        if variant["end"] > start:
+            break
+        anchor = variant
+    origin = bisect_left(base.offsets, anchor["end"]) if anchor else 0
+    held = (
+        {a["witness_id"]: a["end"] for reading in anchor["readings"] for a in reading["attestations"]}
+        if anchor
+        else {}
+    )
+    whole = end == base.offsets[last]
+    found = [{"witness_id": base.witness_id, "start": start, "end": end, "text": base.text[start:end]}]
+    for witness in others:
+        if anchor and witness.witness_id not in held:
+            continue
+        at = bisect_left(witness.offsets, held[witness.witness_id]) if anchor else 0
+        lo, hi = at + first - origin, at + last - origin
+        if hi > len(witness.syllables) or witness.syllables[at:hi] != base.syllables[origin:last]:
+            continue
+        lo, hi = witness.offsets[lo], witness.offsets[hi] if whole else witness.ends[hi - 1]
+        found.append({"witness_id": witness.witness_id, "start": lo, "end": hi, "text": witness.text[lo:hi]})
+    return found
 
 
 def edition_text(base: str, variants: list[dict], decisions: dict) -> tuple[str, list[dict]]:

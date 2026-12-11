@@ -25,10 +25,10 @@ import {
 } from './golden_drafts';
 import {count} from './labels';
 import {PassageConversation} from './passage_conversation';
-import {iconButton} from './navigation_icons';
+import {drawIcon, iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
 import {compact} from './breakpoints';
-import {goldenDeck} from './golden_deck';
+import {addedBy, goldenDeck, type Added} from './golden_deck';
 import {motion} from './motion';
 import type {SourceNoteAnchor} from './thread_composer';
 import {actorInSentence} from './thread_view';
@@ -90,6 +90,8 @@ interface Attestation {
 interface Reading {
   text: string;
   attestations: Attestation[];
+  /** An editor's own reading, which no witness has: who added it, and when. */
+  added?: Added;
 }
 /** Who recorded a reading or reviewed the choices: a person ('local-user'), an agent, or Kanava's own model or
  * strategy. The server names another person of a shared project (`actor_username`); the person asking stays you. */
@@ -116,7 +118,10 @@ interface Discussion extends SourceNoteAnchor {
   notes?: {parent_annotation_id: string | null}[];
 }
 interface Variant {
+  /** The variant's place among all the edition's variants: it moves on when an editor adds a variant before it. */
   variant_id: number;
+  /** The variant's stable key, which keeps its drafts. */
+  site?: string;
   passage_start: number;
   passage_end: number;
   reading: number;
@@ -277,8 +282,10 @@ const formNotes = {
 } as const;
 
 function markState(variant: Variant, hidden: ReadonlySet<string>, selected = false) {
+  // An editor's own reading is an alternative whichever witnesses are shown.
   const count = variant.readings.filter(
-    (reading, index) => index !== variant.reading && visibleAttestations(reading, hidden).length > 0
+    (reading, index) =>
+      index !== variant.reading && (!!reading.added || visibleAttestations(reading, hidden).length > 0)
   ).length;
   const openReview = variant.needs_review ?? variant.decision === null;
   const visible = count > 0 || (variant.passage_start !== variant.passage_end && (openReview || selected));
@@ -321,7 +328,8 @@ function sourceRow(
     const isSelected = selected === variant.variant_id;
     const {count, openReview, visible} = markState(variant, hidden, isSelected);
     if (!visible) continue;
-    const hiddenSupport = count > 0 && !visibleAttestations(variant.readings[variant.reading], hidden).length;
+    const chosen = variant.readings[variant.reading];
+    const hiddenSupport = count > 0 && !chosen.added && !visibleAttestations(chosen, hidden).length;
     parts.push(...typeset(chars.slice(cursor, start).join('')));
     const wording = chars.slice(start, end).join('');
     const mark = el('span', 'golden-mark');
@@ -364,6 +372,28 @@ function sourceRow(
   }
   parts.push(...typeset(chars.slice(cursor).join('')));
   node.replaceChildren(...parts);
+}
+
+/** The DOM range of characters [start, end) of an element's text, counted as the text's offsets are (code points). */
+function rangeAt(root: Node, start: number, end: number) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT),
+    range = document.createRange();
+  let seen = 0,
+    begun = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const chars = Array.from(node.textContent ?? '');
+    const unit = (count: number) => chars.slice(0, count).join('').length;
+    if (!begun && start < seen + chars.length) {
+      range.setStart(node, unit(start - seen));
+      begun = true;
+    }
+    if (begun && end <= seen + chars.length) {
+      range.setEnd(node, unit(end - seen));
+      return range;
+    }
+    seen += chars.length;
+  }
+  return null;
 }
 
 function previewReading(page: TextWindow, site: Variant, reading: number) {
@@ -451,11 +481,12 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
     const attestations = visibleAttestations(reading, hidden);
     const recorded = variant.reading === index,
       chosen = picker ? picker.reading === index : recorded;
-    if (!recorded && !chosen && !attestations.length) continue;
-    const text = picker || recorded ? reading.text : attestations[0].text;
+    if (!recorded && !chosen && !attestations.length && !reading.added) continue;
+    const text = picker || recorded || reading.added ? reading.text : attestations[0].text;
     const card = el('div', 'golden-reading');
     card.dataset.reading = String(index);
     card.dataset.chosen = String(chosen);
+    if (reading.added) card.dataset.added = 'true';
     // A reading is set exactly as the text is (the reader's Tibetan face, size, weight, leading and tracking).
     const quote = el(
       'span',
@@ -481,7 +512,9 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
       );
       sources.append(item);
     }
-    if (!attestations.length)
+    // An editor's own reading names who added it where a witness would be named.
+    if (reading.added) sources.append(el('li', 'golden-source golden-source-added', addedBy(reading.added)));
+    else if (!attestations.length)
       sources.append(el('li', 'golden-source golden-source-hidden', 'Only in hidden witnesses'));
     if (picker) {
       const choice = button('', () => picker.choose(index), 'golden-reading-choice');
@@ -817,6 +850,7 @@ export function prepareGoldenEdition(
   });
 
   const commandKeys: Record<string, string> = {
+    a: 'add-reading',
     j: 'next',
     k: 'previous',
     ']': 'next-open',
@@ -1351,6 +1385,14 @@ export function prepareGoldenEdition(
     let recordAction: HTMLButtonElement | null = null;
     const canChoose = () =>
       !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
+    /** A reading of the editor's own being written in the inspector: for a variant, or for words the witnesses agree
+     * on (where they are in the edition, and in the text as shown, where they stay marked). */
+    let adding:
+      | {site: Variant; text: string}
+      | {start: number; end: number; shownStart: number; shownEnd: number; words: string; text: string}
+      | null = null;
+    /** Whether readings of one's own can be added: while choosing, unless the strategy keeps the base reading. */
+    const canAdd = () => canChoose() && current.strategy !== 'faithful';
     const desk = el('div', 'golden-desk'),
       documentPane = el('section', 'golden-document');
 
@@ -1390,6 +1432,7 @@ export function prepareGoldenEdition(
       if (!scroll.isConnected) return;
       readerTop = scroll.scrollTop;
       savePlaceSoon();
+      if (addBubble.matches(':popover-open')) syncBubble();
     });
 
     witnessPanel?.dispose();
@@ -1463,10 +1506,12 @@ export function prepareGoldenEdition(
     panel.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       // One level at a time: Esc in the inspector goes back to the variant in the text (closing the sheet on a narrow
-      // screen); from the text, the next Esc closes the place, which keeps the page, the variant and every draft.
+      // screen); from the text, the next Esc closes the place, which keeps the page, the variant and every draft. A
+      // reading of one's own being written is put away first.
       event.preventDefault();
       event.stopPropagation();
-      if (matchMedia(compact).matches) closeSheet();
+      if (adding) cancelAdding();
+      else if (matchMedia(compact).matches) closeSheet();
       else (text.querySelector<HTMLElement>('[aria-current=true]') ?? text).focus({preventScroll: true});
     });
 
@@ -1494,9 +1539,335 @@ export function prepareGoldenEdition(
     };
     document.addEventListener('keydown', recordKey);
 
+    /** Over a selection in the text: a reading of one's own for the selected words. Its button takes no focus, so the
+     * selection stays (as selection_bubble.ts's do). */
+    const addBubble = el('div', 'selection-bubble golden-add-bubble');
+    addBubble.setAttribute('role', 'toolbar');
+    addBubble.setAttribute('aria-label', 'Selection');
+    addBubble.popover = 'manual';
+    const addSelected = button('', () => startAdding(), 'quiet golden-add-control');
+    addSelected.append(drawIcon('plus'), el('span', '', 'Add a reading'));
+    addSelected.tabIndex = -1;
+    addSelected.title = 'Add a reading of your own for these words (A)';
+    addSelected.dataset.shortcut = 'A';
+    addSelected.setAttribute('aria-keyshortcuts', 'A');
+    addSelected.addEventListener('mousedown', event => event.preventDefault());
+    addBubble.append(addSelected);
+    document.body.append(addBubble);
+    /** The selection in the text, by where it is in the text as shown (in characters); null when there is none. */
+    function selectedWords() {
+      const selection = document.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+      const range = selection.getRangeAt(0);
+      if (!text.contains(range.commonAncestorContainer)) return null;
+      const upTo = (node: Node, at: number) => {
+        const before = document.createRange();
+        before.setStart(text, 0);
+        before.setEnd(node, at);
+        return Array.from(before.toString()).length;
+      };
+      const start = upTo(range.startContainer, range.startOffset),
+        end = upTo(range.endContainer, range.endOffset);
+      return start < end ? {start, end, rect: range.getBoundingClientRect()} : null;
+    }
+    /** The bubble follows the selection once the pointer lets go: above it, or under it when the bar is in the way. */
+    let bubbleFrame = 0,
+      pointing = false;
+    function syncBubble() {
+      cancelAnimationFrame(bubbleFrame);
+      bubbleFrame = requestAnimationFrame(() => {
+        const words = !ended && !pointing && tab === 'Text' && canAdd() && !adding ? selectedWords() : null;
+        if (!words) {
+          if (addBubble.matches(':popover-open')) addBubble.hidePopover();
+          return;
+        }
+        if (!addBubble.matches(':popover-open')) addBubble.showPopover();
+        const {rect} = words,
+          width = addBubble.offsetWidth,
+          height = addBubble.offsetHeight,
+          gap = 8,
+          top = Math.max(0, document.querySelector('.app-bar')?.getBoundingClientRect().bottom ?? 0) + gap;
+        addBubble.style.left =
+          Math.round(
+            Math.max(gap, Math.min(rect.left + rect.width / 2 - width / 2, innerWidth - width - gap))
+          ) + 'px';
+        addBubble.style.top =
+          Math.round(rect.top - height - gap >= top ? rect.top - height - gap : rect.bottom + gap) + 'px';
+      });
+    }
+    const pointerDown = (event: PointerEvent) => {
+      pointing = event.button === 0 && text.contains(event.target as Node);
+      if (pointing && addBubble.matches(':popover-open')) addBubble.hidePopover();
+    };
+    const pointerUp = () => {
+      if (!pointing) return;
+      pointing = false;
+      syncBubble();
+    };
+    document.addEventListener('pointerdown', pointerDown);
+    document.addEventListener('pointerup', pointerUp);
+    document.addEventListener('selectionchange', syncBubble);
+
+    // Syllables as the edition counts them (golden_collation.py SYLLABLE): ༀ on its own, or a run of letters.
+    const letter = /[ཀ-ཬཱ-ྼ]/u;
+    function syllables(chars: string[]) {
+      const found: [number, number][] = [];
+      for (let at = 0; at < chars.length; ) {
+        if (chars[at] === 'ༀ') found.push([at, ++at]);
+        else if (!letter.test(chars[at])) at++;
+        else {
+          const begin = at;
+          while (at < chars.length && letter.test(chars[at])) at++;
+          found.push([begin, at]);
+        }
+      }
+      return found;
+    }
+    /** What a selection (in the text as shown) adds a reading to: the variant it is in, reaching out of it only over
+     * spaces and punctuation; or, where it touches no variant, the words it covers, widened as the edition widens them
+     * to whole syllables, up to the next one (short of a variant there). Otherwise, why neither. */
+    type AddTarget =
+      | {site: Variant}
+      | {error: string}
+      | {start: number; end: number; shift: number; words: string};
+    function addTarget(start: number, end: number): AddTarget | null {
+      if (!page) return null;
+      const shown = variant && preview !== null ? previewReading(page, variant, preview) : page;
+      const chars = Array.from(shown.text);
+      const lettered = (from: number, to: number) =>
+        chars.slice(from, to).some(char => char === 'ༀ' || letter.test(char));
+      const touched = shown.variants.filter(site =>
+        site.passage_start < site.passage_end
+          ? start < site.passage_end && site.passage_start < end
+          : start < site.passage_start && site.passage_start < end
+      );
+      if (
+        touched.length === 1 &&
+        !lettered(start, touched[0].passage_start) &&
+        !lettered(touched[0].passage_end, end)
+      )
+        return {site: page.variants.find(site => site.variant_id === touched[0].variant_id)!};
+      if (touched.length)
+        return {
+          error:
+            'The selection reaches into variant ' +
+            touched[0].variant_id +
+            '. Select inside it, or only words outside it.'
+        };
+      // A reading previewed before the selection moves it on in the text as shown; the page counts without it.
+      const moved =
+        variant && preview !== null
+          ? shown.variants.find(site => site.variant_id === variant!.variant_id)
+          : null;
+      const shift =
+        moved && variant && moved.passage_end <= start ? moved.passage_end - variant.passage_end : 0;
+      const all = Array.from(page.text),
+        found = syllables(all);
+      const first = found.findIndex(([, stop]) => stop > start - shift);
+      let last = found.findIndex(([begin]) => begin >= end - shift);
+      if (last < 0) last = found.length;
+      if (first < 0 || first >= last) return {error: 'Select at least one syllable.'};
+      const lo = found[first][0];
+      let hi = last < found.length ? found[last][0] : all.length;
+      const held = page.variants.find(site => site.passage_start >= found[last - 1][1]);
+      if (held && held.passage_start < hi) hi = held.passage_start;
+      return {start: lo, end: hi, shift, words: all.slice(lo, hi).join('')};
+    }
+    /** Opens the inspector's form for a reading of one's own: for the selected words, or else for the variant the
+     * inspector shows. */
+    function startAdding(from: 'selection' | 'variant' = 'selection') {
+      if (canChoose() && current.strategy === 'faithful') {
+        notify('A faithful edition keeps the base reading, so it takes no reading of your own.');
+        return;
+      }
+      if (!canAdd() || !page) return;
+      if (addBubble.matches(':popover-open')) addBubble.hidePopover();
+      const words = from === 'selection' ? selectedWords() : null;
+      if (!words) {
+        if (!variant) {
+          notify('Select words in the text, or open a variant, to add a reading of your own.');
+          return;
+        }
+        adding = {site: variant, text: variant.readings[preview ?? variant.reading].text};
+      } else {
+        const target = addTarget(words.start, words.end);
+        if (!target) return;
+        if ('error' in target) {
+          notify(target.error);
+          return;
+        }
+        if ('site' in target) {
+          select(target.site);
+          adding = {site: target.site, text: target.site.readings[preview ?? target.site.reading].text};
+        } else
+          adding = {
+            start: page.start + target.start,
+            end: page.start + target.end,
+            shownStart: target.start + target.shift,
+            shownEnd: target.end + target.shift,
+            words: target.words,
+            text: target.words
+          };
+      }
+      document.getSelection()?.removeAllRanges();
+      sheetOpen = true;
+      panel.dataset.open = 'true';
+      renderVariant(false, false);
+      const own = body.querySelector<HTMLTextAreaElement>('.golden-add-text');
+      own?.focus({preventScroll: true});
+      own?.setSelectionRange(own.value.length, own.value.length);
+    }
+    function cancelAdding() {
+      if (!adding) return;
+      adding = null;
+      renderVariant(false, false);
+      (text.querySelector<HTMLElement>('[aria-current=true]') ?? text).focus({preventScroll: true});
+    }
+    /** Adds the reading. It joins the readings there, picked and not yet recorded, as any reading picked in the
+     * inspector is: the editor uses it, with a reason, as they would any other. */
+    async function submitAdding() {
+      if (!adding) return;
+      const target = adding;
+      const next = await api<Preparation & {added: {variant_id: number; site: string; reading: number}}>(
+        route() + '/readings',
+        'POST',
+        {
+          expected_version: current.entity_version,
+          text: target.text,
+          ...('site' in target
+            ? {variant_id: target.site.variant_id}
+            : {start: target.start, end: target.end})
+        }
+      );
+      const {added, ...preparation} = next;
+      keepDraft(
+        current.preparation_id,
+        'site' in target
+          ? target.site
+          : {variant_id: added.variant_id, site: added.site, reading: 0, decision: null},
+        added.reading
+      );
+      if (adding === target) adding = null;
+      draft = preparation;
+      // The inspector takes the variant anew, so the new reading comes in picked.
+      variant = undefined;
+      preview = null;
+      selected = jumpTo = added.variant_id;
+      await draw();
+      if (ended) return;
+      const card = readings.querySelector<HTMLElement>('.golden-reading-choice[aria-checked=true]');
+      card?.focus({preventScroll: true});
+      // The new reading is the last card, which a short inspector can hold below its fold: show all of it, its
+      // attribution too.
+      (card?.closest<HTMLElement>('.golden-reading') ?? card)?.scrollIntoView({block: 'nearest'});
+    }
+    /** The inspector's form for a reading of one's own: what the text has there now, and the reading, which starts
+     * from it. */
+    function renderAdding() {
+      if (!adding) return;
+      const target = adding;
+      disposeConversation();
+      const site = 'site' in target ? target.site : null;
+      const now = 'site' in target ? target.site.readings[preview ?? target.site.reading].text : target.words;
+      const words = el(
+        'p',
+        now.trim() ? 'tibetan golden-add-words' : 'golden-add-words golden-reading-omitted',
+        now.trim() ? now : 'Omitted'
+      );
+      if (now.trim()) words.lang = 'bo';
+      const own = el('textarea', 'tibetan golden-reason golden-add-text');
+      own.lang = 'bo';
+      own.rows = 2;
+      own.value = target.text;
+      // Says why Add waits, under the reading and read with it.
+      const hint = el('small', 'golden-add-hint');
+      hint.id = 'hint-' + crypto.randomUUID();
+      hint.setAttribute('role', 'status');
+      own.setAttribute('aria-describedby', hint.id);
+      const taken = new Set(
+        ('site' in target ? target.site.readings : [{text: target.words}]).map(reading =>
+          reading.text.normalize('NFC')
+        )
+      );
+      const add = button('Add reading', () => submitAdding(), 'primary golden-add-submit');
+      add.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
+      // What ends the words here (a tsheg, a shad, a space): a reading without it runs into the words after it.
+      const tail = /[^\u0f00\u0f40-\u0f6c\u0f71-\u0fbc]*$/u.exec(now)?.[0] ?? '';
+      const ending = () => {
+        if (!tail.trim()) return ['a space'];
+        const mark = el('span', 'golden-add-ending', tail.trim());
+        mark.lang = 'bo';
+        return [mark, tail.endsWith(' ') ? ' and a space' : ''];
+      };
+      const sync = () => {
+        const same = taken.has(own.value.normalize('NFC'));
+        const runs = !same && !!tail && !!own.value && !own.value.endsWith(tail);
+        add.disabled = same;
+        if (same) hint.textContent = 'Change the words to make a reading of your own.';
+        else if (runs)
+          hint.replaceChildren(
+            'The words here end with ',
+            ...ending(),
+            '; your reading does not, so it runs into the words after it.'
+          );
+        else hint.textContent = '';
+        hint.hidden = !same && !runs;
+      };
+      own.addEventListener('input', () => {
+        target.text = own.value;
+        sync();
+      });
+      own.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancelAdding();
+      });
+      // What the text has there now is shown, not edited: a name over it, as a field's.
+      const shown = el('div', 'field');
+      shown.append(el('span', 'field-label', 'In the text now'), words);
+      const written = field('Your reading', own);
+      written.append(hint);
+      body.replaceChildren(
+        el(
+          'p',
+          'muted golden-add-note',
+          site
+            ? 'Your reading joins the witnesses’ readings at this variant. Nothing is recorded until you use it.'
+            : 'The witnesses agree on these words. Your reading makes them a variant, with their words kept as its ' +
+                'first reading. Nothing is recorded until you use it.'
+        ),
+        shown,
+        written
+      );
+      body.scrollTop = 0;
+      footer.hidden = false;
+      const actions = el('div', 'golden-add-actions');
+      actions.append(
+        button('Cancel', () => cancelAdding(), 'quiet'),
+        add
+      );
+      footer.replaceChildren(actions);
+      recordAction = add;
+      sync();
+    }
+    /** The words a reading of one's own is being written for stay marked in the text while the form is open. */
+    function markAdding() {
+      const registry = globalThis.CSS?.highlights;
+      if (!registry || typeof Highlight === 'undefined') return;
+      const range = adding && 'start' in adding ? rangeAt(text, adding.shownStart, adding.shownEnd) : null;
+      if (range) registry.set('golden-adding', new Highlight(range));
+      else registry.delete('golden-adding');
+    }
+
     function closeSheet() {
       sheetOpen = false;
       panel.dataset.open = 'false';
+      // Closing the sheet puts away a reading of one's own being written, as Cancel does.
+      if (adding) {
+        adding = null;
+        renderVariant(false, false);
+      }
       (text.querySelector<HTMLElement>('[aria-current=true]') ?? text).focus({preventScroll: true});
     }
     const visible = (site: Variant) => markState(site, hidden).visible;
@@ -1513,11 +1884,13 @@ export function prepareGoldenEdition(
       if (changed || decided) {
         // A change not yet recorded comes back with its variant, wherever it was made (this view, the Deck, another
         // window); a recorded reading has already cleared it.
-        const kept = site ? readingDraft(current.preparation_id, site.variant_id) : undefined;
+        const kept = site ? readingDraft(current.preparation_id, site) : undefined;
         preview = site && kept && kept.reading !== site.reading ? kept.reading : null;
         reasonDraft = site ? draftReason(site, preview ?? site.reading, kept) : '';
       }
       if (changed) exhausted.clear();
+      // Another variant puts away a reading of one's own being written.
+      if (changed) adding = null;
       variant = site;
       selected = site?.variant_id ?? null;
       if (changed) savePlace();
@@ -1526,6 +1899,8 @@ export function prepareGoldenEdition(
     function choose(site: Variant) {
       const focused = text.contains(document.activeElement);
       const top = scroll.scrollTop;
+      // A variant asked for, even the one the inspector had, takes the place of words being given a reading.
+      if (adding && !('site' in adding)) adding = null;
       const changed = select(site);
       sheetOpen = true;
       panel.dataset.open = 'true';
@@ -1823,6 +2198,7 @@ export function prepareGoldenEdition(
       if (here) {
         sheetOpen = true;
         panel.dataset.open = 'true';
+        if (adding && !('site' in adding)) adding = null;
         renderVariant(select(here));
         revealVariant();
         return;
@@ -1902,11 +2278,14 @@ export function prepareGoldenEdition(
         variant?.variant_id ?? null,
         hidden,
         site => {
+          // A selection made inside a variant's mark is for adding a reading, not a click on the mark.
+          if (selectedWords()) return;
           const target = page?.variants.find(v => v.variant_id === site.variant_id);
           if (target) choose(target);
         },
         pendingVariants(current.preparation_id, page.variants)
       );
+      markAdding();
       placeLine();
     }
     /** The margin bar beside the lines of the variant the inspector shows, over the letters' band as the highlight
@@ -1936,11 +2315,24 @@ export function prepareGoldenEdition(
     /** The heading's line under the title: the variant's mark as the text draws it, and where it stands. */
     function renderState() {
       panelState.replaceChildren();
-      panelState.hidden = !variant;
+      panelState.hidden = !variant && !adding;
+      if (adding) {
+        panelState.dataset.open = 'false';
+        panelState.append(
+          el(
+            'span',
+            'golden-variant-standing',
+            'site' in adding
+              ? 'Variant ' + adding.site.variant_id + ' of ' + current.variant_count
+              : 'Where the witnesses agree'
+          )
+        );
+        return;
+      }
       if (!variant) return;
       const {openReview} = markState(variant, hidden, true);
       const pending =
-        preview !== null || pendingChange(variant, readingDraft(current.preparation_id, variant.variant_id));
+        preview !== null || pendingChange(variant, readingDraft(current.preparation_id, variant));
       const swatch = el('span', 'golden-key-swatch'),
         mark = el('span', 'golden-mark');
       swatch.setAttribute('aria-hidden', 'true');
@@ -1967,10 +2359,13 @@ export function prepareGoldenEdition(
         text
           .querySelector('[aria-current=true]')
           ?.animate({filter: ['brightness(1.9)', 'none']}, motion('slow'));
-      panelTitle.textContent = variant
-        ? 'Variant ' + variant.variant_id + ' of ' + current.variant_count
-        : '';
-      panelTitle.hidden = tabs.hidden = !variant;
+      panelTitle.textContent = adding
+        ? 'Add a reading'
+        : variant
+          ? 'Variant ' + variant.variant_id + ' of ' + current.variant_count
+          : '';
+      panelTitle.hidden = !variant && !adding;
+      tabs.hidden = !variant || !!adding;
       renderState();
       renderThreadCount();
       syncVariantNavigation();
@@ -1996,6 +2391,10 @@ export function prepareGoldenEdition(
         control.tabIndex = on ? 0 : -1;
       }
       body.setAttribute('aria-labelledby', controls[Number(discussionTab)].id);
+      if (adding) {
+        renderAdding();
+        return;
+      }
       if (!variant) {
         disposeConversation();
         footer.replaceChildren();
@@ -2050,6 +2449,14 @@ export function prepareGoldenEdition(
           canChoose() ? {reading: preview ?? variant.reading, choose: selectReading} : undefined
         )
       );
+      // The variant takes a reading of one's own beside the witnesses' (A, or a selection in the text).
+      if (canAdd()) {
+        const add = button('', () => startAdding('variant'), 'quiet golden-add-reading');
+        add.append(drawIcon('plus'), el('span', '', 'Add a reading'));
+        add.title = 'Add a reading of your own here (A)';
+        add.setAttribute('aria-keyshortcuts', 'A');
+        readings.append(add);
+      }
       if (!body.contains(readings)) body.replaceChildren(readings);
       body.scrollTop = changed ? 0 : top;
       if (changed && animate) readings.animate({opacity: [0.35, 1]}, motion('base'));
@@ -2061,14 +2468,19 @@ export function prepareGoldenEdition(
       const within = readings.contains(document.activeElement);
       // Each reading keeps what was written for it, so going back to one brings its reason back.
       if (reading !== (preview ?? variant.reading))
-        reasonDraft = draftReason(variant, reading, readingDraft(current.preparation_id, variant.variant_id));
+        reasonDraft = draftReason(variant, reading, readingDraft(current.preparation_id, variant));
       const left = preview;
       preview = reading === variant.reading ? null : reading;
       keepDraft(current.preparation_id, variant, reading);
       renderText();
       renderState();
       // A previewed reading whose witnesses are all hidden was shown only because it was chosen: leaving it drops its card.
-      if (left !== null && left !== preview && !visibleAttestations(variant.readings[left], hidden).length)
+      if (
+        left !== null &&
+        left !== preview &&
+        !variant.readings[left].added &&
+        !visibleAttestations(variant.readings[left], hidden).length
+      )
         renderBody(false);
       else {
         for (const card of readings.querySelectorAll<HTMLElement>('.golden-reading')) {
@@ -2121,7 +2533,7 @@ export function prepareGoldenEdition(
       const discard = button(
         'Discard change',
         () => {
-          clearDraft(current.preparation_id, site.variant_id);
+          clearDraft(current.preparation_id, site);
           preview = null;
           reasonDraft = draftReason(site, site.reading);
           renderText();
@@ -2147,7 +2559,7 @@ export function prepareGoldenEdition(
               reason: reasonDraft
             });
             // Recorded: the draft has become the edition's reading.
-            clearDraft(current.preparation_id, site.variant_id);
+            clearDraft(current.preparation_id, site);
             if (variant?.variant_id === site.variant_id) preview = null;
             await draw(stillHere() ? {id: site.variant_id, focus: focused} : undefined);
           } finally {
@@ -2178,8 +2590,7 @@ export function prepareGoldenEdition(
         record.classList.toggle('primary', label !== 'Recorded');
         record.classList.toggle('quiet', label === 'Recorded');
         record.disabled = (reading !== 0 && current.strategy === 'faithful') || label === 'Recorded';
-        const pending =
-          preview !== null || pendingChange(site, readingDraft(current.preparation_id, site.variant_id));
+        const pending = preview !== null || pendingChange(site, readingDraft(current.preparation_id, site));
         unsaved.hidden = !pending;
         const mark = text.querySelector<HTMLElement>(`.golden-mark[data-variant="${site.variant_id}"]`);
         if (mark) mark.dataset.draft = String(pending);
@@ -2213,6 +2624,7 @@ export function prepareGoldenEdition(
         else if (name === 'previous-open') run(stepOpen(-1));
         else if (name === 'goto') openGoTo('page');
         else if (name === 'goto-variant') openGoTo('variant');
+        else if (name === 'add-reading') startAdding();
       },
       async refresh(latest, isActive, status, ticket, recorded) {
         if (current.entity_version !== latest.entity_version) viewComplete = false;
@@ -2307,6 +2719,12 @@ export function prepareGoldenEdition(
         ended = true;
         goTo?.dispose();
         document.removeEventListener('keydown', recordKey);
+        document.removeEventListener('pointerdown', pointerDown);
+        document.removeEventListener('pointerup', pointerUp);
+        document.removeEventListener('selectionchange', syncBubble);
+        cancelAnimationFrame(bubbleFrame);
+        addBubble.remove();
+        globalThis.CSS?.highlights?.delete('golden-adding');
         reflow.disconnect();
         disposeConversation();
         witnessPanel?.dispose();
