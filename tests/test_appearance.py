@@ -155,6 +155,48 @@ def test_retired_pane_widths_are_kept_aside_not_lost():
     assert migrated["retired_values"] == {"research-width": 520, "sidebar-width": 240}
 
 
+def test_retired_publication_passage_space_is_kept_aside_not_lost():
+    # A publication spaces its passages by the Reader's own controls, so its print-only space is retired.
+    assert "publication-unit-spacing" not in appearance.INDEX
+    migrated = appearance.migrate(
+        {"schema_version": 1, "values": {"segment-spacing": 10, "publication-unit-spacing": 12}}
+    )
+    assert migrated["values"] == {"segment-spacing": 10}
+    assert migrated["retired_values"] == {"publication-unit-spacing": 12}
+    # A publication captured earlier keeps the retired value in its style, and still renders.
+    assert (
+        appearance.current({"segment-spacing": 10, "publication-unit-spacing": 12})["segment-spacing"] == 10
+    )
+
+
+def test_text_controls_reach_further_but_never_overlap_lines():
+    wider = {
+        "bo-tracking": 0.2,
+        "target-tracking": 0.25,
+        "target-word-spacing": 0.8,
+        "bo-size": 64,
+        "heading-scale": 2,
+        "bo-leading": 3.5,
+        "pair-spacing": 0,
+        "segment-spacing": 150,
+        "paragraph-rhythm": 3,
+        "verse-rhythm": 0,
+        "heading-before": 200,
+        "heading-after": 0,
+        "margin-top": 0,
+    }
+    assert appearance.validate(wider) == wider
+    # Lines closer than their letters reach would run into one another.
+    for key, value in {
+        "bo-leading": 1.6,
+        "target-leading": 1.15,
+        "pair-spacing": -1,
+        "bo-tracking": -0.01,
+    }.items():
+        with pytest.raises(KanavaError):
+            appearance.validate({key: value})
+
+
 def test_migration_preserves_valid_and_retired_customizations():
     data = {
         "schema_version": 1,

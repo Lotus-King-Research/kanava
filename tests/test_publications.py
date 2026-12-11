@@ -447,7 +447,10 @@ def test_a_rubric_is_styled_through_the_api_and_published_in_its_own_type(publis
     )
     # The slant is a keyword, so it reaches the stylesheet unquoted and the rule reads it like the rest.
     assert '--rubric-style:italic;' in css and 'font-style:var(--rubric-style);' in css
-    assert '.unit[data-format=rubric] .source{font-size:calc(var(--bo-size) * var(--rubric-scale))}' in css
+    # Whole pixels, as the Reader sizes it.
+    assert (
+        '.unit[data-format=rubric] .source{font-size:round(var(--bo-size) * var(--rubric-scale),1px)}' in css
+    )
     # Nothing else is set in EB Garamond: the rubric alone brings its upright and italic faces into the file.
     assert css.count('@font-face{font-family:"EB Garamond"') == 2
     css = page('upright', {'rubric-style': 'normal'}, 1)
@@ -686,6 +689,8 @@ def test_paged_preview_keeps_publication_note_numbers_and_links(published):
         saved = BeautifulSoup(response.content, 'html.parser')
 
     assert not preview.select_one('#unit-1')
+    # The page's first passage meets the passage before the page, as it does in the whole publication.
+    assert preview.select_one('#unit-2')['data-join'] == 'paragraph'
     assert [entry['id'] for entry in preview.select('.notes li')] == ['note-1', 'note-3', 'note-4']
     for html in [preview, saved]:
         calls = html.select('#unit-2 .note-calls a')
@@ -895,11 +900,18 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
         assert all(found == locations[0] for found in locations), (unit.segment_id, locations)
 
 
-@pytest.mark.parametrize(('after_tibetan', 'between'), [(12, 18), (30, 12)])
-def test_pdf_spaces_passages_as_the_preview_does(published, after_tibetan, between):
-    """A passage's last line keeps its own space on paper as on screen: the larger of it and the space between
-    passages parts two passages, as Publish's preview shows them, never the two added together."""
+@pytest.mark.parametrize(
+    ('pair', 'passages', 'prose', 'verse', 'leading'),
+    [(10, 8, 1, 0.75, 2), (4, 20, 1.2, 0.6, 2), (0, 0, 0, 0, 1.65)],
+)
+def test_pdf_spaces_passages_as_the_reader_does(published, pair, passages, prose, verse, leading):
+    """On paper as in the Reader, a passage's texts sit close and passages stand apart, set by the same
+    controls in the same 4-pixel steps: the lines of a stanza sit between the two, and a stanza or a gap in
+    the passages opens a break. No space is so small that Tibetan letters reach the next line, and the
+    editor's own space after each kind of text stays on screen."""
     import io
+    import math
+    import re
 
     from pypdf import PdfReader
 
@@ -908,38 +920,48 @@ def test_pdf_spaces_passages_as_the_preview_does(published, after_tibetan, betwe
 
     services, *_ = published
     original = capture(published, layout='target_source')
-    # Renderer-only boundary cases; these are never stored as accepted translations.
+    assert not original.units[0].formatting.startswith('h')
+    # Renderer-only boundary cases; these are never stored as accepted translations. Passages 1-3 are prose,
+    # 4-6 a stanza, and 8 follows a gap.
+    kinds = {1: 'prose', 2: 'prose', 3: 'prose', 4: 'verse', 5: 'verse', 6: 'verse', 8: 'prose'}
     units = [
         original.units[0].model_copy(
             update={
                 'segment_id': index,
-                'type': 'prose',
+                'type': kind,
                 'target_text': f'Pair {index:03d} translation.',
                 'source_text': 'བོད་ཡིག།',
                 'target_marks': [],
+                'list_item_id': None,
+                'source_content': None,
             }
         )
-        for index in range(1, 7)
+        for index, kind in kinds.items()
     ]
     document = original.model_copy(update={'units': units})
-    sizes = {'target-size': 20, 'target-leading': 1.5, 'bo-size': 24, 'bo-leading': 2}
+    sizes = {'target-size': 20, 'target-leading': 1.5, 'bo-size': 24, 'bo-leading': leading}
     with services.workspace.repo.connection() as db:
         style = services.workspace.repo.document(db, document.style_profile_ref)
         style['values'].update(
             {
                 **sizes,
-                'paper-height': 420,
-                'target-spacing': 10,
-                'pair-spacing': 10,
-                'bo-spacing': after_tibetan,
-                'publication-unit-spacing': between,
-                'paragraph-rhythm': 1,
+                'paper-height': 550,
+                'pair-spacing': pair,
+                'segment-spacing': passages,
+                'paragraph-rhythm': prose,
+                'verse-rhythm': verse,
+                # The editor rows' own spaces, which paper leaves to the screen as the Reader does.
+                'target-spacing': 60,
+                'bo-spacing': 60,
             }
         )
         fonts = {
             font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts
         }
-    pdf, _ = render(render_html(document, style, fonts, for_pdf=True))
+    html = render_html(document, style, fonts, for_pdf=True)
+    joins = [join.decode() for join in re.findall(rb'class="unit"[^>]*data-join="(\w+)"', html)]
+    assert joins == ['first', 'paragraph', 'paragraph', 'break', 'line', 'line', 'break']
+    pdf, _ = render(html)
     baselines = {}
     for number, page in enumerate(PdfReader(io.BytesIO(pdf)).pages):
         lines = {}
@@ -951,25 +973,55 @@ def test_pdf_spaces_passages_as_the_preview_does(published, after_tibetan, betwe
 
         page.extract_text(visitor_text=visit)
         for y, text in lines.items():
-            for unit in units:
-                if f'Pair{unit.segment_id:03d}translation.' in ''.join(text.split()):
-                    baselines[unit.segment_id] = (number, y)
-    assert sorted(baselines) == [unit.segment_id for unit in units]
+            for index in kinds:
+                if f'Pair{index:03d}translation.' in ''.join(text.split()):
+                    baselines[index] = (number, y)
+    assert sorted(baselines) == list(kinds)
+    assert len({number for number, _ in baselines.values()}) == 1
+
+    def step(value):
+        # CSS round(value, 4px): the Reader's tokens set every space on the 4-pixel grid.
+        return math.floor(value / 4 + 0.5) * 4
+
+    # Noto Serif Tibetan's marks and stacks pass a line set this tight by this much, so no space is smaller.
+    reach = (max(0, 1.14 - leading / 2) + max(0, 0.906 - leading / 2)) * sizes['bo-size']
+    floor = math.ceil(reach / 4) * 4
+    apart = max(step(passages * prose * 5), floor)
+    line = max(step(max(pair * 2, passages * verse * 4)), floor)
+    space = {'paragraph': apart, 'break': apart, 'line': line}
     # One passage to the next, in CSS pixels: its translation line, the space within it, its Tibetan line,
-    # then the space between passages, which is the space after the Tibetan line where that is the larger.
-    pitch = (
+    # then the space above the next passage.
+    ids = list(kinds)
+    found = [(baselines[a][1] - baselines[b][1]) * 4 / 3 for a, b in zip(ids, ids[1:], strict=False)]
+    expected = [
         sizes['target-size'] * sizes['target-leading']
-        + 10
+        + max(step(pair), floor)
         + sizes['bo-size'] * sizes['bo-leading']
-        + max(after_tibetan, between * 4 / 3)
-    )
-    pitches = [
-        (baselines[index][1] - baselines[index + 1][1]) * 4 / 3
-        for index in range(1, len(units))
-        if baselines[index][0] == baselines[index + 1][0]
+        + space[join]
+        for join in joins[1:]
     ]
-    assert len(pitches) >= 4
-    assert all(abs(found - pitch) < 0.75 for found in pitches), (pitch, pitches)
+    assert all(abs(a - b) < 0.75 for a, b in zip(found, expected, strict=True)), (expected, found)
+
+
+def test_no_space_lets_tibetan_letters_reach_the_next_line():
+    from kanava.appearance import DEFAULTS
+    from kanava.publication_content import reach, rhythm
+
+    # Where the letters keep within their lines, as at the defaults, the controls alone set every space.
+    assert rhythm(DEFAULTS, 2) == {
+        'inner': 12,
+        'apart': 40,
+        'line': 24,
+        'heading-before': 32,
+        'heading-after': 20,
+    }
+    assert reach({**DEFAULTS, 'bo-leading': 2.3}) == 0
+    # Large Tibetan at its tightest line spacing reaches 28.5 px past its line, so nothing is set closer.
+    tight = {**DEFAULTS, 'bo-size': 72, 'bo-leading': 1.65, 'pair-spacing': 0, 'segment-spacing': 0}
+    assert round(reach(tight), 2) == 28.51
+    space = rhythm(tight, 2)
+    assert space['inner'] == space['apart'] == space['line'] == 32
+    assert rhythm(tight, 1)['line'] == 32
 
 
 def test_pdf_requires_a_full_page_for_bilingual_pairs(published, tmp_path):

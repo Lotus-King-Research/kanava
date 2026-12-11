@@ -233,7 +233,7 @@ def test_word_page_geometry_and_marks_use_explicit_native_styles(published):
                     'margin-left': 25,
                     'margin-right': 20,
                     'target-leading': 1.9,
-                    'target-spacing': 30,
+                    'pair-spacing': 30,
                     'target-word-spacing': 0.1,
                 }
             },
@@ -252,6 +252,8 @@ def test_word_page_geometry_and_marks_use_explicit_native_styles(published):
         assert body.xpath('//w:hyperlink[@r:id]', namespaces=NS)
         assert body.xpath('//w:br', namespaces=NS) and body.xpath('//w:tab', namespaces=NS)
         assert body.xpath('//w:spacing[@w:lineRule="atLeast"]', namespaces=NS)
+        # A passage's texts are parted by the space within a passage, on the Reader's 4-pixel steps: 30 is 32.
+        assert body.xpath('//w:spacing[@w:after="480"]', namespaces=NS)
         assert body.xpath('//w:background/@w:color', namespaces=NS) == ['262421']
         for p in body.xpath('//w:p[w:pPr]', namespaces=NS):
             assert p[0].tag == qn('w:pPr')

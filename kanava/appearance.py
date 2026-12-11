@@ -89,23 +89,23 @@ SIZE, LEADING, SPACE, LETTERS, FACES, EMPHASIS = (
 PAGE, LAYOUT, INTERFACE, PALETTE = "Page", "Layout", "Interface", "Palette and surfaces"
 
 REGISTRY = [
-    number(SIZE, "bo-size", "Tibetan", 24, 16, 40),
-    number(SIZE, "target-size", "Translation", 19, 14, 32),
-    number(SIZE, "phonetic-size", "Phonetics", 15, 12, 28),
+    number(SIZE, "bo-size", "Tibetan", 24, 10, 72),
+    number(SIZE, "target-size", "Translation", 19, 10, 56),
+    number(SIZE, "phonetic-size", "Phonetics", 15, 9, 40),
     # A rubric (yig chung) is an instruction among the recited lines. Its size and ink apply to both scripts,
     # so the Tibetan is small letters too; its face, slant and weight are the translation's own.
-    number(SIZE, "rubric-scale", "Rubrics", 0.9, 0.6, 1.2, 0.02, "", name="Rubrics size ratio", suffix="×"),
-    number(SIZE, "note-size", "Notes", 15, 12, 24),
-    number(SIZE, "research-size", "Research", 16, 13, 24, scope=SCREEN),
-    number(SIZE, "heading-scale", "Headings", 1, 0.85, 1.5, 0.05, "", name="Headings scale", suffix="×"),
+    number(SIZE, "rubric-scale", "Rubrics", 0.9, 0.5, 1.5, 0.02, "", name="Rubrics size ratio", suffix="×"),
+    number(SIZE, "note-size", "Notes", 15, 9, 32),
+    number(SIZE, "research-size", "Research", 16, 11, 32, scope=SCREEN),
+    number(SIZE, "heading-scale", "Headings", 1, 0.6, 2.5, 0.05, "", name="Headings scale", suffix="×"),
     *[
         number(
             SIZE,
             f"h{i}-ratio",
             f"Heading {i}",
             value,
-            0.8,
-            3,
+            0.6,
+            4,
             0.05,
             "",
             name=f"Heading {i} ratio",
@@ -113,32 +113,20 @@ REGISTRY = [
         )
         for i, value in enumerate([1.85, 1.55, 1.3, 1.12, 1], 1)
     ],
-    number(LEADING, "bo-leading", "Tibetan", 2, 1.65, 3, 0.05, ""),
-    number(LEADING, "target-leading", "Translation", 1.7, 1.3, 2.4, 0.05, ""),
-    number(LEADING, "phonetic-leading", "Phonetics", 1.6, 1.3, 2.4, 0.05, ""),
-    number(LEADING, "heading-leading", "Headings", 1.35, 1.1, 2, 0.05, ""),
-    number(LEADING, "heading-bo-leading", "Tibetan headings", 1.5, 1.2, 2.4, 0.05, "", scope=SCREEN),
-    number(LEADING, "research-leading", "Research and notes", 1.65, 1.3, 2.4, 0.05, ""),
-    number(
-        SPACE,
-        "publication-unit-spacing",
-        "Passages",
-        12,
-        0,
-        48,
-        1,
-        "pt",
-        name="Space between published passages",
-        scope=PRINT,
-    ),
-    number(SPACE, "segment-spacing", "Passages", 8, 0, 64, name="Space between passages", scope=SCREEN),
+    number(LEADING, "bo-leading", "Tibetan", 2, 1.65, 4, 0.05, ""),
+    number(LEADING, "target-leading", "Translation", 1.7, 1.2, 3.5, 0.05, ""),
+    number(LEADING, "phonetic-leading", "Phonetics", 1.6, 1.2, 3.5, 0.05, ""),
+    number(LEADING, "heading-leading", "Headings", 1.35, 1.1, 3, 0.05, ""),
+    number(LEADING, "heading-bo-leading", "Tibetan headings", 1.5, 1.2, 4, 0.05, ""),
+    number(LEADING, "research-leading", "Research and notes", 1.65, 1.2, 3.5, 0.05, ""),
+    number(SPACE, "segment-spacing", "Passages", 8, 0, 160, name="Space between passages"),
     number(
         SPACE,
         "paragraph-rhythm",
         "Prose passages",
         1,
-        0.75,
-        2,
+        0,
+        4,
         0.05,
         "",
         name="Prose passage spacing ratio",
@@ -149,27 +137,33 @@ REGISTRY = [
         "verse-rhythm",
         "Verse passages",
         0.75,
-        0.5,
-        1.5,
+        0,
+        3,
         0.05,
         "",
         name="Verse passage spacing ratio",
         suffix="×",
     ),
-    number(SPACE, "pair-spacing", "Within a passage", 12, 4, 48, name="Space within a passage"),
-    number(SPACE, "bo-spacing", "After Tibetan", 12, 0, 64, name="Space after Tibetan"),
-    number(SPACE, "target-spacing", "After translation", 14, 0, 64, name="Space after translation"),
-    number(SPACE, "phonetic-spacing", "After phonetics", 8, 0, 40, name="Space after phonetics"),
-    number(SPACE, "heading-before", "Before headings", 32, 0, 100, name="Space before headings"),
-    number(SPACE, "heading-after", "After headings", 18, 0, 80, name="Space after headings"),
-    number(SPACE, "entry-spacing", "Between notes", 20, 4, 48, name="Space between notes"),
+    number(SPACE, "pair-spacing", "Within a passage", 12, 0, 96, name="Space within a passage"),
+    # The editor's rows space each kind of text on its own. The Reader and a publication part a passage's
+    # texts by the space within a passage alone, so these stay on screen.
+    number(SPACE, "bo-spacing", "After Tibetan", 12, 0, 120, name="Space after Tibetan", scope=SCREEN),
+    number(
+        SPACE, "target-spacing", "After translation", 14, 0, 120, name="Space after translation", scope=SCREEN
+    ),
+    number(
+        SPACE, "phonetic-spacing", "After phonetics", 8, 0, 120, name="Space after phonetics", scope=SCREEN
+    ),
+    number(SPACE, "heading-before", "Before headings", 32, 0, 240, name="Space before headings"),
+    number(SPACE, "heading-after", "After headings", 18, 0, 160, name="Space after headings"),
+    number(SPACE, "entry-spacing", "Between notes", 20, 0, 96, name="Space between notes"),
     number(
         LETTERS,
         "bo-tracking",
         "Tibetan clusters",
         0,
         0,
-        0.03,
+        0.25,
         0.005,
         "em",
         name="Tracking between Tibetan clusters",
@@ -180,7 +174,7 @@ REGISTRY = [
         "Translation letters",
         0,
         -0.02,
-        0.1,
+        0.3,
         0.005,
         "em",
         name="Translation letter spacing",
@@ -191,7 +185,7 @@ REGISTRY = [
         "Translation words",
         0,
         -0.05,
-        0.3,
+        1,
         0.01,
         "em",
         name="Translation word spacing",
@@ -202,7 +196,7 @@ REGISTRY = [
         "Heading letters",
         -0.01,
         -0.03,
-        0.06,
+        0.3,
         0.005,
         "em",
         name="Heading letter spacing",
@@ -235,22 +229,22 @@ REGISTRY = [
         "phonetic-emphasis",
         "Phonetics",
         0.72,
-        0.5,
+        0.3,
         1,
         0.02,
         "",
         name="Phonetics foreground intensity",
     ),
     number(
-        EMPHASIS, "rubric-emphasis", "Rubrics", 0.8, 0.5, 1, 0.02, "", name="Rubrics foreground intensity"
+        EMPHASIS, "rubric-emphasis", "Rubrics", 0.8, 0.3, 1, 0.02, "", name="Rubrics foreground intensity"
     ),
     # The page belongs to a publication alone, so it is set in Publish.
-    number(PAGE, "paper-width", "Paper width", 148, 100, 300, 1, "mm", name="Paper width", scope=PRINT),
-    number(PAGE, "paper-height", "Paper height", 210, 148, 420, 1, "mm", name="Paper height", scope=PRINT),
-    number(PAGE, "margin-top", "Top margin", 18, 5, 60, 1, "mm", name="Top margin", scope=PRINT),
-    number(PAGE, "margin-bottom", "Bottom margin", 20, 5, 60, 1, "mm", name="Bottom margin", scope=PRINT),
-    number(PAGE, "margin-left", "Left margin", 18, 5, 60, 1, "mm", name="Left margin", scope=PRINT),
-    number(PAGE, "margin-right", "Right margin", 18, 5, 60, 1, "mm", name="Right margin", scope=PRINT),
+    number(PAGE, "paper-width", "Paper width", 148, 50, 550, 1, "mm", name="Paper width", scope=PRINT),
+    number(PAGE, "paper-height", "Paper height", 210, 60, 550, 1, "mm", name="Paper height", scope=PRINT),
+    number(PAGE, "margin-top", "Top margin", 18, 0, 100, 1, "mm", name="Top margin", scope=PRINT),
+    number(PAGE, "margin-bottom", "Bottom margin", 20, 0, 100, 1, "mm", name="Bottom margin", scope=PRINT),
+    number(PAGE, "margin-left", "Left margin", 18, 0, 100, 1, "mm", name="Left margin", scope=PRINT),
+    number(PAGE, "margin-right", "Right margin", 18, 0, 100, 1, "mm", name="Right margin", scope=PRINT),
     select(
         PAGE,
         "running-header",
@@ -311,7 +305,7 @@ REGISTRY = [
         scope=SCREEN,
     ),
     # A publication read on a screen keeps to this line length; on paper the page and its margins set it.
-    number(LAYOUT, "reader-measure", "Reader line length", 700, 440, 1000, name="Reader line length"),
+    number(LAYOUT, "reader-measure", "Reader line length", 700, 280, 1600, name="Reader line length"),
     number(LAYOUT, "inspector-width", "Inspector width", 350, 280, 640, name="Inspector width", scope=SCREEN),
     number(LAYOUT, "gutter", "Column gutter", 36, 16, 96, name="Column gutter", scope=SCREEN),
     number(LAYOUT, "row-padding", "Row padding", 22, 8, 52, name="Row padding", scope=SCREEN),
@@ -487,6 +481,14 @@ def validate(values: dict, partial=True, *, check_layout=True):
     ):
         fail("SCHEMA_INVALID", "Publication top/bottom margins leave too little space for text.")
     return result
+
+
+def current(values: dict, *, check_layout=True):
+    """Stored or captured values as the current registry reads them, every control filled: a retired control's
+    value, which an earlier capture keeps, is left out rather than refused."""
+    if isinstance(values, dict):
+        values = {key: value for key, value in values.items() if key in INDEX}
+    return validate(values, partial=False, check_layout=check_layout)
 
 
 def migrate(document: dict, *, check_layout=True):
