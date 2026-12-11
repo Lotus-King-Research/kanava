@@ -181,8 +181,12 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   await use.click();
   await expect(toast).toContainText('Recorded');
   await expect(position).toHaveText('Variant 3 of 3 · Page 2 of 2');
-  // The text shows what was recorded: the departure in place with its reason, the kept omission left out.
+  // The text opens at the variant the Deck was showing.
   await place.getByRole('button', {name: 'Text', exact: true}).click();
+  await expect(place.getByRole('heading', {name: 'Variant 3 of 3'})).toBeVisible();
+  await expect(place.locator('.golden-folio')).toHaveText('Page 2 of 2');
+  // The text shows what was recorded: the departure in place with its reason, the kept omission left out.
+  await place.getByRole('button', {name: 'Previous page'}).click();
   const reader = place.locator('.golden-text'),
     departure = reader.locator('.golden-mark[data-variant="2"]');
   await expect(departure).toHaveText(/ངོ་བོ/u);
@@ -413,4 +417,63 @@ test('a touch phone opens the Golden Edition on the Deck', async ({browser, base
   await deck.getByRole('radio').nth(1).tap();
   await expect(deck.locator('.golden-deck-phrase')).toContainText(addition);
   await phone.close();
+});
+
+test('steps that record many readings ask first: keeping the base is undone at once or taken back later, and Kanava chooses only when asked', async ({
+  page
+}) => {
+  const {draft, path} = await preparation(page.request);
+  const state = async () =>
+    (await (await page.request.get(path)).json()) as {decision_count: number; entity_version: number};
+  // One reading recorded by hand first: the bulk step leaves it as it is.
+  const first = await page.request.put(path + '/reading', {
+    headers: headers(),
+    data: {
+      expected_version: draft.entity_version,
+      variant_id: 2,
+      reading: 1,
+      reason: 'The lineage names him here.'
+    }
+  });
+  expect(first.ok(), await first.text()).toBe(true);
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.goto('/?project=' + draft.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  await place.getByRole('button', {name: 'Workflow', exact: true}).click();
+  const keep = place.getByRole('button', {name: 'Keep base at remaining sites'});
+  const asked = page.getByRole('dialog', {name: 'Keep the base reading at 2 open variants?'});
+  await keep.click();
+  await expect(asked).toContainText('in your name');
+  await asked.getByRole('button', {name: 'Cancel'}).click();
+  await expect(asked).toBeHidden();
+  expect((await state()).decision_count).toBe(1);
+  await keep.click();
+  await asked.getByRole('button', {name: 'Keep base at 2 variants'}).click();
+  const undo = page.locator('#notifications .notice-undo');
+  await expect(undo).toContainText('Kept the base reading at 2 variants.');
+  expect((await state()).decision_count).toBe(3);
+  await undo.getByRole('button', {name: 'Undo'}).click();
+  await expect.poll(async () => (await state()).decision_count).toBe(1);
+  // Kept again, the step can still be taken back from Workflow later; the reading recorded by hand stays.
+  await keep.click();
+  await asked.getByRole('button', {name: 'Keep base at 2 variants'}).click();
+  await expect.poll(async () => (await state()).decision_count).toBe(3);
+  const takeBack = place.getByRole('button', {name: 'Take back 2 kept readings'});
+  await takeBack.click();
+  await page
+    .getByRole('dialog', {name: 'Take back 2 kept readings?'})
+    .getByRole('button', {name: 'Take back', exact: true})
+    .click();
+  await expect.poll(async () => (await state()).decision_count).toBe(1);
+  await expect(takeBack).toHaveCount(0);
+  const variant = await (await page.request.get(path + '/variant?variant_id=2')).json();
+  expect(variant.variant.decision).toMatchObject({reading: 1, reason: 'The lineage names him here.'});
+  // Letting Kanava choose asks first too, and says whose the readings will be; cancelled, nothing runs.
+  const version = (await state()).entity_version;
+  await place.getByRole('button', {name: 'Let Kanava choose', exact: true}).click();
+  const choose = page.getByRole('dialog', {name: 'Let Kanava choose 2 readings?'});
+  await expect(choose).toContainText('records it as Kanava’s');
+  await choose.getByRole('button', {name: 'Cancel'}).click();
+  await expect(choose).toBeHidden();
+  expect((await state()).entity_version).toBe(version);
 });

@@ -135,6 +135,8 @@
     border-block-start: 1px solid var(--hairline);
   }
   .golden-deck-bar[hidden] { display: none; }
+  /* Back appears once a card has been passed, before Skip. */
+  .golden-deck-bar:has(> .golden-deck-back:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr); }
   .golden-deck-bar > button { min-block-size: calc(var(--control-lg) + var(--space-1)); }
   .golden-deck-toast {
     position: absolute;

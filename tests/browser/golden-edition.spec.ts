@@ -136,6 +136,12 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await returnToLibrary();
   await page.goto('/?project=' + preparation.project_id);
   await expectGoldenWorkspace();
+  // Escape with nothing open leaves the edition as Back would, for the Library; Back opens it again.
+  await page.keyboard.press('Escape');
+  await expect(place).toBeHidden();
+  await expect(page).toHaveURL('/');
+  await page.goBack();
+  await expectGoldenWorkspace();
   const inspector = place.getByRole('complementary', {name: 'Variant inspector'});
   const insertion = place.locator(`.golden-mark[data-variant="${insertSite.variant_id}"]`);
   const otherMark = place.locator(`.golden-mark[data-variant="${otherSite.variant_id}"]`);
@@ -145,18 +151,19 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const legendSwitch = viewBar.getByRole('switch', {name: 'Legend'});
   const legend = place.locator('.golden-legend');
   const alternative = inspector.locator('.golden-reading-choice[data-reading="1"]');
-  const record = inspector.getByRole('button', {name: 'Record reading'});
+  // The reading's one action, named for what it would do here; ⌘↵ presses it from anywhere in the edition.
+  const record = inspector.locator('button[aria-keyshortcuts="Meta+Enter Control+Enter"]');
   const nextVariant = inspector.getByRole('button', {name: 'Next variant', exact: true});
   const previousVariant = inspector.getByRole('button', {name: 'Previous variant', exact: true});
   const readingHeading = inspector.getByRole('heading', {level: 3});
-  const selectedMark = place.locator('.golden-mark[aria-pressed=true]');
+  const selectedMark = place.locator('.golden-mark[aria-current=true]');
   await expect(insertion).toBeVisible();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await place.evaluate(node => node.getBoundingClientRect().width)).toBe(1440);
   await expect(witnesses).toBeVisible();
   await expect(legend).toBeHidden();
   await legendSwitch.check();
-  await expect(legend.getByRole('listitem')).toHaveCount(7);
+  await expect(legend.getByRole('listitem')).toHaveCount(6);
   expect((await legend.boundingBox())!.y).toBeLessThan((await reader.boundingBox())!.y);
   const folio = place.locator('.golden-folio');
   const heading = (site: {variant_id: number}) =>
@@ -182,24 +189,31 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await inspector.evaluate(node => {
     node.dataset.kept = 'true';
   });
-  for (const [forward, back] of [
-    ['ArrowRight', 'ArrowLeft'],
-    ['ArrowDown', 'ArrowUp']
-  ]) {
-    await page.keyboard.press(forward);
-    await expect(reader).not.toHaveText(firstText);
-    await expect(folio).toHaveText('Page 2 of 2');
-    // A shad keeps the space before it, so no line opens on a shad; the type's spacing is never stretched.
-    await expect(reader).toHaveCSS('text-align', 'start');
-    await expect(reader.locator('.golden-nobreak')).toHaveText([' །']);
-    await expect(reader.locator('.golden-nobreak')).toHaveCSS('white-space', 'nowrap');
-    await expect(selectedMark).toHaveAttribute('data-variant', String(later.variants[0].variant_id));
-    await expect(readingHeading).toHaveText(heading(later.variants[0]));
-    await expect(previous).toBeEnabled();
-    await page.keyboard.press(back);
-    await expect(reader).toHaveText(firstText);
-    await expect(folio).toHaveText('Page 1 of 2');
-  }
+  await page.keyboard.press('ArrowRight');
+  await expect(reader).not.toHaveText(firstText);
+  await expect(folio).toHaveText('Page 2 of 2');
+  // A shad keeps the space before it, so no line opens on a shad; the type's spacing is never stretched.
+  await expect(reader).toHaveCSS('text-align', 'start');
+  await expect(reader.locator('.golden-nobreak')).toHaveText([' །']);
+  await expect(reader.locator('.golden-nobreak')).toHaveCSS('white-space', 'nowrap');
+  await expect(selectedMark).toHaveAttribute('data-variant', String(later.variants[0].variant_id));
+  await expect(readingHeading).toHaveText(heading(later.variants[0]));
+  await expect(previous).toBeEnabled();
+  await page.keyboard.press('ArrowLeft');
+  await expect(reader).toHaveText(firstText);
+  await expect(folio).toHaveText('Page 1 of 2');
+  // ↓ and ↑ scroll a page taller than the window, and never turn it.
+  await page.setViewportSize({width: 1440, height: 560});
+  const documentBody = place.locator('.golden-document-body');
+  const scrollTop = () => documentBody.evaluate(node => node.scrollTop);
+  expect(await documentBody.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(scrollTop).toBe(0);
+  await expect(folio).toHaveText('Page 1 of 2');
+  await expect(reader).toHaveText(firstText);
+  await page.setViewportSize({width: 1440, height: 900});
   // A page turn changes the page's text and the inspector's contents; the inspector itself stays.
   await expect(inspector).toHaveAttribute('data-kept', 'true');
   await expect(legend).toBeVisible();
@@ -209,6 +223,17 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await page.keyboard.press('Enter');
   await expect(reader).not.toHaveText(firstText);
   await expect(previous).toBeEnabled();
+  await previous.click();
+  await expect(reader).toHaveText(firstText);
+  // The folio opens Go to: a page, or a variant by its number, wherever it is.
+  await folio.getByRole('button').click();
+  const goTo = page.getByRole('dialog', {name: 'Go to'});
+  await expect(goTo.getByLabel('Page', {exact: true})).toBeFocused();
+  await goTo.getByLabel('Variant', {exact: true}).fill(String(laterSite.variant_id));
+  await page.keyboard.press('Enter');
+  await expect(folio).toHaveText('Page 2 of 2');
+  await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
+  await expect(goTo).toBeHidden();
   await previous.click();
   await expect(reader).toHaveText(firstText);
 
@@ -224,6 +249,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   };
   await insertion.click();
   await expect(readingHeading).toHaveText(heading(insertSite));
+  await expect(record).toHaveText('Keep this reading');
   const arrowTop = (await nextVariant.boundingBox())!.y;
   await expect(record).toBeInViewport();
   await checkWidth();
@@ -270,6 +296,9 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await nextVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(recordedLater.variant_id));
   await expect(inspector.getByText('Recorded by you', {exact: true})).toBeVisible();
+  // Recorded as it stands, the reading's action rests.
+  await expect(record).toHaveText('Recorded');
+  await expect(record).toBeDisabled();
   await nextVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await expect(selectedMark).toBeInViewport();
@@ -309,6 +338,12 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByText('Note at the insertion.')).toBeVisible();
   await expect(inspector.getByText('Note at the other variant.')).toHaveCount(0);
   await expect(thread).toHaveCount(0);
+  // The reading chosen at the insertion and never recorded comes back with it, until it is discarded.
+  await expect(reader).toContainText(addition);
+  await inspector.getByRole('tab', {name: 'Readings'}).click();
+  await expect(inspector.getByText('Not recorded yet', {exact: true})).toBeVisible();
+  await inspector.getByRole('button', {name: 'Discard change'}).click();
+  await expect(reader).not.toContainText(addition);
   await witnesses.click();
   const filters = page.getByRole('dialog', {name: 'Visible witnesses'});
   const otherWitness = filters.getByRole('checkbox', {name: /long additional passage/});
@@ -316,6 +351,17 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(insertion).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(place).toBeVisible();
+  // The filter says that it hides a witness, and stays with the edition's place.
+  await expect(witnesses).toHaveText('Visible witnesses · 1 of 2');
+  await page.reload();
+  await expect(readingHeading).toHaveText(heading(insertSite));
+  await expect(witnesses).toHaveText('Visible witnesses · 1 of 2');
+  await expect(insertion).toHaveCount(0);
+  await witnesses.click();
+  await otherWitness.check();
+  await page.keyboard.press('Escape');
+  await expect(insertion).toBeVisible();
+  await expect(witnesses).toHaveText('Visible witnesses');
 
   await page.setViewportSize({width: 390, height: 850});
   await page.reload();
@@ -354,6 +400,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     }).observe(node, {childList: true});
   });
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
+  await expect(record).toHaveText('Use this reading');
   await record.click();
   const savedReading = await (await saved).json();
   expect(savedReading.decision_count).toBe(3);
@@ -376,13 +423,13 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     expect(cleared.ok(), await cleared.text()).toBe(true);
     version = (await cleared.json()).entity_version;
   }
+  // A reload comes back to the variant the editor was on, on its page as the edition is now paged.
   await page.reload();
-  await expect(folio).toHaveText('Page 1 of 2');
+  await expect(folio).toHaveText('Page 2 of 2');
+  await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await witnesses.click();
   await otherWitness.uncheck();
   await page.keyboard.press('Escape');
-  await expect(insertion).toHaveCount(0);
-  await next.click();
   await place.locator(`.golden-mark[data-variant="${laterSite.variant_id}"]`).click();
   await expect(nextVariant).toBeDisabled();
   const finished = inspector.getByText('All readings in this view are recorded.', {exact: true});
@@ -392,17 +439,21 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     route => route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'Next variant unavailable.'}}),
     {times: 1}
   );
+  await expect(record).toHaveText('Keep this reading');
   await record.click();
   await expect(page.getByText('Next variant unavailable.')).toBeVisible();
   await expect(readingHeading).toHaveText(heading(laterSite));
   await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
   await expect(finished).toBeHidden();
+  await expect(record).toHaveText('Recorded');
 
-  await record.click();
+  // The next variant that needs review is a step of its own, past the variants the filter hides.
+  await place.getByRole('button', {name: 'Next to review'}).click();
   await expect(folio).toHaveText('Page 1 of 2');
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   await expect(readingHeading).toHaveText(heading(otherSite));
 
+  await expect(record).toHaveText('Keep this reading');
   await record.click();
   await expect(finished).toBeVisible();
   await expect(readingHeading).toHaveText(heading(otherSite));
@@ -410,10 +461,11 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await otherWitness.check();
   await page.keyboard.press('Escape');
   await expect(finished).toBeHidden();
-  await record.click();
+  await page.keyboard.press(']');
   await expect(selectedMark).toHaveAttribute('data-variant', String(insertSite.variant_id));
   await expect(readingHeading).toHaveText(heading(insertSite));
   await alternative.click();
+  await expect(record).toHaveText('Use this reading');
   await record.click();
   await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
   await expect(finished).toBeVisible();

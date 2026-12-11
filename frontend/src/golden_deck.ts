@@ -1,4 +1,6 @@
 import {api, ApiError, button, el, field, report} from './client';
+import {readingDifferences} from './golden_diff';
+import {clearDraft, draftReason, keepDraft, readingDraft} from './golden_drafts';
 import {motion} from './motion';
 
 /** The Deck: choosing readings one variant at a time, made for a phone. The phrase around the variant sits on top
@@ -11,6 +13,7 @@ interface Attestation {
   start: number;
   end: number;
   locators: string[];
+  located?: boolean;
 }
 interface Reading {
   text: string;
@@ -56,6 +59,10 @@ export interface DeckHost<P extends DeckPreparation> {
   changed: (next: P) => void;
   /** Opens a variant in the Text view. */
   read: (variantId: number) => void;
+  /** The variant to open on (the one the Text view showed); without one, the first open variant. */
+  start?: number | null;
+  /** Each card as it is shown, so the host keeps the place for the Text view, Close and a reload. */
+  shown?: (variantId: number) => void;
 }
 
 const reasons = ['Most witnesses', 'Older witness', 'Better sense', 'Grammar', 'Spelling', 'Other…'];
@@ -97,24 +104,6 @@ function trail(text: string, need: number, most: number, keep: number) {
   return part.slice(0, end) + (part[end] === '་' ? '་' : '') + '…';
 }
 
-const parts = (text: string) => text.match(/[^་]+་?|་/gu) ?? [];
-const bare = (part: string) => part.replace('་', '');
-
-/** Which syllables of each reading differ from the others. Readings of one length compare syllable by syllable; readings
- * of different lengths share what they open and close with, and everything between is marked, added syllables too. */
-function marks(split: string[][]): boolean[][] {
-  if (split.every(item => item.length === split[0].length))
-    return split.map(item =>
-      item.map((part, index) => !split.every(other => bare(other[index]) === bare(part)))
-    );
-  const shortest = Math.min(...split.map(item => item.length));
-  let head = 0,
-    tail = 0;
-  while (head < shortest && split.every(item => bare(item[head]) === bare(split[0][head]))) head++;
-  const at = (item: string[], back: number) => bare(item[item.length - 1 - back]);
-  while (tail < shortest - head && split.every(item => at(item, tail) === at(split[0], tail))) tail++;
-  return split.map(item => item.map((_, index) => index >= head && index < item.length - tail));
-}
 const shortName = (name: string) => name.split(',')[0].trim();
 
 export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
@@ -131,9 +120,14 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   status.append(line, progress);
   const stage = el('div', 'golden-deck-stage');
   const bar = el('div', 'golden-deck-bar');
+  // Back returns to the cards passed by Skip or by recording, in turn.
+  const back = button('Back', () => goBack(), 'quiet golden-deck-back');
   const skip = button('Skip', () => advance(), 'quiet golden-deck-skip');
   const primary = button('Keep this reading', () => record(), 'primary golden-deck-primary');
-  bar.append(skip, primary);
+  primary.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
+  bar.append(back, skip, primary);
+  const preparationId = host.route.split('/').pop()!;
+  const history: number[] = [];
   const toast = el('div', 'golden-deck-toast');
   toast.setAttribute('role', 'status');
   toast.hidden = true;
@@ -183,10 +177,16 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
         return false;
       }
       view = next;
-      pick = keep?.pick ?? next.variant?.reading ?? 0;
-      reason = keep?.reason ?? '';
-      other = keep?.other ?? '';
+      const site = next.variant;
+      if (keep) ({pick, reason, other} = keep);
+      else {
+        // A pick not yet recorded comes back with its card, wherever it was made (here, the Text view, another window).
+        const kept = site ? readingDraft(preparationId, site.variant_id) : undefined;
+        pick = kept?.reading ?? site?.reading ?? 0;
+        ({reason, other} = reasonFields(site ? draftReason(site, pick, kept) : ''));
+      }
       whole = false;
+      if (site) host.shown?.(site.variant_id);
       render();
       leaving?.cancel();
       if (leaving)
@@ -229,6 +229,18 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       own = size(site.readings[index]);
     return site.readings.every((reading, other) => other === index || size(reading) < own) ? reasons[0] : '';
   }
+  /** A reason as the chips show it: one of theirs, or Other… with the words written. */
+  function reasonFields(text: string) {
+    if (!text) return {reason: '', other: ''};
+    return reasons.includes(text) && text !== 'Other…'
+      ? {reason: text, other: ''}
+      : {reason: 'Other…', other: text};
+  }
+  /** Keeps the pick and its reason as a draft until it is recorded. */
+  function keep() {
+    const site = view?.variant;
+    if (site) keepDraft(preparationId, site, pick, departing() && pick !== 0 ? reasonText() : undefined);
+  }
   const departing = () => !!view?.variant && pick !== view.variant.reading;
   const faithful = () => host.preparation().strategy === 'faithful';
   const reasonText = () => (reason === 'Other…' ? other.trim() : reason);
@@ -239,6 +251,8 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     primary.textContent = departing() ? 'Use this reading' : 'Keep this reading';
     primary.disabled = busy() || !site || blocked();
     skip.disabled = busy() || !site;
+    back.hidden = !history.length;
+    back.disabled = busy();
     bar.hidden = !site;
     const undoButton = toast.querySelector<HTMLButtonElement>('.golden-deck-undo');
     if (undoButton) undoButton.disabled = saving;
@@ -300,9 +314,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       el('span', '', site.readings.length + ' readings · ' + witnesses.length + ' witnesses'),
       button('Witnesses', () => sources(site), 'quiet golden-deck-link')
     );
-    const split = site.readings.map(reading => parts(plain(reading.text).trim()));
-    const differs = marks(split);
-    const partial = differs.some(row => row.some(on => !on));
+    const {split, differs, partial} = readingDifferences(site.readings.map(reading => reading.text));
     const longest = Math.max(...split.map(item => item.length));
     const widest = Math.max(...site.readings.map(reading => plain(reading.text).trim().length));
     // Two readings side by side, three in a row while each is short, four as a grid; longer ones a row each.
@@ -374,6 +386,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
             label,
             () => {
               reason = reason === label ? '' : label;
+              keep();
               render();
             },
             'golden-deck-chip'
@@ -388,6 +401,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
           own.value = other;
           own.addEventListener('input', () => {
             other = own.value;
+            keep();
           });
           why.append(field('Editorial reason', own));
           queueMicrotask(() => own.focus());
@@ -401,8 +415,12 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   function choose(index: number) {
     if (!view?.variant || busy()) return;
     pick = index;
-    reason = index === view.variant.reading ? '' : suggestion(view.variant, index);
-    other = '';
+    // A reason written for this reading before comes back; otherwise the one the witnesses suggest.
+    const written = draftReason(view.variant, index, readingDraft(preparationId, view.variant.variant_id));
+    ({reason, other} = reasonFields(
+      written || (index === view.variant.reading ? '' : suggestion(view.variant, index))
+    ));
+    keep();
     const top = stage.scrollTop;
     render();
     stage.scrollTop = top;
@@ -439,6 +457,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       if (!ended) sync();
     }
     if (ended) return;
+    clearDraft(preparationId, site.variant_id);
     host.changed(next);
     navigator.vibrate?.(8);
     // Undo withdraws only what was recorded here; it never restores someone else's decision under this name.
@@ -447,15 +466,29 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       : {variantId: site.variant_id, version: next.entity_version, pick: chosen, reason, other};
     const text = plain(site.readings[chosen].text).trim();
     notify((chosen === site.reading ? 'Kept ' : 'Recorded ') + (text || 'the omission'), !!last);
+    remember(site.variant_id);
     await load('?after=' + site.variant_id);
   }
 
+  /** Skip keeps any pick made here as a draft: it comes back with the card. */
   async function advance() {
     const site = view?.variant;
     if (!site || busy()) return;
     // A card dropped for a later one (Undo's) says nothing about how many variants are open.
-    if ((await load('?after=' + site.variant_id)) && view?.variant?.variant_id === site.variant_id)
-      notify('This is the only open variant.', false);
+    if (!(await load('?after=' + site.variant_id))) return;
+    if (view?.variant?.variant_id === site.variant_id) notify('This is the only open variant.', false);
+    else remember(site.variant_id);
+  }
+  function remember(variantId: number) {
+    if (history.at(-1) !== variantId) history.push(variantId);
+    if (history.length > 200) history.shift();
+    sync();
+  }
+  async function goBack() {
+    const variantId = history.at(-1);
+    if (variantId === undefined || busy()) return;
+    if (await load('?variant_id=' + variantId, -1)) history.pop();
+    sync();
   }
 
   /** Undo works while the next card is still loading; the target stays until the withdrawal has gone through. */
@@ -487,7 +520,9 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     hideToast();
     if (ended) return;
     host.changed(next);
-    await load('?variant_id=' + target.variantId, -1, target);
+    if (history.at(-1) === target.variantId) history.pop();
+    // The withdrawn pick stays as a draft on its card until it is recorded again.
+    if (await load('?variant_id=' + target.variantId, -1, target)) keep();
   }
 
   function notify(message: string, undoable: boolean) {
@@ -537,7 +572,12 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
         const witness = witnesses.find(w => w.witness_id === attestation.witness_id),
           row = el('div', 'golden-deck-source-witness');
         row.append(el('span', '', witness?.name ?? attestation.witness_id));
-        const where = el('span', 'muted', attestation.locators.join(', '));
+        const where = el(
+          'span',
+          'muted',
+          (attestation.located === false && attestation.locators.length ? 'No page map · ' : '') +
+            attestation.locators.join(', ')
+        );
         for (const [label, href] of [
           ['Text', witness?.source_url],
           ['Facsimile', witness?.facsimile_url]
@@ -615,14 +655,36 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     }
   };
   document.addEventListener('keydown', digits);
+  // ⌘↵ records the card, from the reason too, as it records the reading in the Text view.
+  const recordKey = (event: KeyboardEvent) => {
+    const place = root.parentElement?.closest('[role="region"]');
+    if (
+      event.key !== 'Enter' ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.defaultPrevented ||
+      !view?.variant ||
+      !root.isConnected ||
+      document.querySelector('dialog[open]') ||
+      !(event.target instanceof Node) ||
+      !(event.target === document.body || root.contains(event.target) || place?.contains(event.target))
+    )
+      return;
+    event.preventDefault();
+    if (!primary.disabled && !primary.hidden) primary.click();
+  };
+  document.addEventListener('keydown', recordKey);
 
-  void load('').catch(report);
+  void load(host.start ? '?variant_id=' + host.start : '').catch(report);
   return {
     root,
     dispose() {
       ended = true;
       hideToast();
       document.removeEventListener('keydown', digits);
+      document.removeEventListener('keydown', recordKey);
       root.remove();
     }
   };

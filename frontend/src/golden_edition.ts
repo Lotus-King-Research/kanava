@@ -1,4 +1,29 @@
-import {actionBar, api, button, dialog, el, field, input, report, select, sessionEnded} from './client';
+import {recoveryStorage} from './account';
+import {
+  actionBar,
+  api,
+  button,
+  dialog,
+  dialogActions,
+  el,
+  field,
+  input,
+  notify,
+  notifyUndo,
+  report,
+  select,
+  sessionEnded
+} from './client';
+import {readingDifferences} from './golden_diff';
+import {
+  clearDraft,
+  draftReason,
+  keepDraft,
+  pendingChange,
+  pendingVariants,
+  readingDraft
+} from './golden_drafts';
+import {count} from './labels';
 import {PassageConversation} from './passage_conversation';
 import {iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
@@ -59,6 +84,8 @@ interface Attestation {
   start: number;
   end: number;
   locators: string[];
+  /** False when the witness has no page map, so its locators name the whole witness, not the reading's page. */
+  located?: boolean;
 }
 interface Reading {
   text: string;
@@ -93,7 +120,13 @@ interface Variant {
   passage_start: number;
   passage_end: number;
   reading: number;
+  /** Whether the variant still needs the editor: it has no recorded reading, or the review flagged it. */
   needs_review?: boolean;
+  /** The review's finding at this variant, while it stands. */
+  review_issue?: string | null;
+  /** How readings that spell the same letters differ: the same syllable in other code points, a space, or the
+   * syllables divided differently. Null when the letters differ. */
+  form?: 'encoding' | 'spacing' | 'division' | null;
   readings: Reading[];
   decision: Decision | null;
   discussion: Discussion;
@@ -128,6 +161,8 @@ interface Preparation {
   witness_errors: Record<string, {message: string}>;
   error: {message: string} | null;
   review_issues: {variant_id: number; reason: string}[];
+  /** The last keep-the-base step, and how many of the readings it recorded are still as it left them. */
+  last_batch?: {batch: string; count: number; remaining: number; actor: string; at: string} | null;
   result: {project_id: string; evidence_ref: string} | null;
 }
 interface Evidence {
@@ -207,19 +242,19 @@ function visibleAttestations(reading: Reading, hidden: ReadonlySet<string>) {
   return reading.attestations.filter(attestation => !hidden.has(attestation.witness_id));
 }
 
+/** The marks' key, drawn with the marks themselves so it always matches the text. */
 function highlightLegend() {
   const legend = el('ul', 'golden-legend');
   legend.id = 'golden-legend-' + crypto.randomUUID();
   legend.setAttribute('aria-label', 'Highlight legend');
   legend.hidden = true;
   for (const [label, state] of [
-    ['One alternative', {density: '1'}],
-    ['Two alternatives', {density: '2'}],
-    ['Three or more alternatives', {density: '3'}],
-    ['Needs review', {density: '0', open: 'true'}],
-    ['Selected variant', {density: '0', selected: 'true'}],
-    ['Additional text', {gap: 'true'}],
-    ['Reading supported only by hidden witnesses', {density: '1', hiddenSupport: 'true'}]
+    ['Needs review', {open: 'true'}],
+    ['Recorded', {open: 'false'}],
+    ['In the inspector', {open: 'true', selected: 'true'}],
+    ['Changed, not recorded yet', {open: 'true', draft: 'true'}],
+    ['Text only in other witnesses', {open: 'true', gap: 'true'}],
+    ['Chosen reading only in hidden witnesses', {open: 'false', hiddenSupport: 'true'}]
   ] as const) {
     const item = el('li'),
       swatch = el('span', 'golden-key-swatch'),
@@ -233,6 +268,13 @@ function highlightLegend() {
   }
   return legend;
 }
+
+/** What the inspector says above the readings when they spell the very same letters. */
+const formNotes = {
+  encoding: 'Same letters, written with other characters (ༀ for ཨོཾ). Choose the form the edition prints.',
+  spacing: 'Same letters; only a space differs.',
+  division: 'Same letters, divided into syllables differently.'
+} as const;
 
 function markState(variant: Variant, hidden: ReadonlySet<string>, selected = false) {
   const count = variant.readings.filter(
@@ -256,13 +298,19 @@ function typeset(text: string): Node[] {
     .map(part => (shadSpace.test(part) ? el('span', 'golden-nobreak', part) : document.createTextNode(part)));
 }
 
+/** Where a variant stands, in words: for its mark's label and the inspector. */
+function standing(variant: Variant, openReview: boolean) {
+  return variant.review_issue ? 'flagged by review' : openReview ? 'needs review' : 'recorded';
+}
+
 function sourceRow(
   node: HTMLElement,
   text: string,
   variants: Variant[],
   selected: number | null,
   hidden: ReadonlySet<string>,
-  open: (v: Variant) => void
+  open: (v: Variant) => void,
+  drafts: ReadonlySet<number> = new Set()
 ) {
   const chars = Array.from(text),
     parts: Node[] = [];
@@ -294,18 +342,22 @@ function sourceRow(
         open(variant);
       }
     };
-    mark.dataset.density = String(Math.min(3, count));
+    const draft = drafts.has(variant.variant_id);
     mark.dataset.gap = String(start === end);
     mark.dataset.open = String(openReview);
+    mark.dataset.draft = String(draft);
     mark.dataset.hiddenSupport = String(hiddenSupport);
     mark.dataset.variant = String(variant.variant_id);
-    mark.setAttribute('aria-pressed', String(isSelected));
+    // The one the inspector shows is the current item of the page's variants.
+    if (isSelected) mark.setAttribute('aria-current', 'true');
     mark.setAttribute(
       'aria-label',
-      (start === end ? 'Text in another witness' : wording) +
-        (count === 1 ? ', one alternative' : ', ' + count + ' alternatives') +
+      (start === end ? 'Text in another witness' : wording.replace(/\s+/gu, ' ').trim()) +
+        (count === 0 ? '' : count === 1 ? ', one alternative' : ', ' + count + ' alternatives') +
         (hiddenSupport ? ', chosen reading supported only by hidden witnesses' : '') +
-        (openReview ? ', needs review' : ', reading reviewed')
+        ', ' +
+        standing(variant, openReview) +
+        (draft ? ', changed, not recorded yet' : '')
     );
     parts.push(mark);
     cursor = end;
@@ -343,7 +395,10 @@ function sourceDetails(witness: Witness | undefined, attestation: Attestation, r
       'span',
       'golden-source-locator',
       attestation.locators.length
-        ? attestation.locators.join(', ')
+        ? attestation.located === false
+          ? // A witness with no page map names only itself: say so rather than seem to give the reading's page.
+            'No page map · ' + attestation.locators.join(', ')
+          : attestation.locators.join(', ')
         : 'Characters ' + attestation.start + '–' + attestation.end
     )
   );
@@ -369,6 +424,29 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
     list.setAttribute('role', 'radiogroup');
     list.setAttribute('aria-label', 'Readings');
   }
+  // Where the readings share syllables, the ones each does not share are marked, as on the Choose view's tiles.
+  const {split, differs, partial} = readingDifferences(variant.readings.map(reading => reading.text));
+  // Resting on a card unfolds its witnesses' details; once open it stays open while the pointer is over the list, so a
+  // card folding above never moves the next one under the pointer. Leaving the list folds them all.
+  let resting = 0;
+  list.addEventListener('pointerover', event => {
+    const card =
+      event.target instanceof Element ? event.target.closest<HTMLElement>('.golden-reading') : null;
+    if (event.pointerType !== 'mouse' || !card || card.dataset.unfolded === 'true') return;
+    clearTimeout(resting);
+    const delay = getComputedStyle(card).getPropertyValue('--reveal-delay').trim();
+    resting = window.setTimeout(
+      () => {
+        if (card.matches(':hover')) card.dataset.unfolded = 'true';
+      },
+      delay.endsWith('ms') ? parseFloat(delay) : (parseFloat(delay) || 0) * 1000
+    );
+  });
+  list.addEventListener('pointerleave', () => {
+    clearTimeout(resting);
+    for (const card of list.querySelectorAll<HTMLElement>('.golden-reading[data-unfolded]'))
+      delete card.dataset.unfolded;
+  });
   for (const [index, reading] of variant.readings.entries()) {
     const attestations = visibleAttestations(reading, hidden);
     const recorded = variant.reading === index,
@@ -385,6 +463,13 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
       text || 'Omitted'
     );
     if (text) quote.lang = 'bo';
+    // Marked only where the card shows the reading itself, not one witness's own spelling of it.
+    if (text && partial && text.replace(/\s+/gu, ' ').trim() === split[index].join(''))
+      quote.replaceChildren(
+        ...split[index].map((part, at) =>
+          differs[index][at] ? el('span', 'golden-reading-differs', part) : document.createTextNode(part)
+        )
+      );
     const sources = el('ul', 'golden-reading-sources');
     sources.id = 'golden-sources-' + crypto.randomUUID();
     for (const attestation of attestations) {
@@ -602,6 +687,10 @@ type RecordedReading = {id: number; focus: boolean};
 interface Desk {
   root: HTMLElement;
   collation: string | null;
+  /** Whether a page turn or a variant step is under way. */
+  busy: () => boolean;
+  /** Runs a Golden Edition command: the palette's and the keys'. */
+  command: (name: string) => void;
   dispose: () => void;
   refresh: (
     current: Preparation,
@@ -634,6 +723,7 @@ export function prepareGoldenEdition(
   legendToggle.setAttribute('aria-controls', legend.id);
   legendToggle.onchange = () => {
     legend.hidden = !legendToggle.checked;
+    savePlace();
   };
   const legendField = field('Legend', legendToggle);
   legendField.classList.add('golden-legend-control');
@@ -658,6 +748,61 @@ export function prepareGoldenEdition(
     desk: Desk | null = null,
     deck: ReturnType<typeof goldenDeck> | null = null;
   const route = () => paths + '/' + draft!.preparation_id;
+  /** Where the editor was in this preparation: kept per account in this browser, so Close, Back, a reload or the next
+   * visit opens the same view, page, variant, scroll and witnesses. A new collation starts again from its start. */
+  interface Place {
+    collation?: string | null;
+    tab?: string;
+    variant?: number | null;
+    offset?: number;
+    top?: number;
+    hidden?: string[];
+    legend?: boolean;
+  }
+  const placeKey = (id: string) => 'golden-place:' + id;
+  let placeTimer = 0;
+  function savePlace() {
+    if (!draft || disposed) return;
+    clearTimeout(placeTimer);
+    const place: Place = {
+      collation: draft.collation_ref,
+      tab,
+      variant: selected,
+      offset,
+      top: readerTop,
+      hidden: [...hidden],
+      legend: legendToggle.checked
+    };
+    try {
+      recoveryStorage.setItem(placeKey(draft.preparation_id), JSON.stringify(place));
+    } catch {
+      // A full storage keeps the place for this visit only.
+    }
+  }
+  /** Scrolling saves the place once it settles. */
+  const savePlaceSoon = () => {
+    clearTimeout(placeTimer);
+    placeTimer = window.setTimeout(savePlace, 400);
+  };
+  function restorePlace(current: Preparation) {
+    let place: Place = {};
+    try {
+      place = (JSON.parse(recoveryStorage.getItem(placeKey(current.preparation_id)) ?? '{}') as Place) ?? {};
+    } catch {
+      return;
+    }
+    if (place.tab && ['Text', 'Choose', 'Sources', 'Workflow'].includes(place.tab)) tab = place.tab;
+    const known = new Set(current.witnesses.map(witness => witness.witness_id));
+    for (const id of place.hidden ?? []) if (known.has(id)) hidden.add(id);
+    legendToggle.checked = !!place.legend;
+    legend.hidden = !place.legend;
+    if (!current.collation_ref || place.collation !== current.collation_ref) return;
+    const variant = place.variant;
+    if (typeof variant === 'number' && variant >= 1 && variant <= current.variant_count)
+      selected = jumpTo = variant;
+    if (typeof place.offset === 'number' && place.offset >= 0) offset = place.offset;
+    if (typeof place.top === 'number' && place.top >= 0) readerTop = place.top;
+  }
   const views = ['Text', 'Choose', 'Sources', 'Workflow'].map(name => {
     const control = button(
       name,
@@ -671,24 +816,30 @@ export function prepareGoldenEdition(
     return {name, control};
   });
 
+  const commandKeys: Record<string, string> = {
+    j: 'next',
+    k: 'previous',
+    ']': 'next-open',
+    '[': 'previous-open'
+  };
+  let scrollGoal: number | null = null;
   const pageKey = (event: KeyboardEvent) => {
     const {key, target} = event;
-    const direction =
-      key === 'ArrowLeft' || key === 'ArrowUp'
-        ? 'left'
-        : key === 'ArrowRight' || key === 'ArrowDown'
-          ? 'right'
-          : null;
+    const direction = key === 'ArrowLeft' ? 'left' : key === 'ArrowRight' ? 'right' : null;
+    const command = commandKeys[key.length === 1 ? key.toLowerCase() : key];
+    const scroll = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+    // Many layouts type a bracket with ⌥ or ⇧ (⌥8 and ⌥9 on a Finnish Mac): the character counts, not the chord.
+    const bracket = key === '[' || key === ']';
     if (
-      !direction ||
+      (!direction && !command && !scroll) ||
       tab !== 'Text' ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
-      event.altKey ||
+      (event.altKey && !bracket) ||
       event.ctrlKey ||
       event.metaKey ||
-      event.shiftKey
+      (event.shiftKey && !bracket)
     )
       return;
     if (
@@ -699,13 +850,42 @@ export function prepareGoldenEdition(
       document.querySelector('dialog[open], .floating-panel:popover-open:not([inert])')
     )
       return;
+    if (command) {
+      event.preventDefault();
+      if (!event.repeat || !desk?.busy()) desk?.command(command);
+      return;
+    }
+    if (scroll) {
+      // ↑ and ↓ scroll the page as anywhere else; from outside the text (the view, the folio) they scroll the text,
+      // by the browser's own step, each press adding to a scroll still under way.
+      const text = root.querySelector<HTMLElement>('.golden-document-body');
+      if (!text || text.contains(target)) return;
+      event.preventDefault();
+      const end = text.scrollHeight - text.clientHeight;
+      scrollGoal = Math.max(0, Math.min(end, (scrollGoal ?? text.scrollTop) + scroll * 40));
+      text.addEventListener('scrollend', () => (scrollGoal = null), {once: true});
+      text.scrollTo({
+        top: scrollGoal,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+      });
+      return;
+    }
     const turn = root.querySelector<HTMLButtonElement>(`.golden-turn[data-action="${direction}"]`);
     if (!turn) return;
     event.preventDefault();
-    if (event.repeat || turn.disabled) return;
+    // A held key turns page after page as each lands, never piling turns up behind the one under way.
+    if (turn.disabled || (event.repeat && desk?.busy())) return;
     turn.focus({preventScroll: true});
     turn.click();
   };
+  // The palette's Golden Edition commands arrive as an event on the place (main.ts).
+  root.addEventListener('golden-command', event => {
+    const name = (event as CustomEvent<string>).detail;
+    if (tab !== 'Text') {
+      tab = 'Text';
+      void draw().then(() => desk?.command(name), report);
+    } else desk?.command(name);
+  });
   document.addEventListener('keydown', pageKey);
 
   async function load(id: string) {
@@ -713,6 +893,7 @@ export function prepareGoldenEdition(
     if (disposed) return;
     draft = result;
     if (result.collation_ref) tab = choosable(result) && handheld() ? 'Choose' : 'Text';
+    restorePlace(result);
     await draw();
   }
 
@@ -746,13 +927,157 @@ export function prepareGoldenEdition(
     await draw();
   }
 
+  /** Asks before a step that records or settles many readings at once, or freezes the edition: what it does, to how
+   * many, in whose name, and how it is taken back. Resolves whether to go on. */
+  function confirmStep(title: string, lines: string[], action: string) {
+    return new Promise<boolean>(resolve => {
+      const box = dialog(title);
+      let answered = false;
+      const answer = (yes: boolean) => {
+        if (answered) return;
+        answered = true;
+        resolve(yes);
+        if (box.open) box.close();
+      };
+      box.addEventListener('close', () => answer(false));
+      box.append(
+        ...lines.map(line => el('p', '', line)),
+        dialogActions(
+          button('Cancel', () => answer(false), 'quiet'),
+          button(action, () => answer(true), 'primary')
+        )
+      );
+    });
+  }
+  /** The workflow's main action. The step runs, and each step after it that is set to run on its own follows it: one
+   * that reaches choosing hands the open variants to Kanava's model, and one that reaches the hand-off freezes the
+   * edition, so either is asked first. */
+  async function runStep(current: Preparation) {
+    const order: readonly Stage[] = stages.map(([key]) => key);
+    const reach: Stage[] = [current.stage];
+    for (const key of order.slice(order.indexOf(current.stage) + 1)) {
+      if (!current.automatic.includes(key)) break;
+      reach.push(key);
+    }
+    const open = current.variant_count - current.decision_count;
+    const choosing = reach.includes('choose') && (current.stage !== 'choose' || open > 0),
+      freezing = reach.includes('handoff');
+    if (choosing || freezing) {
+      const lines: string[] = [];
+      if (current.stage !== 'choose' && current.stage !== 'handoff')
+        lines.push(
+          'The steps after this one are set to run on their own (' +
+            reach
+              .slice(1)
+              .map(key => stages.find(([name]) => name === key)![1].toLowerCase())
+              .join(', ') +
+            '), so the run goes on through them.'
+        );
+      if (choosing)
+        lines.push(
+          "Kanava's model chooses a reading at " +
+            (current.stage === 'choose'
+              ? 'each of the ' + count(open, 'open variant')
+              : 'every variant left open') +
+            ' and records it as Kanava’s, with its reason. Readings already recorded stay as they are, and any it' +
+            ' records can be changed until the edition is frozen.'
+        );
+      if (freezing)
+        lines.push(
+          'Starting the translation project freezes the Golden Edition: its readings can no longer change. The' +
+            ' project is translated from this text, and every reading keeps its witnesses and who recorded it.'
+        );
+      const [title, action] =
+        current.stage === 'handoff'
+          ? ['Freeze the Golden Edition?', 'Freeze and start translation']
+          : freezing
+            ? ['Run to the end and freeze the edition?', 'Run and freeze']
+            : current.stage === 'choose'
+              ? ['Let Kanava choose ' + count(open, 'reading') + '?', 'Let Kanava choose']
+              : ['Run on into choosing readings?', 'Run'];
+      if (!(await confirmStep(title, lines, action))) return;
+    }
+    await control('run');
+  }
+  /** The editor's own step: keeping the base reading at every open variant, or confirming the review. Both are asked
+   * first; keeping the base can be undone at once and taken back later. */
+  async function acceptStep(current: Preparation) {
+    const open = current.variant_count - current.decision_count;
+    const base =
+      current.witnesses.find(witness => witness.witness_id === current.base_witness_id)?.name ??
+      'the base witness';
+    if (current.stage === 'choose') {
+      if (
+        open > 0 &&
+        !(await confirmStep(
+          'Keep the base reading at ' + count(open, 'open variant') + '?',
+          [
+            'This records the reading of ' +
+              base +
+              ' at every variant that has no reading yet, in your name, with the reason “Kept the base reading.”',
+            'Readings already recorded stay. You can take this step back from Workflow until the edition is frozen.'
+          ],
+          'Keep base at ' + count(open, 'variant')
+        ))
+      )
+        return;
+      const before = current.last_batch?.batch;
+      await control('accept');
+      const batch = draft?.last_batch;
+      if (batch && batch.batch !== before)
+        notifyUndo('Kept the base reading at ' + count(batch.count, 'variant') + '.', () =>
+          withdrawBatch(true)
+        );
+      return;
+    }
+    if (
+      current.stage === 'review' &&
+      !(await confirmStep(
+        'Confirm the edition as reviewed?',
+        [
+          'You confirm the readings at all ' +
+            count(current.variant_count, 'variant') +
+            ' as reviewed by you. The review is recorded in your name.',
+          'Changing any reading afterwards opens the review again.'
+        ],
+        'Confirm as reviewed'
+      ))
+    )
+      return;
+    await control('accept');
+  }
+  /** Takes back the last keep-the-base step: its readings that still stand open again; later readings stay. */
+  async function withdrawBatch(asked = false) {
+    const batch = draft?.last_batch;
+    if (!batch?.remaining) return;
+    if (
+      !asked &&
+      !(await confirmStep(
+        'Take back ' + count(batch.remaining, 'kept reading') + '?',
+        [
+          'This withdraws the base readings the keep-base step recorded that are still as it left them, and those ' +
+            count(batch.remaining, 'variant') +
+            ' are open again.',
+          'Readings recorded since stay. A review of the choices is void until it runs again.'
+        ],
+        'Take back'
+      ))
+    )
+      return;
+    await control('withdraw_batch');
+  }
+
   /** Draws the view for the preparation as it now is. The Text view's desk stays on screen and is brought up to date. */
   async function draw(recorded?: RecordedReading) {
     if (!draft || disposed) return;
     const ticket = ++generation,
       current = draft;
     host.showProject(current.project_id);
+    // Whether the edition has text to walk: the palette offers its Go commands only then (main.ts).
+    root.dataset.goldenText = String(!!current.collation_ref);
     context.textContent = current.title;
+    // The browser tab names the edition on screen, not the Library or a text it was opened over.
+    document.title = current.title + ' — Kanava';
     if (/[ༀ-࿿]/u.test(current.title)) context.lang = 'bo';
     else context.removeAttribute('lang');
     nav.hidden = false;
@@ -763,6 +1088,7 @@ export function prepareGoldenEdition(
       control.setAttribute('aria-pressed', String(tab === name));
     }
     root.dataset.section = tab.toLowerCase();
+    savePlace();
     viewControls.hidden = activity.hidden = tab !== 'Text';
     activity.replaceChildren();
     const active = ['queued', 'running'].includes(current.state);
@@ -788,6 +1114,11 @@ export function prepareGoldenEdition(
         root.replaceChildren();
         deck = goldenDeck<Preparation>({
           route: route(),
+          start: selected,
+          shown: variantId => {
+            selected = jumpTo = variantId;
+            savePlace();
+          },
           preparation: () => draft!,
           changed: next => {
             draft = next;
@@ -886,8 +1217,14 @@ export function prepareGoldenEdition(
     else
       activity.append(
         button(
-          active ? 'Pause' : current.stage === 'handoff' ? 'Start translation project' : 'Run this step',
-          () => control(active ? 'pause' : 'run'),
+          active
+            ? 'Pause'
+            : current.stage === 'handoff'
+              ? 'Start translation project'
+              : current.stage === 'choose'
+                ? 'Let Kanava choose'
+                : 'Run this step',
+          () => (active ? control('pause') : runStep(current)),
           active ? 'quiet' : 'primary'
         )
       );
@@ -898,8 +1235,17 @@ export function prepareGoldenEdition(
           : current.stage === 'review'
             ? 'Confirm as editor'
             : 'Confirm checked witnesses';
-      activity.append(button(accept, () => control('accept'), 'quiet'));
+      activity.append(button(accept, () => acceptStep(current), 'quiet'));
     }
+    // The last keep-the-base step can be taken back while its readings stand and the edition is not frozen.
+    if (!active && !current.result && current.last_batch?.remaining)
+      activity.append(
+        button(
+          'Take back ' + count(current.last_batch.remaining, 'kept reading'),
+          () => withdrawBatch(),
+          'quiet'
+        )
+      );
     form.append(activity);
     if (current.error) form.append(el('p', 'golden-error', current.error.message));
     for (const issue of current.review_issues)
@@ -994,13 +1340,15 @@ export function prepareGoldenEdition(
       reasonDraft = '';
     let stepping = false,
       turning = false,
-      queuedTurn: -1 | 1 | null = null,
+      queuedTurns = 0,
       viewComplete = false;
     let conversation: PassageConversation | null = null,
       conversationFor: number | null = null;
     /** Thread counts an open conversation reported, by variant: newer than the text's until it closes. */
     const threadTotals = new Map<number, number>();
     const exhausted = new Set<number>();
+    /** The inspector's record action while it shows one: ⌘↵ anywhere in the Text view records with it. */
+    let recordAction: HTMLButtonElement | null = null;
     const canChoose = () =>
       !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
     const desk = el('div', 'golden-desk'),
@@ -1011,10 +1359,10 @@ export function prepareGoldenEdition(
     previous.disabled = next.disabled = true;
     previous.classList.add('golden-turn');
     next.classList.add('golden-turn');
-    previous.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowUp');
-    next.setAttribute('aria-keyshortcuts', 'ArrowRight ArrowDown');
-    previous.dataset.shortcut = '← / ↑';
-    next.dataset.shortcut = '→ / ↓';
+    previous.setAttribute('aria-keyshortcuts', 'ArrowLeft');
+    next.setAttribute('aria-keyshortcuts', 'ArrowRight');
+    previous.dataset.shortcut = '←';
+    next.dataset.shortcut = '→';
     const canvas = el('div', 'golden-canvas'),
       scroll = el('div', 'pane-body golden-document-body'),
       reader = el('article', 'golden-reader');
@@ -1023,12 +1371,25 @@ export function prepareGoldenEdition(
     text.tabIndex = -1;
     const folio = el('p', 'golden-folio');
     folio.setAttribute('aria-live', 'polite');
-    reader.append(text);
+    // The folio is also the way to any page or variant by its number.
+    const folioButton = button('', () => openGoTo(), 'quiet golden-folio-button');
+    folio.append(folioButton);
+    let goTo: FloatingPanel | null = null;
+    const currentLine = el('span', 'golden-current-line');
+    currentLine.setAttribute('aria-hidden', 'true');
+    currentLine.hidden = true;
+    reader.append(text, currentLine);
+    // The bar follows its variant when the text reflows: a resize, a font arriving, the inspector opening.
+    const reflow = new ResizeObserver(() => placeLine());
+    reflow.observe(reader);
+    void document.fonts?.ready.then(() => placeLine());
     scroll.append(reader);
     canvas.append(previous, legend, scroll, folio, next);
     documentPane.append(canvas);
     scroll.addEventListener('scroll', () => {
-      if (scroll.isConnected) readerTop = scroll.scrollTop;
+      if (!scroll.isConnected) return;
+      readerTop = scroll.scrollTop;
+      savePlaceSoon();
     });
 
     witnessPanel?.dispose();
@@ -1041,6 +1402,8 @@ export function prepareGoldenEdition(
         renderText();
         renderBody(false);
         syncVariantNavigation();
+        syncFilterCount();
+        savePlace();
       })
     );
 
@@ -1051,7 +1414,11 @@ export function prepareGoldenEdition(
       heading = el('div', 'pane-heading');
     const panelTitle = el('h3', 'pane-title golden-variant-heading');
     panelTitle.tabIndex = -1;
-    heading.append(panelTitle);
+    // Where the variant stands, with its mark as the text draws it, so the inspector and the page say the same.
+    const panelState = el('p', 'pane-context golden-variant-state');
+    panelState.id = 'golden-variant-state-' + crypto.randomUUID();
+    panelTitle.setAttribute('aria-describedby', panelState.id);
+    heading.append(panelTitle, panelState);
     const panelActions = el('div', 'pane-actions');
     const previousVariant = iconButton('up', 'Previous variant', () => stepVariant(-1, previousVariant));
     const nextVariant = iconButton('down', 'Next variant', () => stepVariant(1, nextVariant));
@@ -1094,16 +1461,43 @@ export function prepareGoldenEdition(
     panel.append(header, tabs, body, footer);
     desk.append(documentPane, panel);
     panel.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && matchMedia(compact).matches && !event.defaultPrevented) {
-        event.stopPropagation();
-        closeSheet();
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      // One level at a time: Esc in the inspector goes back to the variant in the text (closing the sheet on a narrow
+      // screen); from the text, the next Esc closes the place, which keeps the page, the variant and every draft.
+      event.preventDefault();
+      event.stopPropagation();
+      if (matchMedia(compact).matches) closeSheet();
+      else (text.querySelector<HTMLElement>('[aria-current=true]') ?? text).focus({preventScroll: true});
     });
+
+    /** ⌘↵ (Ctrl+↵) records the inspector's reading from anywhere in the Text view, as it posts a note elsewhere. */
+    const recordKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Enter' ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        event.repeat ||
+        event.defaultPrevented ||
+        tab !== 'Text' ||
+        ended ||
+        !recordAction?.isConnected ||
+        recordAction.disabled ||
+        document.querySelector('dialog[open]')
+      )
+        return;
+      const target = event.target;
+      if (!(target instanceof Node) || (target !== document.body && !view.contains(target))) return;
+      event.preventDefault();
+      recordAction.click();
+    };
+    document.addEventListener('keydown', recordKey);
 
     function closeSheet() {
       sheetOpen = false;
       panel.dataset.open = 'false';
-      (text.querySelector<HTMLElement>('[aria-pressed=true]') ?? text).focus({preventScroll: true});
+      (text.querySelector<HTMLElement>('[aria-current=true]') ?? text).focus({preventScroll: true});
     }
     const visible = (site: Variant) => markState(site, hidden).visible;
     /** Takes a variant into the inspector. Another variant, or a new recorded reading here, starts from the edition's
@@ -1117,12 +1511,16 @@ export function prepareGoldenEdition(
         (site.reading !== variant.reading ||
           JSON.stringify(site.decision) !== JSON.stringify(variant.decision));
       if (changed || decided) {
-        preview = null;
-        reasonDraft = site?.decision?.reason ?? '';
+        // A change not yet recorded comes back with its variant, wherever it was made (this view, the Deck, another
+        // window); a recorded reading has already cleared it.
+        const kept = site ? readingDraft(current.preparation_id, site.variant_id) : undefined;
+        preview = site && kept && kept.reading !== site.reading ? kept.reading : null;
+        reasonDraft = site ? draftReason(site, preview ?? site.reading, kept) : '';
       }
       if (changed) exhausted.clear();
       variant = site;
       selected = site?.variant_id ?? null;
+      if (changed) savePlace();
       return changed;
     }
     function choose(site: Variant) {
@@ -1134,7 +1532,7 @@ export function prepareGoldenEdition(
       renderVariant(changed);
       scroll.scrollTop = top;
       if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
-      else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
+      else if (focused) text.querySelector<HTMLElement>('[aria-current=true]')?.focus({preventScroll: true});
     }
     /** Shows a page and the variant the inspector takes there: the one asked for, the one already selected, or the
      * page's first (last, stepping back) highlighted variant. */
@@ -1152,11 +1550,15 @@ export function prepareGoldenEdition(
       const changed = select(site);
       previous.disabled = window.previous_offset === null;
       next.disabled = window.next_offset === null;
-      folio.textContent = 'Page ' + window.page + ' of ' + window.pages;
+      folioButton.textContent = 'Page ' + window.page + ' of ' + window.pages;
+      folioButton.title = 'Go to a page or variant';
+      folioButton.setAttribute('aria-label', folioButton.textContent + ', go to a page or variant');
+      savePlace();
+      prefetch(window);
       renderVariant(changed, animate);
     }
     function revealVariant() {
-      const line = text.querySelector('[aria-pressed=true]')?.getClientRects()[0];
+      const line = text.querySelector('[aria-current=true]')?.getClientRects()[0];
       if (!line) return;
       const top = scroll.getBoundingClientRect().top + scroll.clientTop;
       const bottom = top + scroll.clientHeight;
@@ -1231,7 +1633,8 @@ export function prepareGoldenEdition(
     }
     async function turnPage(step: -1 | 1, control: HTMLButtonElement) {
       if (turning || stepping) {
-        queuedTurn = step;
+        // Every click counts: turns asked for meanwhile add up, and run as one jump once this one lands.
+        queuedTurns = Math.max(-50, Math.min(50, queuedTurns + step));
         return;
       }
       const target = step === 1 ? page?.next_offset : page?.previous_offset;
@@ -1239,9 +1642,9 @@ export function prepareGoldenEdition(
       const focused = document.activeElement === control;
       // A turn that fails drops any turn asked for meanwhile, so it never runs after some later turn.
       try {
-        await swapPage(api<TextWindow>(route() + '/text?offset=' + target), step, 'first');
+        await swapPage(pageAt(target), step, 'first');
       } catch (error) {
-        queuedTurn = null;
+        queuedTurns = 0;
         throw error;
       }
       if (ended) return;
@@ -1249,11 +1652,36 @@ export function prepareGoldenEdition(
         (control.disabled ? (control === next ? previous : next) : control).focus({preventScroll: true});
       await queued();
     }
-    /** A turn asked for while another turn or a variant step was under way runs once that lands. */
+    /** Turns asked for while another turn or a variant step was under way run, together, once that lands. */
     async function queued() {
-      const step = queuedTurn;
-      queuedTurn = null;
-      if (step !== null && !ended) await turnPage(step, step === 1 ? next : previous);
+      const steps = queuedTurns;
+      queuedTurns = 0;
+      if (!steps || ended || !page) return;
+      const number = Math.max(1, Math.min(page.pages, page.page + steps));
+      if (number === page.page) return;
+      try {
+        await swapPage(api<TextWindow>(route() + '/text?page=' + number), steps > 0 ? 1 : -1, 'first');
+      } catch (error) {
+        queuedTurns = 0;
+        throw error;
+      }
+      await queued();
+    }
+    /** Pages either side of the one shown are fetched ahead, so a turn shows its page at once. */
+    const ahead = new Map<string, Promise<TextWindow>>();
+    function pageAt(offset: number) {
+      const key = current.entity_version + ':' + offset;
+      const known = ahead.get(key);
+      if (known) return known;
+      const request = api<TextWindow>(route() + '/text?offset=' + offset);
+      ahead.set(key, request);
+      request.catch(() => ahead.delete(key));
+      while (ahead.size > 8) ahead.delete(ahead.keys().next().value!);
+      return request;
+    }
+    function prefetch(window: TextWindow) {
+      for (const offset of [window.next_offset, window.previous_offset])
+        if (offset !== null) pageAt(offset).catch(() => undefined);
     }
     async function findVariant(
       origin: TextWindow,
@@ -1317,7 +1745,7 @@ export function prepareGoldenEdition(
         if (focused && !ended) (control.disabled ? panelTitle : control).focus({preventScroll: true});
       } catch (error) {
         // A failed step drops a turn asked for meanwhile, so it never runs from the page that is still showing.
-        queuedTurn = null;
+        queuedTurns = 0;
         throw error;
       } finally {
         stepping = false;
@@ -1325,21 +1753,225 @@ export function prepareGoldenEdition(
         void queued().catch(report);
       }
     }
+    /** Go to a page or a variant by its number: from the folio, or the palette. */
+    let goToFields: {page: HTMLInputElement; variant: HTMLInputElement} | null = null;
+    function openGoTo(focus: 'page' | 'variant' = 'page') {
+      if (!goTo || !goToFields) {
+        goTo = new FloatingPanel(folioButton, 'Go to');
+        goTo.body.classList.add('golden-goto');
+        const fields = {page: input(''), variant: input('')};
+        goToFields = fields;
+        const message = el('p', 'muted golden-goto-message');
+        message.setAttribute('role', 'status');
+        const go = async (kind: 'page' | 'variant') => {
+          const value = Number(fields[kind].value),
+            last = kind === 'page' ? (page?.pages ?? 1) : current.variant_count;
+          if (!Number.isInteger(value) || value < 1 || value > last) {
+            message.textContent = (kind === 'page' ? 'Pages' : 'Variants') + ' run from 1 to ' + last + '.';
+            fields[kind].focus();
+            return;
+          }
+          message.textContent = '';
+          // It closes without giving focus back to the folio, where the Enter that asked for the jump would press it
+          // again; focus goes to the variant the jump shows, in the text.
+          if (goTo?.open) void goTo.set(false);
+          await (kind === 'page' ? showPageNumber(value) : showVariant(value));
+          if (!ended)
+            (text.querySelector<HTMLElement>('[aria-current=true]') ?? text).focus({preventScroll: true});
+        };
+        for (const kind of ['page', 'variant'] as const) {
+          const control = fields[kind],
+            row = el('div', 'golden-goto-row');
+          control.type = 'number';
+          control.min = '1';
+          control.inputMode = 'numeric';
+          control.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || event.isComposing) return;
+            event.preventDefault();
+            void go(kind).catch(report);
+          });
+          row.append(
+            field(kind === 'page' ? 'Page' : 'Variant', control),
+            button('Go', () => go(kind), 'quiet')
+          );
+          goTo.body.append(row);
+        }
+        goTo.body.append(message);
+      }
+      const fields = goToFields;
+      fields.page.value = String(page?.page ?? 1);
+      fields.page.max = String(page?.pages ?? 1);
+      fields.page.placeholder = 'of ' + (page?.pages ?? 1);
+      fields.variant.value = variant ? String(variant.variant_id) : '';
+      fields.variant.max = String(current.variant_count);
+      fields.variant.placeholder = 'of ' + current.variant_count;
+      // The field asked for, with its number selected to type over; the panel itself starts at its first field.
+      const ready = () => {
+        fields[focus].focus({preventScroll: true});
+        fields[focus].select();
+      };
+      if (goTo.open) ready();
+      else void goTo.toggle().then(ready);
+    }
+    async function showPageNumber(number: number) {
+      if (!page || number === page.page || turning || stepping) return;
+      await swapPage(api<TextWindow>(route() + '/text?page=' + number), number > page.page ? 1 : -1, 'first');
+    }
+    async function showVariant(id: number) {
+      if (turning || stepping) return;
+      const here = page?.variants.find(site => site.variant_id === id);
+      if (here) {
+        sheetOpen = true;
+        panel.dataset.open = 'true';
+        renderVariant(select(here));
+        revealVariant();
+        return;
+      }
+      await swapPage(
+        api<TextWindow>(route() + '/text?variant_id=' + id),
+        id > (variant?.variant_id ?? 0) ? 1 : -1,
+        id
+      );
+    }
+    /** The next (or previous) variant that still needs the editor anywhere in the edition, wrapping round, among
+     * those the witness filter shows. The edition names the next one in a single request; only where the filter hides
+     * it does the search go on, a page at a time. */
+    async function stepOpen(step: -1 | 1) {
+      if (turning || stepping || !page) return;
+      const from = variant?.variant_id ?? (step === 1 ? 0 : current.variant_count + 1);
+      const needed = (site: Variant) => (site.decision === null || !!site.review_issue) && visible(site);
+      const ahead = (id: number, of: number) => (id - of) * step > 0;
+      stepping = true;
+      syncVariantNavigation();
+      let found: {window: TextWindow; site: Variant} | undefined,
+        filtered = false;
+      try {
+        let cursor = from,
+          wrapped = false;
+        for (let round = 0; round <= page.pages && !ended; round++) {
+          const next = await api<{variant: {variant_id: number} | null}>(
+            route() + '/variant?' + (step === 1 ? 'after=' : 'before=') + cursor
+          );
+          const id = next.variant?.variant_id;
+          if (id === undefined) break;
+          if (!ahead(id, cursor)) {
+            if (wrapped) break;
+            wrapped = true;
+          }
+          // Round again to where it started: every variant has been looked at.
+          if (wrapped && !ahead(from, id)) break;
+          const window = page.variants.some(site => site.variant_id === id)
+            ? page
+            : await api<TextWindow>(route() + '/text?variant_id=' + id);
+          const entries = step === 1 ? window.variants : [...window.variants].reverse();
+          const site = entries.find(
+            site => !ahead(id, site.variant_id) && (!wrapped || ahead(from, site.variant_id)) && needed(site)
+          );
+          if (site) {
+            found = {window, site};
+            break;
+          }
+          filtered = true;
+          cursor = edge(window, step) ?? id;
+        }
+      } finally {
+        stepping = false;
+        if (!ended) syncVariantNavigation();
+      }
+      if (ended) return;
+      if (!found)
+        notify(
+          filtered
+            ? 'The variants that need review are all from hidden witnesses. Show them under Visible witnesses.'
+            : 'No variant needs review.'
+        );
+      else if (found.window === page) {
+        sheetOpen = true;
+        panel.dataset.open = 'true';
+        renderVariant(select(found.site));
+        revealVariant();
+      } else await swapPage(Promise.resolve(found.window), step, found.site.variant_id);
+    }
     function renderText() {
       if (!page) return;
       const shown = variant && preview !== null ? previewReading(page, variant, preview) : page;
-      sourceRow(text, shown.text, shown.variants, variant?.variant_id ?? null, hidden, site => {
-        const target = page?.variants.find(v => v.variant_id === site.variant_id);
-        if (target) choose(target);
-      });
+      sourceRow(
+        text,
+        shown.text,
+        shown.variants,
+        variant?.variant_id ?? null,
+        hidden,
+        site => {
+          const target = page?.variants.find(v => v.variant_id === site.variant_id);
+          if (target) choose(target);
+        },
+        pendingVariants(current.preparation_id, page.variants)
+      );
+      placeLine();
+    }
+    /** The margin bar beside the lines of the variant the inspector shows, over the letters' band as the highlight
+     * draws it (18–82 % of each line box). */
+    function placeLine() {
+      const rects = [...(text.querySelector('[aria-current=true]')?.getClientRects() ?? [])];
+      currentLine.hidden = !rects.length;
+      if (!rects.length) return;
+      const base = reader.getBoundingClientRect(),
+        first = rects[0],
+        last = rects[rects.length - 1];
+      const top = first.top + first.height * 0.18 - base.top,
+        bottom = last.top + last.height * 0.82 - base.top;
+      currentLine.style.setProperty('--line-top', top + 'px');
+      currentLine.style.setProperty('--line-height', Math.max(bottom - top, 4) + 'px');
+    }
+    /** The witness filter's button says how many witnesses are shown when some are hidden. */
+    function syncFilterCount() {
+      const shown = first.witnesses.filter(witness => !hidden.has(witness.witness_id)).length;
+      filters.textContent =
+        shown < first.witnesses.length
+          ? 'Visible witnesses · ' + shown + ' of ' + first.witnesses.length
+          : 'Visible witnesses';
+      filters.dataset.filtered = String(shown < first.witnesses.length);
+    }
+    syncFilterCount();
+    /** The heading's line under the title: the variant's mark as the text draws it, and where it stands. */
+    function renderState() {
+      panelState.replaceChildren();
+      panelState.hidden = !variant;
+      if (!variant) return;
+      const {openReview} = markState(variant, hidden, true);
+      const pending =
+        preview !== null || pendingChange(variant, readingDraft(current.preparation_id, variant.variant_id));
+      const swatch = el('span', 'golden-key-swatch'),
+        mark = el('span', 'golden-mark');
+      swatch.setAttribute('aria-hidden', 'true');
+      mark.dataset.open = String(openReview);
+      mark.dataset.draft = String(pending);
+      mark.append(el('span', 'golden-highlight'));
+      swatch.append(mark);
+      const words = standing(variant, openReview);
+      panelState.dataset.open = String(openReview);
+      panelState.append(
+        swatch,
+        el(
+          'span',
+          'golden-variant-standing',
+          words[0].toUpperCase() + words.slice(1) + (pending ? ' · changed, not recorded yet' : '')
+        )
+      );
     }
     /** The heading, tabs, readings and decision for the selected variant; the text marks it. */
     function renderVariant(changed = true, animate = true) {
       renderText();
+      // A newly selected variant flashes once where it is, so the eye finds it among the page's other marks.
+      if (changed && animate)
+        text
+          .querySelector('[aria-current=true]')
+          ?.animate({filter: ['brightness(1.9)', 'none']}, motion('slow'));
       panelTitle.textContent = variant
         ? 'Variant ' + variant.variant_id + ' of ' + current.variant_count
         : '';
       panelTitle.hidden = tabs.hidden = !variant;
+      renderState();
       renderThreadCount();
       syncVariantNavigation();
       renderBody(changed, animate);
@@ -1405,7 +2037,12 @@ export function prepareGoldenEdition(
       }
       disposeConversation();
       const top = body.scrollTop;
+      const notes: HTMLElement[] = [];
+      if (variant.review_issue)
+        notes.push(el('p', 'golden-error golden-review-issue', 'Review: ' + variant.review_issue));
+      if (variant.form) notes.push(el('p', 'muted golden-form-note', formNotes[variant.form]));
       readings.replaceChildren(
+        ...notes,
         readingCards(
           variant,
           current.witnesses,
@@ -1422,11 +2059,14 @@ export function prepareGoldenEdition(
       if (!variant) return;
       // Focus follows the choice within the cards (arrow keys); a click elsewhere on a card leaves focus where it was.
       const within = readings.contains(document.activeElement);
+      // Each reading keeps what was written for it, so going back to one brings its reason back.
       if (reading !== (preview ?? variant.reading))
-        reasonDraft = reading === variant.reading ? (variant.decision?.reason ?? '') : '';
+        reasonDraft = draftReason(variant, reading, readingDraft(current.preparation_id, variant.variant_id));
       const left = preview;
       preview = reading === variant.reading ? null : reading;
+      keepDraft(current.preparation_id, variant, reading);
       renderText();
+      renderState();
       // A previewed reading whose witnesses are all hidden was shown only because it was chosen: leaving it drops its card.
       if (left !== null && left !== preview && !visibleAttestations(variant.readings[left], hidden).length)
         renderBody(false);
@@ -1452,6 +2092,7 @@ export function prepareGoldenEdition(
     }
     function updateDecision(site: Variant) {
       footer.replaceChildren();
+      recordAction = null;
       const reading = preview ?? site.reading,
         decision = site.decision;
       const recorded =
@@ -1474,6 +2115,22 @@ export function prepareGoldenEdition(
       const reason = el('textarea', 'golden-reason');
       reason.rows = 2;
       reason.value = reasonDraft;
+      // A change not yet recorded says so, and can be put back to what is recorded; it is never dropped silently.
+      const unsaved = el('div', 'golden-unsaved');
+      unsaved.setAttribute('role', 'status');
+      const discard = button(
+        'Discard change',
+        () => {
+          clearDraft(current.preparation_id, site.variant_id);
+          preview = null;
+          reasonDraft = draftReason(site, site.reading);
+          renderText();
+          renderVariant(false, false);
+          footer.querySelector<HTMLElement>('.golden-record')?.focus({preventScroll: true});
+        },
+        'quiet golden-discard'
+      );
+      unsaved.append(el('span', 'golden-unsaved-text', 'Not recorded yet'), discard);
       const record = button(
         'Record reading',
         async () => {
@@ -1489,50 +2146,87 @@ export function prepareGoldenEdition(
               reading,
               reason: reasonDraft
             });
+            // Recorded: the draft has become the edition's reading.
+            clearDraft(current.preparation_id, site.variant_id);
+            if (variant?.variant_id === site.variant_id) preview = null;
             await draw(stillHere() ? {id: site.variant_id, focus: focused} : undefined);
           } finally {
             syncRecord();
           }
         },
-        'primary'
+        'primary golden-record'
       );
+      /** The action says what recording does here: keep the edition's reading, use another, change the reason, or
+       * confirm as your own a reading Kanava, an agent or another person recorded. Nothing to record says so. */
       const syncRecord = () => {
-        record.disabled = reading !== 0 && current.strategy === 'faithful';
+        const changed =
+          preview !== null ||
+          reasonDraft.trim() !== (decision?.reading === reading ? decision.reason : '').trim();
+        const mine = !!decision && recordedBy(decision) === 'you';
+        const label = !decision
+          ? reading === site.reading
+            ? 'Keep this reading'
+            : 'Use this reading'
+          : decision.reading !== reading
+            ? 'Use this reading'
+            : changed
+              ? 'Update reason'
+              : mine
+                ? 'Recorded'
+                : 'Confirm this reading';
+        record.textContent = label;
+        record.classList.toggle('primary', label !== 'Recorded');
+        record.classList.toggle('quiet', label === 'Recorded');
+        record.disabled = (reading !== 0 && current.strategy === 'faithful') || label === 'Recorded';
+        const pending =
+          preview !== null || pendingChange(site, readingDraft(current.preparation_id, site.variant_id));
+        unsaved.hidden = !pending;
+        const mark = text.querySelector<HTMLElement>(`.golden-mark[data-variant="${site.variant_id}"]`);
+        if (mark) mark.dataset.draft = String(pending);
       };
       record.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
+      recordAction = record;
       if (reading !== 0 && current.strategy !== 'faithful') {
         footer.append(field('Editorial reason', reason));
         reason.addEventListener('input', () => {
           reasonDraft = reason.value;
-        });
-        // ⌘↵ records from the reason, as it posts from the note composer.
-        reason.addEventListener('keydown', event => {
-          if (
-            event.key !== 'Enter' ||
-            !(event.metaKey || event.ctrlKey) ||
-            event.isComposing ||
-            event.repeat ||
-            record.disabled
-          )
-            return;
-          event.preventDefault();
-          record.click();
+          keepDraft(current.preparation_id, site, reading, reasonDraft);
+          syncRecord();
+          renderState();
         });
       }
       if (reading !== 0 && current.strategy === 'faithful')
         footer.append(el('p', 'muted', 'This strategy keeps the base reading.'));
-      footer.append(record);
+      footer.append(unsaved, record);
       syncRecord();
     }
 
     return {
       root: desk,
       collation: first.collation_ref,
+      busy: () => turning || stepping,
+      command(name) {
+        const run = (work: Promise<unknown>) => void work.catch(report);
+        if (name === 'next' && !nextVariant.disabled) run(stepVariant(1, nextVariant));
+        else if (name === 'previous' && !previousVariant.disabled) run(stepVariant(-1, previousVariant));
+        else if (name === 'next-open') run(stepOpen(1));
+        else if (name === 'previous-open') run(stepOpen(-1));
+        else if (name === 'goto') openGoTo('page');
+        else if (name === 'goto-variant') openGoTo('variant');
+      },
       async refresh(latest, isActive, status, ticket, recorded) {
         if (current.entity_version !== latest.entity_version) viewComplete = false;
         current = latest;
         active = isActive;
         activity.append(status);
+        // The variants that still need the editor, one after another across the pages.
+        const flagged = new Set(current.review_issues.map(issue => issue.variant_id).filter(Boolean)).size;
+        if (!current.result && current.variant_count - current.decision_count + flagged > 0) {
+          const ahead = button('Next to review', () => stepOpen(1), 'quiet golden-next-open');
+          ahead.setAttribute('aria-keyshortcuts', 'BracketRight');
+          ahead.title = 'Next variant that needs review ( ] )';
+          activity.append(ahead);
+        }
         if (current.result)
           activity.append(
             button('Open translation project', () => host.openProject(current.result!.project_id), 'primary')
@@ -1578,7 +2272,7 @@ export function prepareGoldenEdition(
             const target =
               latest.decision_count < latest.variant_count
                 ? await findVariant(window, recorded.id, 1, true, currentSearch).catch(error => {
-                    queuedTurn = null;
+                    queuedTurns = 0;
                     if (currentSearch()) report(error);
                     return null;
                   })
@@ -1611,6 +2305,9 @@ export function prepareGoldenEdition(
       },
       dispose() {
         ended = true;
+        goTo?.dispose();
+        document.removeEventListener('keydown', recordKey);
+        reflow.disconnect();
         disposeConversation();
         witnessPanel?.dispose();
         witnessPanel = null;

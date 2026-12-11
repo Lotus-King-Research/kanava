@@ -23,6 +23,24 @@ const surfaces: [string, [string, string][]][] = [
     ]
   ],
   [
+    'Golden Edition text',
+    [
+      ['← / →', 'Previous / next page'],
+      ['J / K', 'Next / previous variant'],
+      ['] / [', 'Next / previous variant to review'],
+      [`${mod}↵`, 'Record the reading'],
+      ['Esc in the inspector', 'Back to the text'],
+      ['The page number', 'Go to a page or variant']
+    ]
+  ],
+  [
+    'Golden Edition choosing',
+    [
+      ['1 – 9', 'Choose that reading'],
+      [`${mod}↵`, 'Record the reading and show the next']
+    ]
+  ],
+  [
     'Lists, tabs and chips',
     [
       ['← / →', 'Previous / next tab, chip or tool'],

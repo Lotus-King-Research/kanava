@@ -39,9 +39,12 @@
     /* The accent as a mark: a short rule at the start of a selected or current item, inset from its corners so it
        stays straight on a rounded shape (see the marker rules in components.css). */
     --marker: linear-gradient(var(--accent-text), var(--accent-text));
-    --variant-quiet: color-mix(in srgb, #ba841f 19%, var(--ground));
-    --variant-middle: color-mix(in srgb, #ba841f 34%, var(--ground));
-    --variant-dense: color-mix(in srgb, #ba841f 46%, var(--ground));
+    /* The Golden Edition's variant marks: amber while a variant needs the editor, a neutral band once its reading is
+       recorded, and the accent for the one the inspector shows. Each keeps the text at 4:1 or more, and the open
+       and selected bands stand apart from each other and from the page in both themes. */
+    --variant-open: color-mix(in srgb, #ba841f 32%, var(--ground));
+    --variant-recorded: color-mix(in srgb, var(--ink) 9%, var(--ground));
+    --variant-selected: color-mix(in srgb, var(--accent) 64%, var(--ground));
     --phonetic-ink: color-mix(in srgb, var(--ink) calc(var(--phonetic-emphasis) * 100%), var(--ground));
     --rubric-ink: color-mix(in srgb, var(--ink) calc(var(--rubric-emphasis) * 100%), var(--ground));
     --selection: color-mix(in srgb, var(--accent) calc(var(--selection-intensity) * 100%), var(--ground));
@@ -210,6 +213,9 @@
     --scrim: color-mix(in srgb, var(--ink) calc((var(--shadow-intensity) + .1) * 100%), transparent);
     --shadow-popover: 0 4px 16px rgb(0 0 0 / calc(var(--shadow-intensity) * .3));
     --shadow-dialog: 0 12px 48px rgb(0 0 0 / calc(var(--shadow-intensity) * .5));
+    --variant-open: color-mix(in srgb, #ba841f 36%, var(--ground));
+    --variant-recorded: color-mix(in srgb, var(--ink) 8%, var(--ground));
+    --variant-selected: color-mix(in srgb, var(--accent) 70%, var(--ground));
   }
 
   /* On a surface above the page (a dialog, the palette, a menu or popover, a tooltip, the passage tools, a

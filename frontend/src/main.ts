@@ -375,6 +375,8 @@ export class Workbench {
   private departure: Place | null = null;
   private skipPop = 0;
   private closingPlace = false;
+  /** A Golden Edition closing as Back does, until the popstate that follows closes it. */
+  private backing: PlaceView | null = null;
   private historyFlight: Promise<void> = Promise.resolve();
   private historyIntent = 0;
   readonly hud = el('p', 'hud');
@@ -669,6 +671,7 @@ export class Workbench {
           report(error);
         } finally {
           this.restoring = false;
+          this.backing = null;
           if (intent === this.historyIntent) {
             this.depth = visit?.depth ?? 0;
             this.remember();
@@ -889,6 +892,11 @@ export class Workbench {
       ({keyboard}: {keyboard: boolean}) =>
         this.openTab(name, this.active!, eid(), '', keyboard);
     const undoable = (redo: boolean) => editor() && undoPassage(eid(), redo) !== null;
+    // The Golden Edition's own Go commands, run by the place itself (golden_edition.ts) while it shows a text.
+    const goldenPlace = () => (this.fullscreen?.name === 'golden' ? this.fullscreen : null),
+      goldenText = () => goldenPlace()?.body.dataset.goldenText === 'true',
+      golden = (name: string) => () =>
+        goldenPlace()?.body.dispatchEvent(new CustomEvent('golden-command', {detail: name}));
     this.commands.add(
       {
         id: 'palette',
@@ -992,6 +1000,58 @@ export class Workbench {
         keys: '[',
         when: text,
         run: () => this.moveUnresolved(-1)
+      },
+      {
+        id: 'golden.next-open',
+        title: 'Next variant to review',
+        group: 'Go',
+        keys: ']',
+        aliases: ['Golden Edition', 'Next open variant', 'Needs review', 'Flagged by review'],
+        when: goldenText,
+        run: golden('next-open')
+      },
+      {
+        id: 'golden.previous-open',
+        title: 'Previous variant to review',
+        group: 'Go',
+        keys: '[',
+        aliases: ['Golden Edition', 'Previous open variant'],
+        when: goldenText,
+        run: golden('previous-open')
+      },
+      {
+        id: 'golden.next',
+        title: 'Next variant',
+        group: 'Go',
+        keys: 'J',
+        aliases: ['Golden Edition'],
+        when: goldenText,
+        run: golden('next')
+      },
+      {
+        id: 'golden.previous',
+        title: 'Previous variant',
+        group: 'Go',
+        keys: 'K',
+        aliases: ['Golden Edition'],
+        when: goldenText,
+        run: golden('previous')
+      },
+      {
+        id: 'golden.goto',
+        title: 'Go to page',
+        group: 'Go',
+        aliases: ['Golden Edition', 'Page number', 'Folio'],
+        when: goldenText,
+        run: golden('goto')
+      },
+      {
+        id: 'golden.goto-variant',
+        title: 'Go to variant',
+        group: 'Go',
+        aliases: ['Golden Edition', 'Variant number'],
+        when: goldenText,
+        run: golden('goto-variant')
       },
       {
         id: 'navigate',
@@ -2056,7 +2116,9 @@ export class Workbench {
     }
     const place = this.place();
     if (!place) {
-      if (!this.project) history.replaceState(null, '', projectURL(null));
+      // The Library home keeps its place in the count of entries, so Back knows there is one before it.
+      if (!this.project)
+        history.replaceState({depth: this.depth} satisfies Partial<Visit>, '', projectURL(null));
       return;
     }
     if (push) this.depth++;
@@ -2441,7 +2503,8 @@ export class Workbench {
       await this.openFullscreen('library');
       return;
     }
-    if (this.fullscreen) await this.closeFullscreen();
+    if (this.fullscreen?.name === 'golden' && !this.fullscreen.parent) await this.leaveGolden();
+    else if (this.fullscreen) await this.closeFullscreen();
     if (this.libraryBrowser) this.libraryBrowser.focus();
     else this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true});
   }
@@ -3678,6 +3741,29 @@ export class Workbench {
   async closePlace(fromHistory = false) {
     const view = this.fullscreen;
     if (!view) return;
+    // A Golden Edition closes as Back does: the place before it comes back (the Library it was opened from, or the
+    // text it was started from), and Forward opens the edition again where it was. One opened by a link, with nothing
+    // before it, keeps its entry for Back and shows the Library.
+    if (view.name === 'golden' && !view.parent && !fromHistory) {
+      const link = readProjectLink();
+      // Only an edition with a project of its own has an entry of its own; one still being set up has none.
+      const own =
+        !!view.project &&
+        !(history.state as Visit | null)?.kanava &&
+        link?.project === view.project &&
+        !link?.edition;
+      if (own && this.depth > 0) {
+        if (this.backing !== view) {
+          this.backing = view;
+          history.back();
+        }
+        return;
+      }
+      if (own) {
+        await this.leaveGolden();
+        return;
+      }
+    }
     // Opening it added a history entry: the place closes at once, and Back takes the entry away; the popstate that follows
     // finds the window already as the entry says.
     const state = (history.state as Visit | null)?.kanava?.surface;
@@ -3732,12 +3818,30 @@ export class Workbench {
     }
     if (!fromHistory && !back && !this.restoring) this.remember();
   }
+  /** Closes a Golden Edition that has no text under it for the Library home, keeping the edition's entry: Back opens it
+   * again where it was. */
+  private async leaveGolden() {
+    this.closingPlace = true;
+    try {
+      await this.closeFullscreen();
+    } finally {
+      this.closingPlace = false;
+    }
+    if (this.fullscreen || this.restoring || this.jumping) return;
+    // What it leaves showing, a text under it or else the Library home, takes a new entry after the edition's.
+    if (this.project) this.remember(true);
+    else {
+      this.depth++;
+      history.pushState({depth: this.depth} satisfies Partial<Visit>, '', projectURL(null));
+    }
+  }
   /** Shows exactly these places over the text, as a link, a reload, Back or Forward ask; history is left as it is. */
   private async applySurface(target: Surface | null) {
     const top = this.fullscreen,
       root = top?.parent ?? top;
     if (!target) {
-      if (top && root?.name !== 'golden') {
+      // An entry for the text alone, or for the Library home: whatever place is open closes, a Golden Edition too.
+      if (top) {
         if (top.parent) await this.closePlace(true);
         if (this.fullscreen) await this.closeFullscreen();
       }
@@ -3781,7 +3885,11 @@ export class Workbench {
     this.glossaryPane = null;
     view.root.inert = true;
     this.syncModes();
-    if (view.name === 'golden' && !this.jumping && !this.restoring) this.remember();
+    if (view.name === 'golden') {
+      if (!this.jumping && !this.restoring && !this.closingPlace) this.remember();
+      // The tab named the edition while it was open (golden_edition.ts); it names what is under it again.
+      document.title = this.project ? `${this.project.project.title} — Kanava` : 'Library — Kanava';
+    }
     // Closed by anything but Close (a project opened from it, a mode chosen), it leaves no entry that would open it again.
     else if (
       !switching &&
