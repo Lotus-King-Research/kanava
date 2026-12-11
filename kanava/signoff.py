@@ -1,12 +1,26 @@
 """Prepare and retain editorial decisions for a separate, human project approval."""
 
+import json
+import logging
+import sqlite3
+
 from .contracts import Project, SignoffDecisions
-from .errors import fail
+from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, strict_text
 from .storage import AUDIT_ACCOUNT, KANAVA_AUTOMATION, automated_editor, editor_actor, identity, now
 
 RESTORE_HOLD = "signoff_restore_hold"
 BATCH_SIZE = 12
+# What a passage's sign-off input_ref is the hash of.
+EVIDENCE = (
+    "translation_edition_id",
+    "segment_id",
+    "pair_revision_ref",
+    "review_event_id",
+    "policy_snapshot_ref",
+    "findings",
+)
+log = logging.getLogger(__name__)
 
 EDITOR_INSTRUCTIONS = (
     "Prepare these current passages for a human project sign-off. For each supplied input_ref,\n"
@@ -53,10 +67,60 @@ def passage_finding(repo, db, head, review, policy_ref, terminology, issues):
     }
 
 
+def retain_evidence(repo, db, item):
+    """Keeps a passage's evidence under its input_ref before anything records that reference: like every
+    `_ref`, it then names retained content, which backups require of every reference."""
+    if repo.artifact(db, {key: item[key] for key in EVIDENCE}) != item["input_ref"]:
+        fail("INTEGRITY_CHECK_FAILED", "Sign-off evidence differs from its reference.", 500)
+
+
+def restore_evidence(repo):
+    """Decisions recorded before their evidence was kept name it by hash alone, so every backup of their
+    library stopped with BACKUP_DEPENDENCY_MISSING. The audit event that recorded each decision holds that
+    evidence: it is kept again under its hash. Returns how many were restored."""
+    marker = b'"key":"signoff:'
+    with repo.connection() as db:
+        missing = set()
+        for (content,) in db.execute(
+            "SELECT a.content FROM records r JOIN artifacts a ON a.hash=r.artifact_ref "
+            "WHERE r.kind='settings' AND instr(a.content, ?)>0",
+            (marker,),
+        ):
+            setting = json.loads(content)
+            ref = setting["data"].get("input_ref") if setting["key"].startswith("signoff:") else None
+            if ref and not db.execute("SELECT 1 FROM artifacts WHERE hash=?", (ref,)).fetchone():
+                missing.add(ref)
+    if not missing:
+        return 0
+    restored = 0
+    with repo.transaction() as db:
+        for (content,) in db.execute(
+            "SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref "
+            "WHERE e.kind='signoff.decisions_recorded'"
+        ).fetchall():
+            for item in json.loads(content).get("decisions", []):
+                ref = item.get("input_ref")
+                if ref not in missing or not all(key in item for key in EVIDENCE):
+                    continue
+                evidence = {key: item[key] for key in EVIDENCE}
+                if digest(json_bytes(evidence)) == ref:
+                    repo.artifact(db, evidence)
+                    missing.discard(ref)
+                    restored += 1
+    if missing:
+        log.warning("%d sign-off evidence references have no recorded evidence to restore.", len(missing))
+    return restored
+
+
 class SignoffPreparation:
     def __init__(self, pipeline):
         self.p, self.s, self.w, self.r = pipeline, pipeline.s, pipeline.w, pipeline.r
         self.last_scan = -1
+        # A repair never keeps the library from opening: its backups keep reporting what is missing.
+        try:
+            restore_evidence(self.r)
+        except (KanavaError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+            log.exception("Could not restore sign-off evidence.")
 
     @staticmethod
     def hold_restored_cycles(repo, db):
@@ -111,9 +175,12 @@ class SignoffPreparation:
                 if not pending:
                     continue
                 edition_id = pending[0]["translation_edition_id"]
-                inputs = [
-                    item["input_ref"] for item in pending if item["translation_edition_id"] == edition_id
-                ][:BATCH_SIZE]
+                batch = [item for item in pending if item["translation_edition_id"] == edition_id][
+                    :BATCH_SIZE
+                ]
+                for item in batch:
+                    retain_evidence(self.r, db, item)
+                inputs = [item["input_ref"] for item in batch]
                 job_id = identity("signoff_job_")
                 payload = {
                     "source_edition_id": report["source_edition_id"],
@@ -243,6 +310,7 @@ class SignoffPreparation:
                 fail("VALIDATION_FAILED", "Explain the decision for each passage.")
             edition_id, segment_id = item["translation_edition_id"], item["segment_id"]
             key = f"signoff:{segment_id}"
+            retain_evidence(self.r, db, item)
             _, version = self.r.setting(db, edition_id, key)
             record = {
                 "input_ref": decision.input_ref,

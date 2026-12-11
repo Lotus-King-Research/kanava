@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from kanava.api import create_app
 from kanava.contracts import ReviewResponse
+from kanava.integrity import digest, json_bytes
 from kanava.storage import KANAVA_AUTOMATION
 from tests.test_pipeline import FixtureCli
 
@@ -365,3 +366,67 @@ def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_fini
     assert failed['blockers'] == [
         {'code': 'JOB_FAILED', 'message': 'Translation work failed.', 'job_id': job_id},
     ]
+
+
+def _decide(client, root, operation):
+    findings = client.get(root + '/ready').json()['findings']
+    decisions = [
+        {'input_ref': f['input_ref'], 'outcome': 'keep', 'reason': 'Supported by the source wording.'}
+        for f in findings
+    ]
+    written = client.put(
+        root + '/ready-decisions', headers=AGENT, json={'operation_id': operation, 'decisions': decisions}
+    )
+    assert written.status_code == 200, written.text
+    return [f['input_ref'] for f in findings]
+
+
+def test_signoff_decisions_keep_their_evidence_so_the_library_backs_up(library):
+    from kanava.backups import audit_database
+
+    client, services, fixture = library
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    )
+    pid = project(library)['project']['project_id']
+    repo = services.workspace.repo
+    # Prepared by Kanava, then decided again by an agent: each input_ref names retained evidence.
+    while services.pipeline.run_next():
+        pass
+    prepared = client.get(f'/api/projects/{pid}/ready').json()['findings']
+    assert prepared and all(item['decision'] for item in prepared)
+    refs = _decide(client, f'/api/projects/{pid}', 'agent-decisions')
+    with repo.connection() as db:
+        for ref in refs + [item['input_ref'] for item in prepared]:
+            assert digest(json_bytes(repo.document(db, ref))) == ref
+    audit_database(repo.path)
+
+
+def test_opening_a_library_restores_signoff_evidence_its_backups_were_missing(library, monkeypatch):
+    from kanava import signoff
+    from kanava.backups import audit_database
+    from kanava.errors import KanavaError
+
+    client, services, fixture = library
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    )
+    pid = project(library)['project']['project_id']
+    repo = services.workspace.repo
+    # Before their evidence was kept, decisions named it by hash alone, and every backup stopped there.
+    monkeypatch.setattr(signoff, 'retain_evidence', lambda *_: None)
+    legacy = _decide(client, f'/api/projects/{pid}', 'legacy-decisions')
+    monkeypatch.undo()
+    with pytest.raises(KanavaError) as refused:
+        audit_database(repo.path)
+    assert refused.value.code == 'BACKUP_DEPENDENCY_MISSING'
+    assert any(ref in refused.value.message for ref in legacy)
+
+    # The events that recorded the decisions hold the evidence: opening the library keeps it again.
+    reopened = create_app(repo.directory, allowed_hosts=['testserver'], enable_workers=False)
+    with repo.connection() as db:
+        for ref in legacy:
+            assert digest(json_bytes(repo.document(db, ref))) == ref
+    audit_database(repo.path)
+    assert signoff.restore_evidence(reopened.state.services.workspace.repo) == 0
+    assert client.get(f'/api/projects/{pid}/ready').json()['state'] == 'eligible'
