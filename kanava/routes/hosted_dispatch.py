@@ -26,11 +26,22 @@ def register_dispatch_routes(app, library, shared, authenticated):
                 if request.url.path.startswith('/fonts/'):
                     font_scope = {**scope, 'root_path': scope.get('root_path', '') + '/fonts'}
                     return await compressed_static(DIST / 'fonts')(font_scope, receive, send)
-                response = (
-                    JSONResponse(exc.payload(), status_code=exc.status)
-                    if request.url.path.startswith('/api/')
-                    else RedirectResponse('/login', status_code=303)
-                )
+                if request.url.path.startswith('/api/'):
+                    response = JSONResponse(exc.payload(), status_code=exc.status)
+                elif (
+                    request.method == 'GET'
+                    and request.headers.get('sec-fetch-mode') == 'navigate'
+                    and request.headers.get('sec-fetch-site') == 'cross-site'
+                    and request.headers.get('sec-fetch-user') == '?1'
+                ):
+                    # A link followed from another site arrives without the SameSite=Strict sign-in cookie.
+                    # Load the same address again from this page, which sends it; with no sign-in, that
+                    # request (no longer a cross-site click) goes on to /login.
+                    response = HTMLResponse(
+                        '<!doctype html><meta http-equiv="refresh" content="0"><title>Kanava</title>'
+                    )
+                else:
+                    response = RedirectResponse('/login', status_code=303)
                 return await response(scope, receive, send)
             inner = await library(account['id'], account.get('library', 'library'))
             if request.method == 'GET' and request.url.path == '/sw.js':

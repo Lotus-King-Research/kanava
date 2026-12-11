@@ -46,7 +46,7 @@ python -m kanava.server_cli --root /var/lib/kanava issue-agent USER \
   --output /protected/path/agent.token
 ```
 
-The `--persistent` choice is explicit: this application credential has no automatic calendar expiry. It remains valid until revoked or invalidated by account controls. It is separate from the existing 30-day agent tokens and seven-day browser sessions. The server stores a hash of the secret and public lifecycle metadata, not a recoverable token value.
+The `--persistent` choice is explicit: this application credential has no automatic calendar expiry. It remains valid until revoked or invalidated by account controls. It is separate from the existing 30-day agent tokens and browser sessions, which end after 30 days unused. The server stores a hash of the secret and public lifecycle metadata, not a recoverable token value.
 
 Provisioning creates a new file exclusively with mode `0600`; it does not overwrite an existing file or print the token. A failed output write revokes the newly issued credential. Transfer the file through an already authorized secure channel to its intended machine without displaying its contents. Do not put the token in chat, command arguments, a repository, or logs.
 

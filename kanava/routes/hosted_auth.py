@@ -11,6 +11,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from ..accounts import SESSION_SECONDS
 from ..errors import KanavaError, fail
 from .static import DIST
 
@@ -74,6 +75,13 @@ class AgentGrantInput(BaseModel):
     persistent: bool = Field(strict=True)
 
 
+def session_cookie(response, token):
+    """The browser's sign-in cookie, kept as long as the session lasts unused (renewed while in use)."""
+    response.set_cookie(
+        COOKIE, token, max_age=SESSION_SECONDS, secure=True, httponly=True, samesite='strict', path='/'
+    )
+
+
 def authenticate(accounts, request, *, session_only=False):
     # A supplied Authorization header never falls back to a human cookie.
     authorization = request.headers.get('authorization')
@@ -95,6 +103,9 @@ def authenticate(accounts, request, *, session_only=False):
     account = accounts.identify(token, kind) if token else None
     if not account:
         fail('KANAVA_AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
+    if account.pop('renewed', False):
+        # The browser keeps its cookie as long as the server keeps the session (hosted.py sets it again).
+        request.scope['kanava.session_renewed'] = True
     request.scope['kanava.actor'] = 'agent' if kind == 'agent' else 'local-user'
     request.scope['kanava.account'] = account['id']
     request.scope['kanava.credential_id'] = account.pop('legacy_credential_id', None) or account.get(
@@ -156,9 +167,7 @@ def register_auth_routes(app, accounts, authenticated):
                 return RedirectResponse('/login?error=true', status_code=303)
             raise
         response = JSONResponse({'signed_in': True}) if is_json else RedirectResponse('/', status_code=303)
-        response.set_cookie(
-            COOKIE, token, max_age=7 * 86400, secure=True, httponly=True, samesite='strict', path='/'
-        )
+        session_cookie(response, token)
         return response
 
     @app.get('/auth/session')

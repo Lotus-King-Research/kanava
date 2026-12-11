@@ -412,6 +412,68 @@ def test_browser_form_login_keeps_same_origin_and_secure_cookie(hosted):
     )
 
 
+def test_a_sign_in_in_use_never_ends_and_ends_after_thirty_days_unused(hosted):
+    app, client, _first, _second = hosted
+    accounts = app.state.accounts
+    login(client)
+    token = client.cookies.get(COOKIE)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+
+    def expires(at=None):
+        with accounts.connection() as db:
+            if at is not None:
+                db.execute('UPDATE credentials SET expires_at=? WHERE hash=?', (at, token_hash))
+            return db.execute('SELECT expires_at FROM credentials WHERE hash=?', (token_hash,)).fetchone()[0]
+
+    assert abs(expires() - (time() + 30 * 86400)) < 60
+    # Used again within the hour, nothing is renewed or set.
+    assert 'set-cookie' not in client.get('/api/projects').headers
+    # A sign-in near its end, such as one from the seven-day releases, runs thirty days from its next use: on
+    # the server and in the browser, by whichever route the browser takes.
+    for path in ['/api/projects', '/auth/session', '/projects']:
+        expires(time() + 3600)
+        cookie = client.get(path, follow_redirects=False).headers['set-cookie']
+        assert cookie.startswith(f'{COOKIE}={token};') and 'Max-Age=2592000' in cookie
+        assert 'Secure' in cookie and 'HttpOnly' in cookie and 'SameSite=strict' in cookie
+        assert abs(expires() - (time() + 30 * 86400)) < 60
+    # Signing out still ends it, and its cookie is cleared rather than renewed.
+    expires(time() + 3600)
+    out = client.post('/auth/logout', headers={'Origin': ORIGIN})
+    assert out.status_code == 200
+    assert [c for c in out.headers.get_list('set-cookie') if c.startswith(COOKIE)] == [
+        c for c in out.headers.get_list('set-cookie') if 'Max-Age=0' in c
+    ]
+    assert client.get('/api/projects').status_code == 401
+    # Unused for thirty days, a sign-in has ended.
+    login(client)
+    token = client.cookies.get(COOKIE)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    expires(time() - 1)
+    assert client.get('/api/projects').status_code == 401
+
+
+def test_a_link_from_another_site_loads_again_here_to_send_the_sign_in_cookie(hosted):
+    _app, client, _first, _second = hosted
+    login(client)
+    token = client.cookies.get(COOKIE)
+    # A browser leaves the SameSite=Strict sign-in cookie off a navigation from another site.
+    client.cookies.clear()
+    click = {'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-User': '?1'}
+    bounce = client.get('/projects', headers=click, follow_redirects=False)
+    assert bounce.status_code == 200 and '<meta http-equiv="refresh" content="0">' in bounce.text
+    assert bounce.headers['Cache-Control'] == 'no-store'
+    # The page loads the same address again from this site, which sends the cookie.
+    again = {'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'same-origin'}
+    client.cookies.set(COOKIE, token)
+    assert client.get('/projects', headers=again, follow_redirects=False).status_code != 303
+    # Without a sign-in, that load goes on to /login, as data requests and navigations no click began do.
+    client.cookies.clear()
+    assert client.get('/projects', headers=again, follow_redirects=False).headers['location'] == '/login'
+    scripted = {key: value for key, value in click.items() if key != 'Sec-Fetch-User'}
+    assert client.get('/projects', headers=scripted, follow_redirects=False).headers['location'] == '/login'
+    assert client.get('/api/projects', headers=click).status_code == 401
+
+
 def test_public_login_identifies_the_running_release_without_account_access(hosted, monkeypatch):
     _app, client, _first, _second = hosted
     revision = 'a' * 40
