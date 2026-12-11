@@ -18,6 +18,7 @@ from .golden_evidence import discussion_notes, discussion_target, locators_at, s
 from .golden_sources import WitnessInput
 from .imports import pasted
 from .integrity import digest, json_bytes, materialize_segments
+from .people import name_golden
 from .segmentation import source_atom_spans
 from .storage import AUDIT_ACTOR, identity, now
 
@@ -427,7 +428,8 @@ class GoldenEditions:
             manifest, _ = self.w.manifest(db, draft["source_version_id"])
             discussion_start = [s.source_start for s in manifest.segments]
             for variant in selected:
-                variant["decision"] = draft["decisions"].get(str(variant["variant_id"]))
+                decision = draft["decisions"].get(str(variant["variant_id"]))
+                variant["decision"] = {**decision} if decision else None
                 variant["needs_review"] = draft["review"] is None
                 variant["discussion"] = discussion_target(
                     manifest.segments, discussion_start, variant["base_start"], variant["base_end"]
@@ -438,6 +440,12 @@ class GoldenEditions:
                 for reading in variant["readings"]:
                     for a in reading["attestations"]:
                         a["locators"] = locators_at(witnesses[a["witness_id"]], a["start"], a["end"])
+            name_golden(
+                self.s,
+                draft.get("project_id"),
+                draft["preparation_id"],
+                {str(variant["variant_id"]): variant["decision"] for variant in selected},
+            )
             return {
                 "text": text[start:end],
                 "start": start,
@@ -479,6 +487,9 @@ class GoldenEditions:
             if variant_id is None:
                 return view
             site = mapped[variant_id - 1]
+            decision = decisions.get(str(variant_id))
+            decision = {**decision} if decision else None
+            name_golden(self.s, draft.get("project_id"), draft["preparation_id"], {str(variant_id): decision})
             starts = _page_starts(text)
             witnesses = {item["witness_id"]: item for item in draft["witnesses"]}
             readings = [
@@ -496,7 +507,7 @@ class GoldenEditions:
                     "variant_id": variant_id,
                     "reading": site["reading"],
                     "readings": readings,
-                    "decision": decisions.get(str(variant_id)),
+                    "decision": decision,
                     "needs_review": draft["review"] is None,
                 },
                 "before": text[max(0, site["start"] - CONTEXT_SCALARS) : site["start"]],
@@ -512,7 +523,11 @@ class GoldenEditions:
             edition = self.w.edition(db, edition_id)
             source = self.w.version(db, edition.text_version_id)
             segment = self.w.segment(db, edition.text_version_id, segment_id)
-            return source_evidence(self.w, db, source, segment)
+            evidence = source_evidence(self.w, db, source, segment)
+        if evidence:
+            decisions = {str(variant["variant_id"]): variant["decision"] for variant in evidence["variants"]}
+            name_golden(self.s, edition.project_id, evidence["preparation_id"], decisions, evidence["review"])
+        return evidence
 
     def _base(self, draft):
         return next(item for item in draft["witnesses"] if item["witness_id"] == draft["base_witness_id"])

@@ -191,7 +191,8 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   await expect(reader).not.toContainText(addition);
   await departure.click();
   await expect(place.getByRole('heading', {name: 'Variant 2 of 3'})).toBeVisible();
-  await expect(place.getByText('Recorded by local-user')).toBeVisible();
+  // A reading you recorded names you, never an actor code (PRODUCT.md naming table).
+  await expect(place.getByText('Recorded by you', {exact: true})).toBeVisible();
   await expect(place.getByRole('textbox', {name: 'Editorial reason'})).toHaveValue('Grammar');
 });
 

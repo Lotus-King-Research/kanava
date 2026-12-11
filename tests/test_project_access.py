@@ -555,7 +555,11 @@ def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(host
     frozen_text = owner.get(golden + '/text')
     assert frozen_text.status_code == 200, frozen_text.text
     assert editor.get(golden).json() == draft
-    assert editor.get(golden + '/text').json() == frozen_text.json()
+    # The same text and readings, each named for the person asking: the editor recorded them all, so the owner
+    # reads them as theirs by username (#400).
+    owners = frozen_text.json()
+    assert {variant['decision'].pop('actor_username') for variant in owners['variants']} == {'second'}
+    assert editor.get(golden + '/text').json() == owners
 
     assert owner.delete(f'{project}/access/{second}', headers=USER).status_code == 200
     assert editor.get(golden).status_code == 404

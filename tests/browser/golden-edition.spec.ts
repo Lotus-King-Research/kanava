@@ -121,6 +121,11 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     await expect(appBar.getByRole('button', {name: 'Translate', exact: true})).toHaveCount(0);
     await expect(rail).toBeHidden();
     await expect(page).toHaveURL('/?project=' + preparation.project_id);
+    // Opened from the Library, it names its own text and no text open before it (W10 is for one started there).
+    const header = place.locator('.place-header');
+    await expect(header.locator('.place-parent')).toHaveCount(0);
+    await expect(header.locator('.pane-title')).toHaveText('Golden Edition');
+    await expect(header.locator('.pane-context')).toHaveText('Golden Edition browser fixture');
   };
   await expectGoldenWorkspace();
   await page.goBack();
@@ -264,7 +269,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   await nextVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(recordedLater.variant_id));
-  await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
+  await expect(inspector.getByText('Recorded by you', {exact: true})).toBeVisible();
   await nextVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await expect(selectedMark).toBeInViewport();
