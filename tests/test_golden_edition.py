@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from kanava.api import create_app
 from kanava.contracts import PolicyInput, SegmentProposal
 from kanava.golden import Choices, ReviewedBatch, WitnessChecks
-from kanava.golden_collation import WitnessText, agreed_attestations, collate, edition_text
+from kanava.golden_collation import WitnessText, agreed_attestations, collate, edition_text, in_base_layout
 from kanava.review_context import ReviewContext
 
 BASE = "དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། ཕྱྭ་པ་ཚོས་ཀྱི་སེང་གེ།"
@@ -78,6 +78,43 @@ def test_title_ending_and_invocation_are_independent_sites():
     ]
     assert edition_text(base, variants, {"1": {"reading": 1}})[0] == title + "།\n\nཨོཾ་སྭ་སྟི་" + tail
     assert edition_text(base, variants, {"2": {"reading": 1}})[0] == title + "་སོ། །\n\n ༀ་སྭ་སྟི་" + tail
+
+
+def test_a_witness_reading_comes_in_the_base_layout():
+    # The Excellent Path's variant 376: Beijing's paragraph ends where the base's list goes on.
+    assert in_base_layout("།\n\n", "་དང༌། ") == "། "
+    # Where the base's own paragraph ends, its break, and what opens the next paragraph, stay.
+    assert in_base_layout("།\n\n", "་སོ།\u00a0།\n\n ") == "།\n\n "
+    # A witness's line break after a tsheg, or inside its reading, is its page's, not the text's.
+    assert in_base_layout("འདབས་\n\n", "འདབ་") == "འདབས་"
+    assert in_base_layout("འཁྱོར་\nབ་", "འཁྱོར་པ་") == "འཁྱོར་བ་"
+    assert in_base_layout("ཀ།\nཁ།", "ག") == "ཀ། ཁ།"
+    # A space after a shad stays where the base has none there; where it has one, the base's kind of space.
+    assert in_base_layout("དྷརྨ་ཀཱིརྟི། ", "") == "དྷརྨ་ཀཱིརྟི། "
+    assert in_base_layout("ཀ།\n\n", "") == "ཀ། "
+    assert in_base_layout("ཀ། ", "ཁ།\u00a0") == "ཀ།\u00a0"
+    assert in_base_layout("ཀ་", "ཁ། ") == "ཀ་"
+
+
+def test_choosing_a_witness_reading_keeps_the_base_layout(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    body = payload([])
+    # Beijing leaves out a word, and its paragraph happens to end there; the base's list goes on.
+    body["witnesses"][0]["text"] = "ཚེ་རིང་བ་དང༌། འཁོར་མང་བ། ལོངས་སྤྱོད་ཆེ་བ།"
+    body["witnesses"][1]["text"] = "ཚེ་རིང་བ།\n\nའཁོར་མང་བ། ལོངས་སྤྱོད་ཆེ་བ།"
+    view = api(client, "POST", "/golden-editions", body, "layout")
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, app.state.services, route, view, action)
+    site = api(client, "GET", route + "/text")["variants"][0]
+    # The omission reads as choosing it prints, and the witness's own text stays exact.
+    assert [reading["text"] for reading in site["readings"]] == ["་དང༌། ", "། "]
+    assert site["readings"][1]["attestations"][0]["text"] == "།\n\n"
+    assert api(client, "GET", route + "/variant?variant_id=1")["variant"]["readings"][1]["text"] == "། "
+    choice = {"expected_version": view["entity_version"], "variant_id": 1, "reading": 1, "reason": "Beijing"}
+    api(client, "PUT", route + "/reading", choice)
+    assert api(client, "GET", route + "/text")["text"] == "ཚེ་རིང་བ། འཁོར་མང་བ། ལོངས་སྤྱོད་ཆེ་བ།"
 
 
 def test_witness_list_route_replaces_the_sources_and_rejects_an_older_list(tmp_path):

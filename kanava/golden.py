@@ -20,6 +20,7 @@ from .golden_collation import (
     agreed_attestations,
     collate,
     edition_text,
+    laid_out,
     passage_variants,
     reading_form,
 )
@@ -666,9 +667,11 @@ class GoldenEditions:
         The variants the editor chooses among, in text order: the collation's, with the readings editors
         added at them after the witnesses' own, and the sites editors added where the witnesses agree, the
         base's words first. Each keeps its decision under its stable `site` (the collation's number for the
-        variant, or the added site's id); its `variant_id` is its place in this order, as readers count.
+        variant, or the added site's id); its `variant_id` is its place in this order, as readers count. A
+        witness's reading is in the base's spacing and lines (golden_collation.laid_out), as choosing it puts
+        it in the edition.
         """
-        variants = self._collation(db, draft)
+        variants = [laid_out(variant) for variant in self._collation(db, draft)]
         if not draft.get("added_readings"):
             return [variant | {"site": str(variant["variant_id"])} for variant in variants]
         own = {}

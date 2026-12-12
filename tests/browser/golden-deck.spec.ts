@@ -101,9 +101,26 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   await expect(tiles.nth(0)).toContainText('Omitted');
   await expect(tiles.nth(1)).toContainText('Other witness');
   await expect(phrase).not.toContainText(addition);
+  // The omission is a bar at the join that takes no room: the words either side close up, as they print.
+  const gap = phrase.locator('.golden-deck-gap');
+  await expect(gap).toHaveAttribute('aria-label', 'Omitted');
+  expect(
+    await gap.evaluate(node => {
+      const style = getComputedStyle(node);
+      return (
+        node.getBoundingClientRect().width +
+        parseFloat(style.marginInlineStart) +
+        parseFloat(style.marginInlineEnd)
+      );
+    })
+  ).toBeCloseTo(0, 1);
   // Another reading goes into the phrase and asks why; with one witness each, no reason is offered for it.
   await tiles.nth(1).click();
   await expect(phrase).toContainText(addition);
+  // Its highlight is drawn on its letters, with no room of its own either side.
+  expect(
+    await phrase.locator('.golden-deck-variant').evaluate(node => getComputedStyle(node).paddingInline)
+  ).toBe('0px');
   await expect(tiles.nth(1)).toHaveAttribute('aria-checked', 'true');
   await expect(use).toBeEnabled();
   await deck.getByRole('button', {name: 'Other…'}).click();

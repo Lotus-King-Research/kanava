@@ -303,12 +303,17 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     const context = el('div', 'golden-deck-context'),
       phrase = el('p', 'golden-deck-phrase tibetan');
     phrase.lang = 'bo';
-    const shown = plain(site.readings[pick].text).trim();
+    // The reading as the text prints it: its own spaces stay in the phrase, outside the highlight.
+    const reading = plain(site.readings[pick].text),
+      shown = reading.trim(),
+      at = shown ? reading.indexOf(shown) : reading.length;
     const variant = el('span', shown ? 'golden-deck-variant' : 'golden-deck-variant golden-deck-gap', shown);
     if (!shown) variant.setAttribute('aria-label', 'Omitted');
     phrase.append(
       plain(whole ? lead(current.before ?? '', 16, 44, 40) : lead(current.before ?? '', 5, 14, 11)),
+      reading.slice(0, at),
       variant,
+      reading.slice(at + shown.length),
       plain(whole ? trail(current.after ?? '', 16, 44, 40) : trail(current.after ?? '', 5, 14, 11))
     );
     const widen = button(

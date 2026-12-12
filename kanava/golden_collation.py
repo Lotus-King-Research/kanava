@@ -16,6 +16,8 @@ SYLLABLE = re.compile(r"ༀ|[\u0f40-\u0f6c\u0f71-\u0fbc]+")
 LETTER = re.compile(r"[\u0f40-\u0f6c\u0f71-\u0fbc]")
 PROFILE = "tibetan-syllables-nfc/2"
 LEGACY_PROFILE = "tibetan-syllables-nfc/1"
+TSHEG = ("་", "༌")
+LINE_BREAK = re.compile(r"\s*\n\s*")
 
 
 def reading_form(readings: list[dict]) -> str | None:
@@ -34,6 +36,38 @@ def reading_form(readings: list[dict]) -> str | None:
     if len({re.sub(r"\s+", "", form) for form in forms}) == 1:
         return "spacing"
     return "division"
+
+
+def in_base_layout(text: str, base: str) -> str:
+    """
+    A witness's reading as the edition prints it: the witness's letters and punctuation, set in the base
+    text's spacing and lines. A witness's line breaks are only where its own page or paragraph ended, so
+    none comes into the edition with its reading: inside the reading one becomes a space, or nothing after
+    a tsheg. At the reading's end the base's own spacing stands (its space, or the break between its
+    paragraphs); where the base has none there, a space after a shad stays and nothing follows a tsheg.
+    """
+    core = text.rstrip()
+    trail = text[len(core) :]
+
+    def unbroken(match):
+        before = core[match.start() - 1] if match.start() else ""
+        return "" if not before or before in TSHEG else " "
+
+    core = LINE_BREAK.sub(unbroken, core)
+    if not trail or core.endswith(TSHEG):
+        return core
+    base_trail = base[len(base.rstrip()) :]
+    return core + (base_trail or (" " if "\n" in trail else trail))
+
+
+def laid_out(variant: dict) -> dict:
+    """
+    The variant with each witness's reading in the base's layout (in_base_layout), as choosing it puts it
+    in the edition. The base's own reading, first, and every witness's exact text stay as they are.
+    """
+    base, *others = variant["readings"]
+    laid = [{**reading, "text": in_base_layout(reading["text"], base["text"])} for reading in others]
+    return variant | {"readings": [base, *laid]}
 
 
 @dataclass(frozen=True)

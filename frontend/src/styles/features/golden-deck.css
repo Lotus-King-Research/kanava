@@ -26,17 +26,17 @@
   .golden-deck-phrase { margin: 0; text-align: center; overflow-wrap: anywhere; }
   /* Drawn on the letters' own band, as the text's marks are (golden-edition.css): Tibetan's font box is far taller. */
   .golden-deck-variant {
-    padding-inline: var(--space-1);
     box-decoration-break: clone;
     background:
       linear-gradient(var(--accent-text), var(--accent-text)) 0 82% / 100% var(--indicator) no-repeat,
       linear-gradient(var(--selected), var(--selected)) 0 50% / 100% 64% no-repeat;
   }
+  /* An omission is a bar at the join that takes no room: the words either side close up, as they print. */
   .golden-deck-gap {
     display: inline-block;
     inline-size: var(--indicator);
     block-size: 1em;
-    margin-inline: var(--space-2);
+    margin-inline: calc(var(--indicator) / -2);
     padding: 0;
     vertical-align: -.1em;
     background: var(--accent-text);

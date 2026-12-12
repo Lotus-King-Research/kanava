@@ -251,11 +251,6 @@
   @media (hover: none) {
     .golden-source-more { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
   }
-  /* A mark for missing text is a sliver; to a fingertip its target reaches past it on every side. */
-  @media (pointer: coarse) {
-    .golden-mark[data-gap=true] { position: relative; }
-    .golden-mark[data-gap=true]::after { content: ''; position: absolute; inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)); }
-  }
   .golden-witness-popover .golden-witness-filter { padding: 0; border: 0; }
   .golden-witness-popover .golden-actions { flex-direction: column; align-items: stretch; gap: var(--space-2); }
   .golden-witness-popover .field { margin: 0; }
@@ -305,22 +300,41 @@
     --mark-edge-size: calc(var(--focus-ring) * 1.5);
     --mark-rule: transparent;
   }
-  /* Text only other witnesses have: a corner where it would stand, in the same colours as the marks. */
+  /* Text only other witnesses have (or an omission chosen): a caret at the join, in the same colours as the marks. It
+     takes no room, so the text either side reads exactly as it prints: a bar stands in the join, and its wash and foot
+     lie behind the letters either side, in the text's own layer. Its target reaches a little past the join on each
+     side, and further for a fingertip. */
+  .golden-text, .golden-key-swatch { isolation: isolate; }
   .golden-mark[data-gap='true'] {
+    position: relative;
     display: inline-block;
-    inline-size: .5em;
+    inline-size: var(--focus-ring);
     min-block-size: .7em;
+    margin-inline: calc(var(--focus-ring) / -2);
+    background: var(--accent-text);
+  }
+  .golden-mark[data-gap='true']::before {
+    content: '';
+    position: absolute;
+    z-index: var(--layer-beneath);
+    inset-block: 0;
+    inset-inline-start: calc(50% - .25em);
+    inline-size: .5em;
     border: 0 solid var(--accent-text);
-    border-inline-start-width: var(--focus-ring);
     border-block-end-width: var(--focus-ring);
-    border-radius: 0;
     background: var(--variant-open);
   }
-  .golden-mark[data-gap='true'][data-open='false'] { border-color: var(--muted); border-inline-start-width: 1px; border-block-end-width: 1px; background: var(--variant-recorded); }
-  .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true']) { border-width: var(--focus-ring); border-color: var(--accent-text); background: var(--variant-selected); }
-  .golden-mark[data-gap='true'][data-draft='true'] { background-image: radial-gradient(circle closest-side, var(--accent-text) 90%, transparent); background-position: 100% 0; background-size: .3em .3em; background-repeat: no-repeat; }
-  .golden-mark[data-gap='true'][data-hidden-support='true'] { border-block-start: 1px dashed var(--accent-text); }
-  .golden-mark[data-gap='true']:not([aria-current='true']):focus-visible { outline: var(--focus-ring) solid var(--ink); }
+  .golden-mark[data-gap='true']::after { content: ''; position: absolute; inset: 0 -.25em; }
+  @media (pointer: coarse) {
+    .golden-mark[data-gap='true']::after { inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)); }
+  }
+  .golden-mark[data-gap='true'][data-open='false'] { inline-size: 1px; margin-inline: calc(1px / -2); background: var(--muted); }
+  .golden-mark[data-gap='true'][data-open='false']::before { border-color: var(--muted); border-block-end-width: 1px; background: var(--variant-recorded); }
+  .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true']) { inline-size: var(--focus-ring); margin-inline: calc(var(--focus-ring) / -2); background: var(--accent-text); }
+  .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true'])::before { border-width: var(--focus-ring); border-color: var(--accent-text); background: var(--variant-selected); }
+  .golden-mark[data-gap='true'][data-draft='true']::before { background-image: radial-gradient(circle closest-side, var(--accent-text) 90%, transparent); background-position: 100% 0; background-size: .3em .3em; background-repeat: no-repeat; }
+  .golden-mark[data-gap='true'][data-hidden-support='true']::before { border-block-start: 1px dashed var(--accent-text); }
+  .golden-mark[data-gap='true']:not([aria-current='true']):focus-visible::before { outline: var(--focus-ring) solid var(--ink); }
   /* Where the inspector's variant is on the page: a bar in the margin beside its lines, which moves with it. */
   .golden-reader { position: relative; }
   .golden-current-line {
