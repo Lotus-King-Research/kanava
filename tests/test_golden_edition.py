@@ -777,7 +777,7 @@ def test_a_variant_added_during_review_returns_the_edition_to_choosing(tmp_path)
     assert (view["stage"], view["decision_count"]) == ("handoff", 5)
 
 
-def test_an_editor_confirms_a_review_only_with_a_choice_at_every_variant(tmp_path):
+def test_clearing_a_choice_in_review_or_handoff_returns_the_edition_to_choosing(tmp_path):
     app = create_app(tmp_path, enable_workers=False)
     client = TestClient(app, base_url="http://localhost")
     services = app.state.services
@@ -785,12 +785,80 @@ def test_an_editor_confirms_a_review_only_with_a_choice_at_every_variant(tmp_pat
     route = "/golden-editions/" + view["preparation_id"]
     for action in ("run", "run", "accept", "run", "accept"):
         view = step(client, services, route, view, action)
-    view = api(
-        client,
-        "POST",
-        route + "/reading/clear",
-        {"expected_version": view["entity_version"], "variant_id": 2},
+
+    def clear(view, variant_id):
+        body = {"expected_version": view["entity_version"], "variant_id": variant_id}
+        return api(client, "POST", route + "/reading/clear", body)
+
+    assert (view["stage"], view["decision_count"]) == ("review", 4)
+    view = clear(view, 2)
+    assert (view["stage"], view["state"], view["decision_count"]) == ("choose", "paused", 3)
+    assert api(client, "GET", route + "/variant")["variant"]["variant_id"] == 2
+    # Confirming the choices keeps the base at the open variant, and the edition goes to review again.
+    view = step(client, services, route, view, "accept")
+    assert (view["stage"], view["decision_count"], view["review"]) == ("review", 4, None)
+    view = step(client, services, route, view, "accept")
+    assert view["stage"] == "handoff" and view["review"]["actor"] == "local-user"
+    # A handed-off edition is no longer reviewed once a choice is cleared: it is chosen again first.
+    view = clear(view, 4)
+    assert (view["stage"], view["state"], view["decision_count"], view["review"]) == (
+        "choose",
+        "paused",
+        3,
+        None,
     )
+
+
+def test_a_review_that_meets_a_variant_without_a_choice_returns_the_edition_to_choosing(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    services = app.state.services
+    calls = []
+
+    def execute(_worker, _draft, role, _instructions, context, _output):
+        calls.append(role)
+        with services.workspace.repo.transaction() as db:
+            ref = services.workspace.repo.artifact(db, {"role": role, "sequence": len(calls)})
+        if role == "choose":
+            kept = [{"variant_id": v["variant_id"], "reading": 0, "reason": ""} for v in context["variants"]]
+            return Choices(choices=kept), ref
+        return ReviewedBatch(issues=[]), ref
+
+    monkeypatch.setattr(services.golden, "_model", execute)
+    view = api(client, "POST", "/golden-editions", payload([]))
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run", "accept"):
+        view = step(client, services, route, view, action)
+    # An edition left in review with a variant that has no choice, as clearing one there once left it.
+    repo = services.workspace.repo
+    with repo.transaction() as db:
+        draft, version = repo.entity(db, view["preparation_id"], kind="golden_preparation")
+        del draft["decisions"]["2"]
+        services.golden._save(db, draft, version)
+    view = api(client, "GET", route)
     assert (view["stage"], view["decision_count"]) == ("review", 3)
     confirm = {"expected_version": view["entity_version"], "action": "accept"}
     assert refused(client, "POST", route + "/control", confirm) == (422, "SOURCE_REVIEW_REQUIRED")
+    # The independent review goes back to choosing rather than stall; it reviews nothing yet.
+    view = step(client, services, route, view, "run")
+    assert (view["stage"], view["state"], view["error"], calls) == ("choose", "paused", None, [])
+    # Where choosing runs by itself too, the reading agent takes the open variant, then the review follows.
+    configure = {
+        "expected_version": view["entity_version"],
+        "action": "configure",
+        "automatic": ["choose", "review"],
+    }
+    view = api(client, "POST", route + "/control", configure)
+    with repo.transaction() as db:
+        draft, version = repo.entity(db, view["preparation_id"], kind="golden_preparation")
+        del draft["decisions"]["3"]
+        draft["stage"] = "review"
+        services.golden._save(db, draft, version)
+    view = step(client, services, route, api(client, "GET", route), "run")
+    assert (view["stage"], view["state"], calls) == ("choose", "queued", [])
+    assert services.pipeline.run_next() and services.pipeline.run_next()
+    view = api(client, "GET", route)
+    assert (view["stage"], view["state"], view["decision_count"]) == ("handoff", "paused", 4)
+    assert view["review"]["actor"] == "agent" and calls == ["choose", "review"]

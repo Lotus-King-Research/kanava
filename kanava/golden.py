@@ -79,7 +79,10 @@ class GoldenChoice(Choice):
 
 
 class GoldenClear(Model):
-    """Withdraw the recorded reading at one variant, so it is open again."""
+    """
+    Withdraw the recorded reading at one variant, so it is open again: an edition in review or handed off
+    returns to choosing.
+    """
 
     expected_version: int
     variant_id: int = Field(ge=1)
@@ -430,7 +433,8 @@ class GoldenEditions:
                     "Run independent agent review or confirm the edition as an editor.",
                     403,
                 )
-            # A reading added during review can make a variant that has no choice yet.
+            # Adding a variant or clearing a choice returns an edition to choosing; one left in review with
+            # a variant that has no choice, as clearing once did, is not confirmed.
             if len(draft["decisions"]) != len(self._variants(db, draft)):
                 fail("SOURCE_REVIEW_REQUIRED", "Record a choice at every variant before review.")
             draft["review"] = self._review_record(draft, AUDIT_ACTOR.get(), [])
@@ -517,6 +521,10 @@ class GoldenEditions:
         return self._mutate(draft_id, request, operation_id, self._clear)
 
     def _clear(self, db, draft, version, request):
+        """
+        Withdraws the reading recorded at a variant, which is open again: choosing is not finished, so an
+        edition in review or handed off returns to choosing, and is reviewed again once it is.
+        """
         self._choosing(db, draft)
         variants = self._variants(db, draft)
         if request.variant_id > len(variants):
@@ -524,6 +532,7 @@ class GoldenEditions:
         site = variants[request.variant_id - 1]["site"]
         if draft["decisions"].pop(site, None) is None:
             return version
+        draft["stage"] = "choose"
         return self._reopen_review(db, draft, version, site)
 
     def add_reading(self, draft_id, request, operation_id):
@@ -1276,7 +1285,14 @@ class GoldenEditions:
         with self.r.connection() as db:
             variants = self._variants(db, draft)
         if len(draft["decisions"]) != len(variants):
-            fail("SOURCE_REVIEW_REQUIRED", "Record a choice at every variant before review.")
+            # A variant with no choice, as clearing one in review once left an edition: choosing is not
+            # finished, so it resumes, and the edition is reviewed once it is.
+            with self.r.transaction() as db:
+                if self._guard(db, draft, version):
+                    draft["stage"] = "choose"
+                    self._status(db, draft, "queued" if "choose" in draft["automatic"] else "paused")
+                    version = self._save(db, draft, version)
+            return version
         sites = {variant["variant_id"]: variant["site"] for variant in variants}
         for start in range(0, max(1, len(variants)), 24):
             batch = variants[start : start + 24]
