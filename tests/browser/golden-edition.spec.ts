@@ -158,6 +158,17 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const readingHeading = inspector.getByRole('heading', {level: 3});
   const selectedMark = place.locator('.golden-mark[aria-current=true]');
   await expect(insertion).toBeVisible();
+  // A mark for missing text takes no room: the text either side reads as it prints.
+  expect(
+    await insertion.evaluate(node => {
+      const style = getComputedStyle(node);
+      return (
+        node.getBoundingClientRect().width +
+        parseFloat(style.marginInlineStart) +
+        parseFloat(style.marginInlineEnd)
+      );
+    })
+  ).toBeCloseTo(0, 1);
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await place.evaluate(node => node.getBoundingClientRect().width)).toBe(1440);
   await expect(witnesses).toBeVisible();

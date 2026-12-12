@@ -434,7 +434,9 @@ function sourceDetails(witness: Witness | undefined, attestation: Attestation, r
   );
   if (witness?.source_url) inner.append(labelledLink('Text', witness.source_url));
   if (witness?.facsimile_url) inner.append(labelledLink('Facsimile', witness.facsimile_url));
-  if (attestation.text && attestation.text !== reading) {
+  // A witness's own spacing and line breaks are not a spelling: the reading is set in the base's (in_base_layout).
+  const spelled = (text: string) => text.replace(/\s+/gu, ' ').trim();
+  if (attestation.text && spelled(attestation.text) !== spelled(reading)) {
     const exact = el('span', 'golden-source-exact'),
       wording = el('span', 'golden-source-wording', attestation.text);
     wording.lang = 'bo';
