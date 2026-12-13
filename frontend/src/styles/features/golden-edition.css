@@ -134,10 +134,8 @@
   }
   .golden-legend li { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
   .golden-key-swatch { display: grid; place-items: center; flex: none; inline-size: var(--space-6); }
-  .golden-key-swatch .golden-mark { cursor: default; }
-  .golden-key-swatch .golden-mark:not([data-gap=true]) { inline-size: 100%; }
+  .golden-key-swatch .golden-mark { cursor: default; inline-size: 100%; }
   .golden-key-swatch .golden-highlight { display: block; block-size: var(--space-3); }
-  .golden-key-swatch .golden-mark[data-gap=true] { font-size: var(--text-lg); }
   .golden-desk .golden-variant-panel { min-inline-size: 0; }
   .golden-variant-heading { font-variant-numeric: tabular-nums; }
   /* The inspector's context line: the variant's mark as the text draws it, then where it stands. */
@@ -259,52 +257,46 @@
   .golden-nobreak { white-space: nowrap; }
   .golden-mark { cursor: pointer; }
   /* A highlight is drawn, not filled: Tibetan's font box is far taller than its line, so a plain background would
-     cover the lines above and below. The mark's layers sit on the letters' own band. Where a variant stands is told
-     twice, by its wash and by the rule under its letters: amber and a solid accent rule while it needs the editor,
-     a quiet neutral band and a hairline once its reading is recorded. The variant the inspector shows is filled with
-     the accent and boxed, so it stands out among any number of marks; a dot marks a change not yet recorded, and a
-     dashed top edge a chosen reading that only hidden witnesses support. */
+     cover the lines above and below. The mark's layers sit on the letters' own band. A mark has four looks: amber
+     with a solid accent rule while its variant needs the editor; only a hairline under its letters once its reading
+     is recorded; filled with the accent and outlined in the ink while the inspector shows it, so it stands out among
+     any number of marks; and shaded while the pointer is on it. */
   .golden-highlight {
     --mark: transparent;
     --mark-rule: transparent;
     --mark-rule-size: var(--focus-ring);
     --mark-edge: transparent;
     --mark-edge-size: var(--focus-ring);
-    --mark-dash: transparent;
-    --mark-dot: transparent;
+    --mark-shade: transparent;
     --mark-band: 64%;
     --mark-top: 18%;
     --mark-bottom: 82%;
     box-decoration-break: clone;
     background:
-      radial-gradient(circle closest-side, var(--mark-dot) 90%, transparent) 100% 0 / .34em .34em no-repeat,
-      repeating-linear-gradient(90deg, var(--mark-dash) 0 .2em, transparent .2em .32em) 0 var(--mark-top) / 100% 1px no-repeat,
       linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-top) / 100% var(--mark-edge-size) no-repeat,
       linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-bottom) / 100% var(--mark-edge-size) no-repeat,
       linear-gradient(var(--mark-edge), var(--mark-edge)) 0 50% / var(--mark-edge-size) var(--mark-band) no-repeat,
       linear-gradient(var(--mark-edge), var(--mark-edge)) 100% 50% / var(--mark-edge-size) var(--mark-band) no-repeat,
       linear-gradient(var(--mark-rule), var(--mark-rule)) 0 var(--mark-bottom) / 100% var(--mark-rule-size) no-repeat,
+      linear-gradient(var(--mark-shade), var(--mark-shade)) 0 50% / 100% var(--mark-band) no-repeat,
       linear-gradient(var(--mark), var(--mark)) 0 50% / 100% var(--mark-band) no-repeat;
   }
   .golden-key-swatch .golden-highlight { --mark-band: 100%; --mark-top: 0%; --mark-bottom: 100%; }
   .golden-mark[data-open='true'] .golden-highlight { --mark: var(--variant-open); --mark-rule: var(--accent-text); }
-  .golden-mark[data-open='false'] .golden-highlight { --mark: var(--variant-recorded); --mark-rule: var(--muted); --mark-rule-size: 1px; }
-  .golden-mark[data-draft='true'] .golden-highlight { --mark-dot: var(--accent-text); }
-  .golden-mark[data-hidden-support='true'] .golden-highlight { --mark-dash: var(--accent-text); }
-  .golden-mark:not([aria-current='true'], [data-selected='true']):hover .golden-highlight { --mark-edge: var(--border); --mark-edge-size: 1px; }
+  .golden-mark[data-open='false'] .golden-highlight { --mark-rule: var(--muted); --mark-rule-size: 1px; }
+  .golden-mark:not([aria-current='true'], [data-selected='true']):is(:hover, [data-hover='true']) .golden-highlight { --mark-shade: var(--variant-hover); }
   .golden-mark:focus-visible { outline: none; }
   .golden-mark:not([aria-current='true']):focus-visible .golden-highlight { --mark-edge: var(--ink); }
   .golden-mark:is([aria-current='true'], [data-selected='true']) .golden-highlight {
     --mark: var(--variant-selected);
-    --mark-edge: var(--accent-text);
-    --mark-edge-size: calc(var(--focus-ring) * 1.5);
+    --mark-edge: var(--ink);
     --mark-rule: transparent;
   }
   /* Text only other witnesses have (or an omission chosen): a caret at the join, in the same colours as the marks. It
      takes no room, so the text either side reads exactly as it prints: a bar stands in the join, and its wash and foot
      lie behind the letters either side, in the text's own layer. Its target reaches a little past the join on each
      side, and further for a fingertip. */
-  .golden-text, .golden-key-swatch { isolation: isolate; }
+  .golden-text { isolation: isolate; }
   .golden-mark[data-gap='true'] {
     position: relative;
     display: inline-block;
@@ -329,11 +321,10 @@
     .golden-mark[data-gap='true']::after { inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)); }
   }
   .golden-mark[data-gap='true'][data-open='false'] { inline-size: 1px; margin-inline: calc(1px / -2); background: var(--muted); }
-  .golden-mark[data-gap='true'][data-open='false']::before { border-color: var(--muted); border-block-end-width: 1px; background: var(--variant-recorded); }
+  .golden-mark[data-gap='true'][data-open='false']::before { border-color: var(--muted); border-block-end-width: 1px; background: none; }
+  .golden-mark[data-gap='true']:not([aria-current='true'], [data-selected='true']):hover::before { background-image: linear-gradient(var(--variant-hover), var(--variant-hover)); }
   .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true']) { inline-size: var(--focus-ring); margin-inline: calc(var(--focus-ring) / -2); background: var(--accent-text); }
-  .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true'])::before { border-width: var(--focus-ring); border-color: var(--accent-text); background: var(--variant-selected); }
-  .golden-mark[data-gap='true'][data-draft='true']::before { background-image: radial-gradient(circle closest-side, var(--accent-text) 90%, transparent); background-position: 100% 0; background-size: .3em .3em; background-repeat: no-repeat; }
-  .golden-mark[data-gap='true'][data-hidden-support='true']::before { border-block-start: 1px dashed var(--accent-text); }
+  .golden-mark[data-gap='true']:is([aria-current='true'], [data-selected='true'])::before { border-width: var(--focus-ring); border-color: var(--ink); background: var(--variant-selected); }
   .golden-mark[data-gap='true']:not([aria-current='true']):focus-visible::before { outline: var(--focus-ring) solid var(--ink); }
   /* Where the inspector's variant is on the page: a bar in the margin beside its lines, which moves with it. */
   .golden-reader { position: relative; }

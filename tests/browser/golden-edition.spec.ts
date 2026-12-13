@@ -174,7 +174,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(witnesses).toBeVisible();
   await expect(legend).toBeHidden();
   await legendSwitch.check();
-  await expect(legend.getByRole('listitem')).toHaveCount(6);
+  await expect(legend.getByRole('listitem')).toHaveCount(4);
   expect((await legend.boundingBox())!.y).toBeLessThan((await reader.boundingBox())!.y);
   const folio = place.locator('.golden-folio');
   const heading = (site: {variant_id: number}) =>
