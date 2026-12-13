@@ -23,6 +23,7 @@ from .golden_collation import (
     laid_out,
     passage_variants,
     reading_form,
+    with_joints,
 )
 from .golden_evidence import discussion_notes, discussion_target, place_in, source_evidence
 from .golden_sources import WitnessInput
@@ -662,16 +663,32 @@ class GoldenEditions:
     def _collation(self, db, draft):
         return self.r.document(db, draft["collation_ref"]) if draft["collation_ref"] else []
 
+    def _texts(self, db, draft):
+        """Each collated witness's exact text by its id. A text_ref names exact bytes: each is read once."""
+        cache = self.__dict__.setdefault("_witness_texts", {})
+        texts = {}
+        for item in draft["witnesses"]:
+            if not (ref := item.get("text_ref")):
+                continue
+            if (text := cache.get(ref)) is None:
+                if len(cache) >= 32:
+                    cache.clear()
+                text = cache[ref] = self.r.content(db, ref).decode()
+            texts[item["witness_id"]] = text
+        return texts
+
     def _variants(self, db, draft):
         """
         The variants the editor chooses among, in text order: the collation's, with the readings editors
         added at them after the witnesses' own, and the sites editors added where the witnesses agree, the
         base's words first. Each keeps its decision under its stable `site` (the collation's number for the
         variant, or the added site's id); its `variant_id` is its place in this order, as readers count. A
-        witness's reading is in the base's spacing and lines (golden_collation.laid_out), as choosing it puts
-        it in the edition.
+        witness's reading is in the base's spacing and lines (golden_collation.laid_out), and an insertion
+        joins the word before it as its witness does (golden_collation.with_joints), as choosing it puts it in
+        the edition.
         """
-        variants = [laid_out(variant) for variant in self._collation(db, draft)]
+        texts, base = self._texts(db, draft), draft["base_witness_id"]
+        variants = [with_joints(laid_out(variant), texts, base) for variant in self._collation(db, draft)]
         if not draft.get("added_readings"):
             return [variant | {"site": str(variant["variant_id"])} for variant in variants]
         own = {}
@@ -834,6 +851,7 @@ class GoldenEditions:
                     ],
                 }
                 | ({"added": {**reading["added"]}} if "added" in reading else {})
+                | ({"joint": reading["joint"]} if "joint" in reading else {})
                 for reading in site["readings"]
             ]
             name_golden(

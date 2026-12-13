@@ -92,6 +92,9 @@ interface Reading {
   attestations: Attestation[];
   /** An editor's own reading, which no witness has: who added it, and when. */
   added?: Added;
+  /** At an insertion, what the edition prints between the word before it and this reading: its witness's tsheg or
+   * shad, in the base's layout. Readings without one join as the base's reading does. */
+  joint?: string;
 }
 /** Who recorded a reading or reviewed the choices: a person ('local-user'), an agent, or Kanava's own model or
  * strategy. The server names another person of a shared project (`actor_username`); the person asking stays you. */
@@ -400,12 +403,23 @@ function previewReading(page: TextWindow, site: Variant, reading: number) {
   const {passage_start: start, passage_end: end} = site;
   const replacement = site.readings[reading].text,
     chars = Array.from(page.text);
-  const boundary = start + Array.from(replacement).length,
+  // An insertion prints its reading's joint before it, as recording it would: the page holds the current reading's.
+  const joint = (index: number) => Array.from(site.readings[index]?.joint ?? site.readings[0].joint ?? '');
+  const held = joint(site.reading),
+    swap =
+      held.length > 0 &&
+      start >= held.length &&
+      chars.slice(start - held.length, start).join('') === held.join('');
+  const cut = swap ? held.length : 0,
+    put = swap ? joint(reading) : [];
+  const from = start - cut + put.length,
+    boundary = from + Array.from(replacement).length,
     delta = boundary - end;
   return {
-    text: chars.slice(0, start).join('') + replacement + chars.slice(end).join(''),
+    text: chars.slice(0, start - cut).join('') + put.join('') + replacement + chars.slice(end).join(''),
     variants: page.variants.map(variant => {
-      if (variant.variant_id === site.variant_id) return {...variant, reading, passage_end: boundary};
+      if (variant.variant_id === site.variant_id)
+        return {...variant, reading, passage_start: from, passage_end: boundary};
       if (variant.variant_id < site.variant_id) return variant;
       return {
         ...variant,
