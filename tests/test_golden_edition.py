@@ -968,3 +968,104 @@ def test_a_review_that_meets_a_variant_without_a_choice_returns_the_edition_to_c
     view = api(client, "GET", route)
     assert (view["stage"], view["state"], view["decision_count"]) == ("handoff", "paused", 4)
     assert view["review"]["actor"] == "agent" and calls == ["choose", "review"]
+
+
+def test_an_emendation_is_recorded_in_one_step_and_leaves_the_variants_numbers_alone(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    body = payload([])
+    body["witnesses"][0]["text"] = "ཀ་ཁ་ག་ང་ཅ་ཆ་ཇ་ཉ།"
+    body["witnesses"][1]["text"] = "ཀ་ཁ་ག་ད་ཅ་ཆ་ཇ་ཏ།"
+    view = api(client, "POST", "/golden-editions", body, "emend")
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, app.state.services, route, view, action)
+    labels = lambda: [(v["label"], v["variant_id"]) for v in api(client, "GET", route + "/text")["variants"]]  # noqa: E731
+    assert labels() == [("1", 1), ("2", 2)]
+
+    # An edit where the witnesses agree: what it changes widens to the whole syllable; it is recorded at once.
+    edit = {"expected_version": view["entity_version"], "start": 2, "end": 3, "text": "ཁྱ", "exact": True}
+    edit["record"] = True
+    view = api(client, "POST", route + "/readings", edit | {"reason": "Spelling"})
+    assert view["added"]["label"] == "E1" and view["emendation_count"] == 1
+    assert labels() == [("E1", 1), ("1", 2), ("2", 3)]
+    assert api(client, "GET", route + "/text")["text"].startswith("ཀ་ཁྱ་ག་")
+    # Readers find a variant by the name they know it by, wherever emendations have moved its place.
+    assert [
+        v["variant_id"] for v in api(client, "GET", route + "/text?label=2")["variants"] if v["label"] == "2"
+    ] == [3]
+    site = api(client, "GET", route + "/variant?label=e1")["variant"]
+    assert (site["label"], site["reading"], site["decision"]["reason"]) == ("E1", 1, "Spelling")
+    assert site["readings"][1]["added"]["mine"] is True and "added" not in site["readings"][0]
+    reading_id = site["readings"][1]["added"]["reading_id"]
+
+    # Its maker changes the words; the choice follows them, with the reason it had.
+    change = {"expected_version": view["entity_version"], "reading_id": reading_id, "text": "ཁྱུ་"}
+    view = api(client, "POST", route + "/readings/change", change)
+    assert api(client, "GET", route + "/text")["text"].startswith("ཀ་ཁྱུ་ག་")
+    site = api(client, "GET", route + "/variant?label=E1")["variant"]
+    assert (site["reading"], site["decision"]["reason"]) == (1, "Spelling")
+    # No one else may change or remove it: an agent adds a reading of its own instead.
+    other = client.post(
+        "/api" + route + "/readings/remove",
+        json={"expected_version": view["entity_version"], "reading_id": reading_id},
+        headers={"x-kanava-client": "agent-cli", "x-operation-id": uuid4().hex},
+    )
+    assert other.status_code == 403 and other.json()["code"] == "READING_NOT_YOURS"
+    assert (
+        api(client, "GET", route + "/variant?label=E1", identity="agent-cli")["variant"]["readings"][1][
+            "added"
+        ]["mine"]
+        is False
+    )
+
+    # Removed, the emendation is gone and the witnesses' words are back; its number is not given again.
+    view = api(
+        client,
+        "POST",
+        route + "/readings/remove",
+        {"expected_version": view["entity_version"], "reading_id": reading_id},
+    )
+    assert view["emendation_count"] == 0 and labels() == [("1", 1), ("2", 2)]
+    assert api(client, "GET", route + "/text")["text"].startswith("ཀ་ཁ་ག་")
+    view = api(client, "POST", route + "/readings", edit | {"expected_version": view["entity_version"]})
+    assert view["added"]["label"] == "E2" and view["stage"] == "choose"
+
+    # An insertion where a syllable begins takes that syllable in; one after a syllable's letters (a vowel
+    # sign) and a change in the marks between syllables take in the syllable before.
+    words = api(client, "GET", route + "/text")["text"]
+    at = words.index("ཅ་")
+    insert = {"expected_version": view["entity_version"], "start": at, "end": at, "text": "ཙ་"}
+    insert["record"] = insert["exact"] = True
+    view = api(client, "POST", route + "/readings", insert)
+    assert api(client, "GET", route + "/text")["text"].startswith("ཀ་ཁྱ་ག་ང་ཙ་ཅ་ཆ་")
+    site = api(client, "GET", route + "/variant?label=E3")["variant"]
+    assert [reading["text"] for reading in site["readings"]] == ["ཅ་", "ཙ་ཅ་"]
+    at = api(client, "GET", route + "/text")["text"].index("་ཇ")
+    vowel = {"expected_version": view["entity_version"], "start": at, "end": at, "text": "ོ", "exact": True}
+    vowel["record"] = True
+    view = api(client, "POST", route + "/readings", vowel)
+    site = api(client, "GET", route + "/variant?label=E4")["variant"]
+    assert [reading["text"] for reading in site["readings"]] == ["ཆ་", "ཆོ་"]
+    text = api(client, "GET", route + "/text")["text"]
+    at = text.index("ཇ་") + 1
+    mark = {"expected_version": view["entity_version"], "start": at, "end": at + 1, "text": "། "}
+    mark["record"] = mark["exact"] = True
+    view = api(client, "POST", route + "/readings", mark)
+    assert api(client, "GET", route + "/text")["text"].endswith("ཆོ་ཇ། ཉ།")
+    labels_now = [v["label"] for v in api(client, "GET", route + "/text")["variants"]]
+    assert labels_now == ["E2", "1", "E3", "E4", "E5", "2"]
+
+    # At a variant, one's own reading recorded at once and then removed leaves the variant open again.
+    place = api(client, "GET", route + "/variant?label=2")["variant"]["variant_id"]
+    at = {"expected_version": view["entity_version"], "variant_id": place, "text": "ཉའོ།", "record": True}
+    view = api(client, "POST", route + "/readings", at)
+    site = api(client, "GET", route + "/variant?label=2")["variant"]
+    assert site["reading"] == 2 and site["decision"]["reading"] == 2
+    gone = {
+        "expected_version": view["entity_version"],
+        "reading_id": site["readings"][2]["added"]["reading_id"],
+    }
+    view = api(client, "POST", route + "/readings/remove", gone)
+    site = api(client, "GET", route + "/variant?label=2")["variant"]
+    assert site["decision"] is None and len(site["readings"]) == 2 and view["stage"] == "choose"

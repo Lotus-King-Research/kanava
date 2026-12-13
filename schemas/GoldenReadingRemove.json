@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "description": "Remove a reading one added oneself. Recorded there, its variant is open again; an emendation with no\nreading of an editor's left is gone, and the witnesses' words are the text there again.",
+  "properties": {
+    "expected_version": {
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "reading_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Reading Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "expected_version",
+    "reading_id"
+  ],
+  "title": "GoldenReadingRemove",
+  "type": "object"
+}

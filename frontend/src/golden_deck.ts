@@ -22,6 +22,8 @@ export interface Added {
   actor: string;
   actor_username?: string | null;
   added_at: string;
+  /** Whether the person reading added it, and so may change or remove it. */
+  mine?: boolean;
 }
 interface Reading {
   text: string;
@@ -33,6 +35,23 @@ interface Reading {
 /** Who added a reading of their own, as a sentence names them: you, another person by username, or an agent. */
 export const addedBy = (added: Added) =>
   'Added by ' + (added.actor === 'local-user' ? actorInSentence(added.actor_username) : 'an agent');
+/** A variant as readers name it: by the collation's number, which emendations never move; or an emendation, by its
+ * own number, E1, E2, … in the order they were made. */
+export function siteName(site: {label?: string; variant_id: number}) {
+  const label = site.label ?? String(site.variant_id);
+  return (label.startsWith('E') ? 'Emendation ' : 'Variant ') + label;
+}
+/** The collation's variants, which emendations do not add to. */
+export const collated = (count: {variant_count: number; emendation_count?: number}) =>
+  count.variant_count - (count.emendation_count ?? 0);
+/** A variant's name with how many the collation has (Variant 12 of 898); an emendation's on its own (Emendation E2). */
+export function variantName(
+  site: {label?: string; variant_id: number},
+  count: {variant_count: number; emendation_count?: number}
+) {
+  const name = siteName(site);
+  return name.startsWith('Emendation') ? name : name + ' of ' + collated(count);
+}
 interface Decision {
   reading: number;
   actor: string;
@@ -40,6 +59,8 @@ interface Decision {
 }
 interface Site {
   variant_id: number;
+  /** How readers name it: the collation's number, or E1, E2, … for an emendation. */
+  label?: string;
   site?: string;
   reading: number;
   readings: Reading[];
@@ -48,6 +69,7 @@ interface Site {
 interface VariantView {
   entity_version: number;
   variant_count: number;
+  emendation_count?: number;
   decision_count: number;
   open_count: number;
   variant: Site | null;
@@ -292,15 +314,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       sync();
       return;
     }
-    position.textContent =
-      'Variant ' +
-      site.variant_id +
-      ' of ' +
-      current.variant_count +
-      ' · Page ' +
-      current.page +
-      ' of ' +
-      current.pages;
+    position.textContent = variantName(site, current) + ' · Page ' + current.page + ' of ' + current.pages;
     // The phrase, with the chosen reading in place.
     const context = el('div', 'golden-deck-context'),
       phrase = el('p', 'golden-deck-phrase tibetan');

@@ -1,6 +1,6 @@
 {
   "additionalProperties": false,
-  "description": "Add the editor's own reading: at a variant (`variant_id`), or at words the witnesses agree on, given by\nwhere they are in the edition text as it reads now (`start`, `end`), widened to whole syllables, which\nbecome a variant of their own. It joins the readings there to choose from; it is not chosen.",
+  "description": "Add the editor's own reading: at a variant (`variant_id`), or at words the witnesses agree on, given by\nwhere they are in the edition text as it reads now (`start`, `end`), widened to whole syllables, which\nbecome an emendation, numbered E1, E2, ... in the order they are made. `text` is the reading of the\nwidened words; with `exact` it takes the place of exactly [`start`, `end`) instead (equal for an\ninsertion), the rest of the widened words staying as they are, and a change in the marks between\nsyllables takes in the syllable before it. It joins the readings there to choose from; with `record` it\nis also recorded there at once, with `reason`, as an edit is.",
   "properties": {
     "expected_version": {
       "title": "Expected Version",
@@ -49,6 +49,22 @@
       ],
       "default": null,
       "title": "End"
+    },
+    "exact": {
+      "default": false,
+      "title": "Exact",
+      "type": "boolean"
+    },
+    "record": {
+      "default": false,
+      "title": "Record",
+      "type": "boolean"
+    },
+    "reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Reason",
+      "type": "string"
     }
   },
   "required": [

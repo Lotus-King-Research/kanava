@@ -512,7 +512,22 @@ _WRITES = {
         "POST",
         "/api/golden-editions/{preparation_id}/readings",
         "GoldenReading",
-        "Add your own reading at a Golden Edition variant, or at words the witnesses agree on.",
+        "Add your own reading at a Golden Edition variant, or an emendation where the witnesses agree; "
+        "`record` records it at once.",
+        operation_id="required",
+    ),
+    "golden-reading-change": _Write(
+        "POST",
+        "/api/golden-editions/{preparation_id}/readings/change",
+        "GoldenReadingChange",
+        "Change the words of a Golden Edition reading you added.",
+        operation_id="required",
+    ),
+    "golden-reading-remove": _Write(
+        "POST",
+        "/api/golden-editions/{preparation_id}/readings/remove",
+        "GoldenReadingRemove",
+        "Remove a Golden Edition reading you added; an emendation with none left is gone.",
         operation_id="required",
     ),
     "golden-reading-clear": _Write(

@@ -266,6 +266,8 @@ HUMAN_CALLERS = {
     ('POST', '/api/golden-editions/{preparation_id}/control'): 'golden_edition.ts:control',
     ('POST', '/api/golden-editions/{preparation_id}/reading/clear'): 'golden_deck.ts:undo',
     ('POST', '/api/golden-editions/{preparation_id}/readings'): 'golden_edition.ts:submitAdding',
+    ('POST', '/api/golden-editions/{preparation_id}/readings/change'): 'golden_edition.ts:submitEditing',
+    ('POST', '/api/golden-editions/{preparation_id}/readings/remove'): 'golden_edition.ts:removeOwn',
     ('POST', '/api/guideline-presets/import'): 'policy_extras.ts:guidelinePresets',
     ('POST', '/api/jobs/{job_id}/control'): 'alignment_proposals.ts:control',
     ('POST', '/api/policies/{policy_id}/restore'): 'policies.ts:page',
