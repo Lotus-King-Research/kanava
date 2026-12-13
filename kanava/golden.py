@@ -94,7 +94,11 @@ class GoldenReading(Model):
     """
     Add the editor's own reading: at a variant (`variant_id`), or at words the witnesses agree on, given by
     where they are in the edition text as it reads now (`start`, `end`), widened to whole syllables, which
-    become a variant of their own. It joins the readings there to choose from; it is not chosen.
+    become an emendation, numbered E1, E2, ... in the order they are made. `text` is the reading of the
+    widened words; with `exact` it takes the place of exactly [`start`, `end`) instead (equal for an
+    insertion), the rest of the widened words staying as they are, and a change in the marks between
+    syllables takes in the syllable before it. It joins the readings there to choose from; with `record` it
+    is also recorded there at once, with `reason`, as an edit is.
     """
 
     expected_version: int
@@ -102,6 +106,31 @@ class GoldenReading(Model):
     variant_id: int | None = Field(default=None, ge=1)
     start: int | None = Field(default=None, ge=0)
     end: int | None = Field(default=None, ge=0)
+    exact: bool = False
+    record: bool = False
+    reason: str = Field(default="", max_length=2000)
+
+
+class GoldenReadingChange(Model):
+    """
+    Change the words of a reading one added oneself. Recorded there, it is recorded again as the editor's
+    choice of the new words, with `reason` when given (else the reason it had).
+    """
+
+    expected_version: int
+    reading_id: Identity
+    text: str = Field(max_length=2000)
+    reason: str = Field(default="", max_length=2000)
+
+
+class GoldenReadingRemove(Model):
+    """
+    Remove a reading one added oneself. Recorded there, its variant is open again; an emendation with no
+    reading of an editor's left is gone, and the witnesses' words are the text there again.
+    """
+
+    expected_version: int
+    reading_id: Identity
 
 
 class Choices(Model):
@@ -179,6 +208,29 @@ def _review_issues(draft, variants) -> dict[int, str]:
     return found
 
 
+def _numbered(draft) -> list[dict]:
+    """
+    The emendations, each with its number. Those made before emendations were numbered take their order of
+    making, which is fixed from here on, so removing one renumbers none of the others.
+    """
+    sites = draft.setdefault("added_sites", [])
+    for index, site in enumerate(sites):
+        site.setdefault("number", index + 1)
+    draft.setdefault("emendations_made", max((site["number"] for site in sites), default=0))
+    return sites
+
+
+def _mine(readings) -> list[dict]:
+    """The readings as one reader sees them: whether each editor's reading is their own to change."""
+    actor = AUDIT_ACTOR.get()
+    return [
+        reading | {"added": reading["added"] | {"mine": reading["added"]["actor"] == actor}}
+        if "added" in reading
+        else reading
+        for reading in readings
+    ]
+
+
 def _variant_state(variant_id: int, decision, readings, issues: dict[int, str]) -> dict:
     """
     Where one variant stands, for every reader of the text: it needs the editor while it has no recorded
@@ -191,6 +243,20 @@ def _variant_state(variant_id: int, decision, readings, issues: dict[int, str]) 
         "review_issue": issue,
         "form": reading_form(readings),
     }
+
+
+def _name(site) -> str:
+    """A variant as a sentence names it: variant 12, or emendation E2."""
+    return ("emendation " if site["label"].startswith("E") else "variant ") + site["label"]
+
+
+def _place(mapped, label: str) -> int:
+    """A variant's place in text order, by the name readers know: the collation's number, or E1, E2, ..."""
+    wanted = label.strip().upper()
+    place = next((site["variant_id"] for site in mapped if site["label"] == wanted), None)
+    if place is None:
+        fail("VARIANT_NOT_FOUND", "That variant is unavailable.", 404)
+    return place
 
 
 def _passages(text: str):
@@ -230,9 +296,11 @@ class GoldenEditions:
             # Added sites move the variants after them on: each finding names its variant's place now.
             places = {variant["site"]: variant["variant_id"] for variant in self._variants(db, draft)}
             issues = [issue | {"variant_id": places.get(_issue_site(issue), 0)} for issue in issues]
-        hidden = {"decisions", "review_batches", "added_sites", "added_readings"}
+        hidden = {"decisions", "review_batches", "added_sites", "added_readings", "emendations_made"}
         return {key: value for key, value in draft.items() if key not in hidden} | {
             "review_issues": issues,
+            # Emendations are counted apart from the collation's variants, whose numbers they leave alone.
+            "emendation_count": len(draft.get("added_sites", [])),
             "entity_version": version,
             "state": job["state"],
             "error": json.loads(job["error"]) if job["error"] else None,
@@ -558,48 +626,122 @@ class GoldenEditions:
                 fail("VARIANT_NOT_FOUND", "This variant is unavailable in the current collation.", 404)
             site, place = variants[request.variant_id - 1], request.variant_id
         else:
-            site = self._agreed_site(db, draft, variants, request.start, request.end)
+            site = self._agreed_site(db, draft, variants, request)
             place = 1 + sum(
                 1 for item in variants if (item["start"], item["end"]) < (site["start"], site["end"])
             )
-        form = unicodedata.normalize("NFC", request.text)
+        text = site.pop("edited", request.text)
+        form = unicodedata.normalize("NFC", text)
         if any(unicodedata.normalize("NFC", reading["text"]) == form for reading in site["readings"]):
             fail("WITNESS_READING", "That reading is already one of the readings here.")
         if "site" not in site:
             site["site"] = identity("site_")
-            draft.setdefault("added_sites", []).append(
-                {key: site[key] for key in ("site", "start", "end", "text", "attestations")}
-            )
+            sites = _numbered(draft)
+            # Numbers are never given twice, so a removed emendation's number names nothing else.
+            number = draft["emendations_made"] + 1
+            draft["emendations_made"] = number
+            site["label"] = "E" + str(number)
+            kept = {key: site[key] for key in ("site", "start", "end", "text", "attestations")}
+            sites.append(kept | {"number": number})
             draft["variant_count"] = len(variants) + 1
-            # A variant with no choice yet: choosing is not finished, so the edition is reviewed once it is.
-            draft["stage"] = "choose"
+            if not request.record:
+                # A variant with no choice yet: choosing is not finished; the edition is reviewed once it is.
+                draft["stage"] = "choose"
         reading = {
             "reading_id": identity("reading_"),
             "site": site["site"],
-            "text": request.text,
+            "text": text,
             "actor": AUDIT_ACTOR.get(),
             "added_at": now(),
         }
         draft.setdefault("added_readings", []).append(reading)
         added = {
             "variant_id": place,
+            "label": site["label"],
             "site": site["site"],
             "reading": len(site["readings"]),
             "reading_id": reading["reading_id"],
         }
+        if request.record:
+            chosen = self._decision(added["reading"], request.reason, AUDIT_ACTOR.get())
+            draft["decisions"][site["site"]] = chosen
+            return self._reopen_review(db, draft, version, site["site"]), {"added": added}
         return self._reopen_review(db, draft, version), {"added": added}
 
-    def _agreed_site(self, db, draft, variants, start, end):
+    def change_reading(self, draft_id, request, operation_id):
+        return self._mutate(draft_id, request, operation_id, self._change_reading)
+
+    def remove_reading(self, draft_id, request, operation_id):
+        return self._mutate(draft_id, request, operation_id, self._remove_reading)
+
+    def _own_reading(self, db, draft, reading_id):
+        """An editor's own reading, by its id, with its variant and its place among the readings there."""
+        self._choosing(db, draft)
+        item = next((r for r in draft.get("added_readings", []) if r["reading_id"] == reading_id), None)
+        if item is None:
+            fail("READING_NOT_FOUND", "That reading is unavailable.", 404)
+        if item["actor"] != AUDIT_ACTOR.get():
+            fail(
+                "READING_NOT_YOURS",
+                "Only who added a reading can change or remove it. Add a reading of your own instead.",
+                403,
+            )
+        site = next(v for v in self._variants(db, draft) if v["site"] == item["site"])
+        index = next(
+            i for i, r in enumerate(site["readings"]) if r.get("added", {}).get("reading_id") == reading_id
+        )
+        return item, site, index
+
+    def _change_reading(self, db, draft, version, request):
+        item, site, index = self._own_reading(db, draft, request.reading_id)
+        form = unicodedata.normalize("NFC", request.text)
+        if any(
+            unicodedata.normalize("NFC", reading["text"]) == form
+            for at, reading in enumerate(site["readings"])
+            if at != index
+        ):
+            fail("WITNESS_READING", "That reading is already one of the readings here.")
+        item["text"], item["changed_at"] = request.text, now()
+        decision = draft["decisions"].get(site["site"])
+        if decision and decision["reading"] == index:
+            # The editor chooses the new words: their choice, in their name, with the reason they give now.
+            reason = request.reason if request.reason.strip() else decision["reason"]
+            draft["decisions"][site["site"]] = self._decision(index, reason, AUDIT_ACTOR.get())
+            return self._reopen_review(db, draft, version, site["site"])
+        return self._reopen_review(db, draft, version)
+
+    def _remove_reading(self, db, draft, version, request):
+        item, site, index = self._own_reading(db, draft, request.reading_id)
+        _numbered(draft)
+        draft["added_readings"].remove(item)
+        decision = draft["decisions"].get(site["site"])
+        left = any(r["site"] == site["site"] for r in draft["added_readings"])
+        added_site = any(s["site"] == site["site"] for s in draft.get("added_sites", []))
+        if added_site and not left:
+            draft["added_sites"] = [s for s in draft["added_sites"] if s["site"] != site["site"]]
+            draft["decisions"].pop(site["site"], None)
+            draft["variant_count"] -= 1
+        elif decision and decision["reading"] == index:
+            draft["decisions"].pop(site["site"])
+            draft["stage"] = "choose"
+        elif decision and decision["reading"] > index:
+            # The readings after it move up one place; the choice stays with the reading it was.
+            decision["reading"] -= 1
+        return self._reopen_review(db, draft, version, site["site"])
+
+    def _agreed_site(self, db, draft, variants, request):
         """
         The words at edition offsets [start, end), widened to whole syllables up to the next one's start
         (short of the separator a variant there holds), as a site of their own: their place in the base and
-        in every witness. They must lie outside every variant.
+        in every witness, and the reading (`edited`): the text given, or for an exact one, the words with it
+        in place of [start, end). They must lie outside every variant.
         """
+        start, end, text, exact = request.start, request.end, request.text, request.exact
         if start is None or end is None:
             fail("SCHEMA_INVALID", "Give the variant, or where the words are in the edition text.")
         base_text = self.r.content(db, self._base(draft)["text_ref"]).decode()
-        text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
-        if not 0 <= start < end <= len(text):
+        edition, mapped = edition_text(base_text, variants, self._decided(draft, variants))
+        if not 0 <= start <= end <= len(edition) or (start == end and not exact):
             fail("SCHEMA_INVALID", "Select words in the edition text.")
 
         def crossed(lo, hi, low, high):
@@ -611,7 +753,7 @@ class GoldenEditions:
             if crossed(start, end, item["start"], item["end"]):
                 fail(
                     "VARIANT_OVERLAP",
-                    f"These words reach into variant {item['variant_id']}. Add your reading there, or "
+                    f"These words reach into {_name(item)}. Add your reading there, or "
                     "select only words outside it.",
                 )
             if item["end"] <= start:
@@ -619,7 +761,12 @@ class GoldenEditions:
         base = WitnessText.from_text(draft["base_witness_id"], base_text)
         first = bisect_right(base.ends, start + shift)
         last = bisect_left(base.offsets, end + shift, 0, len(base.syllables))
-        if first >= last:
+        if exact:
+            # In place, words that begin between syllables (a change in the marks) take in the one before.
+            if base.offsets[first] > start + shift:
+                first -= 1
+            last = max(last, first + 1)
+        if first < 0 or first >= last:
             fail("SCHEMA_INVALID", "Select at least one syllable.")
         lo = base.offsets[first]
         hi = next(
@@ -627,13 +774,15 @@ class GoldenEditions:
             base.offsets[last],
         )
         hi = min(hi, base.offsets[last])
+        if exact and not lo <= start + shift <= end + shift <= hi:
+            fail("VARIANT_OVERLAP", "These words reach into a variant. Add your reading there.")
         if hi - lo > PAGE_SCALARS:
             fail("SCHEMA_INVALID", "Select at most a page of words.")
         for item in mapped:
             if crossed(lo, hi, item["base_start"], item["base_end"]):
                 fail(
                     "VARIANT_OVERLAP",
-                    f"These words reach into variant {item['variant_id']}. Add your reading there, or "
+                    f"These words reach into {_name(item)}. Add your reading there, or "
                     "select only words outside it.",
                 )
         others = [
@@ -647,6 +796,7 @@ class GoldenEditions:
             "text": base_text[lo:hi],
             "attestations": agreed_attestations(base, others, self._collation(db, draft), first, last, hi),
             "readings": [{"text": base_text[lo:hi]}],
+            "edited": base_text[lo : start + shift] + text + base_text[end + shift : hi] if exact else text,
         }
 
     @staticmethod
@@ -690,7 +840,10 @@ class GoldenEditions:
         texts, base = self._texts(db, draft), draft["base_witness_id"]
         variants = [with_joints(laid_out(variant), texts, base) for variant in self._collation(db, draft)]
         if not draft.get("added_readings"):
-            return [variant | {"site": str(variant["variant_id"])} for variant in variants]
+            return [
+                variant | {"site": str(variant["variant_id"]), "label": str(variant["variant_id"])}
+                for variant in variants
+            ]
         own = {}
         for item in draft["added_readings"]:
             own.setdefault(item["site"], []).append(
@@ -704,6 +857,7 @@ class GoldenEditions:
             variant
             | {
                 "site": str(variant["variant_id"]),
+                "label": str(variant["variant_id"]),
                 "readings": variant["readings"] + own.get(str(variant["variant_id"]), []),
             }
             for variant in variants
@@ -717,8 +871,10 @@ class GoldenEditions:
                     *own.get(site["site"], []),
                 ],
                 "site": site["site"],
+                # Sites from before emendations were numbered take their order of making.
+                "label": "E" + str(site.get("number", index + 1)),
             }
-            for site in draft.get("added_sites", [])
+            for index, site in enumerate(draft.get("added_sites", []))
         ]
         sites.sort(key=lambda variant: (variant["start"], variant["end"]))
         for place, variant in enumerate(sites, 1):
@@ -735,7 +891,7 @@ class GoldenEditions:
             if variant["site"] in decisions
         }
 
-    def window(self, draft_id, offset=0, variant_id=None, page=None):
+    def window(self, draft_id, offset=0, variant_id=None, page=None, label=None):
         with self.r.connection() as db:
             draft, _ = self.r.entity(db, draft_id, kind=KIND)
             if not draft["collation_ref"]:
@@ -744,6 +900,8 @@ class GoldenEditions:
             base_text = self.r.content(db, base["text_ref"]).decode()
             variants = self._variants(db, draft)
             text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
+            if label is not None:
+                variant_id = _place(mapped, label)
             if variant_id is not None:
                 if not 1 <= variant_id <= len(mapped):
                     fail("VARIANT_NOT_FOUND", "That variant is unavailable.", 404)
@@ -781,6 +939,7 @@ class GoldenEditions:
                 for reading in variant["readings"]:
                     for a in reading["attestations"]:
                         a.update(place_in(witnesses[a["witness_id"]], a["start"], a["end"]))
+                variant["readings"] = _mine(variant["readings"])
             name_golden(
                 self.s,
                 draft.get("project_id"),
@@ -799,7 +958,7 @@ class GoldenEditions:
                 "variants": selected,
             }
 
-    def variant(self, draft_id, variant_id=None, after=0, before=0):
+    def variant(self, draft_id, variant_id=None, after=0, before=0, label=None):
         """
         One variant on its own, as it is chosen on a phone: its readings and witnesses, the edition text
         either side of it, and where it sits. Without a variant, the first one after `after` that still needs
@@ -815,6 +974,8 @@ class GoldenEditions:
             variants = self._variants(db, draft)
             text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
             issues = _review_issues(draft, variants)
+            if label is not None:
+                variant_id = _place(mapped, label)
             open_ids = [
                 site["variant_id"]
                 for site in mapped
@@ -831,6 +992,7 @@ class GoldenEditions:
             view = {
                 "entity_version": version,
                 "variant_count": len(mapped),
+                "emendation_count": len(draft.get("added_sites", [])),
                 "decision_count": len(decisions),
                 "open_count": len(open_ids),
                 "variant": None,
@@ -852,7 +1014,7 @@ class GoldenEditions:
                 }
                 | ({"added": {**reading["added"]}} if "added" in reading else {})
                 | ({"joint": reading["joint"]} if "joint" in reading else {})
-                for reading in site["readings"]
+                for reading in _mine(site["readings"])
             ]
             name_golden(
                 self.s,
@@ -864,6 +1026,7 @@ class GoldenEditions:
             return view | {
                 "variant": {
                     "variant_id": variant_id,
+                    "label": site["label"],
                     "site": site["site"],
                     "reading": site["reading"],
                     "readings": readings,

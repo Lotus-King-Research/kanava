@@ -1054,11 +1054,20 @@ export class Workbench {
         run: golden('goto-variant')
       },
       {
+        id: 'golden.edit',
+        title: 'Edit the text',
+        group: 'Edit',
+        keys: 'E',
+        aliases: ['Golden Edition', 'Emendation', 'Correct the text', 'Change the words', 'Insert', 'Delete'],
+        when: goldenText,
+        run: golden('edit')
+      },
+      {
         id: 'golden.add-reading',
         title: 'Add a reading',
         group: 'Edit',
         keys: 'A',
-        aliases: ['Golden Edition', 'Own reading', 'Emendation', 'New variant', 'Conjecture'],
+        aliases: ['Golden Edition', 'Own reading', 'New variant', 'Conjecture'],
         when: goldenText,
         run: golden('add-reading')
       },

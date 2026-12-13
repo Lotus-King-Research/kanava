@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "description": "Change the words of a reading one added oneself. Recorded there, it is recorded again as the editor's\nchoice of the new words, with `reason` when given (else the reason it had).",
+  "properties": {
+    "expected_version": {
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "reading_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Reading Id",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 2000,
+      "title": "Text",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "expected_version",
+    "reading_id",
+    "text"
+  ],
+  "title": "GoldenReadingChange",
+  "type": "object"
+}

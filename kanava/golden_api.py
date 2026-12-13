@@ -1,8 +1,17 @@
 """Local and hosted routes for the same source preparation operations."""
 
-from fastapi import Header
+from fastapi import Header, Query
 
-from .golden import GoldenChoice, GoldenClear, GoldenControl, GoldenReading, GoldenSources, GoldenStart
+from .golden import (
+    GoldenChoice,
+    GoldenClear,
+    GoldenControl,
+    GoldenReading,
+    GoldenReadingChange,
+    GoldenReadingRemove,
+    GoldenSources,
+    GoldenStart,
+)
 
 
 def routes(app, services):
@@ -40,13 +49,33 @@ def routes(app, services):
     def add_reading(preparation_id: str, body: GoldenReading, x_operation_id: str = Header()):
         return golden.add_reading(preparation_id, body, x_operation_id)
 
+    @app.post("/api/golden-editions/{preparation_id}/readings/change")
+    def change_reading(preparation_id: str, body: GoldenReadingChange, x_operation_id: str = Header()):
+        return golden.change_reading(preparation_id, body, x_operation_id)
+
+    @app.post("/api/golden-editions/{preparation_id}/readings/remove")
+    def remove_reading(preparation_id: str, body: GoldenReadingRemove, x_operation_id: str = Header()):
+        return golden.remove_reading(preparation_id, body, x_operation_id)
+
     @app.get("/api/golden-editions/{preparation_id}/text")
-    def text(preparation_id: str, offset: int = 0, variant_id: int | None = None, page: int | None = None):
-        return golden.window(preparation_id, offset, variant_id, page)
+    def text(
+        preparation_id: str,
+        offset: int = 0,
+        variant_id: int | None = None,
+        page: int | None = None,
+        label: str | None = Query(default=None, max_length=12),
+    ):
+        return golden.window(preparation_id, offset, variant_id, page, label)
 
     @app.get("/api/golden-editions/{preparation_id}/variant")
-    def variant(preparation_id: str, variant_id: int | None = None, after: int = 0, before: int = 0):
-        return golden.variant(preparation_id, variant_id, after, before)
+    def variant(
+        preparation_id: str,
+        variant_id: int | None = None,
+        after: int = 0,
+        before: int = 0,
+        label: str | None = Query(default=None, max_length=12),
+    ):
+        return golden.variant(preparation_id, variant_id, after, before, label)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}/source-evidence")
     def evidence(edition_id: str, segment_id: int):
