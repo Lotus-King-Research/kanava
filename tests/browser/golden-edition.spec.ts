@@ -754,6 +754,35 @@ test('Golden Edition edits the text from the caret, records it as an emendation,
   await page.keyboard.press('Enter');
   await expect(heading).toHaveText('Emendation E1');
 
+  // Edited again where the text has it, the emendation is changed, not the words beside it: from a caret at its edge,
+  // with the caret where it was, or with E once a click opens it. Nothing is added beside it.
+  const yours = inspector.getByLabel('Your reading', {exact: true});
+  await clickBefore('རང་གྲོལ');
+  await expect(bubble).toBeVisible();
+  await bubble.getByRole('button', {name: 'Edit', exact: true}).click();
+  await expect(heading).toHaveText('Change your reading');
+  await expect(yours).toBeFocused();
+  await expect(yours).toHaveValue('ཐམས་ཅད་');
+  expect(await yours.evaluate((field: HTMLTextAreaElement) => field.selectionStart)).toBe('ཐམས་ཅད་'.length);
+  await page.keyboard.press('Escape');
+  await expect(yours).toHaveCount(0);
+  // A click in it opens it, leaving no caret behind to edit the page's first words from.
+  await clickBefore('ཅད་');
+  await expect(heading).toHaveText('Emendation E1');
+  await expect(bubble).toBeHidden();
+  await page.keyboard.press('e');
+  await expect(heading).toHaveText('Change your reading');
+  // Its words back to the witnesses' are not a change: removing it is.
+  await yours.fill('མཐའ་དག་');
+  await expect(
+    inspector.getByText('These are the witnesses’ words: remove your reading to have them again.')
+  ).toBeVisible();
+  await expect(inspector.getByRole('button', {name: 'Save change', exact: true})).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(heading).toHaveText('Emendation E1');
+  const readings = (await (await page.request.get(path + '/variant?label=E1')).json()).variant.readings;
+  expect(readings.map((r: {text: string}) => r.text)).toEqual(['མཐའ་དག་', 'ཐམས་ཅད་']);
+
   // Its maker changes the words; the edit stays recorded with them.
   const own = inspector.locator('.golden-reading[data-reading="1"]');
   await own.getByRole('button', {name: 'Change', exact: true}).click();

@@ -1631,17 +1631,22 @@ export function prepareGoldenEdition(
       return start < end ? {start, end, rect: range.getBoundingClientRect()} : null;
     }
     /** Where a click left the caret in the text, outside the variants' marks (a click there opens the variant): by
-     * where it is in the text as shown. Null when it is elsewhere. */
+     * where it is in the text as shown. A caret at a mark's very edge is beside it, where a click just after a
+     * variant leaves it. Null when it is elsewhere. */
     function caretAt() {
       const selection = document.getSelection();
       if (!selection?.isCollapsed || !selection.rangeCount) return null;
       const range = selection.getRangeAt(0),
         node = range.startContainer;
-      if (
-        !text.contains(node) ||
-        (node instanceof Element ? node : node.parentElement)?.closest('.golden-mark')
-      )
-        return null;
+      if (!text.contains(node)) return null;
+      const mark = (node instanceof Element ? node : node.parentElement)?.closest('.golden-mark');
+      if (mark) {
+        const into = document.createRange();
+        into.selectNodeContents(mark);
+        into.setEnd(node, range.startOffset);
+        const before = into.toString().length;
+        if (before > 0 && before < (mark.textContent ?? '').length) return null;
+      }
       const before = document.createRange();
       before.setStart(text, 0);
       before.setEnd(node, range.startOffset);
@@ -1950,17 +1955,42 @@ export function prepareGoldenEdition(
       else registry.delete('golden-adding');
     }
 
+    /** The reading the text shows at a variant: the one the inspector previews there, or else its recorded reading. */
+    function shownReading(site: Variant) {
+      const index = site.variant_id === variant?.variant_id && preview !== null ? preview : site.reading;
+      const reading = site.readings[index];
+      return reading && {index, text: reading.text, mine: !!reading.added?.mine};
+    }
     /** The words an edit at the caret or a selection takes in, in the text as shown: the clause around them, between
-     * shads or line breaks, short of the variants on either side. A caret or selection in a variant edits it. */
+     * shads or line breaks, short of the variants on either side. A caret or selection in a variant edits it, and so
+     * does a caret at the edge of a reading of one's own there: a click on a short word one wrote lands there as
+     * often as in it. */
     function editWindow(from: number, to: number) {
       if (!page) return null;
       const shown = variant && preview !== null ? previewReading(page, variant, preview) : page;
+      const known = (id: number) => page!.variants.find(site => site.variant_id === id)!;
+      // Where the caret or selection is in the variant's reading, for the editor to put it there too.
+      const within = (placed: Variant) => {
+        const length = placed.passage_end - placed.passage_start;
+        const at = (offset: number) => Math.max(0, Math.min(length, offset - placed.passage_start));
+        return {site: known(placed.variant_id), caret: [at(from), at(to)] as [number, number]};
+      };
       if (from < to) {
         const target = addTarget(from, to);
-        if (!target || 'site' in target || 'error' in target) return target;
+        if (target && 'site' in target)
+          return within(shown.variants.find(site => site.variant_id === target.site.variant_id)!);
+        if (!target || 'error' in target) return target;
       } else {
         const inside = shown.variants.find(site => site.passage_start < from && from < site.passage_end);
-        if (inside) return {site: page.variants.find(site => site.variant_id === inside.variant_id)!};
+        if (inside) return within(inside);
+        const touching = shown.variants.filter(
+          site =>
+            site.passage_start <= from &&
+            from <= site.passage_end &&
+            shownReading(known(site.variant_id))?.mine
+        );
+        const own = touching.find(site => site.variant_id === variant?.variant_id) ?? touching[0];
+        if (own) return within(own);
       }
       const chars = Array.from(shown.text);
       let lo = 0,
@@ -2017,7 +2047,8 @@ export function prepareGoldenEdition(
       };
     }
     /** Opens the inspector's editor at the caret or the selected words, or else at the variant the inspector shows.
-     * The edit is recorded at once: where the witnesses agree it is an emendation, at a variant a reading of one's own. */
+     * The edit is recorded at once: where the witnesses agree it is an emendation, at a variant a reading of one's own.
+     * Where the text has a reading of one's own already (an emendation one made, say), that reading is changed. */
     function startEditing() {
       if (canChoose() && current.strategy === 'faithful') {
         notify('A faithful edition keeps the base reading, so its text is not edited.');
@@ -2045,8 +2076,12 @@ export function prepareGoldenEdition(
       const version = current.entity_version;
       if ('site' in target) {
         if (target.site !== variant) select(target.site);
-        const text = target.site.readings[preview ?? target.site.reading].text;
-        adding = {site: target.site, text, mode: 'edit', version, reason: ''};
+        const {index, text, mine} = shownReading(target.site)!;
+        const caret = 'caret' in target ? target.caret : undefined;
+        // One's own reading is changed where it is, not given another beside it.
+        adding = mine
+          ? {site: target.site, text, mode: 'change', reading: index, version, reason: '', caret}
+          : {site: target.site, text, mode: 'edit', version, reason: '', caret};
       } else adding = {...target, mode: 'edit', version, reason: ''};
       openEditor();
     }
@@ -2227,7 +2262,9 @@ export function prepareGoldenEdition(
             ? ''
             : match === here
               ? 'Change the words to make an edit.'
-              : 'The variant has this reading already: choose it there.';
+              : site?.label?.startsWith('E') && !site.readings[match].added
+                ? 'These are the witnesses’ words: remove your reading to have them again.'
+                : 'The variant has this reading already: choose it there.';
         hint.hidden = match < 0;
       };
       let frame = 0;
@@ -2765,6 +2802,10 @@ export function prepareGoldenEdition(
     function renderText() {
       if (!page) return;
       const shown = shownText();
+      // The text is written anew, and a caret or selection in it would fall to its start (where the bubble would
+      // then offer to edit the page's first words), so it is let go instead: a click on a variant leaves none.
+      const selection = document.getSelection();
+      const held = !!selection?.rangeCount && text.contains(selection.anchorNode);
       sourceRow(
         text,
         shown.text,
@@ -2779,6 +2820,7 @@ export function prepareGoldenEdition(
         },
         pendingVariants(current.preparation_id, page.variants)
       );
+      if (held) selection!.removeAllRanges();
       markAdding();
       placeLine();
     }
