@@ -7,7 +7,14 @@ from fastapi.testclient import TestClient
 from kanava.api import create_app
 from kanava.contracts import PolicyInput, SegmentProposal
 from kanava.golden import Choices, ReviewedBatch, WitnessChecks
-from kanava.golden_collation import WitnessText, agreed_attestations, collate, edition_text, in_base_layout
+from kanava.golden_collation import (
+    WitnessText,
+    agreed_attestations,
+    collate,
+    edition_text,
+    in_base_layout,
+    with_joints,
+)
 from kanava.review_context import ReviewContext
 
 BASE = "དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། ཕྱྭ་པ་ཚོས་ཀྱི་སེང་གེ།"
@@ -115,6 +122,61 @@ def test_choosing_a_witness_reading_keeps_the_base_layout(tmp_path):
     choice = {"expected_version": view["entity_version"], "variant_id": 1, "reading": 1, "reason": "Beijing"}
     api(client, "PUT", route + "/reading", choice)
     assert api(client, "GET", route + "/text")["text"] == "ཚེ་རིང་བ། འཁོར་མང་བ། ལོངས་སྤྱོད་ཆེ་བ།"
+
+
+def joined(base, other, reading=1):
+    texts = {"shechen": base, "beijing": other}
+    variants = collate(WitnessText.from_text("shechen", base), [WitnessText.from_text("beijing", other)])
+    variants = [with_joints(variant, texts, "shechen") for variant in variants]
+    (insertion,) = [variant for variant in variants if variant["start"] == variant["end"]]
+    text, _ = edition_text(base, variants, {str(insertion["variant_id"]): {"reading": reading}})
+    return insertion, text
+
+
+def test_an_insertion_joins_the_word_before_it_as_its_witness_does():
+    # The Excellent Path's variant 35: Beijing runs དོ on from མེད with a tsheg; the base ends མེད with a shad.
+    base, other = "པའི་གནས་མེད། དེ་བས་ན་བརྒྱད་པོ།", "པའི་གནས་མེད་དོ། །དེ་བས་ན་བརྒྱད་པོ།"
+    insertion, text = joined(base, other)
+    assert [(r["text"], r["joint"]) for r in insertion["readings"]] == [("", "། "), ("དོ། །", "་")]
+    assert text == other
+    # Keeping the base's reading keeps the base's joint.
+    assert joined(base, other, reading=0)[1] == base
+    # The other way round: a witness that ends the word with a shad before its words, in its own spacing.
+    insertion, text = joined("ཐུགས་ལ་ཐིམ་པའོ།", "ཐུགས་ལ་ཐིམ། དེ་ཉིད་པའོ།")
+    assert text == "ཐུགས་ལ་ཐིམ། དེ་ཉིད་པའོ།"
+    # The same marks in other spacing are the base's layout: the variant stays as it was.
+    insertion, text = joined("བཞི་པའོ།\u00a0།དེ་ནས།", "བཞི་པའོ། ། དེ་ཉིད་དེ་ནས།")
+    assert all("joint" not in reading for reading in insertion["readings"])
+    assert text == "བཞི་པའོ།\u00a0།དེ་ཉིད་དེ་ནས།"
+
+
+def test_choosing_an_insertion_prints_its_witness_joint(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    body = payload([])
+    body["witnesses"][0]["text"] = "ཆོས་སྒྲུབ་པའི་གནས་མེད། དེ་བས་ན་བརྒྱད་པོ་དེར་ད་ལྟར།"
+    body["witnesses"][1]["text"] = "ཆོས་སྒྲུབ་པའི་གནས་མེད་དོ། །དེ་བས་ན་བརྒྱད་པོ་དེར་ད་ལྟར།"
+    view = api(client, "POST", "/golden-editions", body, "joint")
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, app.state.services, route, view, action)
+    site = api(client, "GET", route + "/text")["variants"][0]
+    assert [(r["text"], r["joint"]) for r in site["readings"]] == [("", "། "), ("དོ། །", "་")]
+    choice = {"expected_version": view["entity_version"], "variant_id": 1, "reading": 1, "reason": ""}
+    view = api(client, "PUT", route + "/reading", choice)
+    window = api(client, "GET", route + "/text")
+    assert window["text"] == body["witnesses"][1]["text"]
+    chosen = window["variants"][0]
+    assert window["text"][chosen["start"] : chosen["end"]] == "དོ། །"
+    phone = api(client, "GET", route + "/variant?variant_id=1")
+    assert phone["before"].endswith("གནས་མེད་")
+    assert [reading["joint"] for reading in phone["variant"]["readings"]] == ["། ", "་"]
+    # An editor's own reading there joins as the base does.
+    own = {"expected_version": view["entity_version"], "variant_id": 1, "text": "དོ།"}
+    view = api(client, "POST", route + "/readings", own)
+    choice = {"expected_version": view["entity_version"], "variant_id": 1, "reading": 2, "reason": "Mine"}
+    api(client, "PUT", route + "/reading", choice)
+    assert api(client, "GET", route + "/text")["text"].startswith("ཆོས་སྒྲུབ་པའི་གནས་མེད། དོ།")
 
 
 def test_witness_list_route_replaces_the_sources_and_rejects_an_older_list(tmp_path):

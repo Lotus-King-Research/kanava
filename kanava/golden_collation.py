@@ -18,6 +18,8 @@ PROFILE = "tibetan-syllables-nfc/2"
 LEGACY_PROFILE = "tibetan-syllables-nfc/1"
 TSHEG = ("་", "༌")
 LINE_BREAK = re.compile(r"\s*\n\s*")
+# What joins one word to the next: tsheg, shad and the like, and spaces (not the head marks ༄༅).
+JOINING = re.compile(r"[\u0f0b-\u0f12\u0f14\s]")
 
 
 def reading_form(readings: list[dict]) -> str | None:
@@ -68,6 +70,40 @@ def laid_out(variant: dict) -> dict:
     base, *others = variant["readings"]
     laid = [{**reading, "text": in_base_layout(reading["text"], base["text"])} for reading in others]
     return variant | {"readings": [base, *laid]}
+
+
+def joint_before(text: str, at: int) -> str:
+    """The tsheg, shad and spaces that join the words before offset `at` to the word that starts there."""
+    start = at
+    while start and JOINING.match(text[start - 1]):
+        start -= 1
+    return text[start:at]
+
+
+def with_joints(variant: dict, texts: dict[str, str], base_id: str) -> dict:
+    """
+    An insertion (words the base has not) joins the word before it as each witness writes it: where a
+    witness runs its syllables on with a tsheg, the edition prints a tsheg there, not the shad the base
+    ends that word with (The Excellent Path's variant 35: Beijing's མེད་དོ། །, never མེད། དོ། །). Each
+    reading then carries the `joint` the edition prints before it, in the base's layout (in_base_layout);
+    the base's own reading, and a reading with no witness, the base's. Where every witness joins as the
+    base does, by the same marks, the variant stays as it is.
+    """
+    if variant["start"] != variant["end"] or base_id not in texts:
+        return variant
+    base = joint_before(texts[base_id], variant["start"])
+    joints = [base]
+    for reading in variant["readings"][1:]:
+        first = next((a for a in reading["attestations"] if a["witness_id"] in texts), None)
+        own = joint_before(texts[first["witness_id"]], first["start"]) if first else base
+        same = "".join(own.split()) == "".join(base.split())
+        joints.append(base if same else in_base_layout(own, base))
+    if not base or all(joint == base for joint in joints):
+        return variant
+    readings = [
+        reading | {"joint": joint} for reading, joint in zip(variant["readings"], joints, strict=True)
+    ]
+    return variant | {"readings": readings}
 
 
 @dataclass(frozen=True)
@@ -231,6 +267,10 @@ def edition_text(base: str, variants: list[dict], decisions: dict) -> tuple[str,
         start, end = variant["start"], variant["end"]
         reading = decisions.get(str(variant["variant_id"]), {}).get("reading", 0)
         prefix, chosen = base[cursor:start], variant["readings"][reading]["text"]
+        # An insertion chosen with its witness's joint (with_joints) takes it in place of the base's.
+        joint, base_joint = variant["readings"][reading].get("joint"), variant["readings"][0].get("joint")
+        if joint is not None and base_joint and prefix.endswith(base_joint):
+            prefix = prefix[: len(prefix) - len(base_joint)] + joint
         pieces.extend((prefix, chosen))
         lo = length + len(prefix)
         length = lo + len(chosen)

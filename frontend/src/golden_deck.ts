@@ -27,6 +27,8 @@ interface Reading {
   text: string;
   attestations: Attestation[];
   added?: Added;
+  /** At an insertion, the tsheg or shad the edition prints before this reading (its witness's); none: the base's. */
+  joint?: string;
 }
 /** Who added a reading of their own, as a sentence names them: you, another person by username, or an agent. */
 export const addedBy = (added: Added) =>
@@ -309,8 +311,15 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       at = shown ? reading.indexOf(shown) : reading.length;
     const variant = el('span', shown ? 'golden-deck-variant' : 'golden-deck-variant golden-deck-gap', shown);
     if (!shown) variant.setAttribute('aria-label', 'Omitted');
+    // An insertion joins the word before it as the picked reading's witness does; the text holds the current one's.
+    const joint = (index: number) => site.readings[index]?.joint ?? site.readings[0].joint ?? '',
+      held = joint(site.reading),
+      before =
+        held && current.before?.endsWith(held)
+          ? current.before.slice(0, -held.length) + joint(pick)
+          : (current.before ?? '');
     phrase.append(
-      plain(whole ? lead(current.before ?? '', 16, 44, 40) : lead(current.before ?? '', 5, 14, 11)),
+      plain(whole ? lead(before, 16, 44, 40) : lead(before, 5, 14, 11)),
       reading.slice(0, at),
       variant,
       reading.slice(at + shown.length),
