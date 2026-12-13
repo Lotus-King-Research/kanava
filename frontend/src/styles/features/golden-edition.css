@@ -217,6 +217,10 @@
   .golden-add-words { margin: 0; overflow-wrap: anywhere; }
   .golden-add-ending[lang=bo] { font-size: var(--text-bo-sm); line-height: 1; }
   .golden-add-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+  /* One's own reading: changed or removed by its maker, under its attribution. */
+  .golden-own-actions { display: flex; gap: var(--space-1); margin-block-start: var(--space-1); }
+  .golden-own-actions button { padding-inline: var(--space-2); font-size: var(--text-sm); }
+  .golden-edit-text { resize: vertical; }
   ::highlight(golden-adding) { background-color: var(--selected); }
   .golden-source-more {
     display: grid;

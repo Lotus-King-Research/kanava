@@ -594,8 +594,9 @@ test('Golden Edition takes a reading of one’s own where the witnesses agree an
   await own.fill('གནས་ཚུལ་');
   await expect(hint).toBeHidden();
   await page.keyboard.press('ControlOrMeta+Enter');
-  // The words became a variant after the others, with the new reading picked and previewed, not yet recorded.
-  await expect(heading).toHaveText(`Variant ${added} of ${added}`);
+  // The words became an emendation after the variants, with the new reading picked and previewed, not yet recorded;
+  // the collation's variants keep their numbers.
+  await expect(heading).toHaveText('Emendation E1');
   await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '1');
   await expect(inspector.locator('.golden-reading[data-reading="1"]')).toContainText('Added by you');
   await expect(reader).toContainText('གནས་ཚུལ་འདི་ལས');
@@ -617,22 +618,166 @@ test('Golden Edition takes a reading of one’s own where the witnesses agree an
   // At a variant: the inspector opens the form, Escape puts it away, and A opens it again.
   const mark = place.locator('.golden-mark[data-variant="1"]');
   await mark.click();
-  await expect(heading).toHaveText(`Variant 1 of ${added}`);
+  await expect(heading).toHaveText(`Variant 1 of ${variants}`);
   await inspector.getByRole('button', {name: 'Add a reading', exact: true}).click();
   await expect(heading).toHaveText('Add a reading');
-  await expect(inspector.getByText(`Variant 1 of ${added}`, {exact: true})).toBeVisible();
+  await expect(inspector.getByText(`Variant 1 of ${variants}`, {exact: true})).toBeVisible();
   await expect(own).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(own).toHaveCount(0);
-  await expect(heading).toHaveText(`Variant 1 of ${added}`);
+  await expect(heading).toHaveText(`Variant 1 of ${variants}`);
   await expect(mark).toBeFocused();
   await page.keyboard.press('a');
   await expect(own).toBeFocused();
   await own.fill('ཞི་བ');
   await addReading.click();
-  await expect(heading).toHaveText(`Variant 1 of ${added}`);
+  await expect(heading).toHaveText(`Variant 1 of ${variants}`);
   await expect(inspector.getByRole('radio')).toHaveCount(3);
   await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '2');
   await expect(inspector.locator('.golden-reading[data-reading="2"]')).toContainText('Added by you');
   await expect(reader).toContainText('ཞི་བ');
+});
+
+test('Golden Edition edits the text from the caret, records it as an emendation, and lets its maker change or remove it', async ({
+  page
+}) => {
+  const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n';
+  const agreed = 'གནས་ལུགས་འདི་ལས། སྣང་བ་མཐའ་དག་རང་གྲོལ། ';
+  const headers = () => ({'x-kanava-client': 'golden-workbench-test', 'x-operation-id': randomUUID()});
+  const start = await page.request.post('/api/golden-editions', {
+    headers: headers(),
+    data: {
+      title: 'Edits of the text',
+      automatic: [],
+      base_witness_id: 'base',
+      witnesses: [
+        {witness_id: 'base', name: 'Base witness', text: title + 'རིག་པའི་རང་བཞིན། ' + agreed},
+        {witness_id: 'other', name: 'Other witness', text: title + 'རིག་པའི་ངོ་བོ། ' + agreed}
+      ]
+    }
+  });
+  expect(start.ok()).toBe(true);
+  let preparation = await start.json();
+  const path = '/api/golden-editions/' + preparation.preparation_id;
+  for (const action of ['run', 'run', 'accept', 'run']) {
+    const control = await page.request.post(path + '/control', {
+      headers: headers(),
+      data: {action, expected_version: preparation.entity_version}
+    });
+    expect(control.ok()).toBe(true);
+    if (action === 'run') {
+      const step = await page.request.post('/__test/golden-edition/run', {headers: headers()});
+      expect(await step.json()).toEqual({processed: true});
+    }
+    preparation = await (await page.request.get(path)).json();
+    expect(preparation.state, preparation.error?.message).not.toBe('blocked');
+  }
+  const variants: number = preparation.variant_count;
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto('/?project=' + preparation.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  const reader = place.locator('.golden-text');
+  const inspector = place.getByRole('complementary', {name: 'Variant inspector'});
+  const heading = inspector.getByRole('heading', {level: 3});
+  const bubble = page.getByRole('toolbar', {name: 'Selection'});
+  const editor = inspector.getByLabel('The text here', {exact: true});
+  const record = inspector.getByRole('button', {name: 'Record edit', exact: true});
+  await expect(heading).toHaveText('Variant 1 of ' + variants);
+  // Clicks just before a character of these words, as an editor puts the caret there.
+  const clickBefore = async (words: string, at = 0) => {
+    const [x, y] = await reader.evaluate(
+      (root, [words, at]) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const index = node.textContent!.indexOf(words as string);
+          if (index < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, index + (at as number));
+          range.setEnd(node, index + (at as number) + 1);
+          const rect = range.getClientRects()[0];
+          return [rect.left + 1, rect.top + rect.height / 2];
+        }
+        throw new Error('No such words');
+      },
+      [words, at] as [string, number]
+    );
+    await page.mouse.click(x, y);
+  };
+
+  // A click in words the witnesses agree on puts the caret there, and the bubble offers to edit the text from it.
+  await clickBefore('མཐའ་དག');
+  await expect(bubble).toBeVisible();
+  await expect(bubble.getByRole('button', {name: 'Add a reading', exact: true})).toBeHidden();
+  await bubble.getByRole('button', {name: 'Edit', exact: true}).click();
+  await expect(heading).toHaveText('Edit the text');
+  await expect(inspector.getByText('Where the witnesses agree', {exact: true})).toBeVisible();
+  // The editor holds the clause, with the caret where the click put it.
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('སྣང་བ་མཐའ་དག་རང་གྲོལ། ');
+  expect(await editor.evaluate((field: HTMLTextAreaElement) => field.selectionStart)).toBe('སྣང་བ་'.length);
+  await expect(record).toBeDisabled();
+  // The text shows the edit as it is written.
+  await page.keyboard.press('Shift+End');
+  await page.keyboard.type('ཐམས་ཅད་རང་གྲོལ། ');
+  await expect(editor).toHaveValue('སྣང་བ་ཐམས་ཅད་རང་གྲོལ། ');
+  await expect(reader).toContainText('སྣང་བ་ཐམས་ཅད་རང་གྲོལ');
+  await expect(record).toBeEnabled();
+  await inspector.getByLabel('Editorial reason', {exact: true}).fill('Reads better');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  // Recorded in one step, as an emendation of its own number; the collation's variants keep theirs.
+  await expect(heading).toHaveText('Emendation E1');
+  await expect(
+    page.locator('#notifications .notice').filter({hasText: 'Recorded as emendation E1.'})
+  ).toBeVisible();
+  await expect
+    .poll(async () => {
+      const site = (await (await page.request.get(path + '/variant?label=E1')).json()).variant;
+      return [
+        site.decision?.reading,
+        site.decision?.reason,
+        site.readings.map((r: {text: string}) => r.text)
+      ];
+    })
+    .toEqual([1, 'Reads better', ['མཐའ་དག་', 'ཐམས་ཅད་']]);
+  await expect(reader).toContainText('སྣང་བ་ཐམས་ཅད་རང་གྲོལ');
+
+  // Go to finds it by its number.
+  const folio = place.locator('.golden-folio-button');
+  await folio.click();
+  const goTo = page.locator('.golden-goto');
+  await goTo.getByLabel('Variant', {exact: true}).fill('1');
+  await page.keyboard.press('Enter');
+  await expect(heading).toHaveText('Variant 1 of ' + variants);
+  await folio.click();
+  await goTo.getByLabel('Variant', {exact: true}).fill('e1');
+  await page.keyboard.press('Enter');
+  await expect(heading).toHaveText('Emendation E1');
+
+  // Its maker changes the words; the edit stays recorded with them.
+  const own = inspector.locator('.golden-reading[data-reading="1"]');
+  await own.getByRole('button', {name: 'Change', exact: true}).click();
+  await expect(heading).toHaveText('Change your reading');
+  await inspector.getByLabel('Your reading', {exact: true}).fill('ཀུན་');
+  await inspector.getByRole('button', {name: 'Save change', exact: true}).click();
+  await expect(heading).toHaveText('Emendation E1');
+  await expect(reader).toContainText('སྣང་བ་ཀུན་རང་གྲོལ');
+
+  // Removed, the emendation is gone and the text has the witnesses' words again.
+  await own.getByRole('button', {name: 'Remove', exact: true}).click();
+  const confirm = page.getByRole('dialog', {name: 'Remove your reading?'});
+  await expect(confirm).toContainText('Emendation E1 is removed');
+  await confirm.getByRole('button', {name: 'Remove reading', exact: true}).click();
+  await expect(reader).toContainText('སྣང་བ་མཐའ་དག་རང་གྲོལ');
+  await expect.poll(async () => (await (await page.request.get(path)).json()).emendation_count).toBe(0);
+
+  // E edits from the caret too; Escape puts the editor away and leaves the text as it was.
+  await clickBefore('རང་གྲོལ');
+  await page.keyboard.press('e');
+  await expect(heading).toHaveText('Edit the text');
+  await page.keyboard.press('Delete');
+  await expect(reader).toContainText('སྣང་བ་མཐའ་དག་ང་གྲོལ');
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(reader).toContainText('སྣང་བ་མཐའ་དག་རང་གྲོལ');
 });
