@@ -265,16 +265,14 @@ function highlightLegend() {
     ['Needs review', {open: 'true'}],
     ['Recorded', {open: 'false'}],
     ['In the inspector', {open: 'true', selected: 'true'}],
-    ['Changed, not recorded yet', {open: 'true', draft: 'true'}],
-    ['Text only in other witnesses', {open: 'true', gap: 'true'}],
-    ['Chosen reading only in hidden witnesses', {open: 'false', hiddenSupport: 'true'}]
+    ['Under the pointer', {open: 'false', hover: 'true'}]
   ] as const) {
     const item = el('li'),
       swatch = el('span', 'golden-key-swatch'),
       mark = el('span', 'golden-mark');
     swatch.setAttribute('aria-hidden', 'true');
     Object.assign(mark.dataset, state);
-    if (!('gap' in state)) mark.append(el('span', 'golden-highlight'));
+    mark.append(el('span', 'golden-highlight'));
     swatch.append(mark);
     item.append(swatch, label);
     legend.append(item);
@@ -361,8 +359,6 @@ function sourceRow(
     const draft = drafts.has(variant.variant_id);
     mark.dataset.gap = String(start === end);
     mark.dataset.open = String(openReview);
-    mark.dataset.draft = String(draft);
-    mark.dataset.hiddenSupport = String(hiddenSupport);
     mark.dataset.variant = String(variant.variant_id);
     // The one the inspector shows is the current item of the page's variants.
     if (isSelected) mark.setAttribute('aria-current', 'true');
@@ -2833,7 +2829,6 @@ export function prepareGoldenEdition(
         mark = el('span', 'golden-mark');
       swatch.setAttribute('aria-hidden', 'true');
       mark.dataset.open = String(openReview);
-      mark.dataset.draft = String(pending);
       mark.append(el('span', 'golden-highlight'));
       swatch.append(mark);
       const words = standing(variant, openReview);
@@ -3096,8 +3091,6 @@ export function prepareGoldenEdition(
         record.disabled = (reading !== 0 && current.strategy === 'faithful') || label === 'Recorded';
         const pending = preview !== null || pendingChange(site, readingDraft(current.preparation_id, site));
         unsaved.hidden = !pending;
-        const mark = text.querySelector<HTMLElement>(`.golden-mark[data-variant="${site.variant_id}"]`);
-        if (mark) mark.dataset.draft = String(pending);
       };
       record.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
       recordAction = record;
@@ -3343,11 +3336,10 @@ export async function showSourceEvidence(
   const text = el('div', 'tibetan golden-text'),
     detail = el('aside', 'golden-variant-panel');
   const readings = el('div', 'golden-readings');
-  const supportKey = el('p', 'muted', 'A dashed top edge marks support from hidden witnesses only.');
   text.lang = 'bo';
   const reader = el('div', 'golden-reader'),
     split = el('div', 'golden-split');
-  reader.append(witnessFilter(evidence.witnesses, hidden, updateComparison), text, supportKey);
+  reader.append(witnessFilter(evidence.witnesses, hidden, updateComparison), text);
   split.append(reader, detail);
   root.append(
     el('p', 'muted', (mode ?? evidence.strategy) + ' · Reviewed by ' + recordedBy(evidence.review)),
@@ -3358,7 +3350,6 @@ export async function showSourceEvidence(
       active = next;
       show();
     });
-    supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
     if (active) {
       readings.replaceChildren(readingCards(active, evidence!.witnesses, hidden));
       return;
