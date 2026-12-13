@@ -18,6 +18,9 @@ PROFILE = "tibetan-syllables-nfc/2"
 LEGACY_PROFILE = "tibetan-syllables-nfc/1"
 TSHEG = ("་", "༌")
 LINE_BREAK = re.compile(r"\s*\n\s*")
+# A tsheg keyed twice, or a space keyed after one inside a word: a witness's slips, never its spelling.
+DOUBLED_TSHEG = re.compile(r"(?<=[\u0f0b\u0f0c])[\u0f0b\u0f0c]+")
+SPACED_TSHEG = re.compile(r"(?<=[\u0f0b\u0f0c])[ \u00a0]+(?=[\u0f40-\u0f6c\u0f71-\u0fbc])")
 # What joins one word to the next: tsheg, shad and the like, and spaces (not the head marks ༄༅).
 JOINING = re.compile(r"[\u0f0b-\u0f12\u0f14\s]")
 
@@ -46,7 +49,9 @@ def in_base_layout(text: str, base: str) -> str:
     text's spacing and lines. A witness's line breaks are only where its own page or paragraph ended, so
     none comes into the edition with its reading: inside the reading one becomes a space, or nothing after
     a tsheg. At the reading's end the base's own spacing stands (its space, or the break between its
-    paragraphs); where the base has none there, a space after a shad stays and nothing follows a tsheg.
+    paragraphs); where the base has none there, a space after a shad stays and nothing follows a tsheg. A
+    tsheg the witness keyed twice prints once, and a space it keyed after a tsheg, inside a word, not at
+    all (The Excellent Path's variant 125: Beijing's བྱ་་, as Chengdu reads it, བྱ་).
     """
     core = text.rstrip()
     trail = text[len(core) :]
@@ -55,7 +60,7 @@ def in_base_layout(text: str, base: str) -> str:
         before = core[match.start() - 1] if match.start() else ""
         return "" if not before or before in TSHEG else " "
 
-    core = LINE_BREAK.sub(unbroken, core)
+    core = SPACED_TSHEG.sub("", DOUBLED_TSHEG.sub("", LINE_BREAK.sub(unbroken, core)))
     if not trail or core.endswith(TSHEG):
         return core
     base_trail = base[len(base.rstrip()) :]

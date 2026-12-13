@@ -101,6 +101,13 @@ def test_a_witness_reading_comes_in_the_base_layout():
     assert in_base_layout("ཀ།\n\n", "") == "ཀ། "
     assert in_base_layout("ཀ། ", "ཁ།\u00a0") == "ཀ།\u00a0"
     assert in_base_layout("ཀ་", "ཁ། ") == "ཀ་"
+    # A tsheg keyed twice prints once, and a space keyed after a tsheg inside a word not at all (variants
+    # 125, 501 and 786); between words, and after a shad, a space stays.
+    assert in_base_layout("བྱ་་", "བྱེད་") == "བྱ་"
+    assert in_base_layout("བདུན་་", "འདུན་") == "བདུན་"
+    assert in_base_layout("བཅུ་བཞི་ པའོ། ། ", "༌།\u00a0།") == "བཅུ་བཞི་པའོ། ། "
+    assert in_base_layout("ཀ༌་ཁ", "") == "ཀ༌ཁ"
+    assert in_base_layout("ཀ་ །", "") == "ཀ་ །"
 
 
 def test_choosing_a_witness_reading_keeps_the_base_layout(tmp_path):
