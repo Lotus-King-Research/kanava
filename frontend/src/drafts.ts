@@ -101,6 +101,8 @@ const content = (state: EditState) =>
   JSON.stringify([
     state.text,
     state.marks.map(m => JSON.stringify([m.start, m.end, m.kind, m.href ?? null])).sort(),
+    // Typing clears links to null. With matching off the same draft comes back with an empty
+    // list. Treat both as no links so remounting a saved passage keeps its undo history.
     state.alignment
       ?.map(g =>
         JSON.stringify([
@@ -112,7 +114,7 @@ const content = (state: EditState) =>
           g.transliteration_profile_ref
         ])
       )
-      .sort() ?? null,
+      .sort() ?? [],
     state.source
   ]);
 export class DraftSession {
