@@ -1,5 +1,7 @@
 """Local and hosted routes for the same source preparation operations."""
 
+from typing import Annotated
+
 from fastapi import Header, Query
 
 from .golden import (
@@ -64,8 +66,12 @@ def routes(app, services):
         variant_id: int | None = None,
         page: int | None = None,
         label: str | None = Query(default=None, max_length=12),
+        advance: bool = False,
+        hidden: Annotated[list[str] | None, Query(max_length=12)] = None,
     ):
-        return golden.window(preparation_id, offset, variant_id, page, label)
+        return golden.window(
+            preparation_id, offset, variant_id, page, label, advance=advance, hidden=hidden or ()
+        )
 
     @app.get("/api/golden-editions/{preparation_id}/variant")
     def variant(

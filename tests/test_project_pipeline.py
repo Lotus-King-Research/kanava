@@ -180,7 +180,7 @@ def test_translate_and_review_switches_use_the_same_durable_state(app):
         'auto_fix': False,
         'final_edit': False,
         'prepare_signoff': False,
-        'word_matching': True,
+        'word_matching': False,
     }
     assert not pipeline.run_next()
     enabled = toggle(client, pid, 'auto_translate', True, 'start-translation')

@@ -160,7 +160,7 @@
       "type": "boolean"
     },
     "word_matching": {
-      "default": true,
+      "description": "Defaults to on with a Word translation and off for Readable alone.",
       "title": "Word Matching",
       "type": "boolean"
     },

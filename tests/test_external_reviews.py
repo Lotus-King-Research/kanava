@@ -48,7 +48,13 @@ def review_work(tmp_path):
     services = Services(tmp_path / "library")
     sources = ["བོད་ ཡིག།", "ཆོས།", "དགེ་བ།", "བཀྲ་ཤིས།"]
     project = services.projects.create(
-        ProjectCreate(title="Synthetic external review", text="\n\n".join(sources), auto_process=False), key()
+        ProjectCreate(
+            title="Synthetic external review",
+            word_matching=True,
+            text="\n\n".join(sources),
+            auto_process=False,
+        ),
+        key(),
     )
     with services.workspace.repo.transaction() as db:
         provenance = services.workspace.repo.artifact(db, {"actor": "synthetic software fixture"})

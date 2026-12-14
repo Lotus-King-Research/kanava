@@ -10,6 +10,7 @@ def test_create_exact_retry_and_defaults(work):
     first = p.create(request, "same")
     assert p.create(request, "same") == first
     assert first["project"]["include_word_translation"] is False
+    assert first["project"]["word_matching"] is False
     assert [e["purpose"] for e in first["editions"]] == ["readable"]
     with w.repo.connection() as db:
         version = w.version(db, first["source_edition"]["active_text_version_id"])
@@ -17,6 +18,19 @@ def test_create_exact_retry_and_defaults(work):
         assert len(w.repo.entities(db, "project")) == 1
         assert len(w.repo.entities(db, "translation_edition")) == 1
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
+
+
+def test_legacy_readable_retry_keeps_matching_and_rejects_changed_input(work):
+    _, projects, *_ = work
+    request = ProjectCreate(text="བོད་", word_matching=True)
+    assert request.model_dump()["word_matching"] is True
+    original = projects.create(request, "legacy")
+    # Older clients omitted the switch and their receipts omitted true.
+    assert projects.create(ProjectCreate(text=request.text), "legacy") == original
+    for changed in (ProjectCreate(text="ཆོས།"), ProjectCreate(text=request.text, word_matching=False)):
+        with pytest.raises(KanavaError) as error:
+            projects.create(changed, "legacy")
+        assert error.value.code == "IDEMPOTENCY_CONFLICT"
 
 
 def test_source_edit_derives_without_changing_original_or_editions(work, segmented):

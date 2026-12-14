@@ -55,6 +55,16 @@ def login(client, name='first'):
     return client.cookies.get(COOKIE)
 
 
+def test_slow_editor_timing_needs_a_browser_session(hosted):
+    _, client, _, _ = hosted
+    url = '/api/account/editor-timing?action=reading&phase=advance&ms=1450'
+    headers = {'Origin': ORIGIN}
+    assert client.post(url, headers=headers).status_code == 401
+    login(client)
+    assert client.post(url, headers=headers).status_code == 204
+    assert client.post(url.replace('advance', 'unknown'), headers=headers).status_code == 422
+
+
 def test_recovery_leaves_out_removed_records(hosted):
     _, client, _, _ = hosted
     login(client)

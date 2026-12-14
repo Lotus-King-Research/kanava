@@ -222,7 +222,9 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
     services, repo = app.state.services, app.state.services.workspace.repo
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
         response = client.post(
-            '/api/projects', json={'text': 'བོད་ ཡིག།'}, headers={'X-Operation-Id': 'correction-import'}
+            '/api/projects',
+            json={'text': 'བོད་ ཡིག།', 'word_matching': True},
+            headers={'X-Operation-Id': 'correction-import'},
         )
         assert response.status_code == 200, response.text
         project = response.json()
@@ -358,7 +360,9 @@ def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues
     services.pipeline.cli = fixture
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
         response = client.post(
-            '/api/projects', json={'text': 'བོད་ ཡིག།'}, headers={'X-Operation-Id': 'draft-import'}
+            '/api/projects',
+            json={'text': 'བོད་ ཡིག།', 'word_matching': True},
+            headers={'X-Operation-Id': 'draft-import'},
         )
         assert response.status_code == 200, response.text
         eid = response.json()['editions'][0]['translation_edition_id']

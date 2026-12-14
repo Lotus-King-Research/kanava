@@ -860,11 +860,9 @@ def _parser():
             help="Include Word translation during project setup.",
         )
         command.add_argument(
-            "--no-word-matching",
-            dest="word_matching",
-            action="store_false",
-            default=None,
-            help="Set up the project without word matching: no word links are made or required.",
+            "--word-matching",
+            action=argparse.BooleanOptionalAction,
+            help="Require word links (defaults to on with --word-translation, otherwise off).",
         )
         command.add_argument(
             "--fully-automatic",
@@ -1201,7 +1199,7 @@ def _prepare(client, args):
         **stages,
         **({"auto_fix": auto_fix} if auto_fix else {}),
         **({"include_word_translation": include_word} if include_word is not None else {}),
-        **({"word_matching": False} if word_matching is False else {}),
+        **({"word_matching": word_matching} if word_matching is not None else {}),
         **_processing(args, prior),
     }
     result = api_request(

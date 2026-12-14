@@ -483,6 +483,13 @@ def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
         },
     )
     following = api(client, "GET", route + "/variant?after=1")
+    # Recording advances directly to the page of the next visible undecided reading. Hiding
+    # Beijing hides the empty insertion, while an open reading printed in the base stays visible.
+    advance = route + "/text?advance=true&variant_id="
+    assert api(client, "GET", advance + "1")["next_variant_id"] == 2
+    assert api(client, "GET", advance + "1&hidden=beijing")["next_variant_id"] == 3
+    assert api(client, "GET", advance + "4")["next_variant_id"] == 2
+    assert client.get("/api" + route + "/text?advance=true").status_code == 422
     assert (following["variant"]["variant_id"], following["open_count"], following["decision_count"]) == (
         2,
         3,

@@ -1199,6 +1199,7 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
     project = services.projects.create(
         ProjectCreate(
             title='Batch repair evidence',
+            word_matching=True,
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
             processing={'mode': 'batch', 'batch_size': 2},
         ),

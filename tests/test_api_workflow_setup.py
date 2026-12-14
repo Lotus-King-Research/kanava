@@ -312,7 +312,7 @@ def test_single_unaligned_translation_can_be_taken_into_a_draft(client):
     http, services = client
     fixture = FixtureCli(services)
     services.pipeline.cli = fixture
-    project = create(http, processing={'mode': 'segment'}, include_word_translation=False)
+    project = create(http, processing={'mode': 'segment'}, include_word_translation=False, word_matching=True)
     eid = project['editions'][0]['translation_edition_id']
 
     def break_alignment(operation, value):

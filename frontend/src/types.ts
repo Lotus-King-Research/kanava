@@ -244,6 +244,7 @@ export interface SegmentState extends Row {
   terms?: Term[];
   memory?: PassageMemory | null;
   ready_draft?: {status: 'ready' | 'checking' | 'needs_links'; alignment_request_id: string | null} | null;
+  accept_on_ready?: boolean;
   word_draft_available?: boolean;
   points?: Point[];
 }

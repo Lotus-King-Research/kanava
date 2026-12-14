@@ -175,6 +175,29 @@ export const identity: Promise<void> = (async () => {
   });
 })().catch(() => {});
 export const operation = () => crypto.randomUUID();
+/** Measure the wait for confirmation separately from moving on. Keep the latest of each in the
+ * browser. Only slow timings reach the hosted access log, without any text or project identifiers. */
+export function editorTiming(action: 'ready' | 'reading') {
+  let start = performance.now();
+  return (phase: 'save' | 'advance') => {
+    const end = performance.now(),
+      ms = Math.round(end - start),
+      name = 'kanava.' + action + '.' + phase;
+    try {
+      performance.clearMeasures(name);
+      performance.measure(name, {start, end});
+      if (hostedAccount && ms >= 1000)
+        void fetch(`/api/account/editor-timing?action=${action}&phase=${phase}&ms=${ms}`, {
+          method: 'POST',
+          referrerPolicy: 'origin',
+          keepalive: true
+        }).catch(() => {});
+    } catch {
+      // Diagnostics must never interrupt a save.
+    }
+    start = end;
+  };
+}
 export async function api<T>(
   path: string,
   method = 'GET',

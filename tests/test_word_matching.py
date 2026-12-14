@@ -158,9 +158,14 @@ def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects
             return response.json()['project']
 
         default = create()
-        # On is the default and is never recorded, so every existing project record is unchanged.
-        assert 'word_matching' not in default
-        assert client.get(f"/api/projects/{default['project_id']}/pipeline").json()['word_matching'] is True
+        assert default['word_matching'] is False
+        assert client.get(f"/api/projects/{default['project_id']}/pipeline").json()['word_matching'] is False
+        for enabled in (create(include_word_translation=True), create(word_matching=True)):
+            assert 'word_matching' not in enabled
+            assert (
+                client.get(f"/api/projects/{enabled['project_id']}/pipeline").json()['word_matching'] is True
+            )
+        assert create(include_word_translation=True, word_matching=False)['word_matching'] is False
         off = create(word_matching=False, fully_automatic=True)
         assert off['word_matching'] is False
         settings = client.get(f"/api/projects/{off['project_id']}/pipeline").json()
@@ -243,6 +248,26 @@ def test_off_a_passage_is_accepted_and_marked_ready_without_word_links(tmp_path,
         accept(s, eid, 1)
     assert incomplete.value.code == 'ALIGNMENT_INCOMPLETE'
     assert [job['state'] for job in jobs(s, 'alignment')] == ['queued']
+
+
+def test_readable_ready_accepts_only_the_seen_draft_in_one_write(tmp_path, person_actor):
+    s = Services(tmp_path)
+    eid = project(s, word_matching=False)['editions'][0]['translation_edition_id']
+    first = edit(s, eid, 1, 'Tibetan script.')
+    state = s.editor.state(eid, 1)
+    assert state['accept_on_ready'] and not state['ready_draft']
+    approval = ReadyInput(revision=0, accept_draft={'sequence': first['sequence']}, acknowledge_findings=True)
+    latest = edit(s, eid, 1, 'Tibetan writing.')
+    with pytest.raises(KanavaError) as stale:
+        s.editor.ready(eid, 1, approval, 'stale')
+    assert stale.value.code == 'DRAFT_CONFLICT'
+    assert not s.editor.state(eid, 1)['head']
+    approval.accept_draft.sequence = latest['sequence']
+    result = s.editor.ready(eid, 1, approval, 'approve')
+    assert s.editor.ready(eid, 1, approval, 'approve') == result
+    assert result['ready'] and result['pair']['target_text'] == 'Tibetan writing.'
+    assert not s.editor.state(eid, 1)['accept_on_ready']
+    assert not jobs(s, 'alignment')
 
 
 def test_switching_off_settles_waiting_word_linking_without_a_model_call(library):
@@ -373,7 +398,10 @@ def test_off_translation_asks_for_no_links_and_keeps_its_text(tmp_path):
 def test_on_translation_prompt_is_unchanged(tmp_path):
     s = Services(tmp_path)
     cli = FixtureCli(s)
-    s.projects.create(ProjectCreate(title='Words', text='བོད་ ཡིག།', auto_review=False), identity('import_'))
+    s.projects.create(
+        ProjectCreate(title='Words', text='བོད་ ཡིག།', auto_review=False, word_matching=True),
+        identity('import_'),
+    )
     assert Pipeline(s, cli).run_next()
     translations = [prompt for operation, prompt in cli.calls if operation == 'translation']
     assert translations and not any(NO_WORD_LINKS in prompt['instructions'] for prompt in translations)

@@ -1579,6 +1579,7 @@ class Editor:
             )
             current_policy = self.p.effective(db, edition)
             ready_draft = None
+            accept_on_ready = False
             if (
                 self.realignment
                 and edition.purpose == 'readable'
@@ -1586,16 +1587,13 @@ class Editor:
                 and not ready
                 and self._unaccepted_draft(db, head, draft)
                 and draft['text'].strip()
-                and self.w.word_matching(db, edition.project_id)
             ):
-                aligned = (
-                    draft['alignment_valid'] and draft['alignment'] and draft['source_token_snapshot_id']
-                )
-                ready_draft = (
-                    {'status': 'ready', 'alignment_request_id': None}
-                    if aligned
-                    else self.realignment.ready_option(db, edition, segment_id, current_policy)
-                )
+                if not self.w.word_matching(db, edition.project_id):
+                    accept_on_ready = True
+                elif draft['alignment_valid'] and draft['alignment'] and draft['source_token_snapshot_id']:
+                    ready_draft = {'status': 'ready', 'alignment_request_id': None}
+                else:
+                    ready_draft = self.realignment.ready_option(db, edition, segment_id, current_policy)
             proposals = []
             for p in db.execute(
                 (
@@ -1654,6 +1652,7 @@ class Editor:
                 "needs_policy_review": ready_outdated,
                 "ready_at": ready_at[0] if ready_at else None,
                 "ready_draft": ready_draft,
+                "accept_on_ready": accept_on_ready,
                 "word_draft_available": bool(
                     self.word_draft_target and (draft or head) and self.word_draft_target(db, edition)
                 ),
