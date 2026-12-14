@@ -34,6 +34,7 @@ from .contracts import (
     ChangeRecord,
     Diagnostic,
     Draft,
+    DraftSave,
     Mark,
     MemoryCarryForward,
     MemoryReuse,
@@ -192,7 +193,7 @@ class CarryForward:
         except KanavaError:
             return False
 
-    def _plan(self, db, parent, child, lineage):
+    def _plan(self, db, parent, child, lineage, *, preserve_wording=False):
         before, _ = self.w.manifest(db, parent.text_version_id)
         after, _ = self.w.manifest(db, child.text_version_id)
         parents, children = before.segments, after.segments
@@ -223,6 +224,7 @@ class CarryForward:
                 'carry_draft': False,
                 'head_current': False,
                 'draft_current': False,
+                'wording': [],
             }
             for pid in plan['parent_segment_ids']:
                 head = self.w.head(db, parent.translation_edition_id, pid)
@@ -232,6 +234,8 @@ class CarryForward:
                     plan['candidates'].append(head['pair_revision_id'])
                 if dirty:
                     plan['candidates'].append(draft_id)
+                if preserve_wording and (head or draft):
+                    plan['wording'].append((pid, head, draft_id, draft, dirty))
                 if len(plan['parent_segment_ids']) == 1:
                     plan['head'], plan['draft'] = head, (draft_id, draft) if dirty else None
             reason = None
@@ -637,7 +641,86 @@ class CarryForward:
         )
         return record_id
 
-    def apply(self, db, parent_id, child_id, lineage_ref, operation_id):
+    def _retain_wording(self, db, ctx, parent_id, segment, entry, wording):
+        """Keep the working target text where a boundary change needs a fresh review or mapping."""
+        text, marks, origins = '', [], []
+        for parent_segment, head, draft_id, draft, dirty in wording:
+            if entry['pair_revision_id'] and (
+                not draft or (draft['text'] == head['target_text'] and not dirty)
+            ):
+                continue  # The accepted version is already present, and there is no differing working text.
+            if draft is not None:
+                value, spans, record_id = draft['text'], draft['marks'], draft_id
+            else:
+                value, spans, record_id = (
+                    head['target_text'],
+                    self.s.editor.retained_marks(db, head),
+                    head['pair_revision_id'],
+                )
+            if text and value and not (text[-1].isspace() or value[0].isspace()):
+                text += ' '
+            offset = len(text)
+            marks.extend(
+                Mark.model_validate(span | {'start': span['start'] + offset, 'end': span['end'] + offset})
+                for span in spans
+            )
+            text += value
+            origins.append(
+                {
+                    'kind': 'draft' if draft is not None else 'pair_revision',
+                    'translation_edition_id': parent_id,
+                    'text_version_id': (draft or head)['text_version_id'],
+                    'policy_snapshot_ref': (draft or head).get('policy_snapshot_ref'),
+                    'segment_id': parent_segment,
+                    'record_id': record_id,
+                    'record_ref': self.r.reference(db, record_id),
+                }
+            )
+        if not origins or (not text.strip() and not entry['pair_revision_id']):
+            return
+        child, sid = ctx['child'], segment.segment_id
+        provenance = self._provenance(
+            ctx,
+            origins[0]['record_id'],
+            origins[0]['record_ref'],
+            origins[0],
+            {
+                'translation_edition_id': child.translation_edition_id,
+                'text_version_id': child.text_version_id,
+                'segment_id': sid,
+                'source_sha256': segment.source_sha256,
+                'manifest_hash': ctx['manifest_ref'],
+            },
+        )
+        provenance.update(
+            mode='retain_wording',
+            relation=entry['relation'],
+            origins=origins,
+            checks=[],
+            policy_current=False,
+        )
+        self.s.editor.save_in(
+            db,
+            child.translation_edition_id,
+            sid,
+            DraftSave(
+                operation_id=ctx['operation_id'],
+                client_id='passage-merge',
+                expected_sequence=0,
+                expected_parent_revision=int(bool(entry['pair_revision_id'])),
+                text=text,
+                marks=marks,
+                origin='memory_reuse',
+                provenance_ref=self.r.artifact(db, provenance),
+            ),
+        )
+        draft_id, _ = self._draft(db, child.translation_edition_id, sid)
+        entry.update(outcome='carried', draft_record_id=draft_id)
+        if not entry['pair_revision_id']:
+            entry['policy_current'] = False
+        entry['carried_from'].extend(origin['record_id'] for origin in origins)
+
+    def apply(self, db, parent_id, child_id, lineage_ref, operation_id, *, preserve_wording=False):
         """
         Carry eligible English into a child edition inside the caller's transaction and retain the report.
         """
@@ -666,7 +749,8 @@ class CarryForward:
             'actor': editor_actor(),
         }
         entries, counts = [], Counter()
-        for plan, segment in zip(self._plan(db, parent, child, lineage), after.segments, strict=True):
+        plans = self._plan(db, parent, child, lineage, preserve_wording=preserve_wording)
+        for plan, segment in zip(plans, after.segments, strict=True):
             sid = segment.segment_id
             entry = {
                 'segment_id': sid,
@@ -719,6 +803,8 @@ class CarryForward:
                     )
                 else:
                     entry['reason'] = 'mapping_unverified'
+            if plan['wording'] and entry['outcome'] != 'kept' and not entry['draft_record_id']:
+                self._retain_wording(db, ctx, parent_id, segment, entry, plan['wording'])
             counts[entry['outcome']] += 1
             counts['revisions'] += int(bool(entry['pair_revision_id']))
             counts['drafts'] += int(bool(entry['draft_record_id']))
@@ -814,7 +900,7 @@ class CarryForward:
         # Whether the carried English matches the edition's glossary and guidelines as they are now: a later
         # edit to them makes it outdated, whatever the checkpoint found. The checkpoint's own finding stays as
         # history.
-        policy_current = self._equivalent(
+        policy_current = provenance.get('mode') != 'retain_wording' and self._equivalent(
             db, value.get('policy_snapshot_ref'), destination, segment.source_text, matchers
         )
         return {
@@ -889,7 +975,7 @@ class CarryForward:
                 destination,
                 matchers,
             )
-        sources = {item['origin']['record_id'] for item in carried.values() if item}
+        sources = set(entry['carried_from'])
         current_text = draft['text'] if draft else head['target_text'] if head else ''
         suggestions = [
             self._suggestion(db, record_id, segment, destination, matchers, current_text)

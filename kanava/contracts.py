@@ -1492,6 +1492,11 @@ class SourceDraftAction(Model):
     expected_revision: Positive
 
 
+class PassageMerge(Model):
+    operation_id: Identity
+    segment_ids: Annotated[list[Positive], Field(min_length=2, max_length=2)]
+
+
 class SourceDraft(ArtifactModel):
     source_draft_id: Identity
     project_id: Identity
