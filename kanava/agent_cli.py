@@ -148,6 +148,12 @@ _WRITES = {
     "edition-duplicate": _Write(
         "POST", "/api/editions/{edition_id}/duplicate", "EditionDuplicate", "Duplicate a translation edition."
     ),
+    "merge-passages": _Write(
+        "POST",
+        "/api/editions/{edition_id}/segments/merge",
+        "PassageMerge",
+        "Merge two adjacent passages, keeping their translation as a draft.",
+    ),
     "language-add": _Write(
         "POST",
         "/api/projects/{project_id}/languages",

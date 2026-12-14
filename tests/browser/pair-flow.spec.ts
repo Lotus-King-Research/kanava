@@ -16,6 +16,32 @@ const settle = (page: Page) =>
     await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));
   });
 
+test('Translate merges two selected adjacent pairs and retains the previous edition', async ({page}) => {
+  await open(page);
+  const editions = page.getByLabel('Translation edition', {exact: true}),
+    original = await editions.inputValue(),
+    first = row(page).getByRole('button', {name: 'Select passage 1', exact: true}),
+    second = row(page, 2).getByRole('button', {name: 'Select passage 2', exact: true});
+  await row(page, 2).locator('.target-text').fill('Revised second passage.');
+  await page.getByRole('button', {name: 'Application menu', exact: true}).click();
+  await page.getByRole('menuitem', {name: 'Merge passages…', exact: true}).click();
+  const merge = page.getByRole('button', {name: 'Merge passages', exact: true});
+  await expect(merge).toBeDisabled();
+  await second.click();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await first.press('Space');
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await merge.click();
+  await expect(editions).not.toHaveValue(original);
+  await expect(row(page).locator('.target-text')).toHaveText('Tibetan text. Revised second passage.');
+  await expect(page.locator('.pair-row')).toHaveCount(3);
+  await page.reload();
+  await expect(row(page).locator('.target-text')).toHaveText('Tibetan text. Revised second passage.');
+  await editions.selectOption(original);
+  await expect(row(page).locator('.target-text')).toHaveText('Tibetan text.');
+  await expect(row(page, 2).locator('.target-text')).toHaveText('Revised second passage.');
+});
+
 test('pair row is text-first with four accessible icon toggles, a Ready state, a style menu and no phonetics or redundant navigation', async ({
   page
 }) => {

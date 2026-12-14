@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "segment_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "title": "Segment Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "operation_id",
+    "segment_ids"
+  ],
+  "title": "PassageMerge",
+  "type": "object"
+}
