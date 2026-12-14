@@ -20,6 +20,7 @@ from ..contracts import (
     EditionCreate,
     FormattingInput,
     PassageFixInput,
+    PassageMerge,
     PointDecision,
     ProposalDecision,
     ReadingPositionSave,
@@ -149,6 +150,10 @@ def register_passage_routes(app, services):
     @app.put('/api/editions/{edition_id}/reading-position')
     def save_reading_position(edition_id: str, body: ReadingPositionSave):
         return services.reading.save_position(edition_id, body)
+
+    @app.post('/api/editions/{edition_id}/segments/merge')
+    def merge_passages(edition_id: str, body: PassageMerge):
+        return services.source_editing.merge(edition_id, body)
 
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/fix")
     def fix_passage(edition_id: str, segment_id: int, body: PassageFixInput):

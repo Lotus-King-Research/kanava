@@ -33,6 +33,15 @@ const remembered = (key: string) => {
 };
 /** Keys at passage level (navigation mode): Esc from the text lifts you there. */
 const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H / [ ]';
+export interface PassageMergeSelection {
+  editionId: string;
+  ids: number[];
+  operationId: string;
+  bar: HTMLElement;
+  message: HTMLElement;
+  apply: HTMLButtonElement;
+  cancel: HTMLButtonElement;
+}
 /** The glossary terms Words shows; another window can change them without touching the passage (#335). */
 export const termsKey = (state: SegmentState | null) => JSON.stringify(state?.terms ?? []);
 /** What a rendered tab depends on in a passage's state. */
@@ -593,6 +602,140 @@ export class WorkbenchText {
   railControls(this: Workbench) {
     this.rail.controls(null);
   }
+  canMergePassages(this: Workbench) {
+    const project = this.project,
+      edition = this.edition;
+    if (
+      !project ||
+      !edition ||
+      this.view !== 'editor' ||
+      this.publishing ||
+      this.fullscreen ||
+      this.top.inert
+    )
+      return false;
+    const source = project.source_editions.find(item => item.source_edition_id === edition.source_edition_id);
+    return (
+      !project.project.archived &&
+      !edition.archived &&
+      !!source &&
+      !source.archived &&
+      source.source_edition_id === project.project.selected_source_edition_id &&
+      source.active_text_version_id === edition.text_version_id
+    );
+  }
+  startPassageMerge(this: Workbench) {
+    if (!this.canMergePassages()) return;
+    if (!this.passageMerge) {
+      const bar = el('div', 'passage-merge-bar'),
+        message = el('span'),
+        apply = button('Merge passages', () => this.mergeSelectedPassages(), 'primary'),
+        cancel = button('Cancel', () => this.stopPassageMerge(), 'quiet');
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Merge passages');
+      message.setAttribute('role', 'status');
+      bar.append(message, apply, cancel);
+      this.passageMerge = {
+        editionId: this.edition!.translation_edition_id,
+        ids: [],
+        operationId: operation(),
+        bar,
+        message,
+        apply,
+        cancel
+      };
+    }
+    this.showPassageMerge();
+    const first =
+      this.scroll.querySelector<HTMLElement>('.pair-row.active .segment-number:not(:disabled)') ??
+      this.scroll.querySelector<HTMLElement>('.pair-row .segment-number:not(:disabled)');
+    (first ?? this.passageMerge?.cancel)?.focus({preventScroll: true});
+  }
+  stopPassageMerge(this: Workbench) {
+    this.passageMerge?.bar.remove();
+    this.passageMerge = null;
+    for (const row of this.scroll.querySelectorAll<HTMLElement>('.pair-row')) this.syncPassageMergeRow(row);
+  }
+  showPassageMerge(this: Workbench) {
+    const selection = this.passageMerge;
+    if (!selection) return;
+    if (selection.editionId !== this.edition?.translation_edition_id || !this.canMergePassages()) {
+      this.stopPassageMerge();
+      return;
+    }
+    const [first, second] = selection.ids;
+    selection.apply.disabled = selection.cancel.disabled || !second;
+    selection.message.textContent = second
+      ? `Passages ${first} and ${second} selected.`
+      : first
+        ? `Passage ${first} selected. Select its neighbour.`
+        : 'Select two adjacent passages by number.';
+    if (!selection.bar.isConnected) this.top.append(selection.bar);
+    for (const row of this.scroll.querySelectorAll<HTMLElement>('.pair-row')) this.syncPassageMergeRow(row);
+  }
+  syncPassageMergeRow(this: Workbench, row: HTMLElement) {
+    const number = row.querySelector<HTMLButtonElement>('.segment-number');
+    if (!number) return;
+    const selection = this.passageMerge?.editionId === row.dataset.edition ? this.passageMerge : null;
+    const id = Number(row.dataset.segment);
+    const selected = selection?.ids.includes(id) ?? false;
+    row.classList.toggle('merge-selected', selected);
+    number.disabled = !!selection && !!this.sessions.get(id)?.row.segment.source_content;
+    number.tabIndex = selection ? 0 : -1;
+    if (selection) number.setAttribute('aria-pressed', String(selected));
+    else number.removeAttribute('aria-pressed');
+  }
+  selectPassageForMerge(this: Workbench, id: number) {
+    const selection = this.passageMerge;
+    if (!selection || selection.cancel.disabled) return;
+    const ids = selection.ids;
+    if (ids.includes(id)) selection.ids = ids.filter(value => value !== id);
+    else if (ids.length === 2) return notify('Deselect a passage first.');
+    else if (ids.length === 1 && Math.abs(ids[0] - id) !== 1) return notify('Select two adjacent passages.');
+    else selection.ids = [...ids, id].sort((a, b) => a - b);
+    selection.operationId = operation();
+    this.showPassageMerge();
+    if (selection.ids.length === 2) selection.apply.focus({preventScroll: true});
+  }
+  async mergeSelectedPassages(this: Workbench) {
+    const selection = this.passageMerge,
+      projectId = this.project?.project.project_id;
+    if (!selection || !projectId || selection.ids.length !== 2 || selection.cancel.disabled) return;
+    selection.apply.disabled = selection.cancel.disabled = true;
+    this.scroll.inert = true;
+    try {
+      await this.flush();
+      if (this.passageMerge !== selection) return;
+      const result = await api<{translation_edition_id: string; segment_id: number}>(
+        `/editions/${selection.editionId}/segments/merge`,
+        'POST',
+        {operation_id: selection.operationId, segment_ids: selection.ids}
+      );
+      if (this.passageMerge !== selection) return;
+      await this.jump(async () => {
+        await this.openProject(projectId, {
+          project: projectId,
+          edition: result.translation_edition_id,
+          view: 'editor'
+        });
+        if (this.edition?.translation_edition_id !== result.translation_edition_id) return;
+        if (!this.viewport?.contains(result.segment_id) && this.searching) await this.clearFind();
+        await this.viewport?.jump(result.segment_id);
+        await this.activate(result.segment_id);
+      });
+      if (this.edition?.translation_edition_id === result.translation_edition_id) {
+        this.scroll.inert = false;
+        this.passageLevel(result.segment_id, false);
+        notify('Passages merged. The earlier edition is available in the edition menu.');
+      }
+    } finally {
+      this.scroll.inert = this.top.inert;
+      if (this.passageMerge === selection) {
+        selection.cancel.disabled = false;
+        this.showPassageMerge();
+      }
+    }
+  }
   renderRow(this: Workbench, row: Row, unit: ViewUnit) {
     const eid = this.edition!.translation_edition_id;
     const article = el('article', 'segment-row pair-row');
@@ -612,7 +755,10 @@ export class WorkbenchText {
       marks = el('div', 'passage-marks');
     const number = button(
       String(row.segment.segment_id).padStart(2, '0'),
-      () => this.activate(row.segment.segment_id),
+      () =>
+        this.passageMerge
+          ? this.selectPassageForMerge(row.segment.segment_id)
+          : this.activate(row.segment.segment_id),
       'segment-number'
     );
     number.setAttribute('aria-label', `Select passage ${row.segment.segment_id}`);
@@ -843,6 +989,7 @@ export class WorkbenchText {
       );
     article.append(rail, sourceWrap, targetWrap);
     this.syncPairControls(article);
+    this.syncPassageMergeRow(article);
     if (row.segment.boundary_uncertain)
       article.title = row.segment.boundary_reason ?? 'Uncertain source boundary';
     this.formatRow(article, row.formatting ?? row.segment.initial_formatting);

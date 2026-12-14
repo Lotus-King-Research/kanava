@@ -83,7 +83,7 @@ import {motion} from './motion';
 import {type DraftSession, pendingDrafts, undoPassage} from './drafts';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import type {Edition, Phonetic, Project, ProjectDetail, SegmentState} from './types';
-import {WorkbenchText} from './workbench_text';
+import {WorkbenchText, type PassageMergeSelection} from './workbench_text';
 import {inspectorTabs, WorkbenchInspector, type InspectorTab, type WordsFocus} from './workbench_inspector';
 import {isSettingsSection, projectParts, type SettingsSection} from './settings_sections';
 import type {NewWay} from './places/library';
@@ -1282,6 +1282,14 @@ export class Workbench {
             run: () => this.applyFind({...this.findState, filter: value})
           })
         ),
+      {
+        id: 'edit.merge-passages',
+        title: 'Merge passages…',
+        group: 'Edit',
+        aliases: ['Merge rows', 'Join passages'],
+        when: () => this.canMergePassages(),
+        run: () => this.startPassageMerge()
+      },
       {
         id: 'edit.undo',
         title: 'Undo',
@@ -3030,6 +3038,7 @@ export class Workbench {
       this.appbar.querySelector<HTMLElement>(`[data-command="${focused}"]`)?.focus({preventScroll: true});
     this.renderStatus();
     this.renderFind();
+    this.showPassageMerge();
     this.syncToolbar();
   }
   /** The menu is the index of everything: the Library and new projects, the open project's places and settings, every
@@ -3071,6 +3080,7 @@ export class Workbench {
           {label: 'Notes', id: 'notes', enabled: open, panel: 'notes'},
           {label: 'Processing', id: 'processing.history', enabled: open, panel: 'processing'},
           {label: 'Project search', id: 'find.project', enabled: open, panel: 'search'},
+          {label: 'Merge passages…', id: 'edit.merge-passages', enabled: () => this.canMergePassages()},
           {
             label: 'Edit source',
             id: 'source.edit',
@@ -3430,6 +3440,7 @@ export class Workbench {
     if (settings && then) await then(settings);
   }
   undoFlight: Promise<void> | null = null;
+  passageMerge: PassageMergeSelection | null = null;
   /** Where each tool lives now: a tab of the passage inspector, a dialog, or a full-screen view. */
   async openPanel(name: string) {
     if (name === 'glossary' || name === 'guidelines') return this.openFullscreen(name);

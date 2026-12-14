@@ -10,6 +10,7 @@ from kanava.contracts import (
     PolicyInput,
     ProjectCreate,
     ReadyInput,
+    SegmentProposal,
     SourceDraftAction,
     SourceDraftOpen,
     SourceDraftSave,
@@ -179,6 +180,113 @@ def test_join_preserves_separators_and_records_many_to_one_lineage(edits):
             w.version(db, original['source_edition']['active_text_version_id']).source_sha256
             == w.version(db, result['source_edition']['active_text_version_id']).source_sha256
         )
+
+
+def test_translate_merge_keeps_source_bytes_and_working_wording(tmp_path):
+    app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
+    services = app.state.services
+    lines = ['བོད།', 'ཡིག།', 'ཆོས།', 'སྐད།']
+    text = 'བོད།\r\nཡིག།  ཆོས།\n\nསྐད།'
+    original = services.projects.create(
+        ProjectCreate(text=text, word_matching=False, auto_process=False), 'import'
+    )
+    version_id = original['source_edition']['active_text_version_id']
+    parent = next(edition for edition in original['editions'] if edition['purpose'] == 'readable')
+    parent_path = f"/api/editions/{parent['translation_edition_id']}/segments"
+    with services.workspace.repo.transaction() as db:
+        provenance = services.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'fixture'})
+    services.projects.segment(
+        version_id,
+        [
+            SegmentProposal(
+                text=line,
+                type='prose',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+            for line in lines
+        ],
+        provenance,
+    )
+    with TestClient(app, headers={'X-Kanava-Client': 'test'}) as client:
+        for sid, target in enumerate(['Before', 'A 😀', 'second', 'After'], 1):
+            saved = client.put(
+                f'{parent_path}/{sid}/draft',
+                json={
+                    'operation_id': f'initial-{sid}',
+                    'client_id': 'test',
+                    'expected_sequence': 0,
+                    'expected_parent_revision': 0,
+                    'text': target,
+                },
+            )
+            assert saved.status_code == 200, saved.text
+            accepted = client.post(
+                f'{parent_path}/{sid}/commit',
+                json={
+                    'operation_id': f'accept-{sid}',
+                    'expected_sequence': 1,
+                    'expected_parent_revision': 0,
+                    'reason': 'Fixture wording',
+                },
+            )
+            assert accepted.status_code == 200, accepted.text
+        current = client.get(f'{parent_path}/3').json()['draft']
+        saved = client.put(
+            f'{parent_path}/3/draft',
+            json={
+                'operation_id': 'work-in-progress',
+                'client_id': 'test',
+                'expected_sequence': current['sequence'] if current else 0,
+                'expected_parent_revision': 1,
+                'text': 'working',
+                'marks': [{'kind': 'italic', 'start': 0, 'end': 7}],
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        merge = parent_path + '/merge'
+        for invalid in ([2, 2], [1, 3], [4, 5]):
+            rejected = client.post(merge, json={'operation_id': 'invalid', 'segment_ids': invalid})
+            assert rejected.json()['code'] == 'PARTITION_INVALID'
+        response = client.post(merge, json={'operation_id': 'merge', 'segment_ids': [3, 2]})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert client.post(merge, json={'operation_id': 'merge', 'segment_ids': [2, 3]}).json() == result
+        assert client.post(merge, json={'operation_id': 'stale', 'segment_ids': [1, 2]}).status_code == 409
+
+        child_id = result['translation_edition_id']
+        window = client.post(f'/api/editions/{child_id}/editing-window', json={'segment_ids': [1, 2, 3]})
+        assert window.status_code == 200, window.text
+        before, joined, after = window.json()['rows']
+        assert joined['segment']['source_text'] == 'ཡིག།  ཆོས།'
+        assert joined['head'] is None
+        assert joined['draft']['text'] == 'A 😀 working'
+        assert joined['draft']['marks'] == [{'kind': 'italic', 'start': 4, 'end': 11, 'href': None}]
+        assert before['draft']['text'] == 'Before' and after['draft']['text'] == 'After'
+        assert client.get(f'{parent_path}/3').json()['draft']['text'] == 'working'
+        assert client.get(f'{parent_path}/4').json()['head']['target_text'] == 'After'
+        with services.workspace.repo.connection() as db:
+            child_version = result['source_edition']['active_text_version_id']
+            assert services.workspace.version(db, child_version).source_text == text
+            assert len(services.workspace.manifest(db, child_version)[0].segments) == 3
+            assert not services.pipeline.needs_translation(db, child_id, 2)
+        state = client.get(f'/api/editions/{child_id}/segments/2').json()
+        assert not state['ready']
+        assert state['memory']['parent_segment_ids'] == [2, 3]
+        assert not state['memory']['carried']['draft']['policy_current']
+        accepted = client.post(
+            f'/api/editions/{child_id}/segments/2/commit',
+            json={
+                'operation_id': 'accept-merged',
+                'expected_sequence': 1,
+                'expected_parent_revision': 0,
+                'reason': 'Accept the joined wording',
+            },
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()['revision']['target_text'] == 'A 😀 working'
 
 
 def test_derived_branch_advances_without_rebinding_historical_translations(edits):

@@ -227,6 +227,7 @@ HUMAN_CALLERS = {
         '/api/editions/{edition_id}/segments/{segment_id}/commit',
     ): 'workbench_inspector.ts:alignmentPanel',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'workbench_inspector.ts:requestFix',
+    ('POST', '/api/editions/{edition_id}/segments/merge'): 'workbench_text.ts:mergeSelectedPassages',
     (
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions',

@@ -5,6 +5,7 @@ from __future__ import annotations
 from .contracts import (
     EditionCreate,
     Manifest,
+    PassageMerge,
     Project,
     ReadingPositionSave,
     ReadingWindow,
@@ -67,8 +68,8 @@ def _partition(version, pieces):
                 type=piece['type'],
                 initial_formatting=piece['formatting'],
                 list_item_id=piece['list_item_id'],
-                boundary_uncertain=False,
-                boundary_reason=None,
+                boundary_uncertain=piece['boundary_uncertain'],
+                boundary_reason=piece['boundary_reason'],
             )
         )
         parts.append(
@@ -135,6 +136,43 @@ class SourceEditing:
             self.r.entity(db, project_id, Project, 'project')
             return self.r.entities(db, 'source_draft', project_id)
 
+    @staticmethod
+    def _new_draft(source, manifest_ref):
+        return SourceDraft(
+            source_draft_id=identity('source_draft_'),
+            project_id=source.project_id,
+            parent_source_edition_id=source.source_edition_id,
+            working_source_edition_id=None if source.is_original else source.source_edition_id,
+            base_text_version_id=source.active_text_version_id,
+            base_manifest_ref=manifest_ref,
+            name='Edited source' if source.is_original else source.name,
+            created_at=now(),
+            updated_at=now(),
+        )
+
+    def _fork_in(self, db, draft):
+        child = SourceEdition(
+            source_edition_id=identity('source_edition_'),
+            project_id=draft.project_id,
+            name=draft.name,
+            parent_source_edition_id=draft.parent_source_edition_id,
+            base_text_version_id=draft.base_text_version_id,
+            active_text_version_id=draft.base_text_version_id,
+            is_original=False,
+            created_at=now(),
+        )
+        self.r.put_entity(db, child.source_edition_id, 'source_edition', child, 0, draft.project_id)
+        draft.working_source_edition_id = child.source_edition_id
+        self.w.audit(
+            db,
+            child.source_edition_id,
+            'source.draft.branch',
+            {
+                'source_draft_id': draft.source_draft_id,
+                'parent_source_edition_id': draft.parent_source_edition_id,
+            },
+        )
+
     def open(self, source_id, request: SourceDraftOpen):
         payload = {'source_id': source_id, 'request': request.model_dump()}
         with self.r.transaction() as db:
@@ -156,17 +194,7 @@ class SourceEditing:
             manifest = db.execute(
                 'SELECT artifact_ref FROM manifests WHERE text_version_id=?', (source.active_text_version_id,)
             ).fetchone()
-            draft = SourceDraft(
-                source_draft_id=identity('source_draft_'),
-                project_id=source.project_id,
-                parent_source_edition_id=source_id,
-                working_source_edition_id=None if source.is_original else source_id,
-                base_text_version_id=source.active_text_version_id,
-                base_manifest_ref=manifest[0] if manifest else None,
-                name='Edited source' if source.is_original else source.name,
-                created_at=now(),
-                updated_at=now(),
-            )
+            draft = self._new_draft(source, manifest[0] if manifest else None)
             revision = self.r.put_entity(
                 db, draft.source_draft_id, 'source_draft', draft, 0, draft.project_id
             )
@@ -223,24 +251,7 @@ class SourceEditing:
             if request.reason is not None:
                 draft.reason = request.reason
             if draft.working_source_edition_id is None and (draft.passages or draft.join_after):
-                child = SourceEdition(
-                    source_edition_id=identity('source_edition_'),
-                    project_id=draft.project_id,
-                    name=draft.name,
-                    parent_source_edition_id=draft.parent_source_edition_id,
-                    base_text_version_id=draft.base_text_version_id,
-                    active_text_version_id=draft.base_text_version_id,
-                    is_original=False,
-                    created_at=now(),
-                )
-                self.r.put_entity(db, child.source_edition_id, 'source_edition', child, 0, draft.project_id)
-                draft.working_source_edition_id = child.source_edition_id
-                self.w.audit(
-                    db,
-                    child.source_edition_id,
-                    'source.draft.branch',
-                    {'source_draft_id': draft_id, 'parent_source_edition_id': draft.parent_source_edition_id},
-                )
+                self._fork_in(db, draft)
             draft.client_id, draft.updated_at = request.client_id, now()
             revision = self.r.put_entity(db, draft_id, 'source_draft', draft, revision, draft.project_id)
             result = {**draft.model_dump(), 'entity_version': revision}
@@ -255,7 +266,7 @@ class SourceEditing:
         if source.active_text_version_id != draft.base_text_version_id:
             fail('REVISION_CONFLICT', 'The source edition advanced after this draft began.', 409)
 
-    def _compose(self, db, draft):
+    def _compose(self, db, draft, *, preserve_boundaries=False):
         version, base = self._base(db, draft)
         patches = {p.segment_id: p for p in draft.passages}
         text, cursor, length, pieces = [], 0, 0, []
@@ -291,11 +302,14 @@ class SourceEditing:
                     'formatting': formatting['formatting'] if index == 0 else 'body',
                     'list_item_id': segment.list_item_id,
                     'source_content': segment.source_content,
+                    'boundary_uncertain': preserve_boundaries and segment.boundary_uncertain,
+                    'boundary_reason': segment.boundary_reason if preserve_boundaries else None,
                 }
                 if index == 0 and joined:
                     pieces[-1]['text'] += gap + piece['text']
                     pieces[-1]['end'] = piece['end']
                     pieces[-1]['parent_segment_ids'].append(segment.segment_id)
+                    pieces[-1]['boundary_uncertain'], pieces[-1]['boundary_reason'] = False, None
                 else:
                     pieces.append(piece)
         text.append(version.source_text[cursor:])
@@ -385,6 +399,49 @@ class SourceEditing:
             entries.append({'parent_segment_ids': a, 'child_segment_ids': b, 'relation': relation})
         return entries
 
+    def merge(self, edition_id, request: PassageMerge):
+        first, second = sorted(request.segment_ids)
+        payload = {'edition_id': edition_id, 'merge_segments': [first, second]}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            edition = self.w.edition(db, edition_id)
+            project, _ = self.r.entity(db, edition.project_id, Project, 'project')
+            source, _ = self.r.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
+            if project.archived or edition.archived or source.archived:
+                fail('PROJECT_ARCHIVED', 'Restore the project and editions before merging passages.', 409)
+            if (source.source_edition_id, source.active_text_version_id) != (
+                project.selected_source_edition_id,
+                edition.text_version_id,
+            ):
+                fail('REVISION_CONFLICT', 'Open the current source edition before merging passages.', 409)
+            manifest, manifest_ref = self.w.manifest(db, edition.text_version_id)
+            if second != first + 1 or second > len(manifest.segments):
+                fail('PARTITION_INVALID', 'Select two adjacent passages from this edition.')
+            draft = self._new_draft(source, manifest_ref)
+            if source.is_original:
+                self._fork_in(db, draft)
+            elif any(
+                item['state'] == 'editing'
+                and item['working_source_edition_id'] == source.source_edition_id
+                and item['base_text_version_id'] == edition.text_version_id
+                for item in self.r.entities(db, 'source_draft', edition.project_id)
+            ):
+                fail(
+                    'DRAFT_CONFLICT', 'Finish or abandon the open source draft before merging passages.', 409
+                )
+            draft.join_after = [first]
+            draft.reason = f'Merged passages {first} and {second} in Translate.'
+            revision = self.r.put_entity(
+                db, draft.source_draft_id, 'source_draft', draft, 0, edition.project_id
+            )
+            result = self._finish_in(db, draft, revision, request.operation_id, preserve_wording=True)
+            merged = next(item for item in result['editions'] if item['parent_edition_id'] == edition_id)
+            result.update(translation_edition_id=merged['translation_edition_id'], segment_id=first)
+            self.r.finish_operation(db, request.operation_id, payload, result, project_id=edition.project_id)
+            return result
+
     def finish(self, draft_id, request: SourceDraftAction):
         payload = {'draft_id': draft_id, 'action': 'finish', 'request': request.model_dump()}
         with self.r.transaction() as db:
@@ -399,136 +456,138 @@ class SourceEditing:
                 or not draft.reason.strip()
             ):
                 fail('SCHEMA_INVALID', 'Correct the Tibetan and say why before finishing.')
-            text, pieces, _, _, base = self._compose(db, draft)
-            # A correction keeps the source's fixed-line segmentation choice for the passages still to be
-            # segmented.
-            fixed_lines = self.w.version(db, draft.base_text_version_id).preserve_source_lines
-            version, imported = self.projects.create_source_in(
-                db,
-                pasted(text, 'source_edit'),
-                draft.base_text_version_id,
-                draft.reason,
-                preserve_source_lines=fixed_lines,
-            )
-            source, source_revision = self.r.entity(
-                db, draft.working_source_edition_id, SourceEdition, 'source_edition'
-            )
-            if source.is_original:
-                fail('BOUNDARY_FROZEN', 'The original source edition cannot advance.')
-            source.active_text_version_id, source.name = version.text_version_id, draft.name
-            self.r.put_entity(
-                db, source.source_edition_id, 'source_edition', source, source_revision, draft.project_id
-            )
-            draft_ref = self.r.reference(
-                db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0]
-            )
-            provenance = self.r.artifact(
-                db,
-                {
-                    'schema_version': 1,
-                    'actor': editor_actor(),
-                    'source_draft_ref': draft_ref,
-                    'reason': draft.reason,
-                },
-            )
-            segments, parts = _partition(version, pieces)
-            if draft.base_manifest_ref is not None or any(p.split_offsets for p in draft.passages):
-                self.w.freeze(
-                    db,
-                    Manifest(
-                        text_version_id=version.text_version_id,
-                        source_sha256=version.source_sha256,
-                        segmentation_profile_ref=self.w.segmentation_ref,
-                        provenance_ref=provenance,
-                        segments=segments,
-                        source_parts=parts,
-                        created_at=now(),
-                    ),
-                )
-            lineage = {
-                'schema_version': 1,
-                'parent_text_version_id': draft.base_text_version_id,
-                'child_text_version_id': version.text_version_id,
-                'source_draft_ref': draft_ref,
-                'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [],
-                'actor': editor_actor(),
-                'created_at': now(),
-            }
-            lineage_ref = self.r.artifact(db, SourceLineage.model_validate(lineage))
-            self.r.save_setting(
-                db, version.text_version_id, 'source_lineage', {'lineage_ref': lineage_ref}, 0
-            )
-            editions, carried = [], []
-            for parent in self.r.entities(db, 'translation_edition', draft.project_id):
-                if (
-                    parent['source_edition_id'] == draft.parent_source_edition_id
-                    and parent['text_version_id'] == draft.base_text_version_id
-                    and not parent['archived']
-                ):
-                    edition = self.projects.add_edition_in(
-                        db,
-                        draft.project_id,
-                        EditionCreate(
-                            name=parent['name'],
-                            language=parent['target_language'],
-                            purpose=parent['purpose'],
-                            source_edition_id=source.source_edition_id,
-                            text_version_id=version.text_version_id,
-                            parent_edition_id=parent['translation_edition_id'],
-                        ),
-                    )
-                    self.projects.copy_edition_policies(
-                        db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id
-                    )
-                    editions.append(edition)
-                    # Unchanged passages keep their English; only changed or unproven ones are translated
-                    # again.
-                    if self.carry_forward is not None and lineage['entries']:
-                        carried.append(
-                            self.carry_forward.apply(
-                                db,
-                                parent['translation_edition_id'],
-                                edition.translation_edition_id,
-                                lineage_ref,
-                                request.operation_id,
-                            )
-                        )
-            project, pv = self.r.entity(db, draft.project_id, Project, 'project')
-            project.selected_source_edition_id, project.updated_at = source.source_edition_id, now()
-            self.r.put_entity(db, project.project_id, 'project', project, pv, project.project_id)
-            draft.state, draft.result_text_version_id, draft.updated_at = (
-                'completed',
-                version.text_version_id,
-                now(),
-            )
-            self.r.put_entity(db, draft_id, 'source_draft', draft, revision, draft.project_id)
-            self.w.audit(
-                db,
-                source.source_edition_id,
-                'source.checkpoint',
-                {
-                    'source_draft_id': draft_id,
-                    'parent_text_version_id': draft.base_text_version_id,
-                    'text_version_id': version.text_version_id,
-                    'lineage_ref': lineage_ref,
-                    'import_id': imported.import_id,
-                    'reason': draft.reason,
-                },
-            )
-            result = {
-                'source_edition': source.model_dump(),
-                'editions': [e.model_dump() for e in editions],
-                'lineage_ref': lineage_ref,
-                'carry_forward': carried,
-                'job_id': self.projects.enqueue_processing_in(
-                    db,
-                    draft.project_id,
-                    source.source_edition_id,
-                    [e.translation_edition_id for e in editions],
-                ),
-            }
+            result = self._finish_in(db, draft, revision, request.operation_id)
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
+
+    def _finish_in(self, db, draft, revision, operation_id, *, preserve_wording=False):
+        draft_id = draft.source_draft_id
+        text, pieces, _, _, base = self._compose(db, draft, preserve_boundaries=preserve_wording)
+        previous = self.w.version(db, draft.base_text_version_id)
+        version, imported = self.projects.create_source_in(
+            db,
+            pasted(text, 'source_edit'),
+            draft.base_text_version_id,
+            draft.reason,
+            preserve_source_lines=previous.preserve_source_lines,
+            golden_edition_ref=previous.golden_edition_ref if text == previous.source_text else None,
+        )
+        source, source_revision = self.r.entity(
+            db, draft.working_source_edition_id, SourceEdition, 'source_edition'
+        )
+        if source.is_original:
+            fail('BOUNDARY_FROZEN', 'The original source edition cannot advance.')
+        source.active_text_version_id, source.name = version.text_version_id, draft.name
+        self.r.put_entity(
+            db, source.source_edition_id, 'source_edition', source, source_revision, draft.project_id
+        )
+        draft_ref = self.r.reference(
+            db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0]
+        )
+        provenance = self.r.artifact(
+            db,
+            {
+                'schema_version': 1,
+                'actor': editor_actor(),
+                'source_draft_ref': draft_ref,
+                'reason': draft.reason,
+            },
+        )
+        segments, parts = _partition(version, pieces)
+        if draft.base_manifest_ref is not None or any(p.split_offsets for p in draft.passages):
+            self.w.freeze(
+                db,
+                Manifest(
+                    text_version_id=version.text_version_id,
+                    source_sha256=version.source_sha256,
+                    segmentation_profile_ref=self.w.segmentation_ref,
+                    provenance_ref=provenance,
+                    segments=segments,
+                    source_parts=parts,
+                    created_at=now(),
+                ),
+            )
+        lineage = {
+            'schema_version': 1,
+            'parent_text_version_id': draft.base_text_version_id,
+            'child_text_version_id': version.text_version_id,
+            'source_draft_ref': draft_ref,
+            'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [],
+            'actor': editor_actor(),
+            'created_at': now(),
+        }
+        lineage_ref = self.r.artifact(db, SourceLineage.model_validate(lineage))
+        self.r.save_setting(db, version.text_version_id, 'source_lineage', {'lineage_ref': lineage_ref}, 0)
+        editions, carried = [], []
+        for parent in self.r.entities(db, 'translation_edition', draft.project_id):
+            if (
+                parent['source_edition_id'] == draft.parent_source_edition_id
+                and parent['text_version_id'] == draft.base_text_version_id
+                and not parent['archived']
+            ):
+                edition = self.projects.add_edition_in(
+                    db,
+                    draft.project_id,
+                    EditionCreate(
+                        name=parent['name'],
+                        language=parent['target_language'],
+                        purpose=parent['purpose'],
+                        source_edition_id=source.source_edition_id,
+                        text_version_id=version.text_version_id,
+                        parent_edition_id=parent['translation_edition_id'],
+                    ),
+                )
+                self.projects.copy_edition_policies(
+                    db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id
+                )
+                editions.append(edition)
+                # Unchanged passages keep their English; only changed or unproven ones are translated
+                # again.
+                if self.carry_forward is not None and lineage['entries']:
+                    carried.append(
+                        self.carry_forward.apply(
+                            db,
+                            parent['translation_edition_id'],
+                            edition.translation_edition_id,
+                            lineage_ref,
+                            operation_id,
+                            preserve_wording=preserve_wording,
+                        )
+                    )
+        project, pv = self.r.entity(db, draft.project_id, Project, 'project')
+        project.selected_source_edition_id, project.updated_at = source.source_edition_id, now()
+        self.r.put_entity(db, project.project_id, 'project', project, pv, project.project_id)
+        draft.state, draft.result_text_version_id, draft.updated_at = (
+            'completed',
+            version.text_version_id,
+            now(),
+        )
+        self.r.put_entity(db, draft_id, 'source_draft', draft, revision, draft.project_id)
+        self.w.audit(
+            db,
+            source.source_edition_id,
+            'source.checkpoint',
+            {
+                'source_draft_id': draft_id,
+                'parent_text_version_id': draft.base_text_version_id,
+                'text_version_id': version.text_version_id,
+                'lineage_ref': lineage_ref,
+                'import_id': imported.import_id,
+                'reason': draft.reason,
+            },
+        )
+        return {
+            'source_edition': source.model_dump(),
+            'editions': [e.model_dump() for e in editions],
+            'lineage_ref': lineage_ref,
+            'carry_forward': carried,
+            'job_id': self.projects.enqueue_processing_in(
+                db,
+                draft.project_id,
+                source.source_edition_id,
+                [e.translation_edition_id for e in editions],
+            ),
+        }
 
     def abandon(self, draft_id, request: SourceDraftAction):
         payload = {'draft_id': draft_id, 'action': 'abandon', 'request': request.model_dump()}
