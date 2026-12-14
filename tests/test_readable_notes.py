@@ -120,7 +120,8 @@ def test_readable_first_draft_can_use_word_grouping_prepared_after_autosave(libr
     client, services, _, _, _ = library
     tibetan = 'བོད་ ཡིག།'
     project = services.projects.create(
-        ProjectCreate(title='First draft', text=tibetan, auto_process=False), 'first-project'
+        ProjectCreate(title='First draft', word_matching=True, text=tibetan, auto_process=False),
+        'first-project',
     )
     readable = project['editions'][0]['translation_edition_id']
     version = project['source_edition']['active_text_version_id']

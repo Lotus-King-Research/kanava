@@ -1,4 +1,4 @@
-import {api, ApiError, button, el, field, report} from './client';
+import {api, ApiError, button, editorTiming, el, field, report} from './client';
 import {readingDifferences} from './golden_diff';
 import {clearDraft, draftReason, keepDraft, readingDraft} from './golden_drafts';
 import {motion} from './motion';
@@ -479,6 +479,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     const previous = site.decision,
       chosen = pick,
       why = departing() && pick !== 0 ? reasonText() : '';
+    const timing = editorTiming('reading');
     saving = true;
     sync();
     let next: P;
@@ -490,6 +491,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
         reading: chosen,
         reason: why
       });
+      timing('save');
     } catch (error) {
       if (!conflict(error) || ended) throw error;
       notify('The edition changed meanwhile. Here is this variant as it is now.', false);
@@ -511,6 +513,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     notify((chosen === site.reading ? 'Kept ' : 'Recorded ') + (text || 'the omission'), !!last);
     remember(site.variant_id);
     await load('?after=' + site.variant_id);
+    timing('advance');
   }
 
   /** Skip keeps any pick made here as a draft: it comes back with the card. */

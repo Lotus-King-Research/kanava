@@ -411,10 +411,27 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     }).observe(node, {childList: true});
   });
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => (release = resolve));
+  const advance = (url: URL) => url.pathname === path + '/text' && url.searchParams.has('advance');
+  let failNext = false;
+  await page.route(advance, async route => {
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'Next variant unavailable.'}});
+    }
+    await delayed;
+    await route.continue();
+  });
   await expect(record).toHaveText('Use this reading');
   await record.click();
   const savedReading = await (await saved).json();
   expect(savedReading.decision_count).toBe(3);
+  await expect(record).toHaveText('Recorded');
+  await expect(record).toBeDisabled();
+  await expect(inspector.getByText('Not recorded yet', {exact: true})).toBeHidden();
+  expect(await page.evaluate(() => performance.getEntriesByName('kanava.reading.save').length)).toBe(1);
+  release();
   // Advance skips a recorded variant on this page and another on the destination page.
   await expect(folio).toHaveText('Page 3 of 3');
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
@@ -444,12 +461,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await place.locator(`.golden-mark[data-variant="${laterSite.variant_id}"]`).click();
   await expect(nextVariant).toBeDisabled();
   const finished = inspector.getByText('All readings in this view are recorded.', {exact: true});
-  await page.route(
-    url =>
-      url.pathname === path + '/text' && url.searchParams.get('variant_id') === String(insertSite.variant_id),
-    route => route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'Next variant unavailable.'}}),
-    {times: 1}
-  );
+  failNext = true;
   await expect(record).toHaveText('Keep this reading');
   await record.click();
   await expect(page.getByText('Next variant unavailable.')).toBeVisible();
@@ -481,6 +493,26 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
   await expect(finished).toBeVisible();
   await expect(readingHeading).toHaveText(heading(insertSite));
+  // A slow acknowledgement must leave the next edit in place and prevent a duplicate write.
+  const reasonInput = inspector.getByLabel('Editorial reason');
+  await reasonInput.fill('First reason');
+  const pending = new Promise<void>(resolve => (release = resolve));
+  await page.route(
+    path + '/reading',
+    async route => {
+      await pending;
+      await route.continue();
+    },
+    {times: 1}
+  );
+  await record.click();
+  await expect(record).toHaveText('Recording…');
+  await reasonInput.fill('Newer reason');
+  await expect(record).toBeDisabled();
+  release();
+  await expect(record).toBeEnabled();
+  await expect(record).toHaveText('Update reason');
+  await expect(reasonInput).toHaveValue('Newer reason');
   await page.reload();
   await expect(reader).toContainText(addition);
   await returnToLibrary();

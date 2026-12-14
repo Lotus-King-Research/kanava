@@ -396,6 +396,7 @@ HUMAN_CALLERS = {
 }
 
 OWNER_EXCEPTIONS = {
+    ('POST', '/api/account/editor-timing'): 'Browser timing in the hosted access log only.',
     ('GET', '/api/account/recovery'): "Recovery of the browser's account workspace.",
     ('PUT', '/api/account/recovery'): "Recovery of the browser's account workspace.",
     ('GET', '/api/health'): 'Service health check.',

@@ -1,4 +1,4 @@
-import {api, notify, notifyUndo, operation} from './client';
+import {api, editorTiming, notify, notifyUndo, operation} from './client';
 import type {DraftSession} from './drafts';
 import {passageLabel} from './labels';
 import {cap, counted, spell, type PassageSummary} from './passage_conversation';
@@ -48,7 +48,7 @@ export class PassageReady {
   async mark(id: number, advance = true, approval?: DraftApproval) {
     const eid = this.host.edition();
     if (!eid) return;
-    await this.flight(id, eid, () => this.once(id, eid, advance, false, approval));
+    await this.flight(id, eid, () => this.once(id, eid, advance, editorTiming('ready'), false, approval));
   }
   private async flight(id: number, eid: string, work: () => Promise<void>) {
     const key = `${eid}:${id}`;
@@ -67,16 +67,34 @@ export class PassageReady {
     id: number,
     eid: string,
     advance: boolean,
+    timing: ReturnType<typeof editorTiming>,
     accepted = false,
     approval?: DraftApproval
   ): Promise<void> {
     const host = this.host;
     if (host.edition() !== eid) return;
+    const seen = host.active() === id ? host.state() : null;
     await host.flush();
     if (host.edition() !== eid) return;
-    await host.activate(id);
+    // The server compares both versions in the write. A saved Readable draft already on screen
+    // needs no extra round trip and cannot be replaced by a newer draft from another window.
+    const useSeen =
+      seen?.segment.segment_id === id &&
+      seen.accept_on_ready &&
+      seen.draft &&
+      seen.draft.sequence === host.session(id)?.sequence;
+    if (!useSeen) await host.activate(id);
     if (host.edition() !== eid || host.active() !== id) return;
-    const state = host.state()!;
+    const state = useSeen ? seen : host.state();
+    if (!state || state.segment.segment_id !== id) return;
+    if (!approval && !accepted && state.accept_on_ready && state.draft) {
+      // Accept the exact locally saved Readable draft in the same transaction as Ready. An edit
+      // from another window between flush and activate must never become our approval.
+      const session = host.session(id);
+      if (!session || session.conflicted || session.dirty || session.composing)
+        throw new Error('The Readable draft changed. Review the current draft before marking Ready.');
+      approval = {sequence: session.sequence, revision: session.revision, alignment_request_id: null};
+    }
     if (
       approval &&
       (approval.sequence !== state.draft?.sequence || approval.revision !== (state.head?.revision ?? 0))
@@ -86,7 +104,7 @@ export class PassageReady {
     const unlinked = !approval && !accepted && host.acceptsOnReady(state);
     const accept = async (): Promise<void> => {
       await this.acceptDraft(id, eid);
-      return this.once(id, eid, advance, true);
+      return this.once(id, eid, advance, timing, true);
     };
     if (!state.head && !approval) {
       if (unlinked) return accept();
@@ -110,6 +128,7 @@ export class PassageReady {
       if (unlinked && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept();
       throw error;
     }
+    timing('save');
     if (result.pair && result.draft && host.edition() === eid) {
       const session = host.session(id);
       if (session && session.sequence < result.draft.sequence) session.replace(result.draft, result.pair);
@@ -123,6 +142,7 @@ export class PassageReady {
       result.kept ?? 0,
       result.revision ?? state.head!.revision
     );
+    if (target && advance) timing('advance');
   }
   private async done(
     id: number,

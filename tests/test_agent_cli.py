@@ -204,7 +204,7 @@ def test_fully_automatic_project_creation_and_retry(native_cli, capsys, command,
         "auto_fix": True,
         "final_edit": True,
         "prepare_signoff": False,
-        "word_matching": True,
+        "word_matching": False,
     }
     assert detail["project"]["auto_fix"] == {"enabled": True, "rounds": rounds}
     assert agent_cli.main(args) == 0
@@ -1137,7 +1137,7 @@ def test_wait_zero_budget_does_not_issue_an_expired_request(monkeypatch, capsys)
 @pytest.fixture
 def reviewed_cli(native_cli, capsys):
     services, policy = native_cli
-    assert agent_cli.main(translate(policy)) == 0
+    assert agent_cli.main([*translate(policy), '--word-matching']) == 0
     project = json.loads(capsys.readouterr().out)
     services.pipeline.cli = FixtureCli(services)
     assert services.pipeline.run_next()

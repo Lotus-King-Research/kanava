@@ -6,6 +6,7 @@ import {
   button,
   dialog,
   dialogActions,
+  editorTiming,
   el,
   field,
   input,
@@ -144,6 +145,7 @@ interface Variant {
 }
 /** One fixed page of the edition: it keeps its number and contents while the edition's readings stay the same. */
 interface TextWindow {
+  next_variant_id?: number | null;
   text: string;
   start: number;
   next_offset: number | null;
@@ -1418,7 +1420,8 @@ export function prepareGoldenEdition(
     let variant: Variant | undefined,
       preview: number | null = null,
       reasonDraft = '';
-    let stepping = false,
+    let savingReading = false,
+      stepping = false,
       turning = false,
       queuedTurns = 0,
       viewComplete = false;
@@ -2401,12 +2404,9 @@ export function prepareGoldenEdition(
       if (line.top < top) scroll.scrollTop += line.top - top;
       else if (line.bottom > bottom) scroll.scrollTop += line.bottom - bottom;
     }
-    function nearest(window: TextWindow, from: number, step: -1 | 1, undecidedOnly = false) {
+    function nearest(window: TextWindow, from: number, step: -1 | 1) {
       const entries = step === 1 ? window.variants : [...window.variants].reverse();
-      return entries.find(
-        site =>
-          (site.variant_id - from) * step > 0 && (!undecidedOnly || site.decision === null) && visible(site)
-      );
+      return entries.find(site => (site.variant_id - from) * step > 0 && visible(site));
     }
     function edge(window: TextWindow, step: -1 | 1) {
       return (step === 1 ? window.variants.at(-1) : window.variants[0])?.variant_id;
@@ -2519,33 +2519,17 @@ export function prepareGoldenEdition(
       for (const offset of [window.next_offset, window.previous_offset])
         if (offset !== null) pageAt(offset).catch(() => undefined);
     }
-    async function findVariant(
-      origin: TextWindow,
-      from: number,
-      step: -1 | 1,
-      afterRecording: boolean,
-      currentSearch: () => boolean
-    ) {
-      const nearby = nearest(origin, from, step, afterRecording);
+    async function findVariant(origin: TextWindow, from: number, step: -1 | 1, currentSearch: () => boolean) {
+      const nearby = nearest(origin, from, step);
       if (nearby) return {window: origin, site: nearby};
-      let boundary = edge(origin, step),
-        wrapped = false;
+      let boundary = edge(origin, step);
       if (boundary === undefined) return;
-      while (true) {
-        if (!inEdition(boundary + step)) {
-          if (!afterRecording || wrapped) return;
-          boundary = 0;
-          wrapped = true;
-        }
+      while (inEdition(boundary + step)) {
         const anchor: number = boundary + step;
-        if (wrapped && anchor >= from) return;
-        const window =
-          wrapped && origin.variants[0]?.variant_id === anchor
-            ? origin
-            : await api<TextWindow>(route() + '/text?variant_id=' + anchor);
+        const window = await api<TextWindow>(route() + '/text?variant_id=' + anchor);
         if (!currentSearch()) return;
-        const target = nearest(window, boundary, step, afterRecording);
-        if (target && (!wrapped || target.variant_id < from)) return {window, site: target};
+        const target = nearest(window, boundary, step);
+        if (target) return {window, site: target};
         // A clipped window can omit its anchor. Always advance at least one site.
         const last = edge(window, step) ?? anchor;
         boundary = (last - anchor) * step < 0 ? anchor : last;
@@ -2565,7 +2549,7 @@ export function prepareGoldenEdition(
       stepping = true;
       syncVariantNavigation();
       try {
-        const target = await findVariant(page, from, step, false, currentSearch);
+        const target = await findVariant(page, from, step, currentSearch);
         if (!currentSearch()) return;
         if (!target) {
           exhausted.add(step);
@@ -3087,11 +3071,21 @@ export function prepareGoldenEdition(
       const record = button(
         'Record reading',
         async () => {
+          if (savingReading) return;
           const open = sheetOpen,
+            sentDraft = JSON.stringify(readingDraft(current.preparation_id, site)),
             focused = footer.contains(document.activeElement);
           const stillHere = () =>
-            !ended && !stepping && !turning && variant?.variant_id === site.variant_id && sheetOpen === open;
+            !ended &&
+            !stepping &&
+            !turning &&
+            recordAction === record &&
+            variant?.variant_id === site.variant_id &&
+            sheetOpen === open;
+          const timing = editorTiming('reading');
+          savingReading = true;
           record.disabled = true;
+          record.textContent = 'Recording…';
           try {
             draft = await api<Preparation>(route() + '/reading', 'PUT', {
               expected_version: current.entity_version,
@@ -3099,13 +3093,24 @@ export function prepareGoldenEdition(
               reading,
               reason: reasonDraft
             });
-            // Recorded: the draft has become the edition's reading.
+          } catch (error) {
+            savingReading = false;
+            if (recordAction === record) syncRecord();
+            else if (!ended && variant && !adding) updateDecision(variant);
+            throw error;
+          }
+          savingReading = false;
+          // Confirmation belongs to the write. Finding the next reading can take longer or fail.
+          timing('save');
+          const unchanged = sentDraft === JSON.stringify(readingDraft(current.preparation_id, site));
+          if (unchanged) {
+            record.textContent = 'Recorded';
+            unsaved.hidden = true;
             clearDraft(current.preparation_id, site);
             if (variant?.variant_id === site.variant_id) preview = null;
-            await draw(stillHere() ? {id: site.variant_id, focus: focused} : undefined);
-          } finally {
-            syncRecord();
           }
+          await draw(unchanged && stillHere() ? {id: site.variant_id, focus: focused} : undefined);
+          timing('advance');
         },
         'primary golden-record'
       );
@@ -3130,7 +3135,8 @@ export function prepareGoldenEdition(
         record.textContent = label;
         record.classList.toggle('primary', label !== 'Recorded');
         record.classList.toggle('quiet', label === 'Recorded');
-        record.disabled = (reading !== 0 && current.strategy === 'faithful') || label === 'Recorded';
+        record.disabled =
+          savingReading || (reading !== 0 && current.strategy === 'faithful') || label === 'Recorded';
         const pending = preview !== null || pendingChange(site, readingDraft(current.preparation_id, site));
         unsaved.hidden = !pending;
       };
@@ -3201,52 +3207,45 @@ export function prepareGoldenEdition(
         const wasOpen = sheetOpen,
           hiddenBefore = JSON.stringify([...hidden]);
         const stillCurrent = () => ticket === generation && offset === asked && !disposed && !ended;
-        const window = await api<TextWindow>(
-          route() + '/text?' + (anchor === null ? 'offset=' + offset : 'variant_id=' + anchor)
+        const query = new URLSearchParams(
+          anchor === null ? {offset: String(offset)} : {variant_id: String(anchor)}
         );
+        if (recorded) {
+          query.set('advance', 'true');
+          for (const id of hidden) query.append('hidden', id);
+        }
+        let window: TextWindow;
+        try {
+          window = await api<TextWindow>(route() + '/text?' + query);
+        } catch (error) {
+          if (!recorded) throw error;
+          if (!stillCurrent()) return;
+          // The reading is safe. Stay on it if navigation failed, without resending the write.
+          report(error);
+          window = await api<TextWindow>(route() + '/text?variant_id=' + recorded.id);
+        }
         // A page turned meanwhile wins: a refresh asked for the page that was left never brings the reader back to it.
         if (!stillCurrent()) return;
         if (recorded) {
-          const currentSearch = () =>
-            stillCurrent() &&
-            !turning &&
-            sheetOpen === wasOpen &&
-            variant?.variant_id === recorded.id &&
-            JSON.stringify([...hidden]) === hiddenBefore;
-          if (!currentSearch()) {
+          if (
+            turning ||
+            sheetOpen !== wasOpen ||
+            variant?.variant_id !== recorded.id ||
+            adding ||
+            readingDraft(current.preparation_id, variant) ||
+            JSON.stringify([...hidden]) !== hiddenBefore
+          ) {
             await draw();
             return;
           }
-          stepping = true;
-          syncVariantNavigation();
-          try {
-            // Hold the original canvas and inspector until the saved text's destination is known.
-            const target =
-              latest.decision_count < latest.variant_count
-                ? await findVariant(window, recorded.id, 1, true, currentSearch).catch(error => {
-                    queuedTurns = 0;
-                    if (currentSearch()) report(error);
-                    return null;
-                  })
-                : undefined;
-            if (!currentSearch()) {
-              if (stillCurrent()) await draw();
-              return;
-            }
-            const destination = target?.window ?? window;
-            const top = destination.start === asked ? scroll.scrollTop : 0;
-            viewComplete = target === undefined;
-            jumpTo = null;
-            showPage(destination, target?.site.variant_id ?? recorded.id, false);
-            scroll.scrollTop = top;
-            revealVariant();
-            if (recorded.focus && document.activeElement === document.body)
-              readings.querySelector<HTMLElement>('[aria-checked=true]')?.focus({preventScroll: true});
-          } finally {
-            stepping = false;
-            if (!ended) syncVariantNavigation();
-            void queued().catch(report);
-          }
+          const top = window.start === asked ? scroll.scrollTop : 0;
+          viewComplete = window.next_variant_id === null;
+          jumpTo = null;
+          showPage(window, window.next_variant_id ?? recorded.id, false);
+          scroll.scrollTop = top;
+          revealVariant();
+          if (recorded.focus && document.activeElement === document.body)
+            readings.querySelector<HTMLElement>('[aria-checked=true]')?.focus({preventScroll: true});
           return;
         }
         jumpTo = null;

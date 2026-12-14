@@ -35,11 +35,15 @@ def discussion_target(segments, positions, start, end):
 
 
 def discussion_notes(repo, db, edition_id, discussion):
+    # Bind the project and source too, so annotation_pair seeks just this passage. The discussion
+    # edition still identifies the base after handoff, even when it has since been archived.
     rows = db.execute(
-        """SELECT record_id FROM entities WHERE kind='annotation'
-        AND json_extract(data,'$.translation_edition_id')=? AND json_extract(data,'$.segment_id')=?
-        AND json_extract(data,'$.anchor_side')='source' AND json_extract(data,'$.start')=?
-        AND json_extract(data,'$.end')=? ORDER BY updated_at,id""",
+        """SELECT n.record_id FROM entities e JOIN entities n ON n.project_id=e.project_id
+        AND json_extract(n.data,'$.text_version_id')=json_extract(e.data,'$.text_version_id')
+        WHERE e.id=? AND n.kind='annotation' AND json_extract(n.data,'$.segment_id')=?
+        AND json_extract(n.data,'$.translation_edition_id')=e.id
+        AND json_extract(n.data,'$.anchor_side')='source' AND json_extract(n.data,'$.start')=?
+        AND json_extract(n.data,'$.end')=? ORDER BY n.updated_at,n.id""",
         (edition_id, discussion["segment_id"], discussion["start"], discussion["end"]),
     )
     notes = []

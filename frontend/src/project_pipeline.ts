@@ -146,6 +146,10 @@ export function wordMatchingControl(
   sync();
   return {
     section,
+    setDefault(value: boolean) {
+      on = value;
+      sync();
+    },
     get enabled() {
       return on;
     }

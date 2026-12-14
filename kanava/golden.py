@@ -245,6 +245,21 @@ def _variant_state(variant_id: int, decision, readings, issues: dict[int, str]) 
     }
 
 
+def _next_undecided(mapped, decisions, after, hidden):
+    """Walk once in text order, wrapping at the end. An open omission has no printed words,
+    so it only has a mark when a visible witness or an editor offers another reading."""
+    for step in range(1, len(mapped)):
+        site = mapped[(after - 1 + step) % len(mapped)]
+        if site["site"] in decisions:
+            continue
+        if site["start"] != site["end"] or any(
+            reading.get("added") or any(a["witness_id"] not in hidden for a in reading["attestations"])
+            for reading in site["readings"][1:]
+        ):
+            return site["variant_id"]
+    return None
+
+
 def _name(site) -> str:
     """A variant as a sentence names it: variant 12, or emendation E2."""
     return ("emendation " if site["label"].startswith("E") else "variant ") + site["label"]
@@ -891,7 +906,7 @@ class GoldenEditions:
             if variant["site"] in decisions
         }
 
-    def window(self, draft_id, offset=0, variant_id=None, page=None, label=None):
+    def window(self, draft_id, offset=0, variant_id=None, page=None, label=None, *, advance=False, hidden=()):
         with self.r.connection() as db:
             draft, _ = self.r.entity(db, draft_id, kind=KIND)
             if not draft["collation_ref"]:
@@ -902,9 +917,16 @@ class GoldenEditions:
             text, mapped = edition_text(base_text, variants, self._decided(draft, variants))
             if label is not None:
                 variant_id = _place(mapped, label)
+            if advance and (variant_id is None or page is not None):
+                fail("SCHEMA_INVALID", "Advance from a variant, without a page number.")
+            destination = {}
             if variant_id is not None:
                 if not 1 <= variant_id <= len(mapped):
                     fail("VARIANT_NOT_FOUND", "That variant is unavailable.", 404)
+                if advance:
+                    following = _next_undecided(mapped, draft["decisions"], variant_id, set(hidden))
+                    destination = {"next_variant_id": following}
+                    variant_id = following or variant_id
                 offset = mapped[variant_id - 1]["start"]
             if not 0 <= offset <= len(text):
                 fail("SCHEMA_INVALID", "The source window is outside the edition.")
@@ -948,6 +970,7 @@ class GoldenEditions:
                 readings=[r["added"] for variant in selected for r in variant["readings"] if "added" in r],
             )
             return {
+                **destination,
                 "text": text[start:end],
                 "start": start,
                 "next_offset": end if end < len(text) else None,

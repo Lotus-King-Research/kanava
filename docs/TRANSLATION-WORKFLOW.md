@@ -114,11 +114,11 @@ Technical retries of a failed model call are separate from the round limit.
 
 ## Word matching
 
-Word matching links each English word to the Tibetan words it translates. It is a project setting: on by default, and on for every existing project.
+Word matching links each English word to the Tibetan words it translates. New projects start with it off for Readable alone and on when you include a Word translation. You can choose either setting independently. Existing projects keep their setting.
 
 | | App | API | CLI |
 | --- | --- | --- | --- |
-| At setup | New project → **Word matching** (beside Include Word translation) | `POST /api/projects` with `word_matching: false` | `kanava agent translate … --no-word-matching` (or `prepare`) |
+| At setup | New project → **Word matching** | `POST /api/projects` with `word_matching` set to `true` or `false` | `kanava agent translate` or `prepare` with `--word-matching` or `--no-word-matching` |
 | Later | Settings › Project › Processing → **Word matching** | `PATCH /api/projects/{id}/pipeline` `{operation_id, stage: "word_matching", enabled}` | `kanava agent pipeline PROJECT --set word_matching off --operation-id ID` (`on` to switch back) |
 
 It is not an automation stage: **Fully automatic** leaves it alone. `GET /api/projects/{id}/pipeline` reports it with the stages. The project record stores it only when off, so existing project records are unchanged.
@@ -127,7 +127,7 @@ When it is off:
 
 - **Accepting.** A passage is accepted without word links. Links that validate are kept; any others are dropped, and none are required. A passage without its word grouping gets it locally when accepted. The accepted change records `word_matching: off`.
 - **Drafts.** A saved draft is complete without links, so no passage shows *alignment needs review*. Saved manual links remain available while you work on the mapping.
-- **Ready.** Only a person grants Ready. An agent may reopen a passage and History credits Agent. In the app, **Mark Ready** on an edited passage first accepts the edit.
+- **Ready.** Only a person grants Ready. An agent may reopen a passage and History credits Agent. **Mark Ready** accepts an edited Readable draft and records Ready together, provided the draft and revision still match.
 - **Translation.** The model is told to return no word links. Its response can still be accepted without links if the setting changes during the call.
 - **Word linking.** Nothing is queued automatically. Waiting automatic requests finish without a model call. An editor can still ask for links on one passage.
 - **Imported English.** Accepted as it stands, without any model call. An active run uses the current setting for the remaining passages ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).

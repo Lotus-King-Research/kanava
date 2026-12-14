@@ -178,7 +178,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await expect(form.getByRole('switch')).toHaveText(names);
   await expect(dialog.getByRole('switch', {name: 'Word matching', exact: true})).toHaveAttribute(
     'aria-checked',
-    'true'
+    'false'
   );
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
   const limit = form.getByLabel('Auto-fix rounds', {exact: true});
@@ -203,7 +203,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await limit.selectOption('5');
   await expect(dialog.getByRole('switch', {name: 'Word matching', exact: true})).toHaveAttribute(
     'aria-checked',
-    'true'
+    'false'
   );
   await dialog.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
   const created = page.waitForResponse(

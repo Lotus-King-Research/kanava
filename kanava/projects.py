@@ -19,7 +19,7 @@ from .contracts import (
     TranslationEdition,
 )
 from .domain import Workspace
-from .errors import fail
+from .errors import KanavaError, fail
 from .imports import EXTRACTOR_PROFILE, Imported, fetch_lotsawa, pasted
 from .integrity import digest, json_bytes, materialize_segments, tokens_from_chunks
 from .source_tokenization import retain_profile, word_chunks
@@ -248,14 +248,29 @@ class Projects:
     ) -> dict:
         from .dictionary_access import KEY, require_user, validate
 
-        payload = (
-            request
-            if golden_preparation_id is None
-            else {
-                'request': request.model_dump(),
-                'golden_preparation_id': golden_preparation_id,
-            }
-        )
+        # Receipts have always omitted matching when enabled. Keep explicit opt-ins on the wire.
+        def receipt(matching):
+            data = request.model_dump(exclude={"word_matching"} if matching else set())
+            if golden_preparation_id is None:
+                return data
+            return {"request": data, "golden_preparation_id": golden_preparation_id}
+
+        payload = receipt(request.word_matching)
+
+        def replay(connection):
+            try:
+                return self.r.operation(connection, operation_id, payload)
+            except KanavaError as exc:
+                # Before the Readable-only default changed, an omitted switch meant on. Only an
+                # omitted switch may replay that exact older input, never an explicit change.
+                if (
+                    exc.code != "IDEMPOTENCY_CONFLICT"
+                    or request.word_matching
+                    or "word_matching" in request.model_fields_set
+                ):
+                    raise
+                return self.r.operation(connection, operation_id, receipt(True))
+
         if request.reference_dictionaries:
             require_user()
         if (request.text is None) == (request.url is None):
@@ -264,13 +279,13 @@ class Projects:
             fail("SCHEMA_INVALID", "Keeping source line breaks requires pasted text.")
         # Exact retries return the original result before making another network request.
         with self.r.connection() if db is None else nullcontext(db) as read_db:
-            previous = self.r.operation(read_db, operation_id, payload)
+            previous = replay(read_db)
             if previous is not None and finish_setup is None:
                 return previous
         if previous is None and imported is None:
             imported = fetch_lotsawa(request.url) if request.url is not None else pasted(request.text)
         with self.r.transaction() if db is None else nullcontext(db) as db:
-            previous = self.r.operation(db, operation_id, payload)
+            previous = replay(db)
             if previous is not None:
                 return finish_setup(db, previous) if finish_setup else previous
             version, import_record = self.create_source_in(

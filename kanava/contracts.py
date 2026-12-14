@@ -652,8 +652,10 @@ class ProjectCreate(Model):
     preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
     # Omit the default so existing operation IDs can replay their original import.
     include_word_translation: bool = Field(default=False, exclude_if=lambda value: value is False)
-    # Link every translation word to its source words. Omitted when on, so existing receipts replay.
-    word_matching: bool = Field(default=True, exclude_if=lambda value: value is True)
+    word_matching: bool = Field(
+        default_factory=lambda data: data["include_word_translation"],
+        description="Defaults to on with a Word translation and off for Readable alone.",
+    )
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)

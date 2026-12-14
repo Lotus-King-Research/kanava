@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import Request
+from fastapi import Query, Request
 from pydantic import BaseModel, Field, ValidationError
 
 from ..backups import audit_database
@@ -33,6 +33,16 @@ class RecoverySnapshot(BaseModel):
 
 
 def register_account_routes(app, root, accounts, library, authenticated):
+    @app.post('/api/account/editor-timing', status_code=204)
+    async def editor_timing(
+        request: Request,
+        action: Literal['ready', 'reading'],
+        phase: Literal['save', 'advance'],
+        ms: int = Query(ge=1000),
+    ):
+        # Slow client timings are visible in the access log. Never write them to the library.
+        authenticated(request, session_only=True)
+
     @app.put('/api/account/library')
     async def select_library(request: Request):
         account = authenticated(request)

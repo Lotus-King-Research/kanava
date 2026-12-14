@@ -17,6 +17,16 @@ test('Word matching is chosen at project setup and switched in Settings', async 
     'Prepare for sign-off',
     'Word matching'
   ]);
+  await expect(words).toHaveAttribute('aria-checked', 'false');
+  const include = form.getByRole('checkbox', {name: 'Include Word translation'});
+  await include.check();
+  await expect(words).toHaveAttribute('aria-checked', 'true');
+  await include.uncheck();
+  await expect(words).toHaveAttribute('aria-checked', 'false');
+  await words.click();
+  // An explicit choice survives changes in which editions to create.
+  await include.check();
+  await include.uncheck();
   await expect(words).toHaveAttribute('aria-checked', 'true');
   await expect(form.getByText(/^Links each English word to its Tibetan words\./)).toBeVisible();
   // Fully automatic switches the automation stages, never word matching.
@@ -131,7 +141,7 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
 }) => {
   const created = await page.request.post('/api/projects', {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
-    data: {title: 'Word matching first draft', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}
+    data: {title: 'Word matching first draft', text: 'བོད་ཡིག།', auto_process: false}
   });
   expect(created.ok(), await created.text()).toBeTruthy();
   const fixture = await created.json();
@@ -157,13 +167,17 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
   await expect(inspector.locator('.inspector-sentence')).toHaveText(
     'Mark Ready accepts this draft as its first revision.'
   );
-  const commit = page.waitForResponse(
-    r => r.request().method() === 'POST' && /\/segments\/1\/commit$/.test(r.url())
-  );
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/segments\/1\/(commit|ready)$/.test(request.url()))
+      writes.push(request.url().split('/').at(-1)!);
+  });
   await expect(ready).toBeEnabled();
   await ready.click();
-  const eid = /\/editions\/([^/]+)\/segments\/1\/commit$/.exec((await commit).url())![1];
+  const eid = fixture.editions[0].translation_edition_id;
   await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
+  expect(writes).toEqual(['ready']);
+  expect(await page.evaluate(() => performance.getEntriesByName('kanava.ready.save').length)).toBe(1);
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.revision).toBe(1);
   expect(state.head.target_text).toBe('Tibetan writing.');
@@ -192,9 +206,9 @@ test('With word matching off, Ready after accepting never undoes another window 
   await passage.fill('Tibetan writing.');
   const row = page.locator('.pair-row[data-segment="1"]');
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
-  // Another window marks the accepted revision Ready while this window's commit is answering.
+  // Another window marks the accepted revision Ready while the atomic save is answering.
   let eid = '';
-  await page.route(/\/segments\/1\/commit$/, async route => {
+  await page.route(/\/segments\/1\/ready$/, async route => {
     const response = await route.fetch();
     eid = /\/editions\/([^/]+)\//.exec(route.request().url())![1];
     const other = await page.request.post(`/api/editions/${eid}/segments/1/ready`, {
