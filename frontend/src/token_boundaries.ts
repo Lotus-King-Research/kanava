@@ -1,7 +1,8 @@
 import {recoveryStorage} from './account';
 import {button, clientId, el, input} from './client';
+import {renderSourceText} from './source_content';
 import {capture, readText, restoreSelection} from './text';
-import type {SegmentState} from './types';
+import type {SegmentState, SourceJoin} from './types';
 
 // Corrections describe offsets in the retained source, never a replacement text string.
 // The Tibetan line itself is the editing surface: Space splits the word at the caret,
@@ -35,6 +36,7 @@ export async function boundaryRecovery(passage: string, wanted: () => boolean = 
 export function wordBoundaries(
   source: HTMLElement,
   state: SegmentState,
+  joins: SourceJoin[] | undefined,
   key: string,
   save: (boundaries: number[], reason: string) => Promise<void>,
   closed: () => void
@@ -181,7 +183,11 @@ export function wordBoundaries(
     const selected = document.activeElement === source ? capture(source) : null,
       offsets = [0, ...cuts, chars.length];
     source.replaceChildren(
-      ...offsets.slice(1).map((end, i) => el('span', 'source-word', chars.slice(offsets[i], end).join('')))
+      ...offsets.slice(1).map((end, i) => {
+        const word = el('span', 'source-word');
+        renderSourceText(word, chars, joins, offsets[i], end);
+        return word;
+      })
     );
     if (selected) restoreSelection(source, selected);
     sync();
@@ -331,7 +337,7 @@ export function wordBoundaries(
       source.removeAttribute('aria-describedby');
       source.removeAttribute('aria-label');
       delete source.dataset.boundaries;
-      source.textContent = text;
+      renderSourceText(source, chars, joins);
     }
   };
 }

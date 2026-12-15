@@ -27,6 +27,7 @@
   .segment-number { width: 100%; min-height: 0; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--muted); font-size: var(--text-xs); }
   .segment-row.active .segment-number { color: var(--accent-text); }
   .source-text { align-self: start; margin-bottom: var(--bo-spacing); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .source-text .source-inline-join { white-space: normal; }
   .source-object-header { grid-column: 1 / -1; min-width: 0; }
   .source-wrapper-heading { --passage-heading-ratio: var(--h2-ratio); margin-block: var(--heading-before) var(--heading-after); font-family: var(--heading-family); font-size: round(var(--target-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); font-weight: var(--heading-weight); line-height: var(--heading-leading); }
   .source-object-identity { margin-block: 0 var(--space-2); color: var(--muted); font: var(--text-xs) / var(--leading-ui) var(--font-ui); overflow-wrap: anywhere; }

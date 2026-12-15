@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from itertools import pairwise
+from threading import RLock
+
 from .contracts import (
     EditionCreate,
     Manifest,
@@ -21,8 +25,10 @@ from .contracts import (
 )
 from .errors import fail
 from .imports import pasted
-from .integrity import digest, is_separator, strict_text, validate_manifest
+from .integrity import WHITESPACE, digest, is_separator, strict_text, validate_manifest
 from .storage import editor_actor, identity, now
+
+SOURCE_WHITESPACE = ''.join(WHITESPACE)
 
 
 def _nontext(content):
@@ -91,6 +97,7 @@ class SourceEditing:
     def __init__(self, projects):
         self.projects, self.w, self.r = projects, projects.w, projects.r
         self.carry_forward = None  # Translation memory, wired by Services once policies and memory exist.
+        self._inline_join_cache, self._inline_join_lock = OrderedDict(), RLock()
 
     def get_in(self, db, draft_id):
         return self.r.entity(db, draft_id, SourceDraft, 'source_draft')
@@ -736,6 +743,60 @@ class SourceEditing:
             if request.operation_id:
                 self.r.finish_operation(db, request.operation_id, payload, result)
             return result
+
+    def inline_joins(self, db, version_id):
+        """Find the scalar ranges of former passage breaks in the current text."""
+        chain, joins = [], {}
+        while setting := self.r.setting(db, version_id, 'source_lineage')[0]:
+            ref = setting['lineage_ref']
+            with self._inline_join_lock:
+                cached = self._inline_join_cache.get(ref)
+                if cached is not None:
+                    self._inline_join_cache.move_to_end(ref)
+                    joins = cached
+                    break
+            lineage = self.r.document(db, ref)
+            chain.append((ref, lineage))
+            version_id = lineage['parent_text_version_id']
+        for ref, lineage in reversed(chain):
+            joins = self._inline_joins_for_version(db, lineage, joins)
+            with self._inline_join_lock:
+                self._inline_join_cache[ref] = joins
+                if len(self._inline_join_cache) > 8:
+                    self._inline_join_cache.popitem(last=False)
+        return joins
+
+    def _inline_joins_for_version(self, db, lineage, earlier):
+        result = {}
+        for entry in lineage['entries']:
+            parents = entry['parent_segment_ids']
+            if entry['relation'] == 'unchanged' and parents[0] in earlier:
+                result[entry['child_segment_ids'][0]] = earlier[parents[0]]
+            if entry['relation'] != 'merged':
+                continue
+            child_id = entry['child_segment_ids'][0]
+            child = self.w.segment(db, lineage['child_text_version_id'], child_id)
+            parts = [self.w.segment(db, lineage['parent_text_version_id'], sid) for sid in parents]
+            origin, text = parts[0].source_start, child.source_text
+            # Only exact parent slices provide reliable placement for earlier joins.
+            if len(text) != parts[-1].source_end - origin or any(
+                text[part.source_start - origin : part.source_end - origin] != part.source_text
+                for part in parts
+            ):
+                continue
+            spans = [
+                (start + part.source_start - origin, end + part.source_start - origin)
+                for part in parts
+                for start, end in earlier.get(part.segment_id, ())
+            ]
+            for left, right in pairwise(parts):
+                start = left.source_start - origin + len(left.source_text.rstrip(SOURCE_WHITESPACE))
+                end = right.source_end - origin - len(right.source_text.lstrip(SOURCE_WHITESPACE))
+                if any(character in '\r\n\v\f\x85\u2028\u2029' for character in text[start:end]):
+                    spans.append((start, end))
+            if spans:
+                result[child_id] = sorted(spans)
+        return result
 
     def lineage(self, version_id, after=None, limit=60):
         with self.r.connection() as db:

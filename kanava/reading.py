@@ -51,6 +51,7 @@ class Reading:
             policy_changed = self.s.publications.policy_checker(
                 db, lambda: self.s.policies.effective(db, edition)
             )
+            inline_joins = self.s.source_editing.inline_joins(db, edition.text_version_id) if editable else {}
             units, rows, answered = [], [], answered_points(db, edition_id) if editable else {}
             for segment_id in request.segment_ids:
                 segment = self.w.segment(db, edition.text_version_id, segment_id)
@@ -77,6 +78,11 @@ class Reading:
                             'formatting': formatting['formatting'],
                             'formatting_revision': revision,
                             'findings': ai_findings(db, head, answered),
+                            **(
+                                {'source_joins': inline_joins[segment_id]}
+                                if segment_id in inline_joins
+                                else {}
+                            ),
                         }
                     )
                 phonetic_ref, phonetic_text, diagnostics = self.s.publications.phonetic(db, source, segment)
