@@ -164,15 +164,13 @@
   }
 
   #notifications { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: var(--layer-toast); display: flex; flex-direction: column; gap: var(--space-2); max-width: var(--measure-popover); }
-  /* Undo must stay clickable without covering the next Mark Ready or Record button. */
-  body:has(.inspector-shell[data-open=true], .golden-desk) #notifications {
+  /* Keep Undo clear of Ready and Record. Check only the workspace frame, never the passage list. */
+  #app:has(> .workbench-body > .inspector-shell[data-open=true], > .workbench-body > main > [data-view=golden]) + #notifications:not(:empty) {
     left: var(--space-6);
     right: auto;
     max-width: min(var(--measure-popover), 100vw - var(--inspector-width) - 2 * var(--space-6));
-  }
-  @media (width < 900px) {
     /* A sheet can span nearly the whole screen. Keep the stack above its footer. */
-    body:has(.inspector-shell[data-open=true], .golden-desk) #notifications {
+    @media (width < 900px) {
       top: var(--chrome-height);
       bottom: auto;
       max-width: min(var(--measure-popover), 100vw - 2 * var(--space-6));
