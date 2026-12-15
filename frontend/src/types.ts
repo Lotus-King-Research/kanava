@@ -133,11 +133,13 @@ export interface Segment {
   boundary_uncertain: boolean;
   boundary_reason: string | null;
 }
+export type SourceJoin = [start: number, end: number];
 export interface Row {
   marks?: Mark[];
   formatting?: string;
   formatting_revision?: number;
   findings?: number;
+  source_joins?: SourceJoin[];
   segment: Segment;
   head: Pair | null;
   draft: Draft | null;

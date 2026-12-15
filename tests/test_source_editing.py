@@ -185,8 +185,8 @@ def test_join_preserves_separators_and_records_many_to_one_lineage(edits):
 def test_translate_merge_keeps_source_bytes_and_working_wording(tmp_path):
     app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
     services = app.state.services
-    lines = ['བོད།', 'ཡིག།', 'ཆོས།', 'སྐད།']
-    text = 'བོད།\r\nཡིག།  ཆོས།\n\nསྐད།'
+    lines = ['བོད།', 'ཡིག།\nགསར།', 'ཆོས།', 'སྐད།']
+    text = f'{lines[0]}\r\n{lines[1]}\r\n\n{lines[2]}\n\n{lines[3]}'
     original = services.projects.create(
         ProjectCreate(text=text, word_matching=False, auto_process=False), 'import'
     )
@@ -260,7 +260,9 @@ def test_translate_merge_keeps_source_bytes_and_working_wording(tmp_path):
         window = client.post(f'/api/editions/{child_id}/editing-window', json={'segment_ids': [1, 2, 3]})
         assert window.status_code == 200, window.text
         before, joined, after = window.json()['rows']
-        assert joined['segment']['source_text'] == 'ཡིག།  ཆོས།'
+        assert joined['segment']['source_text'] == f'{lines[1]}\r\n\n{lines[2]}'
+        assert joined['source_joins'] == [[len(lines[1]), len(lines[1]) + 3]]
+        assert 'source_joins' not in before and 'source_joins' not in after
         assert joined['head'] is None
         assert joined['draft']['text'] == 'A 😀 working'
         assert joined['draft']['marks'] == [{'kind': 'italic', 'start': 4, 'end': 11, 'href': None}]
@@ -287,6 +289,18 @@ def test_translate_merge_keeps_source_bytes_and_working_wording(tmp_path):
         )
         assert accepted.status_code == 200, accepted.text
         assert accepted.json()['revision']['target_text'] == 'A 😀 working'
+        merged_again = client.post(
+            f'/api/editions/{child_id}/segments/merge',
+            json={'operation_id': 'merge-again', 'segment_ids': [1, 2]},
+        )
+        assert merged_again.status_code == 200, merged_again.text
+        next_id = merged_again.json()['translation_edition_id']
+        window = client.post(f'/api/editions/{next_id}/editing-window', json={'segment_ids': [1]})
+        assert window.status_code == 200, window.text
+        removed = window.json()['rows'][0]['source_joins']
+        start = len(lines[0])
+        second = start + 2 + len(lines[1])
+        assert removed == [[start, start + 2], [second, second + 3]]
 
 
 def test_derived_branch_advances_without_rebinding_historical_translations(edits):

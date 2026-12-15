@@ -20,6 +20,9 @@ test('Translate merges two selected adjacent pairs and retains the previous edit
   await open(page);
   const editions = page.getByLabel('Translation edition', {exact: true}),
     original = await editions.inputValue(),
+    source = row(page).locator('.source-text'),
+    left = await source.textContent(),
+    right = await row(page, 2).locator('.source-text').textContent(),
     first = row(page).getByRole('button', {name: 'Select passage 1', exact: true}),
     second = row(page, 2).getByRole('button', {name: 'Select passage 2', exact: true});
   await row(page, 2).locator('.target-text').fill('Revised second passage.');
@@ -35,8 +38,17 @@ test('Translate merges two selected adjacent pairs and retains the previous edit
   await expect(editions).not.toHaveValue(original);
   await expect(row(page).locator('.target-text')).toHaveText('Tibetan text. Revised second passage.');
   await expect(page.locator('.pair-row')).toHaveCount(3);
+  expect(await source.textContent()).toBe(`${left}\n\n${right}`);
+  expect(await source.innerText()).toBe(`${left} ${right}`);
   await page.reload();
   await expect(row(page).locator('.target-text')).toHaveText('Tibetan text. Revised second passage.');
+  const boundaries = row(page).getByRole('button', {name: 'Word boundaries', exact: true});
+  await boundaries.click();
+  await expect(source).toHaveAttribute('data-boundaries', 'editing');
+  expect(await source.innerText()).toBe(`${left} ${right}`);
+  await page.keyboard.press('Escape');
+  await expect(source).not.toHaveAttribute('data-boundaries', 'editing');
+  expect(await source.innerText()).toBe(`${left} ${right}`);
   await editions.selectOption(original);
   await expect(row(page).locator('.target-text')).toHaveText('Tibetan text.');
   await expect(row(page, 2).locator('.target-text')).toHaveText('Revised second passage.');

@@ -151,7 +151,7 @@ When an investigation settles a translator question without changing the English
 
 ## Source corrections keep unchanged English
 
-In **Translate**, open **Application menu → Merge passages**, select two adjacent passage numbers and choose **Merge passages**. Kanava keeps the exact source text and joins the saved translations into one working draft in a new edition. The edition menu keeps the earlier editions and their history. Imported source objects keep their fixed boundaries. The same operation is available through `POST /api/editions/{id}/segments/merge` and `kanava agent merge-passages EDITION_ID --input FILE`, with a `PassageMerge` body containing an operation ID and the two passage IDs.
+In **Translate**, open **Application menu → Merge passages**, select two adjacent passage numbers and choose **Merge passages**. The Tibetan flows inline across the former passage boundary. Kanava keeps the exact source text and joins the saved translations into one working draft in a new edition. The edition menu keeps the earlier editions and their history. Imported source objects keep their fixed boundaries. The same operation is available through `POST /api/editions/{id}/segments/merge` and `kanava agent merge-passages EDITION_ID --input FILE`, with a `PassageMerge` body containing an operation ID and the two passage IDs.
 
 Edit source → **Finish and translate** creates a new source version and one new translation edition per parent edition. Each new edition starts from its parent's English wherever the source lineage proves the passage's inputs unchanged ([`carry_forward.py`](../kanava/carry_forward.py)):
 

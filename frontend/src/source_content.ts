@@ -1,5 +1,28 @@
 import {el} from './client';
-import type {SourceContent} from './types';
+import type {SourceContent, SourceJoin} from './types';
+
+/** Inline the former passage boundary while keeping exact selectable text and scalar offsets. */
+export function renderSourceText(
+  node: HTMLElement,
+  chars: string[],
+  joins: SourceJoin[] = [],
+  start = 0,
+  end = chars.length
+) {
+  node.replaceChildren();
+  let cursor = start;
+  for (const [joinStart, joinEnd] of joins) {
+    const from = Math.max(start, joinStart),
+      to = Math.min(end, joinEnd);
+    if (from >= to) continue;
+    node.append(
+      chars.slice(cursor, from).join(''),
+      el('span', 'source-inline-join', chars.slice(from, to).join(''))
+    );
+    cursor = to;
+  }
+  node.append(chars.slice(cursor, end).join(''));
+}
 
 /** Original object metadata is separate from selectable, exact source text. */
 export function sourceHeader(content?: SourceContent) {

@@ -16,7 +16,7 @@ import {
   type ReadingIndex,
   type ViewUnit
 } from './viewport';
-import {sourceHeader, sourceObject} from './source_content';
+import {renderSourceText, sourceHeader, sourceObject} from './source_content';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
 import {findRanges, markCurrent, markFinds} from './find_marks';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -772,7 +772,9 @@ export class WorkbenchText {
     const source = el('div', 'source-text tibetan');
     source.lang = 'bo';
     source.dataset.side = 'source';
-    source.textContent = row.segment.source_text;
+    if (row.source_joins?.length)
+      renderSourceText(source, Array.from(row.segment.source_text), row.source_joins);
+    else source.textContent = row.segment.source_text;
     source.addEventListener('mouseup', () => void this.activate(row.segment.segment_id).catch(report));
     const targetWrap = el('div', 'target-wrap');
     const target = el('div', 'target-text editable');
@@ -1516,6 +1518,7 @@ export class WorkbenchText {
       slot.editor = wordBoundaries(
         source,
         state,
+        session.row.source_joins,
         recovery,
         async (boundaries, reason) => {
           await session.flush();
