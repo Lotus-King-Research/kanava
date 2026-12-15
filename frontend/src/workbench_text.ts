@@ -393,6 +393,8 @@ export class WorkbenchText {
     clearAlignmentHighlight();
     if (!this.edition) return;
     await this.flush();
+    // A fresh index includes the rail counts. A prefetched opening can predate the change.
+    if (!opening) clearTimeout(this.railTimer);
     const sequence = ++this.loadSequence;
     this.readyViewComplete = null;
     this.disposeBoundaries();
