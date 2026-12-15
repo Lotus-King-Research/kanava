@@ -11,6 +11,7 @@ from .errors import fail
 from .integrity import json_bytes
 
 LIMIT = 32 * 1024**2
+TREE_LIMIT = 32 * 1024**2  # Leave headroom under the remote's 50 MiB tree limit.
 PARTS = "manifest.parts"
 FORMAT = "kanava-manifest-parts-1"
 MAPPING = "refs/kanava/transport/"
@@ -63,8 +64,34 @@ def git(checkout, *args, data=None):
     return subprocess.check_output(["git", "-C", str(checkout), *args], input=data)
 
 
+def row_bucket(filename: bytes) -> str:
+    # Row keys include sequential numbers and shared prefixes as well as hashes.
+    return hashlib.sha256(filename).hexdigest()[:2]
+
+
+def partition_rows(checkout, oid):
+    """Keep row blobs and manifest names intact, even for checkpoints already waiting to be pushed."""
+    groups = {}
+    for item in git(checkout, "ls-tree", "-z", oid).split(b"\0"):
+        if not item:
+            continue
+        meta, name = item.split(b"\t", 1)
+        if not meta.startswith(b"100644 blob "):
+            fail("BACKUP_CONFLICT", "Expected regular files in the backup row directory.")
+        group = groups.setdefault(row_bucket(name).encode(), bytearray())
+        group.extend(item)
+        group.append(0)
+    return write_tree(
+        checkout,
+        {
+            name: b"040000 tree " + git(checkout, "mktree", "-z", data=data).strip()
+            for name, data in groups.items()
+        },
+    )
+
+
 def tree(checkout, oid, depth=0):
-    """Only visit accounts, account directories and library roots. Reuse all other Git trees."""
+    """Visit library roots and their row tables. Reuse all other Git trees."""
     entries = {}
     for item in git(checkout, "ls-tree", "-z", oid).split(b"\0"):
         if item:
@@ -73,7 +100,13 @@ def tree(checkout, oid, depth=0):
     changed = False
     for name, meta in list(entries.items()):
         mode, kind, child = meta.split()
-        if depth < 3 and kind == b"tree" and (depth or name == b"accounts"):
+        if depth == 4 and kind == b"tree":
+            if int(git(checkout, "cat-file", "-s", child)) > TREE_LIMIT:
+                entries[name] = b"040000 tree " + partition_rows(checkout, child)
+                changed = True
+        elif kind == b"tree" and (
+            (depth == 0 and name == b"accounts") or depth in (1, 2) or (depth == 3 and name == b"rows")
+        ):
             replacement = tree(checkout, child, depth + 1)
             if replacement != child:
                 entries[name] = b" ".join((mode, kind, replacement))

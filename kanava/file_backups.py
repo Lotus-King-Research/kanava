@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .backups import FONTS, audit_database, audit_snapshot, expected_schema, hash_file, publish_directory
 from .errors import fail
-from .git_checkpoints import load_manifest, manifest_files
+from .git_checkpoints import load_manifest, manifest_files, row_bucket
 from .integrity import digest, json_bytes
 from .storage import Repository
 
@@ -137,6 +137,14 @@ def export_library(directory: Path, destination: Path):
         return {'library_id': audit['library_id'], 'counts': audit['counts'], 'files': len(files)}
 
 
+def checkpoint_file(source: Path, name: str):
+    """Local and older checkpoints keep flat tables. Git may partition a large table by filename."""
+    path = source / name
+    if name.startswith('rows/') and not path.exists() and not path.is_symlink():
+        return path.parent / row_bucket(path.name.encode()) / path.name
+    return path
+
+
 def restore_library(source: Path, destination: Path):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if destination.exists():
@@ -154,7 +162,7 @@ def restore_library(source: Path, destination: Path):
     if not set(manifest['tables']) <= trusted_tables:
         fail('BACKUP_SCHEMA', 'Backup contains unsupported tables.')
     for name, info in manifest['files'].items():
-        path = source / name
+        path = checkpoint_file(source, name)
         if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(source):
             fail('BACKUP_INTEGRITY', 'A required backup file is missing or unsafe.')
         if path.stat().st_size != info['size'] or hash_file(path) != info['sha256']:
@@ -177,7 +185,7 @@ def restore_library(source: Path, destination: Path):
                 for name in description['rows']:
                     if not isinstance(name, str) or name not in manifest['files']:
                         fail('BACKUP_INTEGRITY', 'A table row is not included in the checkpoint.')
-                    value = json.loads((source / name).read_bytes())
+                    value = json.loads(checkpoint_file(source, name).read_bytes())
                     if table == 'artifacts':
                         # A row without the key names no file at all; None (schema 2) means shared pieces hold
                         # it.
