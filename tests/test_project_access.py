@@ -529,6 +529,21 @@ def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(host
         json={'expected_version': draft['entity_version'], 'variant_id': variant, 'reading': 0},
     )
     assert chosen.status_code == 200 and chosen.json()['decision_count'] == 1, chosen.text
+    assert owner.get(golden + '/text').json()['variants'][0]['decision']['actor_username'] == 'second'
+    # Returning to the original reading after an edit belongs to the person who restored it.
+    for reason in ('Updated wording', ''):
+        chosen = owner.put(
+            golden + '/reading',
+            headers={**USER, 'X-Operation-Id': 'owner-reading-' + str(len(reason))},
+            json={
+                'expected_version': chosen.json()['entity_version'],
+                'variant_id': variant,
+                'reading': 0,
+                'reason': reason,
+            },
+        )
+        assert chosen.status_code == 200
+    assert 'actor_username' not in owner.get(golden + '/text').json()['variants'][0]['decision']
     cleared = editor.post(
         golden + '/reading/clear',
         headers={**USER, 'X-Operation-Id': 'editor-clear'},
@@ -558,6 +573,9 @@ def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(host
     # The same text and readings, each named for the person asking: the editor recorded them all, so the owner
     # reads them as theirs by username (#400).
     owners = frozen_text.json()
+    # A cold replay must attribute the identical choice made again after clearing to the new editor.
+    services.workspace.repo._golden_people.clear()
+    assert owner.get(golden + '/text').json() == owners
     assert {variant['decision'].pop('actor_username') for variant in owners['variants']} == {'second'}
     assert editor.get(golden + '/text').json() == owners
 

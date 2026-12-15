@@ -232,7 +232,19 @@ class Publications:
             diagnostics=diagnostics,
         )
 
-    def phonetic(self, db, source_edition, segment):
+    def phonetic_reader(self, db, source_edition):
+        """One source and read transaction share the same exceptions across all their passages."""
+
+        @cache
+        def exceptions_ref():
+            exceptions = self.s.phonetics.exceptions(
+                db, source_edition.project_id, source_edition.source_edition_id
+            )
+            return digest(json_bytes(exceptions))
+
+        return lambda segment: self._phonetic(db, segment, exceptions_ref)
+
+    def _phonetic(self, db, segment, exceptions_ref):
         phonetic = self.s.phonetics.current(db, segment.text_version_id, segment.segment_id)
         if phonetic is None:
             return (
@@ -266,14 +278,11 @@ class Publications:
             fail('PUBLICATION_INVALID', 'The phonetic revision does not cover this complete unit.')
         diagnostics = []
         snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment.segment_id)
-        exceptions = self.s.phonetics.exceptions(
-            db, source_edition.project_id, source_edition.source_edition_id
-        )
         current_fingerprint = (
             input_fingerprint(
                 self.r.reference(db, snapshot.token_snapshot_id),
                 phonetic.profile_ref,
-                digest(json_bytes(exceptions)),
+                exceptions_ref(),
             )
             if snapshot
             else None
@@ -437,6 +446,7 @@ class Publications:
                 list_item_id=previous.list_item_id,
                 source_content=previous.source_content,
             )
+        phonetic = self.phonetic_reader(db, source)
         for segment in selected_segments:
             target = (
                 self.target(db, edition, segment, policy_changed)
@@ -453,7 +463,7 @@ class Publications:
                 )
             )
             phonetic_ref, phonetic_text, phonetic_diagnostics = (
-                self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
+                phonetic(segment) if needs_phonetics else (None, None, [])
             )
             formatting, _ = self.r.setting(db, version_id, f'formatting:{segment.segment_id}', None)
             formatting_row = db.execute(

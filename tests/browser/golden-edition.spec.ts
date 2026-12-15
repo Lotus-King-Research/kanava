@@ -136,10 +136,13 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await returnToLibrary();
   await page.goto('/?project=' + preparation.project_id);
   await expectGoldenWorkspace();
+  // A direct link to the edition does not start a second, hidden Library.
+  await expect(page.locator('.library-home')).toHaveCount(0);
   // Escape with nothing open leaves the edition as Back would, for the Library; Back opens it again.
   await page.keyboard.press('Escape');
   await expect(place).toBeHidden();
   await expect(page).toHaveURL('/');
+  await expect(library.locator(`button[data-project="${preparation.project_id}"]`)).toBeVisible();
   await page.goBack();
   await expectGoldenWorkspace();
   const inspector = place.getByRole('complementary', {name: 'Variant inspector'});

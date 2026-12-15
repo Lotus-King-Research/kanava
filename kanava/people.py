@@ -176,7 +176,8 @@ class People:
         library replaced since (a restore) is read anew.
         """
         cache = self.repo.__dict__.setdefault('_golden_people', OrderedDict())
-        with _lock:
+        # A cold history must not hold up Translate or another library.
+        with self.repo.__dict__.setdefault('_golden_people_lock', threading.Lock()):
             last, last_id, held, marks = cache.pop(preparation_id, None) or (0, None, {}, {})
             if last:
                 row = self.db.execute('SELECT event_id FROM events WHERE sequence=?', (last,)).fetchone()
@@ -198,10 +199,10 @@ class People:
                     saved[('reading', reading['reading_id'])] = reading['reading_id']
                 if draft.get('review'):
                     saved[('review',)] = draft['review']
-                saved = {key: digest(json_bytes(value)) for key, value in saved.items()}
-                for key, signature in saved.items():
-                    if held.get(key) != signature:
-                        marks[(*key, signature)] = person
+                # Each save repeats every earlier choice. Only a change needs a new attribution.
+                for key, value in saved.items():
+                    if held.get(key) != value:
+                        marks[(*key, digest(json_bytes(value)))] = person
                 held = saved
             cache[preparation_id] = (last, last_id, held, marks)
             while len(cache) > _EDITIONS:

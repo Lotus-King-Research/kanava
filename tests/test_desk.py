@@ -51,6 +51,27 @@ def test_opening_index_uses_the_same_position_and_passages(library, view):
         assert first == s.reading.window(eid, ReadingWindow(segment_ids=ids), editable=view == 'editor')
 
 
+def test_phonetic_exceptions_are_read_once_per_window_and_refreshed_on_the_next(library, monkeypatch):
+    s, project = library
+    eid = project['editions'][0]['translation_edition_id']
+    source = project['source_edition']['source_edition_id']
+    request = ReadingWindow(segment_ids=[1, 2])
+    for sid in request.segment_ids:
+        s.phonetics.generate(source, sid)
+    exceptions = s.phonetics.exceptions
+    calls = []
+
+    def observe(*args):
+        calls.append(1)
+        return exceptions(*args)
+
+    monkeypatch.setattr(s.phonetics, 'exceptions', observe)
+    first = s.reading.window(eid, request, editable=True)
+    assert calls == [1]
+    assert s.reading.window(eid, request)['units'] == first['units']
+    assert calls == [1, 1]
+
+
 def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(
     library, monkeypatch, person_actor
 ):
@@ -774,7 +795,9 @@ def test_attention_phrases_agree_with_their_numbers():
     ]
 
 
-def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path, person_actor):
+def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(
+    tmp_path, person_actor, monkeypatch
+):
     # Coherence review W4: the Library's "Waiting for you" is what each passage's inspector calls Waiting for
     # you: findings that are yours, and not Ready. Passage 9 of the rhythm fixture has a translator's question
     # in each edition.
@@ -793,6 +816,21 @@ def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_read
     assert mine() == [(eid, 1, 9) for eid in editions]
     services.editor.ready(editions[0], 9, ReadyInput(revision=1, acknowledge_findings=True), 'waiting-ready')
     assert mine() == [(editions[1], 1, 9)]
+    services.policies.save(
+        'policy_waiting',
+        PolicyInput(
+            name='Policy', scope='project', scope_id=pid, guidelines=Guidelines(style='Short sentences.')
+        ),
+        'update-policy',
+    )
+    assert mine() == [(editions[1], 1, 9)]
+    # The overview already reads the same findings. A policy change alone never reopens one.
+    monkeypatch.setattr(Passages, 'waiting', lambda *_: pytest.fail('second scan of every accepted passage'))
+    overview = desk.desk(services, [pid], overview=True)['projects'][pid]
+    assert {e['translation_edition_id']: e['waiting'] for e in overview['editions']} == {
+        editions[0]: {'count': 0, 'first': None},
+        editions[1]: {'count': 1, 'first': 9},
+    }
 
 
 def test_waiting_reads_findings_and_ready_marks_without_comparing_the_glossary(tmp_path, monkeypatch):

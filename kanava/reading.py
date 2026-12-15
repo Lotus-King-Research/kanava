@@ -51,6 +51,7 @@ class Reading:
             policy_changed = self.s.publications.policy_checker(
                 db, lambda: self.s.policies.effective(db, edition)
             )
+            phonetic = self.s.publications.phonetic_reader(db, source)
             inline_joins = self.s.source_editing.inline_joins(db, edition.text_version_id) if editable else {}
             units, rows, answered = [], [], answered_points(db, edition_id) if editable else {}
             for segment_id in request.segment_ids:
@@ -85,7 +86,7 @@ class Reading:
                             ),
                         }
                     )
-                phonetic_ref, phonetic_text, diagnostics = self.s.publications.phonetic(db, source, segment)
+                phonetic_ref, phonetic_text, diagnostics = phonetic(segment)
                 units.append(
                     PublicationUnit(
                         segment_id=segment_id,

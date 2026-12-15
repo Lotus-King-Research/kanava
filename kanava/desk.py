@@ -318,12 +318,15 @@ def _overview(services, db, project, summary, source, current):
     totals = dict.fromkeys(('total', 'with_text', 'accepted', *FILTERS), 0)
     passages, waiting = Passages(services), 0
     for edition in current:
-        counts = passages.index(edition['translation_edition_id'], db=db, include_items=False)['counts']
+        index = passages.index(
+            edition['translation_edition_id'], db=db, include_items=False, include_waiting=True
+        )
+        counts = index['counts']
         edition['counts'] = counts
         if project.get('archived') or project.get('signoff_cycle') or edition['total'] is None:
             edition['waiting'] = {'count': 0, 'first': None}
         else:
-            edition['waiting'] = passages.waiting(edition['translation_edition_id'], db)
+            edition['waiting'] = index['waiting']
         waiting += edition['waiting']['count']
         totals['total'] += edition['total'] or 0
         totals['with_text'] += (edition['total'] or 0) - counts['untranslated']

@@ -380,6 +380,8 @@ class Annotations:
             pair['translation_edition_id'],
         )
         if scope not in cache:
+            # Walk from each selected parent to its indexed replies, then fetch the selected IDs.
+            # Unary + removes SQLite's TEXT affinity on p.id so the JSON expression index applies.
             rows = db.execute(
                 (
                     "WITH RECURSIVE selected(id) AS (\n"
@@ -391,11 +393,11 @@ class Annotations:
                     "                AND (json_extract(data,'$.translation_edition_id') IS NULL OR "
                     "json_extract(data,'$.translation_edition_id')=:translation_edition_id)\n"
                     "                UNION\n"
-                    "                SELECT e.id FROM entities e JOIN selected p ON json_extract(e.data,"
-                    "'$.parent_annotation_id')=p.id\n"
+                    "                SELECT e.id FROM selected p CROSS JOIN entities e\n"
+                    "                ON json_extract(e.data,'$.parent_annotation_id') = +p.id\n"
                     "                WHERE e.project_id=:project_id AND e.kind='annotation'\n"
-                    "            ) SELECT e.record_id,e.version FROM selected JOIN entities e USING(id) "
-                    "ORDER BY e.id"
+                    "            ) SELECT e.record_id,e.version FROM selected CROSS JOIN entities e\n"
+                    "              USING(id) ORDER BY e.id"
                 ),
                 pair,
             )

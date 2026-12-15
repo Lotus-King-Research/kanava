@@ -867,7 +867,7 @@ export class Workbench {
         }
       }
     }
-    if (!this.project) this.empty();
+    if (!this.project) this.empty(this.fullscreen?.name === 'golden');
     this.depth = (history.state as Visit | null)?.depth ?? 0;
     this.remember();
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
@@ -2571,13 +2571,15 @@ export class Workbench {
   }
   /** The Library, drawn: what the start waits for before it loads the rest of the code (#438). */
   libraryDrawn: Promise<void> = Promise.resolve();
-  private empty() {
+  private empty(deferLibrary = false) {
     this.closePublish();
     if (this.focusMode) void this.setFocus(false);
     this.layout.view = 'other';
     this.layout.update();
     this.renderHeader();
     this.scroll.replaceChildren();
+    // A Golden Edition covers the entire workspace. Load the Library only if the reader returns to it.
+    if (deferLibrary) return;
     // The home page is the Library, with the same header as every place.
     const section = el('section', 'library-home'),
       {header, actions} = placeHeader('Library', ''),
@@ -2592,7 +2594,7 @@ export class Workbench {
       .catch(report);
   }
   /** Leave the text workspace and its project controls before opening another kind of project. */
-  showLibraryHome() {
+  showLibraryHome(deferLibrary = false) {
     this.disposeBoundaries();
     this.viewport?.dispose();
     this.viewport = null;
@@ -2612,7 +2614,7 @@ export class Workbench {
     this.top.replaceChildren();
     delete this.scroll.dataset.mounted;
     this.clearInspector();
-    this.empty();
+    this.empty(deferLibrary);
   }
   private get recentKey() {
     return `kanava-recent:${this.appearance.libraryId}`;
@@ -3617,7 +3619,7 @@ export class Workbench {
       this.loadSequence++;
       await this.closePanel(false);
       await this.appearance.setContext(null, 'reader').catch(report);
-      this.showLibraryHome();
+      this.showLibraryHome(true);
     }
     const title = placeTitles[name];
     const context =
@@ -3947,6 +3949,7 @@ export class Workbench {
       this.top.inert = this.scroll.inert = false;
       this.top.removeAttribute('aria-hidden');
       this.scroll.removeAttribute('aria-hidden');
+      if (!this.project && !this.scroll.querySelector('.library-home')) this.empty();
       // A place may have changed the text's instructions (Guidelines, Glossary): Contents reads its count again.
       if (this.viewport) this.scheduleRailRefresh();
       if (restore) {
