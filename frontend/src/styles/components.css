@@ -164,6 +164,20 @@
   }
 
   #notifications { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: var(--layer-toast); display: flex; flex-direction: column; gap: var(--space-2); max-width: var(--measure-popover); }
+  /* Keep Undo clear of Ready and Record. Check only the workspace frame, never the passage list. */
+  #app:has(> .workbench-body > .inspector-shell[data-open=true], > .workbench-body > main > [data-view=golden]) + #notifications:not(:empty) {
+    left: var(--space-6);
+    right: auto;
+    max-width: min(var(--measure-popover), 100vw - var(--inspector-width) - 2 * var(--space-6));
+    /* A sheet can span nearly the whole screen. Keep the stack above its footer. */
+    @media (width < 900px) {
+      top: var(--chrome-height);
+      bottom: auto;
+      max-width: min(var(--measure-popover), 100vw - 2 * var(--space-6));
+      max-height: 35dvh;
+      overflow-y: auto;
+    }
+  }
   .notice { padding: var(--space-3); border: 1px solid var(--border); border-left: var(--indicator) solid var(--accent-text); border-radius: var(--radius-control); background: var(--overlay); color: var(--ink); line-height: var(--leading-prose); box-shadow: var(--shadow-popover); }
   .notice.error { font-weight: var(--label-weight); }
   .notice-undo { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }

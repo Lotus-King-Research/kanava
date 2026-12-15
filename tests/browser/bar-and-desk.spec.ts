@@ -28,6 +28,24 @@ async function alignment(page: Page) {
 const bar = (page: Page) => page.locator('.app-bar');
 const modes = (page: Page) => bar(page).getByRole('navigation', {name: 'Mode', exact: true});
 
+test('switching to Read after Ready uses the new index for Contents', async ({page}) => {
+  await page.clock.install();
+  await rhythm(page);
+  await page
+    .getByRole('textbox', {name: 'Translation passage 2', exact: true})
+    .press('ControlOrMeta+Alt+Enter');
+  await expect(bar(page).locator('.bar-progress-text')).toHaveText('1 / 22 Ready');
+  const reads: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/reading-index')) reads.push(url.searchParams.get('view') ?? 'refresh');
+  });
+  await selectView(page, 'reader');
+  await page.clock.fastForward(1800);
+  await expect(bar(page).locator('.bar-progress-text')).toHaveText('1 / 22 Ready');
+  expect(reads).toEqual(['reader']);
+});
+
 test('one 52 px bar names the text, its edition and progress, and always marks the current place', async ({
   page,
   browser

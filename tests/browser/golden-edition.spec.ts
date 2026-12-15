@@ -762,9 +762,13 @@ test('Golden Edition edits the text from the caret, records it as an emendation,
   await page.keyboard.press('ControlOrMeta+Enter');
   // Recorded in one step, as an emendation of its own number; the collation's variants keep theirs.
   await expect(heading).toHaveText('Emendation E1');
-  await expect(
-    page.locator('#notifications .notice').filter({hasText: 'Recorded as emendation E1.'})
-  ).toBeVisible();
+  const recordedNotice = page
+    .locator('#notifications .notice')
+    .filter({hasText: 'Recorded as emendation E1.'});
+  await expect(recordedNotice).toBeVisible();
+  expect(await recordedNotice.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(
+    await inspector.evaluate(el => el.getBoundingClientRect().left)
+  );
   await expect
     .poll(async () => {
       const site = (await (await page.request.get(path + '/variant?label=E1')).json()).variant;
