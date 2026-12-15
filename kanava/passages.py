@@ -132,6 +132,17 @@ def ai_findings(db, head, answered=None):
     return to_review(answered, head['segment_id'], head_ref, review, counted)
 
 
+def _count_waiting(waiting, row, authority):
+    """A finding waits on an accepted passage until human Ready covers the wording on screen.
+
+    A later policy change is a separate obligation, even when it withholds Ready in the index.
+    """
+    if row['head_id'] and (not authority or row['dirty']):
+        waiting['count'] += 1
+        if waiting['first'] is None:
+            waiting['first'] = row['segment_id']
+
+
 def human_ready(row, edition_id):
     """Whether a passage's Ready mark is a person's approval of its current accepted revision in this
     edition, retained with the policy it was given under. Agent work never counts as human Ready."""
@@ -223,7 +234,17 @@ class Passages:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def index(self, edition_id, query='', scope='all', status='all', *, db=None, include_items=True):
+    def index(
+        self,
+        edition_id,
+        query='',
+        scope='all',
+        status='all',
+        *,
+        db=None,
+        include_items=True,
+        include_waiting=False,
+    ):
         if scope not in SCOPES or status not in {'all', *FILTERS}:
             fail('SCHEMA_INVALID', 'Choose an available search scope and passage status.')
         with nullcontext(db) if db is not None else self.r.connection() as db:
@@ -313,6 +334,7 @@ class Passages:
                 (edition_id, edition_id, edition.text_version_id),
             ).fetchall()
             counts = dict.fromkeys(FILTERS, 0)
+            waiting = {'count': 0, 'first': None}
             items, reviewed_before = [], 0
             for row in rows:
                 source, target = row['source_text'], row['target_text']
@@ -367,6 +389,8 @@ class Passages:
                     not_ready=not ready,
                     ready=ready,
                 )
+                if include_waiting and flags['ai_findings']:
+                    _count_waiting(waiting, row, authority)
                 for key, value in flags.items():
                     counts[key] += int(value)
                 if not include_items or status != 'all' and not flags[status]:
@@ -403,6 +427,7 @@ class Passages:
                 'total': len(rows),
                 'items': items,
                 'counts': counts,
+                **({'waiting': waiting} if include_waiting else {}),
                 'reviewed_before': reviewed_before,
                 'policy_changes': outdated.changes() if reviewed_before else [],
                 'query': query,
@@ -456,7 +481,8 @@ class Passages:
             WHERE h.edition_id=? ORDER BY h.segment_id""",
             (edition_id,),
         )
-        count, first, answered = 0, None, answered_points(db, edition_id)
+        waiting = {'count': 0, 'first': None}
+        answered = answered_points(db, edition_id)
         for row in rows:
             review = json.loads(row['ai_review']) if row['ai_review'] else None
             if not to_review(
@@ -467,11 +493,8 @@ class Passages:
                 finding_count(row['translation_findings'], review, row['check_findings'] or 0),
             ):
                 continue
-            if human_ready(row, edition_id) and not row['dirty']:
-                continue
-            count += 1
-            first = row['segment_id'] if first is None else first
-        return {'count': count, 'first': first}
+            _count_waiting(waiting, row, human_ready(row, edition_id))
+        return waiting
 
     def _outdated(self, db, edition):
         """Whether the policy a decision was retained under differs, for one passage's source, from the

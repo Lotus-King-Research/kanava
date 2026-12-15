@@ -236,7 +236,13 @@ def test_review_notes_exclude_other_scopes_and_disclose_unresolved_anchors(notes
     ).json()
     note(client, other, 'other-project', text_version_id=None, translation_edition_id=None, segment_id=None)
     with services.workspace.repo.connection() as db:
+        queries = []
+        db.set_trace_callback(lambda sql: queries.append(sql) if 'WITH RECURSIVE selected' in sql else None)
         notes = services.annotations.review_notes(db, PairRevision.model_validate(head))
+        db.set_trace_callback(None)
+        # A scan of all annotations per parent made a single passage take seconds.
+        plan = db.execute('EXPLAIN QUERY PLAN ' + queries[0]).fetchall()
+        assert any('SEARCH' in row[3] and 'annotation_thread_parent' in row[3] for row in plan)
     assert [item['annotation_id'] for item in notes] == [
         'current-target',
         'old-target',
