@@ -1,5 +1,6 @@
 """Pinned, offline Tibetan word tokenization over exact source slices."""
 
+import logging
 from functools import lru_cache
 from importlib.metadata import version
 from io import BytesIO
@@ -40,6 +41,16 @@ def _engine():
             )
             tokenizer = WordTokenizer(config=config, build_trie=True)
     return tokenizer, data
+
+
+def prepare_tokenizer():
+    """Build the process-wide dictionary before the first Ready transaction needs it."""
+    try:
+        with LOCK:
+            _engine()
+    except Exception:
+        # Keep unrelated work available. Tokenization retries the same verified load on demand.
+        logging.getLogger(__name__).exception("Could not preload the Tibetan dictionary.")
 
 
 def word_tokens(text, *, split_affixes=OPTIONS["split_affixes"]):
