@@ -17,7 +17,7 @@ from test_carry_forward import PASSAGES, child_of, correct, translate
 from test_imported_acceptance import build_package, imported, start
 from test_research_memory import library as library  # noqa: F401  (fixture)
 
-from kanava import agent_cli
+from kanava import agent_cli, source_tokenization
 from kanava.api import Services, create_app
 from kanava.backups import audit_database
 from kanava.contracts import (
@@ -248,6 +248,43 @@ def test_off_a_passage_is_accepted_and_marked_ready_without_word_links(tmp_path,
         accept(s, eid, 1)
     assert incomplete.value.code == 'ALIGNMENT_INCOMPLETE'
     assert [job['state'] for job in jobs(s, 'alignment')] == ['queued']
+
+
+def test_first_ready_reuses_the_dictionary_loaded_at_startup(tmp_path, person_actor):
+    engine = source_tokenization._engine
+    engine.cache_clear()
+    app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
+    with TestClient(app, headers={'X-Kanava-Client': 'test'}) as client:
+        assert engine.cache_info().currsize == 1
+        s = app.state.services
+        eid = project(s, word_matching=False, tokenized=set())['editions'][0]['translation_edition_id']
+        draft = edit(s, eid, 1, 'Tibetan script.')
+        assert draft['source_token_snapshot_id'] is None
+        response = client.post(
+            f'/api/editions/{eid}/segments/1/ready',
+            headers={'X-Operation-Id': 'first-ready'},
+            json={
+                'revision': 0,
+                'accept_draft': {'sequence': draft['sequence']},
+                'acknowledge_findings': True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result['ready'] and result['pair']['source_token_snapshot_id']
+        assert engine.cache_info().misses == 1 and engine.cache_info().hits >= 1
+        assert not jobs(s, 'alignment')
+
+
+def test_dictionary_preload_failure_keeps_the_library_open_and_checks_integrity(tmp_path, monkeypatch):
+    source_tokenization._engine.cache_clear()
+    monkeypatch.setattr(source_tokenization, 'PACK_SHA', 'invalid')
+    app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
+    with TestClient(app) as client:
+        assert client.get('/api/health').status_code == 200
+        with pytest.raises(KanavaError) as error:
+            source_tokenization.word_chunks('བོད།')
+        assert error.value.code == 'INTEGRITY_CHECK_FAILED'
 
 
 def test_readable_ready_accepts_only_the_seen_draft_in_one_write(tmp_path, person_actor):
