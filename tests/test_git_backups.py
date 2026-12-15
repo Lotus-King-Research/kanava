@@ -170,6 +170,43 @@ def test_new_split_export_is_restorable_and_does_not_need_projection(git_library
     restore_library(directory, tmp_path / "recovered")
 
 
+def test_oversized_row_trees_in_pending_history_restore_from_a_fresh_clone(
+    git_library, tmp_path, monkeypatch
+):
+    from kanava import git_checkpoints as transport
+
+    root, checkout, remote = git_library
+    before = backup(root, checkout)['commit']
+    library = next((checkout / 'accounts').glob('*/library'))
+    table = library / 'rows' / 'artifacts'
+    row = next(table.glob('*.json'))
+    original = row.read_bytes()
+    git(checkout, 'commit', '--allow-empty', '-qm', 'Unpublished checkpoint')
+    pending = git(checkout, 'rev-parse', 'HEAD')
+    monkeypatch.setattr(transport, 'TREE_LIMIT', 1)
+    git(checkout, 'commit', '--allow-empty', '-qm', 'Next checkpoint')
+    latest = git(checkout, 'rev-parse', 'HEAD')
+    published = transport.publish(checkout)
+    assert transport.publish(checkout) == published
+    assert git(checkout, 'rev-parse', 'HEAD') == latest
+    assert git(remote, 'rev-parse', 'main~2') == before
+    assert git(remote, 'log', '-1', '--format=%B', 'main^').endswith('Kanava-Source: ' + pending)
+    assert git(remote, 'log', '-1', '--format=%B', 'main').endswith('Kanava-Source: ' + latest)
+    assert row.read_bytes() == original
+    clone = tmp_path / 'clone'
+    git(tmp_path, 'clone', '-b', 'main', str(remote), str(clone))
+    flat = clone / row.relative_to(checkout)
+    assert not flat.exists()
+    bucket = flat.parent / transport.row_bucket(row.name.encode()) / flat.name
+    assert bucket.read_bytes() == original
+    assert restore_accounts(clone, tmp_path / 'recovered')['accounts'] == 1
+    bucket.write_bytes(b'changed')
+    with pytest.raises(KanavaError) as exc:
+        restore_accounts(clone, tmp_path / 'corrupt')
+    assert exc.value.code == 'BACKUP_INTEGRITY'
+    assert not (tmp_path / 'corrupt').exists()
+
+
 def test_diverged_remote_is_never_replaced(git_library, tmp_path):
     from kanava.git_checkpoints import publish
 

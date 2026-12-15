@@ -124,6 +124,8 @@ A checkpoint counts only once its push succeeds; a failed push leaves the local 
 
 The writer keeps its local commits and advances the private remote by fast-forward only. It starts from the actual remote tip, sends at most eight checkpoints per push, and retries smaller groups if a batch fails. A divergent remote stops the run; the next run resumes from the last accepted checkpoint. Large library indexes are split into pieces of at most 4 MiB, reassembled in byte order and checked against the original SHA-256 on restore. For unpublished checkpoints that already contain oversized indexes, the writer creates transport commits that carry the original commit ID in `Kanava-Source`, and records the mapping under `refs/kanava/transport/`; preserve those refs when moving the writer. A fresh recovery from the remote needs only the checked-out files.
 
+If a table’s Git tree exceeds 32 MiB, the writer partitions that table in the published checkpoint into directories named for the first two hexadecimal digits of each row filename’s SHA-256. The server checkout stays flat. Restore accepts either layout and verifies the same manifest, row hashes and sizes. Use a current restore command for partitioned checkpoints.
+
 ## Empty-server recovery
 
 1. Clone the private backup repository, then run `python -m kanava.server_cli restore --checkout /backup --destination /var/lib/kanava-rebuilt`.
