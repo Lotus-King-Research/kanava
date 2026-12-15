@@ -71,6 +71,7 @@ from .routes.static import RestoredFonts as RestoredFonts
 from .routes.static import compressed_static as compressed_static
 from .routes.static import register_frontend_routes
 from .source_editing import SourceEditing
+from .source_tokenization import prepare_tokenizer
 from .storage import (
     AUDIT_ACCOUNT,
     AUDIT_ACTOR,
@@ -146,6 +147,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifecycle(_app):
+        await asyncio.to_thread(prepare_tokenizer)
         if enable_workers:
             services.pipeline.start()
             services.resource_worker.start()
