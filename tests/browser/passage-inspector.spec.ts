@@ -128,7 +128,7 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
 test('Ready in the footer keeps the wording on its points, offers Undo and selects the next passage still to mark', async ({
   page
 }) => {
-  await open(page);
+  await open(page, 1540, 1000);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const intervening = await page.request.post(`/api/editions/${eid}/segments/10/ready`, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
@@ -148,6 +148,15 @@ test('Ready in the footer keeps the wording on its points, offers Undo and selec
   await expect(row(page, 11)).toBeInViewport();
   await expect(title(page)).toHaveText('Passage 11');
   await expect(inspector(page).locator('.inspector-context')).toHaveText('Enlightened activity is present.');
+  // A normal click would silently wait for the eight-second Undo notice to disappear.
+  await expect(page.locator('#notifications').getByRole('button', {name: 'Undo'})).toBeVisible();
+  const next = inspector(page).locator('.inspector-ready');
+  expect(
+    await next.evaluate(button => {
+      const {x, y, width, height} = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).toBe(true);
   await jump(page, 9);
   await inspector(page).getByRole('button', {name: 'Reopen review', exact: true}).click();
   await expect(row(page, 9)).toHaveAttribute('data-ready', 'false');
