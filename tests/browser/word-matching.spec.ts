@@ -157,13 +157,19 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
   await chooseProject(page, 'Word matching first draft');
   await goToPassage(page, 1);
   const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
-  await passage.fill('Tibetan writing.');
   const row = page.locator('.pair-row[data-segment="1"]');
-  await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   await row.hover();
   await row.getByRole('button', {name: 'Review', exact: true}).click();
   const inspector = page.locator('#passage-inspector'),
     ready = inspector.locator('.inspector-ready');
+  await expect(ready).toBeDisabled();
+  // With Review already open the button must follow typing, without waiting for autosave or polling.
+  await passage.fill('First draft');
+  expect(await ready.isEnabled()).toBe(true);
+  await passage.fill('   ');
+  expect(await ready.isDisabled()).toBe(true);
+  await passage.fill('Tibetan writing.');
+  expect(await ready.isEnabled()).toBe(true);
   await expect(inspector.locator('.inspector-sentence')).toHaveText(
     'Mark Ready accepts this draft as its first revision.'
   );

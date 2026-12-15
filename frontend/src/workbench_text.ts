@@ -812,8 +812,18 @@ export class WorkbenchText {
         article.dataset.ready = 'false';
         readyState(article.querySelector('.ready-action'), false);
         clearAlignmentHighlight();
-        if (this.active === row.segment.segment_id && this.inspectorMotion.open)
-          this.inspectorContext.textContent = readText(target) || 'Not translated yet';
+        if (this.active === row.segment.segment_id && this.inspectorMotion.open) {
+          const text = readText(target);
+          this.inspectorContext.textContent = text || 'Not translated yet';
+          // Update the first draft's button when the text becomes nonempty or is cleared.
+          if (
+            !session.head &&
+            this.edition?.purpose === 'readable' &&
+            this.project?.pipeline.word_matching === false &&
+            this.readyButton.disabled !== (text.trim() === '')
+          )
+            this.syncInspector();
+        }
         const editor =
           this.active === row.segment.segment_id && this.tab === 'words' && this.inspectorMotion.open
             ? this.inspectorBody.querySelector<HTMLElement>('.alignment-editor')

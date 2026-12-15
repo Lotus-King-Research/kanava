@@ -167,6 +167,9 @@ test('Ready in the footer keeps the wording on its points, offers Undo and selec
   await row(page, 22).locator('.segment-number').click();
   await tab(page, 'Review').click();
   await expect(inspector(page).locator('.inspector-ready')).toBeDisabled();
+  // This project requires word matching. Typing alone must not enable Ready.
+  await page.getByRole('textbox', {name: 'Translation passage 22', exact: true}).fill('Unlinked draft.');
+  expect(await inspector(page).locator('.inspector-ready').isDisabled()).toBe(true);
 });
 
 test('Mark Ready wraps to the first matching passage still to mark', async ({page}) => {
