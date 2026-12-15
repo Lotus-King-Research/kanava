@@ -6,10 +6,28 @@ from fastapi.testclient import TestClient
 from kanava.api import Services, create_app
 from kanava.contracts import ProjectCreate
 from kanava.errors import KanavaError
-from kanava.file_backups import export_library, restore_library
+from kanava.file_backups import export_library, restore_library, restore_order
 from kanava.server_cli import restore_accounts
+from kanava.storage import SCHEMA_VERSIONS, Repository
 
 pytest_plugins = ('test_backups',)
+
+
+@pytest.mark.parametrize('version', SCHEMA_VERSIONS)
+def test_restore_inserts_parents_before_dependent_rows(tmp_path, version):
+    with Repository(tmp_path, schema=version).connection() as db:
+        tables = [
+            row[0]
+            for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name!='sqlite_sequence' ORDER BY name"
+            )
+        ]
+        for manifest in (tables, tables[::-1]):
+            order = list(restore_order(db, manifest))
+            assert sorted(order) == tables
+            for table in tables:
+                for key in db.execute(f'PRAGMA foreign_key_list("{table}")'):
+                    assert order.index(key[2]) < order.index(table)
 
 
 def test_individual_files_rebuild_history_drafts_resources_and_search(library, tmp_path):
