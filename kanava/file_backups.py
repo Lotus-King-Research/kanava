@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import tempfile
 from contextlib import closing
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 from .backups import FONTS, audit_database, audit_snapshot, expected_schema, hash_file, publish_directory
@@ -145,6 +146,16 @@ def checkpoint_file(source: Path, name: str):
     return path
 
 
+def restore_order(db, tables):
+    # Inserting parents after their children makes SQLite scan the existing children
+    # for every parent, even with deferred foreign keys. Use the local schema, not JSON order.
+    order = TopologicalSorter()
+    for table in tables:
+        parents = db.execute(f'PRAGMA foreign_key_list("{table}")')
+        order.add(table, *(row[2] for row in parents if row[2] in tables))
+    return order.static_order()
+
+
 def restore_library(source: Path, destination: Path):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if destination.exists():
@@ -175,7 +186,8 @@ def restore_library(source: Path, destination: Path):
             db.execute('BEGIN IMMEDIATE')
             db.execute('PRAGMA defer_foreign_keys=ON')
             db.execute('DELETE FROM metadata')
-            for table, description in manifest['tables'].items():
+            for table in restore_order(db, manifest['tables']):
+                description = manifest['tables'][table]
                 actual = [row[1] for row in db.execute(f'PRAGMA table_info("{table}")')]
                 if description['columns'] != actual:
                     fail('BACKUP_SCHEMA', 'Backup columns differ from the supported schema.')
