@@ -334,12 +334,14 @@ export class WorkbenchInspector {
       eid = this.edition?.translation_edition_id;
     this.inspectorTitle.textContent = id ? passageLabel(id) : 'Passage inspector';
     // The translation line follows the text as it is typed.
-    const live = id ? this.sessions.get(id)?.node : undefined;
-    this.inspectorContext.textContent = live?.isConnected
-      ? readText(live) || 'Not translated yet'
-      : state
-        ? (state.draft?.text ?? state.head?.target_text ?? '') || 'Not translated yet'
-        : '';
+    const live = id ? this.sessions.get(id)?.node : undefined,
+      liveText = live?.isConnected ? readText(live) : undefined;
+    this.inspectorContext.textContent =
+      liveText !== undefined
+        ? liveText || 'Not translated yet'
+        : state
+          ? (state.draft?.text ?? state.head?.target_text ?? '') || 'Not translated yet'
+          : '';
     // What waits for you is one count on every tab (#403): the open threads of the passage's conversation, which the
     // Review tab lists and Words and History count out of sight (countWaiting). Nothing shows until it has counted.
     const summary = this.summary?.segmentId === id && this.summary.editionId === eid ? this.summary : null;
@@ -380,13 +382,14 @@ export class WorkbenchInspector {
         : 'Mark Ready';
     this.readyButton.classList.toggle('primary', !state?.ready);
     this.readyButton.classList.toggle('quiet', !!state?.ready);
-    this.syncFoot(state, summary, notes?.open ?? 0);
+    const acceptsOnReady = !!state && this.acceptsOnReady(state, liveText);
+    this.syncFoot(state, summary, notes?.open ?? 0, acceptsOnReady);
     const enabled = draft
       ? draft.status === 'ready' || (draft.status === 'needs_links' && !!state?.source_tokens)
-      : !!(state?.head || (state && this.acceptsOnReady(state)));
+      : !!state?.head || acceptsOnReady;
     this.readyButton.disabled = !enabled || this.readyFlow.busy(eid, id);
     this.readyButton.title =
-      state && !draft && !state.head && !this.acceptsOnReady(state)
+      state && !draft && !state.head && !acceptsOnReady
         ? 'Accept an aligned translation revision before marking Ready.'
         : '';
     this.pin.hidden = !this.layout.crowded;
@@ -400,13 +403,19 @@ export class WorkbenchInspector {
     return [this.activeState, this.inspected].find(value => value?.segment.segment_id === id) ?? null;
   }
   /** Where the passage stands, in a heading, and what Mark Ready will do, in a sentence (passage_ready.ts). */
-  syncFoot(this: Workbench, state: SegmentState | null, summary: PassageSummary | null, notes: number) {
+  syncFoot(
+    this: Workbench,
+    state: SegmentState | null,
+    summary: PassageSummary | null,
+    notes: number,
+    acceptsOnReady: boolean
+  ) {
     const fix = state?.fix,
       active = !!fix && ['queued', 'running', 'paused', 'blocked', 'failed'].includes(fix.state ?? '');
     const draft = this.tab === 'review' ? (state?.ready_draft ?? null) : null;
     const {head, sentence, working} = footWords(state, summary, {
       draft,
-      acceptsOnReady: !!state && this.acceptsOnReady(state),
+      acceptsOnReady,
       notes,
       complete: !!this.viewport && this.readyViewComplete === this.viewport
     });
@@ -1389,8 +1398,12 @@ export class WorkbenchInspector {
     renderGroups();
   }
   /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
-  acceptsOnReady(this: Workbench, state: SegmentState) {
-    return !state.ready && !!state.draft && this.project?.pipeline.word_matching === false;
+  acceptsOnReady(this: Workbench, state: SegmentState, liveText?: string) {
+    if (state.ready || this.project?.pipeline.word_matching !== false) return false;
+    // The inspector can offer Ready before autosave. The action still flushes and checks the saved draft.
+    if (!state.head && this.edition?.purpose === 'readable' && liveText !== undefined)
+      return !!liveText.trim();
+    return !!state.draft;
   }
   /** Ready was saved or removed (passage_ready.ts): the row, the counts and, when advancing, the next passage follow. */
   async readySettled(
