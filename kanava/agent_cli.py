@@ -71,6 +71,13 @@ _WRITES = {
         "Queue processing for the selected source and editions.",
         operation_id="required",
     ),
+    "project-priority": _Write(
+        "PUT",
+        "/api/projects/{project_id}/processing-priority",
+        "ProjectPriorityUpdate",
+        "Change a project's priority in the library processing queue.",
+        operation_id="required",
+    ),
     "workspace-save": _Write(
         "PUT", "/api/projects/{project_id}/workspace", "WorkspaceSave", "Save project workspace preferences."
     ),

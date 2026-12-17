@@ -1,4 +1,5 @@
 import {
+  ApiError,
   actionBar,
   api,
   button,
@@ -203,6 +204,41 @@ export class ProjectSettings {
         : 'Processing settings apply to new runs. Pipeline switches take effect at once.'
     );
     run.append(processing.container, pipeline.section, words.section);
+    if (detail.processing_priority && !project.archived && !detail.shared_by) {
+      const priority = detail.processing_priority,
+        control = el('input');
+      control.type = 'checkbox';
+      control.checked = priority.enabled;
+      control.onchange = async () => {
+        control.disabled = true;
+        const path = `/projects/${project.project_id}`;
+        try {
+          Object.assign(
+            priority,
+            await api<typeof priority>(path + '/processing-priority', 'PUT', {
+              enabled: control.checked,
+              expected_version: priority.version
+            })
+          );
+        } catch (error) {
+          report(error);
+          if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
+            const latest = await api<ProjectDetail>(path).catch(() => undefined);
+            Object.assign(priority, latest?.processing_priority);
+          }
+        } finally {
+          control.checked = priority.enabled;
+          control.disabled = false;
+        }
+      };
+      run.append(
+        field(
+          'Prioritize this project',
+          control,
+          'Give this project the next available processing turn. One project per library can have priority.'
+        )
+      );
+    }
     await mountDictionaryAccess(run, project.project_id);
 
     await this.sources(

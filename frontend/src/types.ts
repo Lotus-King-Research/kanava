@@ -52,6 +52,7 @@ export interface Edition {
 export interface ProjectDetail {
   shared_by?: string;
   golden_versions?: string[];
+  processing_priority?: {enabled: boolean; version: number};
   project: Project;
   pipeline: import('./project_pipeline').PipelineState;
   source_editions: SourceEdition[];

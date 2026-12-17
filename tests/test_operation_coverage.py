@@ -371,6 +371,7 @@ HUMAN_CALLERS = {
     ('PUT', '/api/projects/{project_id}/annotations/{annotation_id}'): 'editorial.ts:save',
     ('PUT', '/api/projects/{project_id}/bibliography/{reference_id}'): 'editorial.ts:load',
     ('PUT', '/api/projects/{project_id}/glossary'): 'glossary_pane.ts:useForProject',
+    ('PUT', '/api/projects/{project_id}/processing-priority'): 'management.ts:mount',
     # A person's sign-off decision on a passage is Mark Ready, which keeps its findings.
     ('PUT', '/api/projects/{project_id}/ready-decisions'): 'passage_ready.ts:once',
     ('PUT', '/api/projects/{project_id}/shared-policies'): 'policies.ts:fill',

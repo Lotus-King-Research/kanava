@@ -72,6 +72,8 @@ A revision accepted by hand or by an agent queues its own attributed review. Sav
 
 **Pause, resume, retry, cancel** through `POST /api/jobs/{job_id}/control` (CLI `control`), with an optional `expected_state` guard. A restart resumes unfinished work; completed attempts are kept and reused.
 
+**Prioritize this project** in Settings › Project › Processing moves its eligible translation, review, correction, and editorial work ahead of other projects in the library. One project can have priority at a time. In-flight model calls finish, and a running translation can yield between batches when the prioritized project's translation is queued.
+
 ## Project switches
 
 | Switch | Default | What it does |

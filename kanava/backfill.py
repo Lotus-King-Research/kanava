@@ -252,12 +252,14 @@ class Backfills:
                 self.advance(job_id, busy_ms=self.START_WAIT_MS)
 
     def run_next(self):
-        """Take one chunk of the oldest waiting scan. False when none is waiting."""
+        """Take one chunk of the next waiting scan. False when none is waiting."""
         with self.r.connection() as db:
+            priority_project, _ = self.s.projects.processing_priority(db)
             row = db.execute(
                 "SELECT id,kind FROM jobs WHERE state IN ('queued','running') AND kind IN ('backfill',"
                 "'review_inventory')\n"
-                "                ORDER BY updated_at,id LIMIT 1"
+                "                ORDER BY CASE WHEN project_id=? THEN 0 ELSE 1 END,updated_at,id LIMIT 1",
+                (priority_project,),
             ).fetchone()
         if row is None:
             return False

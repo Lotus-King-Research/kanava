@@ -16,6 +16,7 @@ from ..contracts import (
     Project,
     ProjectCreate,
     ProjectPipelineUpdate,
+    ProjectPriorityUpdate,
     ProjectReadyInput,
     ProjectSignoffDecisions,
     ProjectUpdate,
@@ -55,6 +56,7 @@ def register_project_routes(app, services, workflow_status):
     def project(project_id: str, request: Request):
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
+            priority_project, priority_version = services.projects.processing_priority(db)
             editions = r.entities(db, "translation_edition", project_id)
             golden_versions = [
                 row[0]
@@ -70,6 +72,10 @@ def register_project_routes(app, services, workflow_status):
             return {
                 "project": {**p.model_dump(), "entity_version": version},
                 "pipeline": services.projects.pipeline_settings(db, p),
+                "processing_priority": {
+                    "enabled": priority_project == project_id,
+                    "version": priority_version,
+                },
                 "source_editions": r.entities(db, "source_edition", project_id),
                 "language_versions": r.entities(db, "language_version", project_id),
                 "editions": editions,
@@ -102,6 +108,10 @@ def register_project_routes(app, services, workflow_status):
     @app.patch("/api/projects/{project_id}/pipeline")
     def update_project_pipeline(project_id: str, body: ProjectPipelineUpdate):
         return services.management.update_pipeline(project_id, body)
+
+    @app.put("/api/projects/{project_id}/processing-priority")
+    def set_project_priority(project_id: str, body: ProjectPriorityUpdate, x_operation_id: str = Header()):
+        return services.management.set_processing_priority(project_id, body, x_operation_id)
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectUpdate):

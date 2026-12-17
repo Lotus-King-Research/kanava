@@ -25,12 +25,18 @@ from .integrity import digest, json_bytes, materialize_segments, tokens_from_chu
 from .source_tokenization import retain_profile, word_chunks
 from .storage import editor_actor, identity, now
 
+PROCESSING_PRIORITY = "processing_priority"
+
 
 class Projects:
     def __init__(self, workspace: Workspace):
         self.w = workspace
         self.r = workspace.repo
         self.on_tokenized = None
+
+    def processing_priority(self, db):
+        data, version = self.r.setting(db, "global", PROCESSING_PRIORITY, {})
+        return data.get("project_id"), version
 
     def create_source_in(
         self,

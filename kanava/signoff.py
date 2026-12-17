@@ -115,7 +115,7 @@ def restore_evidence(repo):
 class SignoffPreparation:
     def __init__(self, pipeline):
         self.p, self.s, self.w, self.r = pipeline, pipeline.s, pipeline.w, pipeline.r
-        self.last_scan = -1
+        self.last_scan = (None, -1)
         # A repair never keeps the library from opening: its backups keep reporting what is missing.
         try:
             restore_evidence(self.r)
@@ -157,16 +157,17 @@ class SignoffPreparation:
             for blocker in report["blockers"]
         )
 
-    def next_job(self, db):
+    def next_job(self, db, only_project=None):
         sequence = db.execute("SELECT coalesce(max(sequence),0) FROM events").fetchone()[0]
-        if sequence != self.last_scan:
+        if self.last_scan not in ((None, sequence), (only_project, sequence)):
             for project_id, cycle in db.execute(
                 """SELECT p.id,json_extract(p.data,'$.signoff_cycle') FROM entities p
                     WHERE p.kind='project' AND json_extract(p.data,'$.signoff_cycle') IS NOT NULL
+                    AND (? IS NULL OR p.id=?)
                     AND json_extract(p.data,'$.archived')=0 AND NOT EXISTS (
                         SELECT 1 FROM settings h WHERE h.scope=p.id AND h.key=?
                         AND json_extract(h.data,'$.cycle')=json_extract(p.data,'$.signoff_cycle'))""",
-                (RESTORE_HOLD,),
+                (only_project, only_project, RESTORE_HOLD),
             ).fetchall():
                 report = self._report(db, project_id)
                 if self._upstream_pending(report):
@@ -210,9 +211,11 @@ class SignoffPreparation:
                     "signoff.queued",
                     {"job_id": job_id, "input_refs": inputs, "actor": KANAVA_AUTOMATION},
                 )
-            self.last_scan = sequence
+            self.last_scan = (only_project, sequence)
         return db.execute(
-            "SELECT * FROM jobs WHERE state='queued' AND kind='signoff' ORDER BY created_at,id LIMIT 1"
+            "SELECT * FROM jobs WHERE state='queued' AND kind='signoff' "
+            "AND (? IS NULL OR project_id=?) ORDER BY created_at,id LIMIT 1",
+            (only_project, only_project),
         ).fetchone()
 
     def _pending(self, db, run, payload):
