@@ -624,6 +624,11 @@ class ProjectPipelineUpdate(Model):
     enabled: bool
 
 
+class ProjectPriorityUpdate(Model):
+    expected_version: Offset
+    enabled: bool
+
+
 class PassageFixInput(Model):
     operation_id: Identity
     expected_revision: Positive

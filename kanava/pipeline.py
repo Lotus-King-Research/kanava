@@ -804,6 +804,7 @@ class Pipeline:
             "ON j.kind='passage_fix' AND h.project_id=j.project_id\n"
             "            WHERE j.state='queued' "
             "AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')\n"
+            "            AND (:project_id IS NULL OR j.project_id=:project_id)\n"
             "            AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=:now)\n"
             "            AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=:epoch\n"
             f"            AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})\n"
@@ -818,20 +819,23 @@ class Pipeline:
         )
         active_projects = sorted(self._repair_projects) if repairs is not False else []
         with self.r.transaction() as db:
-            row = db.execute(
-                next_job,
-                {
-                    'now': now(),
-                    'epoch': time.time(),
-                    'repairs': repairs,
-                    'active_projects': json.dumps(active_projects),
-                },
-            ).fetchone()
-            if row is None and repairs is not True:
-                row = self.final_edits.next_job(db) or self.signoff.next_job(db)
-            if not row:
-                return None
-            return self.start_job_in(db, row)
+            priority_project, _ = self.s.projects.processing_priority(db)
+            for project_id in (priority_project, None) if priority_project else (None,):
+                row = db.execute(
+                    next_job,
+                    {
+                        'now': now(),
+                        'epoch': time.time(),
+                        'repairs': repairs,
+                        'active_projects': json.dumps(active_projects),
+                        'project_id': project_id,
+                    },
+                ).fetchone()
+                if row is None and repairs is not True:
+                    row = self.final_edits.next_job(db, project_id) or self.signoff.next_job(db, project_id)
+                if row is not None:
+                    return self.start_job_in(db, row)
+            return None
 
     def start_job_in(self, db, row):
         payload = json.loads(row['payload'])
@@ -2206,10 +2210,13 @@ class Pipeline:
         stop_translation = threading.Event()
         pending_reviews = deque()
 
-        interactive_sql = f"""SELECT 1 FROM jobs j WHERE j.state='queued' AND
-            coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=? AND
+        yield_sql = f"""SELECT 1 FROM jobs j WHERE j.state='queued' AND
+            coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=:epoch AND
+            (:running_project IS NOT :priority_project OR j.project_id=:priority_project) AND
             (j.kind IN ('research','annotation') OR j.kind='review' AND {REVIEW_JOB_AVAILABLE}
-             OR j.kind='alignment' AND json_extract(j.payload,'$.available_at')<=?) LIMIT 1"""
+             OR j.kind='alignment' AND json_extract(j.payload,'$.available_at')<=:now
+             OR j.kind='pipeline' AND j.project_id=:priority_project AND j.project_id!=:running_project)
+            LIMIT 1"""
 
         with (
             ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-translate') as translator,
@@ -2220,7 +2227,18 @@ class Pipeline:
                 if cancel.is_set():
                     raise Interrupted()
                 with self.r.connection() as db:
-                    yielding = yielding or bool(db.execute(interactive_sql, (time.time(), now())).fetchone())
+                    priority_project, _ = self.s.projects.processing_priority(db)
+                    yielding = yielding or bool(
+                        db.execute(
+                            yield_sql,
+                            {
+                                'epoch': time.time(),
+                                'now': now(),
+                                'running_project': run.project_id,
+                                'priority_project': priority_project,
+                            },
+                        ).fetchone()
+                    )
                     review_enabled = self.review_enabled(db, run.project_id)
                 if not review_enabled and pending_reviews:
                     completed += sum(map(len, pending_reviews))

@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from .contracts import AutoFixSettings, DraftSave, Mark, Project, SourceEdition
 from .errors import fail
 from .integrity import digest, json_bytes
+from .projects import PROCESSING_PRIORITY
 from .storage import SHARED_PROJECT, identity, now
 
 
@@ -77,6 +78,30 @@ class Management:
             self.s.pipeline.backfills.start(backfill)
             self.s.pipeline.wake.set()
         return result
+
+    def set_processing_priority(self, project_id, request, operation_id):
+        if SHARED_PROJECT.get():
+            fail('PROJECT_OWNER_REQUIRED', 'Only the project owner can change processing priority.', 403)
+        payload = {'project_id': project_id, 'request': request.model_dump()}
+        with self.r.transaction() as db:
+            if (prior := self.r.operation(db, operation_id, payload)) is not None:
+                return prior
+            project, _ = self.r.entity(db, project_id, Project, 'project')
+            if request.enabled and project.archived:
+                fail('PROJECT_ARCHIVED', 'Restore this project to prioritize its processing.', 409)
+            current, version = self.s.projects.processing_priority(db)
+            if version != request.expected_version:
+                fail('REVISION_CONFLICT', 'Processing priority changed in another window.', 409)
+            selected = project_id if request.enabled else (None if current == project_id else current)
+            if current != selected:
+                version = self.r.save_setting(
+                    db, 'global', PROCESSING_PRIORITY, {'project_id': selected}, version
+                )
+                self.w.audit(db, project_id, 'processing.priority_changed', {'enabled': request.enabled})
+            result = {'enabled': selected == project_id, 'version': version}
+            self.r.finish_operation(db, operation_id, payload, result)
+            self.r.after_commit(db, self.s.pipeline.wake.set)
+            return result
 
     def update_pipeline(self, project_id, request):
         payload = {'project_id': project_id, 'request': request.model_dump()}

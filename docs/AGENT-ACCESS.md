@@ -147,7 +147,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Read | `api-get PATH [--output FILE]`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION PASSAGE`, `alignments EDITION PASSAGE`, `usage [PROJECT]` |
 | Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Resume stopped project processing | `processing-resume PROJECT` |
-| Projects and editions | `project-create`, `project-update`, `project-manage`, `project-process`, `edition-create`, `edition-update`, `edition-duplicate`, `language-add`, `workspace-save` |
+| Projects and editions | `project-create`, `project-update`, `project-manage`, `project-process`, `project-priority`, `edition-create`, `edition-update`, `edition-duplicate`, `language-add`, `workspace-save` |
 | Hosted project access | `project-collaborator-list PROJECT`, `project-collaborator-add PROJECT --input FILE` (`{"username":"COLLABORATOR"}`), `project-collaborator-remove PROJECT MEMBER` |
 | Hosted account | `library-select --input FILE` (`{"name":"RESTORED_LIBRARY"}`), `agent-credential-list`, `agent-credential-revoke CREDENTIAL`, `agent-token-revoke` |
 | Source editions | `source-edition-derive`, `source-edition-rename`, `source-draft-open`, `source-draft-save`, `source-draft-window`, `source-draft-position-save`, `source-draft-finish`, `source-draft-abandon` |
@@ -183,6 +183,8 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Refresh the model catalogue | `models-refresh --input FILE` (`RefreshModels`) |
 
 Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
+
+Read `processing_priority.version` from `GET /api/projects/PROJECT`. Send it as `expected_version` with `enabled: true` to `project-priority PROJECT --input FILE --operation-id ID` to give the project priority in its library. The project owner or the owner's agent can make that choice.
 
 `kanava agent COMMAND --help` gives each command's arguments. Commands with `--input FILE` take the native request JSON, including any revision guards and operation ID fields in the schema. Supply `--operation-id ID` when the command takes the operation ID as an HTTP header. Use the same ID and input when retrying.
 

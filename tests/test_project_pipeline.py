@@ -201,6 +201,82 @@ def test_translate_and_review_switches_use_the_same_durable_state(app):
     )
 
 
+def set_priority(client, project_id, enabled, version, operation_id):
+    return client.put(
+        f'/api/projects/{project_id}/processing-priority',
+        headers={'X-Operation-Id': operation_id},
+        json={'enabled': enabled, 'expected_version': version},
+    )
+
+
+def test_project_priority_runs_translation_and_final_edit_before_other_reviews(app):
+    client, pipeline = app
+    older = create(client, auto_review=False)
+    older_id = older['project']['project_id']
+    assert pipeline.run_next()
+    toggle(client, older_id, 'auto_review', True)
+    older_reviews = [
+        job['id'] for job in client.get(f'/api/projects/{older_id}/jobs').json() if job['kind'] == 'review'
+    ]
+    assert older_reviews
+
+    urgent = create(client, fully_automatic=True)
+    urgent_id = urgent['project']['project_id']
+    saved = set_priority(client, urgent_id, True, 0, 'prioritize')
+    assert saved.status_code == 200 and saved.json() == {'enabled': True, 'version': 1}
+    assert set_priority(client, urgent_id, True, 0, 'prioritize').json() == saved.json()
+    with TestClient(client.app) as other:
+        assert other.get(f'/api/projects/{urgent_id}').json()['processing_priority'] == saved.json()
+    stale = set_priority(client, older_id, True, 0, 'stale-priority')
+    assert stale.status_code == 409 and stale.json()['code'] == 'REVISION_CONFLICT'
+
+    assert pipeline.run_next()
+    assert pipeline.detail(urgent['job_id'])['job']['state'] == 'completed'
+    assert pipeline.run_next()
+    (final,) = final_jobs(client, urgent_id)
+    assert final['state'] == 'completed'
+    assert all(pipeline.detail(job_id)['job']['state'] == 'queued' for job_id in older_reviews)
+
+    moved = set_priority(client, older_id, True, 1, 'move-priority')
+    assert moved.status_code == 200 and moved.json() == {'enabled': True, 'version': 2}
+    assert client.get(f'/api/projects/{urgent_id}').json()['processing_priority'] == {
+        'enabled': False,
+        'version': 2,
+    }
+    run_all(pipeline)
+    assert all(pipeline.detail(job_id)['job']['state'] == 'completed' for job_id in older_reviews)
+
+
+def test_running_translation_yields_after_its_batch_when_another_project_gets_priority(app, monkeypatch):
+    client, pipeline = app
+    earlier = create(client, auto_review=False)
+    urgent = create(client, auto_review=False)
+    urgent_id = urgent['project']['project_id']
+    value = pipeline.cli.value
+    changed = False
+
+    def prioritize_after_dispatch(request_id, kind, prompt, model):
+        nonlocal changed
+        if kind == 'translation' and not changed:
+            response = set_priority(client, urgent_id, True, 0, 'priority-during-translation')
+            assert response.status_code == 200
+            changed = True
+        return value(request_id, kind, prompt, model)
+
+    monkeypatch.setattr(pipeline.cli, 'value', prioritize_after_dispatch)
+    assert pipeline.run_next()
+    interrupted = pipeline.detail(earlier['job_id'])
+    assert interrupted['job']['state'] == 'queued'
+    earlier_id = earlier['project']['project_id']
+    state = client.get(f'/api/projects/{earlier_id}/translation-workflow').json()
+    assert state['editions'][0]['translated'] == 1
+    assert pipeline.run_next()
+    assert pipeline.detail(urgent['job_id'])['job']['state'] == 'completed'
+    assert pipeline.run_next()
+    assert pipeline.detail(earlier['job_id'])['job']['state'] == 'completed'
+    assert sum(kind == 'translation' for kind, _ in pipeline.cli.calls) == 4
+
+
 def test_legacy_paused_initial_job_and_explicit_manual_pause(app):
     client, pipeline = app
     project = create(client, auto_process=False)

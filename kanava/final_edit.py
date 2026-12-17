@@ -180,7 +180,7 @@ class FinalEdits:
 
     def __init__(self, pipeline):
         self.p, self.s, self.w, self.r = pipeline, pipeline.s, pipeline.w, pipeline.r
-        self.last_scan = -1
+        self.last_scan = (None, -1)
 
     @classmethod
     def hold_restored_cycles(cls, repo, db):
@@ -228,10 +228,12 @@ class FinalEdits:
                 return True
         return False
 
-    def next_job(self, db):
-        self.enqueue_ready(db)
+    def next_job(self, db, only_project=None):
+        self.enqueue_ready(db, only_project)
         for job in db.execute(
-            "SELECT * FROM jobs WHERE state='queued' AND kind='final_edit' ORDER BY created_at,id"
+            "SELECT * FROM jobs WHERE state='queued' AND kind='final_edit' "
+            "AND (? IS NULL OR project_id=?) ORDER BY created_at,id",
+            (only_project, only_project),
         ):
             payload = json.loads(job['payload'])
             if not self._upstream_pending(
@@ -370,9 +372,9 @@ class FinalEdits:
             'annotation_state_ref': _annotation_state(db, project.project_id, version_id, eid),
         }
 
-    def enqueue_ready(self, db):
+    def enqueue_ready(self, db, only_project=None):
         sequence = db.execute("SELECT coalesce(max(sequence),0) FROM events").fetchone()[0]
-        if sequence == self.last_scan:
+        if self.last_scan in ((None, sequence), (only_project, sequence)):
             return
         for row in db.execute(
             (
@@ -380,6 +382,7 @@ class FinalEdits:
                 "e.project_id=p.id\n"
                 "                WHERE p.kind='project' AND json_extract(p.data,'$.final_edit_cycle') IS NOT "
                 "NULL\n"
+                "                AND (? IS NULL OR p.id=?)\n"
                 "                AND json_extract(p.data,'$.archived')=0 AND e.kind='translation_edition'\n"
                 "                AND NOT EXISTS (SELECT 1 FROM settings h WHERE h.scope=p.id AND h.key=?\n"
                 "                    AND json_extract(h.data,'$.cycle')=json_extract(p.data,"
@@ -394,7 +397,7 @@ class FinalEdits:
                 "                         OR json_extract(run.data,'$.current_stage') IN ('final_edit_ready',"
                 "'final_edit_unchanged','final_edit_held')))"
             ),
-            (self.RESTORE_HOLD,),
+            (only_project, only_project, self.RESTORE_HOLD),
         ).fetchall():
             project, _ = self.r.entity(db, row['project_id'], Project, 'project')
             edition = self.w.edition(db, row['edition_id'])
@@ -437,7 +440,7 @@ class FinalEdits:
                 'final_edit.queued',
                 {'job_id': job_id, 'input_ref': input_ref},
             )
-        self.last_scan = sequence
+        self.last_scan = (only_project, sequence)
 
     def _current(self, db, run, payload):
         self.p.guard(run.job_id)(db)
