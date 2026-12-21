@@ -1,7 +1,8 @@
 import pytest
 
-from kanava.contracts import GlossaryEntry, PhoneticEdit, PolicyInput
+from kanava.contracts import GlossaryEntry, Guidelines, PhoneticEdit, PolicyInput
 from kanava.errors import KanavaError
+from kanava.integrity import digest, json_bytes
 from kanava.phonetics import Phonetics, word
 
 
@@ -258,3 +259,44 @@ def test_a_chosen_glossary_alone_supplies_project_phonetics(work, segmented):
             entry['entry_id'] for entry in phonetics.exceptions(db, project_id, source_id)['entries']
         ] == ['own']
     assert phonetics.generate(source_id, 1).output_text == 'bö yik.'
+
+
+def test_saving_a_collection_again_leaves_phonetics_current_until_a_phonetic_row_changes(work, segmented):
+    w, _, policies, _ = work
+    phonetics = Phonetics(w)
+    source_id = segmented['source_edition']['source_edition_id']
+    project_id = segmented['project']['project_id']
+    entry = GlossaryEntry(entry_id='e1', headword='བོད་ ཡིག', preferred='Tibetan text', phonetic='Böyik')
+
+    def save(revision, **changes):
+        value = PolicyInput(
+            name='Names',
+            scope='project',
+            scope_id=project_id,
+            expected_revision=revision,
+            entries=[entry],
+            **changes,
+        )
+        policies.save('p1', value, f'policy{revision}')
+
+    save(0)
+    generated = phonetics.generate(source_id, 1)
+    assert generated.output_text == 'Böyik.'
+    # Reworded guidelines raise the collection's revision; its phonetic row says what it said.
+    save(1, guidelines=Guidelines(style='Prefer plain words.'))
+    with w.repo.connection() as db:
+        exceptions = phonetics.exceptions(db, project_id, source_id)
+        snapshot = w.latest_source_snapshot(db, generated.text_version_id, 1)
+        snapshot_ref = w.repo.reference(db, snapshot.token_snapshot_id)
+        assert exceptions['entries'][0]['policy_revision'] == 2
+        assert digest(json_bytes(exceptions)) != generated.exceptions_ref
+        assert phonetics.made_from(db, generated, snapshot_ref, exceptions, digest(json_bytes(exceptions)))
+    assert phonetics.generate(source_id, 1) == generated
+    entry.phonetic = 'Another rendering'
+    save(2)
+    with w.repo.connection() as db:
+        exceptions = phonetics.exceptions(db, project_id, source_id)
+        assert not phonetics.made_from(
+            db, generated, snapshot_ref, exceptions, digest(json_bytes(exceptions))
+        )
+    assert phonetics.generate(source_id, 1).output_text == 'Another rendering.'

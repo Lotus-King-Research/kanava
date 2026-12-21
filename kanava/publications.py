@@ -27,7 +27,6 @@ from .contracts import (
 )
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, validate_manifest, validate_tokens
-from .phonetics import input_fingerprint
 from .publication_content import note_order_fields, note_segment, order_note_ids
 from .storage import identity, now
 from .word_matching import validate_accepted_alignment
@@ -236,15 +235,15 @@ class Publications:
         """One source and read transaction share the same exceptions across all their passages."""
 
         @cache
-        def exceptions_ref():
-            exceptions = self.s.phonetics.exceptions(
+        def exceptions():
+            value = self.s.phonetics.exceptions(
                 db, source_edition.project_id, source_edition.source_edition_id
             )
-            return digest(json_bytes(exceptions))
+            return value, digest(json_bytes(value)), {}
 
-        return lambda segment: self._phonetic(db, segment, exceptions_ref)
+        return lambda segment: self._phonetic(db, segment, exceptions)
 
-    def _phonetic(self, db, segment, exceptions_ref):
+    def _phonetic(self, db, segment, exceptions):
         phonetic = self.s.phonetics.current(db, segment.text_version_id, segment.segment_id)
         if phonetic is None:
             return (
@@ -278,19 +277,10 @@ class Publications:
             fail('PUBLICATION_INVALID', 'The phonetic revision does not cover this complete unit.')
         diagnostics = []
         snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment.segment_id)
-        current_fingerprint = (
-            input_fingerprint(
-                self.r.reference(db, snapshot.token_snapshot_id),
-                phonetic.profile_ref,
-                exceptions_ref(),
-            )
-            if snapshot
-            else None
+        current = snapshot is not None and self.s.phonetics.made_from(
+            db, phonetic, self.r.reference(db, snapshot.token_snapshot_id), *exceptions()
         )
-        if (
-            phonetic.profile_ref not in self.w.phonetic_profiles
-            or phonetic.input_fingerprint != current_fingerprint
-        ):
+        if phonetic.profile_ref not in self.w.phonetic_profiles or not current:
             diagnostics.append(
                 Diagnostic(
                     code='PHONETICS_OUTDATED',

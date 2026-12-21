@@ -430,3 +430,68 @@ def test_opening_a_library_restores_signoff_evidence_its_backups_were_missing(li
     audit_database(repo.path)
     assert signoff.restore_evidence(reopened.state.services.workspace.repo) == 0
     assert client.get(f'/api/projects/{pid}/ready').json()['state'] == 'eligible'
+
+
+def test_reworded_guidelines_leave_signoff_decisions_and_phonetics_as_they_are(library):
+    client, services, fixture = library
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    )
+    house = {
+        'name': 'House',
+        'scope': 'global',
+        'entries': [{'entry_id': 'name', 'headword': 'པདྨ་', 'preferred': 'Padma', 'phonetic': 'Pema'}],
+    }
+
+    def save(operation, **changes):
+        response = client.put(
+            '/api/policies/house', headers={'X-Operation-Id': operation}, json={**house, **changes}
+        )
+        assert response.status_code == 200, response.text
+
+    save('house')
+    pid = project(library)['project']['project_id']
+    root = f'/api/projects/{pid}'
+    while services.pipeline.run_next():
+        pass
+    prepared = client.get(root + '/ready').json()
+    assert prepared['state'] == 'eligible' and all(item['decision'] for item in prepared['findings'])
+    calls = len(fixture.calls)
+
+    # The guidelines are reworded: nothing a decision or the phonetics rest on has changed.
+    save('reworded', expected_revision=1, guidelines={'style': 'Prefer plain words.'})
+    assert not services.pipeline.run_next() and len(fixture.calls) == calls
+    after = client.get(root + '/ready').json()
+    assert after['state'] == 'eligible' and after['blockers'] == []
+    assert [item['input_ref'] for item in after['findings']] == [
+        item['input_ref'] for item in prepared['findings']
+    ]
+    assert [item['decision'] for item in after['findings']] == [
+        item['decision'] for item in prepared['findings']
+    ]
+    approved = approval(client, root + '/ready', after['snapshot_ref']).json()
+    assert (approved['state'], approved['ready']) == ('ready', 4)
+
+
+def test_a_glossary_change_for_a_passage_puts_its_signoff_decision_out_of_date(library):
+    client, services, fixture = library
+    fixture.transform_result = lambda op, result: (
+        ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    )
+    pid = project(library)['project']['project_id']
+    root = f'/api/projects/{pid}'
+    while services.pipeline.run_next():
+        pass
+    assert client.get(root + '/ready').json()['state'] == 'eligible'
+    saved = client.put(
+        '/api/policies/terms',
+        headers={'X-Operation-Id': 'terms'},
+        json={
+            'name': 'Terms',
+            'scope': 'project',
+            'scope_id': pid,
+            'entries': [{'entry_id': 'term', 'headword': 'བོད་', 'preferred': 'Tibet'}],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert client.get(root + '/ready').json()['state'] == 'blocked'

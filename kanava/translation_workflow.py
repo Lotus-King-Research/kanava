@@ -13,7 +13,6 @@ from .errors import KanavaError
 from .integrity import digest, json_bytes, validate_manifest
 from .passage_points import answered
 from .passages import Passages
-from .phonetics import input_fingerprint
 from .signoff import passage_finding
 
 _JOB_KINDS = {'pipeline', 'review', 'alignment', 'research', 'annotation', 'passage_fix'}
@@ -123,22 +122,23 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
 
         # Phonetics is shared by all translations of this exact source version.
         exceptions = services.phonetics.exceptions(db, project_id, source.source_edition_id)
-        exceptions_ref = digest(json_bytes(exceptions))
+        exceptions_ref, same_exceptions = digest(json_bytes(exceptions)), {}
         phonetics, unresolved, missing_phonetics = 0, 0, []
         for segment in segments:
             snapshot = w.latest_source_snapshot(db, version_id, segment.segment_id)
             current = services.phonetics.current(db, version_id, segment.segment_id)
-            fingerprint = (
-                input_fingerprint(
-                    r.reference(db, snapshot.token_snapshot_id), current.profile_ref, exceptions_ref
-                )
-                if snapshot and current
-                else None
-            )
             if (
                 current
+                and snapshot
                 and current.profile_ref in w.phonetic_profiles
-                and current.input_fingerprint == fingerprint
+                and services.phonetics.made_from(
+                    db,
+                    current,
+                    r.reference(db, snapshot.token_snapshot_id),
+                    exceptions,
+                    exceptions_ref,
+                    same_exceptions,
+                )
                 and current.source_sha256 == segment.source_sha256
             ):
                 phonetics += 1
@@ -315,7 +315,17 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     and not open_wording
                     and (latest['outcome'] != 'pass' or latest['findings'] or issues or terminology)
                 ):
-                    finding = passage_finding(r, db, head, retained, current_policy_ref, terminology, issues)
+
+                    def same_policy(ref, source=segment.source_text, policy=policy):
+                        try:
+                            earlier = document(ref)
+                        except KanavaError:
+                            return False
+                        return policies.currency(earlier, source) == policies.currency(policy, source)
+
+                    finding = passage_finding(
+                        r, db, head, retained, current_policy_ref, terminology, issues, same_policy
+                    )
                     signoff_findings.append(finding)
                     if finding['state'] == 'pending':
                         pending_segment(
