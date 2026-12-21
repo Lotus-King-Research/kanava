@@ -151,12 +151,11 @@ export class LibraryDetails {
       settings.append(el('p', '', `Source: ${source?.name ?? 'Unavailable'}`));
       if (project.author) settings.append(el('p', '', `Author: ${project.author}`));
       if (project.description) settings.append(el('p', '', project.description));
-      const mode = project.processing?.mode ?? 'segment';
       settings.append(
         el(
           'p',
           '',
-          `Processing: ${mode === 'batch' ? 'Batch · ' + project.processing!.batch_size + ' passages' : mode === 'whole' ? 'Whole text' : 'Passage by passage'}`
+          `Processing: ${project.processing?.mode === 'whole' ? 'Whole text' : 'By translation group'}`
         )
       );
       settings.append(

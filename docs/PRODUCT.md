@@ -45,7 +45,7 @@ The menu is the index of everything, and its shape never changes: what needs an 
 
 One place, one section at a time, grouped by whom a setting applies to:
 
-- **Project** (with a project picker): General (title, author, description, archive) · Access (hosted) · Processing (mode, batch size, Auto-fix rounds, the pipeline switches, Word matching, the project's Reference dictionaries for agents) · Sources · Editions
+- **Project** (with a project picker): General (title, author, description, archive) · Access (hosted) · Processing (mode, Auto-fix rounds, the pipeline switches, Word matching, the project's Reference dictionaries for agents) · Sources · Editions
 - **Library:** Models · AI review · Dictionaries (the Padma dictionaries, downloaded in the background and looked up offline, with retained versions; the Reference dictionary allowlist for agents; concordance corpora) · Backups
 - **Personal:** Appearance · Workspace · Keyboard shortcuts
 
@@ -205,7 +205,7 @@ Every edit saves itself and waits for the library's acknowledgement. A failed sa
 | Counts | each count names its unit; passages where each passage of a text counts once, translations (one for each passage in each edition) where editions are summed: the Library's columns, Waiting for you and project sign-off |
 | Appearance scopes | Global, This project, Translate, Read (the modes), Publication |
 | What a review is made under | instructions: the glossary, the guidelines, the reference dictionaries and Kanava's built-in instructions; a change is Instructions changed, taken up by Review again. A rewording of the guidelines leaves reviews and Ready marks as they are |
-| Processing mode | Passage by passage, Batch, Whole text |
+| Processing mode | By translation group, Whole text |
 | Whole-project search | Project search |
 | Human readiness | Ready (also the Library column). Only a person grants Ready. An agent may reopen a passage; History tells each time it was marked Ready or reopened, and a reopening by an agent is the agent's (Agent “label”, by its access label where its account can open the project), never You or a person's. A passage the AI reviewed is Reviewed. Agents report Ready for review. |
 | Starting a project | New project; Create project |

@@ -44,6 +44,8 @@ class FixtureCli:
         self.fail_request = lambda operation, prompt: False
         self.transform_result = None
         self.during_call = None
+        # Translation groups the fixture's segmentation marks: consecutive passages in runs of this size.
+        self.group_size: int | None = None
 
     def preflight(self, profile):
         return {'fixture': True}
@@ -110,7 +112,7 @@ class FixtureCli:
             return model.model_validate({'items': items})
         if operation == 'segmentation':
             proposals, cursor = [], 1
-            for part in context['whole_source']['source_text'].split('\n\n'):
+            for index, part in enumerate(context['whole_source']['source_text'].split('\n\n')):
                 size = len(indexed_source(part))
                 address = (
                     {'first_atom': cursor, 'last_atom': cursor + size - 1}
@@ -125,6 +127,11 @@ class FixtureCli:
                         'list_item_id': None,
                         'boundary_uncertain': False,
                         'boundary_reason': None,
+                        **(
+                            {'group_id': str(index // self.group_size + 1)}
+                            if self.group_size and model is IndexedSegmentationResponse
+                            else {}
+                        ),
                     }
                 )
                 cursor += size
@@ -685,12 +692,12 @@ def test_crash_after_atomic_translation_commit_reconciles_without_regeneration(q
 def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monkeypatch):
     services = Services(tmp_path)
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     pipeline = Pipeline(services, fixture)
     project = services.projects.create(
         ProjectCreate(
             title='Batch recovery',
             text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
-            processing={'mode': 'batch', 'batch_size': 2},
             include_word_translation=True,
         ),
         'batch-import',
@@ -997,7 +1004,6 @@ def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
         ProjectCreate(
             title='Overlapping stages',
             text='\n\n'.join(['བོད་ ཡིག།'] * 6),
-            processing={'mode': 'batch', 'batch_size': 2},
             auto_fix={'enabled': True, 'rounds': 1},
         ),
         'overlapping-stages',
@@ -1029,6 +1035,7 @@ def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
 
     worker = services.pipeline
     worker.cli = OverlappingCli(services)
+    worker.cli.group_size = 2
     worker.start()
     try:
         assert first_review.wait(10)
@@ -1055,7 +1062,6 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
         ProjectCreate(
             title='Failure isolation',
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-            processing={'mode': 'batch', 'batch_size': batch_size},
             max_parallel_segments=1,
             include_word_translation=True,
         ),
@@ -1063,6 +1069,7 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
     )
     failed_edition, other_edition = [e['translation_edition_id'] for e in project['editions']]
     fixture = FixtureCli(services)
+    fixture.group_size = batch_size
     fixture.fail_code = 'EXECUTION_TIMEOUT'
     fixture.review_outcome = 'pass'
 
@@ -1143,11 +1150,11 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
         ProjectCreate(
             title='Failure isolation',
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-            processing={'mode': 'batch', 'batch_size': 2},
         ),
         'translation-failure',
     )
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     fixture.fail_code = 'EXECUTION_TIMEOUT'
     worker = Pipeline(services, fixture)
     interrupted = False
@@ -1201,11 +1208,11 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
             title='Batch repair evidence',
             word_matching=True,
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-            processing={'mode': 'batch', 'batch_size': 2},
         ),
         'batch-repair',
     )
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     worker = Pipeline(services, fixture)
     original = None
 
@@ -1249,11 +1256,11 @@ def test_review_batch_retries_only_bad_members_with_retained_bindings(tmp_path, 
         ProjectCreate(
             title='Review batch repair',
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-            processing={'mode': 'batch', 'batch_size': 2},
         ),
         'review-batch',
     )
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     worker = Pipeline(services, fixture)
     original = None
 
@@ -1330,12 +1337,12 @@ def test_review_format_exhaustion_requeues_automatically_without_repeating_valid
         ProjectCreate(
             title='Automatic format recovery',
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-            processing={'mode': 'batch', 'batch_size': 4 if job_kind == 'review' else 2},
             auto_review=job_kind != 'review',
         ),
         'format-retry',
     )
     fixture = FixtureCli(services)
+    fixture.group_size = 4 if job_kind == 'review' else 2
     fixture.review_outcome = 'pass'
     worker = Pipeline(services, fixture)
     if job_kind == 'review':

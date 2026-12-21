@@ -163,7 +163,7 @@ def test_import_retry_cannot_change_processing_choice(client):
     assert response.json()["code"] == "IDEMPOTENCY_CONFLICT"
 
 
-@pytest.mark.parametrize(('mode', 'expected_groups'), [('batch', 2), ('whole', 1)])
+@pytest.mark.parametrize(('mode', 'expected_groups'), [('group', 2), ('whole', 1)])
 @pytest.mark.parametrize('include_word', [False, True])
 def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
     client, mode, expected_groups, include_word
@@ -171,27 +171,29 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
     http, services = client
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
+    fixture.group_size = 2
     services.pipeline.cli = fixture
     project = create(
         http,
         text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-        processing={'mode': mode, 'batch_size': 2},
+        processing={'mode': mode},
         include_word_translation=include_word,
     )
     project_id, job_id = project['project']['project_id'], project['job_id']
-    assert project['project']['processing'] == {'mode': mode, 'batch_size': 2}
+    assert project['project']['processing'] == {'mode': mode}
     # A project edit changes later runs without rebinding a queued run.
+    other = 'whole' if mode == 'group' else 'group'
     patch = http.patch(
         f'/api/projects/{project_id}/management',
         json={
             'operation_id': 'change-mode',
             'expected_version': 1,
             'title': 'Policy setup',
-            'processing': {'mode': 'segment', 'batch_size': 2},
+            'processing': {'mode': other},
         },
     )
     assert patch.status_code == 200, patch.text
-    assert patch.json()['processing']['mode'] == 'segment'
+    assert patch.json()['processing']['mode'] == other
     assert services.pipeline.run_next()
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail

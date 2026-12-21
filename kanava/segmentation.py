@@ -6,14 +6,28 @@ import re
 import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .contracts import Formatting, Model, Positive, SegmentProposal
 from .errors import fail
 from .integrity import WHITESPACE, strict_text, valid_boundary_reason
 
 
-class IndexedSegmentProposal(Model):
+class Grouped(Model):
+    # The translation group: consecutive passages translated, reviewed and fixed in one turn. Required of the
+    # model, so its strict response schema lists it; a response retained before groups existed has none, and
+    # each of its passages is a group of its own.
+    group_id: str | None
+
+    @model_validator(mode='before')
+    @classmethod
+    def _retained_without_group(cls, value):
+        if isinstance(value, dict) and 'group_id' not in value:
+            return {**value, 'group_id': None}
+        return value
+
+
+class IndexedSegmentProposal(Grouped):
     first_atom: Positive
     last_atom: Positive
     type: Literal['verse', 'prose']
@@ -31,7 +45,7 @@ class IndexedSegmentationWindow(IndexedSegmentationResponse):
     defer_from: Positive | None
 
 
-class SourceLineStyle(Model):
+class SourceLineStyle(Grouped):
     line: Positive
     type: Literal['verse', 'prose']
     formatting: Formatting

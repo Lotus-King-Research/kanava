@@ -24,8 +24,7 @@ from kanava.pipeline import Pipeline
 from kanava.storage import identity, now
 
 
-@pytest.fixture
-def library(tmp_path):
+def research_library(tmp_path, group_id=None):
     s = Services(tmp_path)
     p = s.projects.create(
         ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།', include_word_translation=True), 'import'
@@ -44,6 +43,7 @@ def library(tmp_path):
                 list_item_id=None,
                 boundary_uncertain=False,
                 boundary_reason=None,
+                group_id=group_id,
             )
             for t in ['བོད་ ཡིག།', 'ཆོས།']
         ],
@@ -56,6 +56,17 @@ def library(tmp_path):
     attempt = retain_execution(s.workspace, request, response)
     pair = s.translations.commit(request.request_id, attempt, response)['revisions'][0]
     return s, p, eid, pair
+
+
+@pytest.fixture
+def library(tmp_path):
+    return research_library(tmp_path)
+
+
+@pytest.fixture
+def grouped_library(tmp_path):
+    """The same library with both passages in one translation group."""
+    return research_library(tmp_path, group_id='1')
 
 
 def save(s, eid, text, seq=0):

@@ -666,13 +666,11 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
     assert s.editor.state(child, 3)['memory']['suggestions'][0]['target_text'] == 'Reviewed English 3.'
 
 
-@pytest.mark.parametrize(
-    'processing', [{'mode': 'segment', 'batch_size': 1}, {'mode': 'batch', 'batch_size': 5}]
-)
+@pytest.mark.parametrize('processing', [{'mode': 'group'}, {'mode': 'whole'}])
 def test_translation_workers_keep_carried_drafts_and_fill_a_cleared_one(book, processing):
     (
-        """Single and batch workers both follow the predicate: a carried draft stays; once cleared, its """
-        "passage is translated again."
+        """Single-passage groups and the whole-text batch both follow the predicate: a carried draft """
+        "stays; once cleared, its passage is translated again."
     )
     from test_pipeline import FixtureCli
 
