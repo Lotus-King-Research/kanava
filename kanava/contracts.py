@@ -694,7 +694,8 @@ Reasoning = Literal["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 # These family rules apply to new choices and execution only. Historical records
 # must still decode with the original provider and model.
 MODEL_PATTERNS = {
-    "codex": r"^gpt-(?:[0-9]+(?:\.[0-9]+)*-)?sol(?:-[0-9]+)*$",
+    # Sol, and Astra from 6.3 only: older Astra releases stay excluded.
+    "codex": r"^gpt-(?:(?:[0-9]+(?:\.[0-9]+)*-)?sol|6\.3-astra)(?:-[0-9]+)*$",
     "gemini": r"^gemini-(?:[0-9]+(?:\.[0-9]+)*-)?(?:hydrogen|carbon|neon)(?:-(?:preview|latest|[0-9]+))*$",
     "claude": r"^claude-(?![a-z0-9._-]*(?:astra|fable))[a-z0-9][a-z0-9._-]*$",
 }
