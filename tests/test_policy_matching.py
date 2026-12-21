@@ -42,8 +42,8 @@ def test_compiled_and_fallback_matchers_equal_literal_policy_contract(library):
         expected = s.policies.applicable(snapshot, source)
         assert matcher.applicable(source) == expected
         assert fallback.applicable(source) == expected
-        assert matcher.fingerprint(source) == s.policies.fingerprint(snapshot, source)
-        assert fallback.fingerprint(source) == s.policies.fingerprint(snapshot, source)
+        assert matcher.currency(source) == s.policies.currency(snapshot, source)
+        assert fallback.currency(source) == s.policies.currency(snapshot, source)
 
 
 def test_compiled_snapshot_is_independent_of_later_mutations_and_cache_keys(library):
@@ -55,9 +55,14 @@ def test_compiled_snapshot_is_independent_of_later_mutations_and_cache_keys(libr
     snapshot['guidelines'][0]['sections']['style'] = 'Changed style'
     later = s.memory.compile_policy(snapshot)
     assert later is not compiled
-    assert compiled.fingerprint('ababa') == s.policies.fingerprint(retained, 'ababa')
-    assert later.fingerprint('ababa') == s.policies.fingerprint(snapshot, 'ababa')
+    assert compiled.currency('ababa') == s.policies.currency(retained, 'ababa')
+    assert later.currency('ababa') == s.policies.currency(snapshot, 'ababa')
     assert not compiled.equivalent(later, 'ababa')
+    # Reworded guidelines leave a compiled policy equivalent: only the exact comparison tells them apart.
+    reworded = deepcopy(retained)
+    reworded['guidelines'][0]['sections']['style'] = 'Changed style'
+    assert compiled.equivalent(s.memory.compile_policy(reworded), 'ababa')
+    assert s.policies.fingerprint(reworded, 'ababa') != s.policies.fingerprint(retained, 'ababa')
 
 
 def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(library, person_actor):
@@ -69,13 +74,25 @@ def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(lib
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'fixture-ready')
     reviewed = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
     assert reviewed['ready'] and reviewed['reviewed'] and reviewed['was_ready']
+    project_id = p['project']['project_id']
+    reworded = PolicyInput(
+        name='Changed policy fixture',
+        scope='project',
+        scope_id=project_id,
+        guidelines={'style': 'Different current instructions'},
+    )
+    s.policies.save('changed-style', reworded, 'reword')
+    # Reworded guidelines leave the Ready mark and the remembered translation as they were.
+    kept = s.memory.search('Tibetan', approximate=True, policy=s.policies.context(eid)['effective'])
+    assert kept['entries'][0]['ready'] and kept['entries'][0]['compatible_policy']
+    source = s.editor.state(eid, 1)['segment']['source_text']
     s.policies.save(
         'changed-style',
-        PolicyInput(
-            name='Changed policy fixture',
-            scope='project',
-            scope_id=p['project']['project_id'],
-            guidelines={'style': 'Different current instructions'},
+        reworded.model_copy(
+            update={
+                'expected_revision': 1,
+                'entries': [GlossaryEntry(entry_id='term', headword=source[:3], preferred='term')],
+            }
         ),
         'change',
     )
@@ -88,11 +105,11 @@ def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(lib
 
 def test_policy_cache_is_bounded_without_truncating_matching():
     matcher = PolicyMatcher({'entries': [], 'baseline': {}, 'target_language': 'en', 'guidelines': []})
-    expected = matcher.fingerprint('initial')
+    expected = matcher.currency('initial')
     for number in range(33000):
-        assert matcher.fingerprint(str(number)) == expected
+        assert matcher.currency(str(number)) == expected
     assert len(matcher.sources) == 32768
-    assert matcher.fingerprint('initial') == expected
+    assert matcher.currency('initial') == expected
 
 
 def test_glossary_checks_name_their_rendering_only_when_asked(library):

@@ -58,13 +58,14 @@ def policy(s, project, revision=0, style="Use concise English.", entries=None, a
     return saved
 
 
-def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(
+def test_review_again_after_a_rewording_reviews_under_the_new_text_and_leaves_accepted_text_and_ready(
     library, person_actor
 ):
     s, project, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     policy(s, project)
     assert jobs(s) == []  # Guideline text alone starts no review.
+    assert s.editor.state(eid, 1)["ready"]  # And it leaves the Ready mark as it is.
     s.pipeline.review_again(eid, identity())
     assert len(jobs(s)) == 1 and jobs(s)[0]["state"] == "queued"
     payload = json.loads(jobs(s)[0]["payload"])
@@ -72,17 +73,18 @@ def test_policy_change_reviews_current_instructions_without_changing_accepted_te
         payload["pair_revision_id"] == pair["pair_revision_id"]
         and payload["policy_snapshot_ref"] != pair["policy_snapshot_ref"]
     )
-    assert not s.editor.state(eid, 1)["ready"]
+    assert s.editor.state(eid, 1)["ready"]
     fixture = FixtureCli(s)
     assert Pipeline(s, fixture).run_next()
     context = fixture.calls[0][1]["context"]
     assert context["pair"] == pair and context["whole_source"]["source_text"] == "བོད་ ཡིག།\n\nཆོས།"
     assert context["policy"]["guidelines"][0]["sections"]["style"] == "Use concise English."
     state = s.editor.state(eid, 1)
-    assert state["head"] == pair and state["draft"] is None and not state["ready"]
+    assert state["head"] == pair and state["draft"] is None and state["ready"]
     assert (
         state["reviews"][-1]["policy_snapshot_ref"] == payload["policy_snapshot_ref"]
         and not state["reviews"][-1]["policy_outdated"]
+        and not state["reviews"][-1]["policy_reworded"]
     )
     assert state["proposals"][-1]["policy_snapshot_ref"] == payload["policy_snapshot_ref"]
     with s.workspace.repo.connection() as db:
@@ -123,9 +125,14 @@ def test_unrelated_term_and_metadata_changes_do_not_queue_reviews(library):
 
 def test_new_policy_coalesces_unstarted_reviews_and_retains_running_inputs(library):
     s, project, eid, _ = library
-    policy(s, project, style="First instructions.", again=eid)
+
+    def term(rendering):
+        # A term of the passage's own Tibetan: each new rendering puts its review out of date.
+        return [GlossaryEntry(entry_id="term", headword="བོད་", preferred=rendering)]
+
+    policy(s, project, style="First instructions.", entries=term("One"), again=eid)
     first = jobs(s)[0]
-    policy(s, project, revision=1, style="Second instructions.", again=eid)
+    policy(s, project, revision=1, style="Second instructions.", entries=term("Two"), again=eid)
     assert (
         jobs(s)[0]["state"] == "cancelled" and json.loads(jobs(s)[0]["error"])["code"] == "POLICY_SUPERSEDED"
     )
@@ -133,7 +140,7 @@ def test_new_policy_coalesces_unstarted_reviews_and_retains_running_inputs(libra
 
     def update(operation):
         if operation == "review":
-            policy(s, project, revision=2, style="Third instructions.", again=eid)
+            policy(s, project, revision=2, style="Third instructions.", entries=term("Three"), again=eid)
 
     fixture.during_call = update
     assert Pipeline(s, fixture).run_next()

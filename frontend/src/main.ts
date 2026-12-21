@@ -423,12 +423,7 @@ export class Workbench {
     toggle: () => this.toggleRail(),
     // A change of instructions is said once for the edition, with the way to review its passages again (weak spots T6).
     canReviewAgain: () => this.project?.pipeline.auto_review !== false,
-    reviewAgain: async () => {
-      const edition = this.edition;
-      if (!edition) return;
-      await api(`/editions/${edition.translation_edition_id}/review-again`, 'POST');
-      notify('Reviewing again under the current instructions. Processing shows the progress.');
-    }
+    reviewAgain: () => this.reviewAgain()
   });
   railText: {edition: string; items: Item[]; total: number; earlier: Earlier} | null = null;
   railTimer = 0;
@@ -883,6 +878,14 @@ export class Workbench {
       notify(
         `${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`
       );
+  }
+  /** Review the edition's passages under its instructions as they read now, when asked: from the rail's notice of
+   * out-of-date reviews, and from the palette at any time, which is how a rewording of the guidelines is followed up. */
+  async reviewAgain() {
+    const edition = this.edition;
+    if (!edition) return;
+    await api(`/editions/${edition.translation_edition_id}/review-again`, 'POST');
+    notify('Reviewing again under the current instructions. Processing shows the progress.');
   }
   /** Every command, once: the palette lists these, the keyboard reaches them, tooltips show their keys. */
   private registerCommands() {
@@ -1671,6 +1674,19 @@ export class Workbench {
         ],
         when: open,
         run: () => this.openFullscreen('processing')
+      },
+      {
+        id: 'review.again',
+        title: 'Review again',
+        group: 'Project',
+        aliases: [
+          'Review this edition again',
+          'Review under the current instructions',
+          'Review after a guidelines change',
+          'AI review'
+        ],
+        when: () => open() && this.project!.pipeline.auto_review !== false && !this.edition!.archived,
+        run: () => this.reviewAgain()
       },
       {
         id: 'source.edit',

@@ -103,6 +103,8 @@ def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(
             scope='project',
             scope_id=pid,
             guidelines=Guidelines(style='Use short sentences.'),
+            # A term of every passage's Tibetan: reworded guidelines alone leave Ready marks as they are.
+            entries=[GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')],
         ),
         'window-policy',
     )
@@ -151,25 +153,37 @@ def test_ready_counts_follow_the_current_accepted_version(library, person_actor)
     assert after['last_edited_at'] >= edition(desk.status(s, pid), 'close')['last_edited_at']
 
 
-def test_every_progress_surface_withholds_ready_after_a_guideline_change(library, person_actor):
+def test_every_progress_surface_withholds_ready_after_an_instruction_change(library, person_actor):
     """The bar, the Library and the Continue card count Ready as the editor does (#119)."""
     s, project = library
     pid = project['project']['project_id']
     eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'policy-ready')
     assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    house = PolicyInput(
+        name='House style',
+        scope='project',
+        scope_id=pid,
+        expected_revision=0,
+        guidelines=Guidelines(style='Prefer plain words.'),
+    )
+    s.policies.save('policy_house', house, 'policy-house')
+    # Reworded guidelines leave the Ready mark as it is, on every surface.
+    assert s.editor.state(eid, 1)['ready'] and not s.editor.state(eid, 1)['needs_policy_review']
+    assert s.reading.index(eid)['counts']['ready'] == 1
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 1
     s.policies.save(
         'policy_house',
-        PolicyInput(
-            name='House style',
-            scope='project',
-            scope_id=pid,
-            expected_revision=0,
-            guidelines=Guidelines(style='Prefer plain words.'),
+        house.model_copy(
+            update={
+                'expected_revision': 1,
+                'entries': [GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')],
+            }
         ),
-        'policy-house',
+        'policy-house-term',
     )
-    # The editor withholds Ready from a passage whose applicable guidelines changed after marking.
+    # The editor withholds Ready from a passage whose own glossary terms changed after marking.
     assert s.editor.state(eid, 1)['needs_policy_review'] and not s.editor.state(eid, 1)['ready']
     assert s.reading.index(eid)['counts']['ready'] == 0
     assert edition(desk.status(s, pid), 'readable')['ready'] == 0
@@ -218,6 +232,7 @@ def test_ready_progress_follows_a_shared_collection_selection_both_ways(library,
             expected_revision=0,
             selected_only=True,
             guidelines=Guidelines(style='Keep honorifics.'),
+            entries=[GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')],
         ),
         'policy-shared',
     )

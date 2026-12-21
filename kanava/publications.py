@@ -106,9 +106,9 @@ class Publications:
         def changed(ref, source):
             previous = retained(ref)
             policy, current_ref = current()
-            return ref != current_ref and self.s.policies.fingerprint(
+            return ref != current_ref and self.s.policies.currency(
                 previous, source
-            ) != self.s.policies.fingerprint(policy, source)
+            ) != self.s.policies.currency(policy, source)
 
         return changed
 

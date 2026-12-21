@@ -6,14 +6,14 @@ from fastapi.testclient import TestClient
 
 from kanava.api import create_app
 from kanava.backups import Backups, audit_database
-from kanava.contracts import Guidelines, PolicyInput, ProjectCreate, ReadyInput
+from kanava.contracts import GlossaryEntry, Guidelines, PolicyInput, ProjectCreate, ReadyInput
 from kanava.editing import Editor
 from kanava.errors import KanavaError
 from kanava.policies import Policies
 from kanava.storage import Repository
 
 
-def save(policies, scope="global", scope_id=None, revision=0, name="Collection", style=""):
+def save(policies, scope="global", scope_id=None, revision=0, name="Collection", style="", entries=()):
     return policies.save(
         "policy-test",
         PolicyInput(
@@ -22,6 +22,7 @@ def save(policies, scope="global", scope_id=None, revision=0, name="Collection",
             scope_id=scope_id,
             expected_revision=revision,
             guidelines=Guidelines(style=style),
+            entries=list(entries),
         ),
         f"save-{revision}",
     )["policy"]
@@ -37,7 +38,13 @@ def test_restoration_retains_history_and_does_not_rewrite_translation(work, segm
     editor = Editor(w, policies, translations)
     editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     before = editor.state(eid, 1)["head"]
-    second = save(policies, revision=1, style="Revised style.")
+    # A term of the passage's own Tibetan puts its Ready mark out of date; reworded guidelines would not.
+    second = save(
+        policies,
+        revision=1,
+        style="Revised style.",
+        entries=[GlossaryEntry(entry_id="term", headword="བོད་", preferred="Tibet")],
+    )
     assert editor.state(eid, 1)["needs_policy_review"]
     restored = policies.restore("policy-test", 1, 2, "restore")
     assert restored["policy"]["guidelines"] == first["guidelines"]

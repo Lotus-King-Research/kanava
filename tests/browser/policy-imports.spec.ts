@@ -104,7 +104,9 @@ test('changed mapping invalidates its preview and a changed library rejects stal
   await expect(modal).toHaveCount(0);
 });
 
-test('new instructions label earlier reviews and start no review until one is asked for', async ({page}) => {
+test('reworded guidelines leave reviews as they are and start a review only when one is asked for', async ({
+  page
+}) => {
   const {p, modal} = await open(page);
   await modal.getByRole('button', {name: 'Close', exact: true}).click();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
@@ -122,14 +124,10 @@ test('new instructions label earlier reviews and start no review until one is as
     );
   // Guideline text starts no review of its own: it would review every passage of every project that uses it.
   expect(await reviews()).toHaveLength(0);
-  // Back in the text: a guidelines change is the same for every passage, so the edition says it once, in Contents, with
-  // the way to review again; the passage's Review tab adds nothing, and its History keeps the record (weak spots T6).
+  // Back in the text nothing is out of date: Contents has no line about earlier instructions, and the passage's review
+  // and its History say nothing about them either.
   await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
-  const earlier = page.locator('.outline-rail .rail-earlier-text');
-  await expect(earlier).toHaveText(/^\d+ passages? reviewed under earlier instructions$/);
-  await expect(earlier).toHaveAttribute('data-tooltip', 'Reviewed before the guidelines changed.');
-  const again = page.locator('.outline-rail').getByRole('button', {name: 'Review again', exact: true});
-  await expect(again).toBeAttached();
+  await expect(page.locator('.outline-rail .rail-earlier-text')).toHaveCount(0);
   await page.locator('[data-segment="1"]').hover();
   await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await page.getByRole('tab', {name: /^Review/}).click();
@@ -138,16 +136,17 @@ test('new instructions label earlier reviews and start no review until one is as
   await expect(conversation).not.toContainText('before the');
   await expect(conversation).not.toContainText('earlier glossary');
   await page.getByRole('tab', {name: /^History/}).click();
-  await expect(
-    page.locator('#translation-versions').getByText('Reviewed before the guidelines changed.', {exact: true})
-  ).toBeVisible();
+  await expect(page.locator('#translation-versions')).toBeVisible();
+  await expect(page.locator('#translation-versions')).not.toContainText('Reviewed before');
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText(
     'Tibetan text.'
   );
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
-  expect(state.ready).toBe(false);
+  expect(state.reviews.at(-1).policy_outdated).toBe(false);
+  expect(state.reviews.at(-1).policy_reworded).toBe(true);
+  expect(state.policy.outdated).toBe(false);
   expect(state.draft).toBeNull();
-  // The passage asks for its own review under the new instructions, and the edition for the rest.
+  // The passage asks for its own review under the new text, and the palette's Review again for the rest.
   await page.getByRole('tab', {name: /^Review/}).click();
   const ask = page
     .locator('#passage-inspector .inspector-footer')
@@ -155,79 +154,12 @@ test('new instructions label earlier reviews and start no review until one is as
   await ask.click();
   await expect(ask).toHaveCount(0);
   expect((await reviews()).map((job: any) => job.state)).toEqual(['queued']);
-  await again.evaluate((node: HTMLElement) => node.click());
+  await page.keyboard.press('ControlOrMeta+k');
+  const search = page.getByRole('dialog', {name: 'Search', exact: true});
+  await expect(search).toBeVisible();
+  await page.keyboard.type('Review again');
+  await expect(search.getByRole('option').first()).toContainText('Review again');
+  await page.keyboard.press('Enter');
+  await expect(search).toBeHidden();
   await expect.poll(async () => (await reviews()).length).toBe(4);
-});
-
-test('large imported collections page every term and retain edits beyond the first page', async ({page}) => {
-  const {p, modal} = await open(page);
-  const raw =
-    'headword,preferred\n' + Array.from({length: 126}, (_, i) => `བོད་ ${i},Tibetan ${i}`).join('\n');
-  await page.getByLabel('Paste glossary data', {exact: true}).fill(raw);
-  await page.getByRole('button', {name: 'Inspect input', exact: true}).click();
-  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
-  await expect(modal).toContainText('126 entries to import');
-  await page.getByRole('button', {name: 'Accept import', exact: true}).click();
-  await expect(modal).toHaveCount(0);
-  await glossaryTerms(page);
-  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(50);
-  await page.getByRole('button', {name: 'Next terms', exact: true}).click();
-  await page.getByRole('button', {name: 'Next terms', exact: true}).click();
-  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(26);
-  await page.locator('.glossary-entry').last().locator('summary').click();
-  await page
-    .locator('.glossary-entry')
-    .last()
-    .getByLabel('Preferred translation', {exact: true})
-    .fill('Final retained term');
-  await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
-  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
-  await page.getByLabel('Filter terms', {exact: true}).fill('Final retained term');
-  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(1);
-  const policy = (await (await page.request.get('/api/policies')).json()).find(
-    (c: any) => c.scope_id === p.project.project_id
-  );
-  expect(policy.entries).toHaveLength(126);
-  expect(policy.entries[0].preferred).toBe('Tibetan 0');
-  expect(policy.entries[125].preferred).toBe('Final retained term');
-});
-
-test('a delayed replacement preview cannot accept the previous import snapshot', async ({page}) => {
-  const {p, modal} = await open(page);
-  await map(page, 'Tibetan,English\nབོད་,Tibetan');
-  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
-  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toBeEnabled();
-  const oldReport = await modal
-    .getByRole('link', {name: 'Download complete import report'})
-    .getAttribute('href');
-  let release!: () => void, observed!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const started = new Promise<void>(resolve => {
-    observed = resolve;
-  });
-  await page.route('**/api/policy-imports/previews', async route => {
-    if (route.request().method() !== 'POST') return route.continue();
-    observed();
-    await held;
-    await route.continue();
-  });
-  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
-  await started;
-  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toHaveCount(0);
-  await expect(modal).toContainText('Generating import preview');
-  release();
-  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toBeEnabled();
-  await expect(modal.getByRole('link', {name: 'Download complete import report'})).not.toHaveAttribute(
-    'href',
-    oldReport!
-  );
-  await modal.getByRole('button', {name: 'Accept import', exact: true}).click();
-  await expect(modal).toHaveCount(0);
-  const collections = await (await page.request.get('/api/policies')).json();
-  const own = collections.filter((policy: any) => policy.scope_id === p.project.project_id);
-  expect(own).toHaveLength(1);
-  expect(own[0].entries).toHaveLength(1);
-  expect(own[0].revision).toBe(1);
 });

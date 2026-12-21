@@ -144,9 +144,9 @@ def test_research_and_model_policies_follow_permissions_and_queued_research_rech
         retained = s.policies.effective(db, s.workspace.edition(db, eid))
         projected, _ = _policy(retained, ['ཆོས་'], [])
         assert projected['reference_dictionaries'] == rules['reference_dictionaries']
-        original_fingerprint = s.policies.fingerprint(retained, 'ཆོས་')
+        original_fingerprint = s.policies.currency(retained, 'ཆོས་')
         matcher = PolicyMatcher(retained)
-        assert matcher.fingerprint('ཆོས་') == original_fingerprint
+        assert matcher.currency('ཆོས་') == original_fingerprint
 
     def research(operation):
         result = s.research.prepare(
@@ -176,7 +176,7 @@ def test_research_and_model_policies_follow_permissions_and_queued_research_rech
         with pytest.raises(KanavaError, match='permissions changed'):
             execution_policy(r, db, pid, queued)
         current = s.policies.effective(db, s.workspace.edition(db, eid))
-        assert s.policies.fingerprint(current, 'ཆོས་') != original_fingerprint
+        assert s.policies.currency(current, 'ཆོས་') != original_fingerprint
         assert not matcher.equivalent(PolicyMatcher(current), 'ཆོས་')
         assert execution_policy(r, db, pid, {})['instructions'] == NO_DICTIONARIES
     assert not any(

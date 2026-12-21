@@ -450,7 +450,7 @@ def test_unknown_filters_are_rejected(published, scope, status):
 @pytest.mark.parametrize(
     'change', ['metadata', 'preferred', 'alias', 'duplicate', 'context', 'guideline', 'baseline']
 )
-def test_compiled_policy_delta_matches_retained_fingerprint(published, change):
+def test_compiled_policy_delta_matches_retained_currency(published, change):
     import copy
 
     from kanava.passages import policy_delta
@@ -486,8 +486,13 @@ def test_compiled_policy_delta_matches_retained_fingerprint(published, change):
     all_passages, terms = policy_delta(before, after)
     for source in ['བོད་ ཡིག།', 'No applicable entry', 'alias', 'another', 'alias another', '']:
         assert (all_passages or any(term in source for term in terms)) == (
-            s.policies.fingerprint(before, source) != s.policies.fingerprint(after, source)
+            s.policies.currency(before, source) != s.policies.currency(after, source)
         )
+        # Guideline wording puts nothing out of date; only the exact comparison, which a review someone asked
+        # for is matched on, tells the two apart.
+        if change == 'guideline':
+            assert not all_passages and not terms
+            assert s.policies.fingerprint(before, source) != s.policies.fingerprint(after, source)
 
 
 def test_initial_translation_uncertainty_is_visible_even_after_ai_review_passes(

@@ -184,9 +184,7 @@ class PolicyExtras:
                 if not selected_before and not selected_now:
                     continue
                 source = self.s.workspace.segment(db, edition.text_version_id, row['segment_id']).source_text
-                outdated = self.s.policies.fingerprint(old, source) != self.s.policies.fingerprint(
-                    current, source
-                )
+                outdated = self.s.policies.currency(old, source) != self.s.policies.currency(current, source)
                 conflicts = [c for c in current['conflicts'] if c['headword'] in source]
                 if not outdated and not conflicts:
                     continue

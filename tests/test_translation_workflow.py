@@ -5,7 +5,14 @@ from fastapi.testclient import TestClient
 
 from kanava import translation_workflow
 from kanava.api import Services, create_app
-from kanava.contracts import DraftSave, EditionCreate, PolicyInput, ProjectCreate, SegmentProposal
+from kanava.contracts import (
+    DraftSave,
+    EditionCreate,
+    GlossaryEntry,
+    PolicyInput,
+    ProjectCreate,
+    SegmentProposal,
+)
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
 from kanava.translation_workflow import status
@@ -149,33 +156,36 @@ def test_partial_work_and_retry(workflow):
     assert status(services, project['project']['project_id'])['ready_for_review']
 
 
-def review_again(services, project):
-    """Ask for the reviews a change of guideline text no longer starts by itself."""
-    for edition in project['editions']:
-        services.pipeline.review_again(edition['translation_edition_id'], identity())
-
-
-def test_policy_change_requires_current_review_and_recovers(workflow):
-    services, pipeline, _, project = workflow
-    assert pipeline.run_next()
-    project_id = project['project']['project_id']
+def instruct(services, project_id, revision=0, *, term=False):
+    """Save the project's instructions: guideline wording, and with term a glossary entry for a term of every
+    passage's Tibetan. Only the entry puts reviews out of date, and its save reviews those passages again."""
     services.policies.save(
         'instructions',
         PolicyInput(
             name='Instructions',
             scope='project',
             scope_id=project_id,
+            expected_revision=revision,
             guidelines={'style': 'Use concise English.'},
+            entries=[GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')] if term else [],
         ),
-        'policy',
+        identity(),
     )
+
+
+def test_policy_change_requires_current_review_and_recovers(workflow):
+    services, pipeline, _, project = workflow
+    assert pipeline.run_next()
+    project_id = project['project']['project_id']
+    # Reworded guidelines leave every review current and the project ready for review.
+    instruct(services, project_id)
+    assert status(services, project_id)['ready_for_review']
+    # A changed glossary term puts the reviews of its passages out of date, and its save reviews them again.
+    instruct(services, project_id, 1, term=True)
     changed = status(services, project_id)
-    # Guideline text starts no review of its own: the reviews are stale until the editions are reviewed again.
-    assert changed['state'] == 'incomplete' and not changed['ready_for_review']
+    assert changed['state'] == 'processing' and not changed['ready_for_review']
     assert all(e['reviewed'] == 0 for e in changed['editions'])
     assert any(b['code'] == 'AI_REVIEW_MISSING_OR_STALE' for b in changed['blockers'])
-    review_again(services, project)
-    assert status(services, project_id)['state'] == 'processing'
     for _ in range(2):
         assert pipeline.run_next()
     assert status(services, project_id)['ready_for_review']
@@ -303,22 +313,11 @@ def test_only_the_current_attributed_review_requires_revision(workflow):
     fixture.review_outcome = 'changes_requested'
     assert pipeline.run_next()
     project_id = project['project']['project_id']
-    services.policies.save(
-        'instructions',
-        PolicyInput(
-            name='Instructions',
-            scope='project',
-            scope_id=project_id,
-            guidelines={'style': 'Use concise English.'},
-        ),
-        'policy',
-    )
+    instruct(services, project_id, term=True)
     stale = status(services, project_id)
-    assert stale['state'] == 'incomplete'
+    assert stale['state'] == 'processing'
     assert any(item['code'] == 'AI_REVIEW_MISSING_OR_STALE' for item in stale['blockers'])
     assert not any(item['code'] == 'AI_REVISION_REQUIRED' for item in stale['blockers'])
-    review_again(services, project)
-    assert status(services, project_id)['state'] == 'processing'
     fixture.review_outcome = 'uncertain'
     for _ in range(2):
         assert pipeline.run_next()
