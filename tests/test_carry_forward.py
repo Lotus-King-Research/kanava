@@ -654,8 +654,8 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
 @pytest.mark.parametrize('processing', [{'mode': 'group'}, {'mode': 'whole'}])
 def test_translation_workers_keep_carried_drafts_and_fill_a_cleared_one(book, processing):
     (
-        """Single-passage groups and the whole-text batch both follow the predicate: a carried draft stays; """
-        "once cleared, its passage is translated again."
+        """Single-passage groups and the whole-text batch both follow the predicate: a carried draft """
+        "stays; once cleared, its passage is translated again."
     )
     from test_pipeline import FixtureCli
 
