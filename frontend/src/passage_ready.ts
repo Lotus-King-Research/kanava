@@ -281,7 +281,9 @@ export function footWords(
             ? others
               ? 'Reviewed'
               : 'Reviewed · nothing open'
-            : 'Not reviewed yet';
+            : state.review_request === 'waiting'
+              ? 'Waiting for the reviewer'
+              : 'Not reviewed yet';
     const these = cap(counted(n, 'point', 'points'));
     const standing = !asked
       ? `${these} ${n === 1 ? 'is' : 'are'} yours`
@@ -295,7 +297,9 @@ export function footWords(
         ? 'Mark Ready keeps the current wording.'
         : reviewed
           ? 'Nothing is open.'
-          : 'Ready records that you reviewed it yourself.';
+          : state.review_request === 'waiting'
+            ? 'The review comes back here when it is done.'
+            : 'Ready records that you reviewed it yourself.';
   }
   if (state && context.complete) sentence = 'All passages in this view are Ready.';
   return {head, sentence, working: running || (!active && draft?.status === 'checking')};

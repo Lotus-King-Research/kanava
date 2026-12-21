@@ -115,6 +115,7 @@ class Services:
             version_id, segment_id, db=db
         )
         self.editor.on_committed = self.pipeline.queue_review
+        self.editor.review_offer = self.pipeline.review_offer
         self.editor.on_reviewed = self.pipeline.fixes.review_created
         self.editor.fix_status = self.pipeline.fixes.status
         self.policies.on_changed = self.pipeline.policy_changed

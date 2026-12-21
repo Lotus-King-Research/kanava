@@ -38,8 +38,10 @@ def test_dictionary_permission_changes_queue_current_review_and_preserve_accepte
     assert s.editor.state(eid, 1)['head']['target_text'] == pair['target_text']
 
 
-def policy(s, project, revision=0, style="Use concise English.", entries=None):
-    return s.policies.save(
+def policy(s, project, revision=0, style="Use concise English.", entries=None, again=None):
+    """Save the project's instructions. Guideline text starts no review of its own, so a test of the review
+    under changed instructions names the edition to review again after the save."""
+    saved = s.policies.save(
         "instructions",
         PolicyInput(
             name="Translation instructions",
@@ -51,6 +53,9 @@ def policy(s, project, revision=0, style="Use concise English.", entries=None):
         ),
         identity(),
     )["policy"]
+    if again:
+        s.pipeline.review_again(again, identity())
+    return saved
 
 
 def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(
@@ -59,6 +64,8 @@ def test_policy_change_reviews_current_instructions_without_changing_accepted_te
     s, project, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
     policy(s, project)
+    assert jobs(s) == []  # Guideline text alone starts no review.
+    s.pipeline.review_again(eid, identity())
     assert len(jobs(s)) == 1 and jobs(s)[0]["state"] == "queued"
     payload = json.loads(jobs(s)[0]["payload"])
     assert (
@@ -85,8 +92,8 @@ def test_policy_change_reviews_current_instructions_without_changing_accepted_te
 
 
 def test_reenabling_auto_review_respects_a_manually_paused_review(library):
-    s, project, _, _ = library
-    policy(s, project)
+    s, project, eid, _ = library
+    policy(s, project, again=eid)
     (original,) = jobs(s)
     worker = Pipeline(s, FixtureCli(s))
     worker.control(original['id'], 'pause', expected_state='queued')
@@ -116,9 +123,9 @@ def test_unrelated_term_and_metadata_changes_do_not_queue_reviews(library):
 
 def test_new_policy_coalesces_unstarted_reviews_and_retains_running_inputs(library):
     s, project, eid, _ = library
-    policy(s, project, style="First instructions.")
+    policy(s, project, style="First instructions.", again=eid)
     first = jobs(s)[0]
-    policy(s, project, revision=1, style="Second instructions.")
+    policy(s, project, revision=1, style="Second instructions.", again=eid)
     assert (
         jobs(s)[0]["state"] == "cancelled" and json.loads(jobs(s)[0]["error"])["code"] == "POLICY_SUPERSEDED"
     )
@@ -126,7 +133,7 @@ def test_new_policy_coalesces_unstarted_reviews_and_retains_running_inputs(libra
 
     def update(operation):
         if operation == "review":
-            policy(s, project, revision=2, style="Third instructions.")
+            policy(s, project, revision=2, style="Third instructions.", again=eid)
 
     fixture.during_call = update
     assert Pipeline(s, fixture).run_next()
@@ -144,12 +151,13 @@ def test_new_policy_coalesces_unstarted_reviews_and_retains_running_inputs(libra
 
 
 def test_restoring_reviewed_instructions_reuses_review_and_cancels_obsolete_queue(library):
-    s, project, _, _ = library
-    policy(s, project, style="Reviewed instructions.")
+    s, project, eid, _ = library
+    policy(s, project, style="Reviewed instructions.", again=eid)
     fixture = FixtureCli(s)
     assert Pipeline(s, fixture).run_next()
-    policy(s, project, revision=1, style="Obsolete pending instructions.")
+    policy(s, project, revision=1, style="Obsolete pending instructions.", again=eid)
     s.policies.restore("instructions", 1, 2, "restore")
+    s.pipeline.review_again(eid, identity())
     assert [job["state"] for job in jobs(s)] == ["completed", "cancelled"]
     assert not Pipeline(s, fixture).run_next()
 
@@ -170,7 +178,11 @@ def test_shared_selection_change_schedules_only_affected_retained_editions(libra
     s.policies.select_shared(pid, [], 0, "none")
     s.policies.save(
         "shared",
-        PolicyInput(name="Shared", scope="global", guidelines={"style": "New shared style."}),
+        PolicyInput(
+            name="Shared",
+            scope="global",
+            entries=[GlossaryEntry(entry_id="term", headword="བོད་", preferred="Tibet")],
+        ),
         "shared",
     )
     assert jobs(s) == []
@@ -192,7 +204,7 @@ def test_policy_review_draft_binding_survives_restart_and_marks_intervening_sugg
             alignment=pair["alignment"],
         ),
     )
-    policy(s, project)
+    policy(s, project, again=eid)
     snapshot = json.loads(jobs(s)[0]["payload"])
     assert snapshot["draft_sequence"] == draft["sequence"]
     s.editor.save(
@@ -231,6 +243,7 @@ def test_reselecting_same_policy_reactivates_superseded_review_without_duplicate
         'shared',
     )
     s.policies.select_shared(pid, ['shared'], 1, 'first-selection')
+    s.pipeline.review_again(eid, identity())
     job_id = jobs(s)[0]['id']
     fixture = FixtureCli(s)
     pipeline = Pipeline(s, fixture)
@@ -239,8 +252,10 @@ def test_reselecting_same_policy_reactivates_superseded_review_without_duplicate
         assert pipeline.run_next()
         pipeline.control(job_id, 'resume')
     s.policies.select_shared(pid, [], 2, 'deselection')
+    s.pipeline.review_again(eid, identity())
     assert jobs(s)[0]['state'] == 'cancelled'
     s.policies.select_shared(pid, ['shared'], 3, 'reselection')
+    s.pipeline.review_again(eid, identity())
     assert [(job['id'], job['state']) for job in jobs(s)] == [
         (job_id, 'queued'),
         (jobs(s)[1]['id'], 'cancelled'),

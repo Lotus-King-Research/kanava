@@ -1116,6 +1116,58 @@ class Pipeline:
             db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes}
         )
 
+    def review_offer(self, db, edition, head, reviews):
+        """Where asking for a review of a passage's accepted wording stands: 'waiting' while one is on its
+        way, 'available' when it has none made under the current instructions, otherwise None."""
+        if not head or edition.archived or not self.review_enabled(db, edition.project_id):
+            return None
+        if self._waiting_reviews(db, PairRevision.model_validate(head)):
+            return 'waiting'
+        current = any(r['reviewer_kind'] == 'ai' and not r.get('policy_outdated') for r in reviews)
+        return None if current else 'available'
+
+    def review_passage(self, edition_id, segment_id, operation_id):
+        """Review one passage's accepted wording because someone asked. A person's own edit starts no
+        review, so this is how it gets one. Like Review again it follows Auto-review and reuses a review
+        already made of this wording under the current instructions and notes; asked twice, it queues once."""
+        payload = {'edition_id': edition_id, 'segment_id': segment_id}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            edition = self.w.edition(db, edition_id)
+            if edition.archived:
+                fail('EDITION_ARCHIVED', 'Restore this edition to review its passages.')
+            if not self.review_enabled(db, edition.project_id):
+                fail(
+                    'AUTO_REVIEW_OFF',
+                    'Auto-review is off for this project, so its passages are not reviewed. '
+                    'Switch it on in Settings to ask for a review.',
+                )
+            head = self.w.head(db, edition_id, segment_id)
+            if not head:
+                fail(
+                    'TRANSLATION_MISSING', 'Accept a translation of this passage before asking for a review.'
+                )
+            pair = PairRevision.model_validate(head)
+            policy_ref = self.r.artifact(db, self.s.policies.effective(db, edition))
+            notes = self.s.annotations.review_notes(db, pair)
+            queued = False
+            if not self.retain_review(db, pair, policy_ref, notes):
+                draft = self.w.draft(db, edition_id, segment_id)
+                sequence = (
+                    draft['sequence']
+                    if draft and draft['text'] == pair.target_text and draft['base_revision'] == pair.revision
+                    else 0
+                )
+                queued = self.queue_review(
+                    db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes}
+                )
+            result = {'queued': queued}
+            self.r.finish_operation(db, operation_id, payload, result)
+            self.r.after_commit(db, self.wake.set)
+            return result
+
     def review_again(self, edition_id, operation_id):
         (
             """Review an edition's passages under its current instructions (weak spots T6): the same check """
@@ -1159,8 +1211,12 @@ class Pipeline:
 
     def policy_changed(self, db, before):
         """In a policy save's transaction: find what changed for each edition. Reviewing the passages it
-        affects follows in bounded chunks once the save commits (Backfills.policy_changed)."""
-        from .passages import policy_delta
+        affects follows in bounded chunks once the save commits (Backfills.policy_changed).
+
+        Guideline text alone starts no review. It speaks to every passage, so a save would review every
+        passage of every project that uses it; its reviews say they were made under earlier instructions
+        instead, and Review again reviews an edition when asked."""
+        from .passages import changed_terms, policy_parts
 
         projects = {}
         for edition_id, previous in before.items():
@@ -1168,7 +1224,8 @@ class Pipeline:
             if not self.review_enabled(db, edition.project_id):
                 continue
             current = self.s.policies.effective(db, edition)
-            global_change, terms = policy_delta(previous, current)
+            global_change = any(part != 'guidelines' for part in policy_parts(previous, current))
+            terms = () if global_change else changed_terms(previous, current)
             if not global_change and not terms:
                 continue
             projects.setdefault(edition.project_id, {})[edition_id] = {

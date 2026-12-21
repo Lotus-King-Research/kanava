@@ -459,6 +459,15 @@ export class WorkbenchInspector {
       options || !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
     this.reviseButton.textContent =
       fix?.stage === 'fix_limit' ? 'Allow another round' : 'Ask the translator to revise';
+    // A person's own edit starts no review, so the passage offers one: of the accepted wording, never of a draft.
+    this.reviewButton.hidden =
+      options ||
+      !!draft ||
+      !state?.head ||
+      state.ready ||
+      active ||
+      state.review_request !== 'available' ||
+      (!!state.draft && state.draft.text !== state.head.target_text);
     this.fixControl.hidden = options || !active || !fix?.job_id;
     this.fixControl.textContent =
       fix?.state === 'paused'
@@ -829,6 +838,23 @@ export class WorkbenchInspector {
       });
     } finally {
       this.reviseButton.disabled = false;
+    }
+    if (this.project) void this.pollProcessing().catch(report);
+    await this.conversation?.refresh();
+  }
+  /** A review of the accepted wording, when asked: a person's own edit starts none. */
+  async requestReview(this: Workbench) {
+    const id = this.active,
+      eid = this.edition?.translation_edition_id;
+    if (!id || !eid || !this.shownState(id)?.head) return;
+    const session = this.sessions.get(id);
+    if (session) await session.flush();
+    if (this.edition?.translation_edition_id !== eid || this.active !== id) return;
+    this.reviewButton.disabled = true;
+    try {
+      await api(`/editions/${eid}/segments/${id}/review`, 'POST');
+    } finally {
+      this.reviewButton.disabled = false;
     }
     if (this.project) void this.pollProcessing().catch(report);
     await this.conversation?.refresh();

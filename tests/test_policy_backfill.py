@@ -49,18 +49,31 @@ def instructions(client, project_id, *, style='', terms=(), revision=0):
     )
 
 
-def change(client, project_id, **options):
-    response = instructions(client, project_id, **options)
+def review_again(client, edition_id):
+    response = client.post(
+        f'/api/editions/{edition_id}/review-again', headers={'X-Operation-Id': str(uuid4())}
+    )
     assert response.status_code == 200, response.text
 
 
-def share(client, project_id, collection_ids, version):
+def change(client, project_id, *again, **options):
+    """Save the project's instructions. Guideline text starts no review of its own, so a test of the check
+    for every passage names the editions to review again after the save: the same check, asked for."""
+    response = instructions(client, project_id, **options)
+    assert response.status_code == 200, response.text
+    for edition_id in again:
+        review_again(client, edition_id)
+
+
+def share(client, project_id, collection_ids, version, *again):
     response = client.put(
         f'/api/projects/{project_id}/shared-policies',
         headers={'X-Operation-Id': str(uuid4())},
         json={'collection_ids': collection_ids, 'expected_version': version},
     )
     assert response.status_code == 200, response.text
+    for edition_id in again:
+        review_again(client, edition_id)
 
 
 def policy_ref(services, edition_id):
@@ -104,7 +117,7 @@ def finish(backfills):
         pass
 
 
-def test_a_guidelines_change_on_a_large_project_never_holds_up_other_saves(app, monkeypatch):
+def test_reviewing_a_large_project_again_never_holds_up_other_saves(app, monkeypatch):
     client, services = app
     pipeline = services.pipeline
     other = create(client, 1)
@@ -137,6 +150,7 @@ def test_a_guidelines_change_on_a_large_project_never_holds_up_other_saves(app, 
     def change_guidelines():
         began = time.monotonic()
         saved['response'] = instructions(client, pid, style='Use plain English.')
+        review_again(client, big_eid)
         saved['seconds'] = time.monotonic() - began
 
     thread = threading.Thread(target=change_guidelines)
@@ -173,7 +187,7 @@ def test_a_guidelines_change_on_a_large_project_never_holds_up_other_saves(app, 
             'changes': [{'policy_snapshot_ref': current, 'global': True, 'terms': [], 'after': 0}],
         }
     ]
-    # Every passage has the same review the save used to queue itself.
+    # Every passage has the review asked for.
     assert reviewed(services, pid, 'queued') == {
         (record, current) for record in heads(services, big_eid).values()
     }
@@ -260,9 +274,9 @@ def test_repeated_guidelines_changes_replace_the_older_review_wherever_it_had_no
     monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 4)
     record = heads(services, eid)
 
-    change(client, pid, style='First instructions.')
+    change(client, pid, eid, style='First instructions.')
     first = policy_ref(services, eid)
-    change(client, pid, style='Second instructions.', revision=1)
+    change(client, pid, eid, style='Second instructions.', revision=1)
     second = policy_ref(services, eid)
     # The newer global change covers every passage the older one had not reached, so only it remains.
     pending = checking(services, pid)[-1]
@@ -304,7 +318,7 @@ def test_deselecting_reuses_retained_reviews_and_reselecting_reactivates_the_sup
     assert response.status_code == 200, response.text
     assert checking(services, pid) == []
 
-    share(client, pid, ['shared'], 1)
+    share(client, pid, ['shared'], 1, eid)
     shared = policy_ref(services, eid)
     finish(pipeline.backfills)
     selected = {
@@ -313,12 +327,12 @@ def test_deselecting_reuses_retained_reviews_and_reselecting_reactivates_the_sup
     assert set(selected) == set(record.values())
     # Deselecting returns to the instructions every passage was reviewed under: those reviews are retained,
     # and the queued ones are superseded without a replacement. A newer selection arrives mid-check.
-    share(client, pid, [], 2)
+    share(client, pid, [], 2, eid)
     assert {job['payload']['pair_revision_id'] for job in policy_reviews(services, pid, 'cancelled')} == {
         record[s] for s in range(1, 5)
     }
     assert reviewed(services, pid, 'queued') == {(record[s], shared) for s in range(5, 11)}
-    share(client, pid, ['shared'], 3)
+    share(client, pid, ['shared'], 3, eid)
     finish(pipeline.backfills)
     # Reselecting reactivates the same reviews; none is queued twice.
     assert {
@@ -348,10 +362,10 @@ def test_policy_reviews_follow_auto_review(app, monkeypatch, edit_while_off):
     monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 2)
     record = heads(services, eid)
 
-    change(client, pid, style='First instructions.')
+    change(client, pid, eid, style='First instructions.')
     first = policy_ref(services, eid)
     finish(pipeline.backfills)
-    change(client, pid, style='Second instructions.', revision=1)
+    change(client, pid, eid, style='Second instructions.', revision=1)
     second = policy_ref(services, eid)
     assert reviewed(services, pid, 'queued') == {(record[s], second if s <= 2 else first) for s in record}
 
@@ -393,7 +407,7 @@ def test_reenabling_auto_review_retries_the_failed_review_for_the_reselected_pol
             json={'name': collection, 'scope': 'global', 'guidelines': {'style': collection}},
         )
         assert response.status_code == 200, response.text
-    share(client, pid, ['first'], 1)
+    share(client, pid, ['first'], 1, eid)
     first = policy_ref(services, eid)
     pipeline.cli.fail_operation, pipeline.cli.fail_code = 'review', 'EXECUTION_FAILED'
     assert pipeline.run_next()
@@ -401,7 +415,7 @@ def test_reenabling_auto_review_retries_the_failed_review_for_the_reselected_pol
     (failed,) = policy_reviews(services, pid, 'failed')
     assert json.loads(failed['error'])['code'] == 'EXECUTION_FAILED'
 
-    share(client, pid, ['second'], 2)
+    share(client, pid, ['second'], 2, eid)
     (obsolete,) = policy_reviews(services, pid, 'queued')
     toggle(client, pid, 'auto_review', False)
     share(client, pid, ['first'], 3)
@@ -422,7 +436,7 @@ def test_running_equivalent_policy_review_does_not_cover_new_editorial_notes(app
     created = create(client, 1)
     pid, eid = created['project']['project_id'], created['editions'][0]['translation_edition_id']
     settle(pipeline)
-    change(client, pid, style='Clear English.')
+    change(client, pid, eid, style='Clear English.')
     running_ref = policy_ref(services, eid)
     (waiting,) = policy_reviews(services, pid, 'queued')
     # A manually resumed request keeps running while Auto-review is switched.
@@ -487,9 +501,9 @@ def test_failed_policy_check_holds_reviews_until_retry_and_translation_continues
     settle(pipeline)
     monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 2)
 
-    change(client, pid, style='First instructions.')
+    change(client, pid, eid, style='First instructions.')
     finish(pipeline.backfills)
-    change(client, pid, style='Second instructions.', revision=1)
+    change(client, pid, eid, style='Second instructions.', revision=1)
     backfill = checking(services, pid)[-1]
 
     def broken(*args):
@@ -550,7 +564,7 @@ def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwh
         first = policy_ref(services, eid)
         change(client, pid, terms=['བོད', 'ཆོས'], revision=1)
     else:
-        change(client, pid, style='Plain English.')
+        change(client, pid, eid, style='Plain English.')
     current = policy_ref(services, eid)
     assert len(policy_reviews(services, pid, 'queued')) == 2
     # Other clients see the pending check as queued translation work.

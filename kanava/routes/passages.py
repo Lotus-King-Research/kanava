@@ -160,6 +160,10 @@ def register_passage_routes(app, services):
     def fix_passage(edition_id: str, segment_id: int, body: PassageFixInput):
         return services.pipeline.fixes.request(edition_id, segment_id, body)
 
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/review")
+    def review_passage(edition_id: str, segment_id: int, x_operation_id: str = Header()):
+        return services.pipeline.review_passage(edition_id, segment_id, x_operation_id)
+
     @app.get("/api/editions/{edition_id}/segments/{segment_id}")
     def segment_state(edition_id: str, segment_id: int):
         return name_state(services, edition_id, services.editor.state(edition_id, segment_id))

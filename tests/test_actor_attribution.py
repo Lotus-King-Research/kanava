@@ -319,10 +319,17 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
             assert db.execute('SELECT count(*) FROM ready WHERE ready=1').fetchone()[0] == 0
         for kind in ['draft.saved', 'proposal.accepted', 'alignment.accepted']:
             assert events(repo, eid, kind)[-1]['actor'] == actor
-        # A committed correction queues a fresh attributed AI review, never human approval.
+        # An agent's committed correction queues a fresh attributed AI review; a person's queues none until
+        # they ask for it. Neither is ever human approval.
         fixture = FixtureCli(services)
         fixture.review_outcome = 'uncertain'
         services.pipeline.cli = fixture
+        if actor == 'local-user':
+            assert not services.pipeline.run_next()
+            asked = client.post(
+                f'/api/editions/{eid}/segments/1/review', headers={'X-Operation-Id': 'ask-for-review'}
+            )
+            assert asked.status_code == 200 and asked.json() == {'queued': True}, asked.text
         assert services.pipeline.run_next()
         final = client.get(f'/api/editions/{eid}/segments/1').json()
         assert final['head']['pair_revision_id'] == committed['pair_revision_id'] and not final['ready']
