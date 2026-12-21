@@ -1,6 +1,6 @@
 """A review runs for a new translation and after that only when asked. A person's own edit starts none, and
-neither does a change of guideline text; a passage's review is asked for in the passage, an edition's with
-Review again."""
+neither does a change of guideline text, which also leaves reviews and Ready marks as they are; a passage's
+review is asked for in the passage, an edition's with Review again."""
 
 from uuid import uuid4
 
@@ -124,30 +124,72 @@ def test_asking_follows_auto_review_and_needs_an_accepted_translation(app):
     assert [job for job in jobs(services, pid, 'review') if job['state'] == 'queued'] == []
 
 
-def test_guideline_text_starts_no_review_and_the_passage_or_the_edition_asks_for_one(app):
+def mark_ready(client, edition_id, segment=1):
+    done = client.post(
+        f'/api/editions/{edition_id}/segments/{segment}/ready',
+        headers={'X-Operation-Id': str(uuid4())},
+        json={
+            'revision': state(client, edition_id, segment)['head']['revision'],
+            'acknowledge_findings': True,
+        },
+    )
+    assert done.status_code == 200, done.text
+
+
+def test_rewording_the_guidelines_leaves_reviews_and_ready_marks_as_they_are(app):
+    client, services = app
+    pid, eid = project(client, TERMS)
+    settle(services.pipeline)
+    mark_ready(client, eid)
+    before = index(client, eid)
+    assert state(client, eid)['ready'] and before['counts']['ready'] == 1
+
+    change(client, pid, style='Use plain English.')
+    # Nothing is reviewed, and nothing went out of date: the Ready mark, the accepted wording, its review.
+    assert checking(services, pid) == [] and policy_reviews(services, pid) == []
+    settle(services.pipeline)
+    marked = state(client, eid)
+    assert marked['ready'] and not marked['needs_policy_review']
+    assert marked['policy']['outdated'] is False
+    review = marked['reviews'][-1]
+    assert (review['policy_outdated'], review['policy_reworded'], review['policy_change']) == (
+        False,
+        True,
+        None,
+    )
+    seen = index(client, eid)
+    assert (seen['reviewed_before'], seen['policy_changes']) == (0, [])
+    assert seen['counts'] == before['counts']
+    workflow = client.get(f'/api/projects/{pid}/translation-workflow').raise_for_status().json()
+    assert not any(b['code'] == 'AI_REVIEW_MISSING_OR_STALE' for b in workflow['blockers'])
+
+
+def test_after_a_rewording_a_review_under_the_new_text_runs_for_the_passage_or_the_edition_that_asks(app):
     client, services = app
     pid, eid = project(client, TERMS)
     settle(services.pipeline)
     change(client, pid, style='Use plain English.')
-    assert checking(services, pid) == [] and policy_reviews(services, pid) == []
     settle(services.pipeline)
-    # The edition still says its reviews were made under earlier instructions, and each passage can ask.
-    seen = index(client, eid)
-    assert (seen['reviewed_before'], seen['policy_changes']) == (2, ['guidelines'])
-    assert state(client, eid)['review_request'] == 'available'
-
-    assert ask(client, eid).json() == {'queued': True}
+    # Each passage can ask, because its review was made before the rewording.
+    assert state(client, eid, 2)['review_request'] == 'available'
+    assert ask(client, eid, 2).json() == {'queued': True}
     settle(services.pipeline)
-    assert state(client, eid)['reviews'][-1]['policy_outdated'] is False
-    assert state(client, eid)['review_request'] is None
-    assert index(client, eid)['reviewed_before'] == 1
+    asked = state(client, eid, 2)
+    assert asked['reviews'][-1]['policy_reworded'] is False and asked['review_request'] is None
+    assert len(asked['reviews']) == 2, 'A new review was made, not the earlier one kept.'
+    assert ask(client, eid, 2).json() == {'queued': False}
 
+    # Review again reviews the rest of the edition under the new text and keeps the review just made.
     again = review_again(client, eid)
     assert again.status_code == 200, again.text
     finish(services.pipeline.backfills)
+    assert len(policy_reviews(services, pid)) == 1
     settle(services.pipeline)
-    assert index(client, eid)['reviewed_before'] == 0
-    assert state(client, eid, 2)['reviews'][-1]['policy_outdated'] is False
+    assert state(client, eid)['reviews'][-1]['policy_reworded'] is False
+    assert state(client, eid)['review_request'] is None
+    assert review_again(client, eid).status_code == 200
+    finish(services.pipeline.backfills)
+    assert len(policy_reviews(services, pid)) == 1
 
 
 @pytest.mark.parametrize('with_guidelines', [False, True])
@@ -166,4 +208,6 @@ def test_a_glossary_term_still_reviews_its_own_passages_whatever_the_guidelines_
     assert len(queued) == 1
     settle(services.pipeline)
     assert state(client, eid)['reviews'][-1]['policy_outdated'] is False
-    assert index(client, eid)['reviewed_before'] == (1 if with_guidelines else 0)
+    # The other passage's review stays current: the guideline wording puts nothing out of date.
+    assert index(client, eid)['reviewed_before'] == 0
+    assert state(client, eid, 2)['reviews'][-1]['policy_reworded'] is with_guidelines

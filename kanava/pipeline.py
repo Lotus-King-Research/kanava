@@ -1119,12 +1119,16 @@ class Pipeline:
 
     def review_offer(self, db, edition, head, reviews):
         """Where asking for a review of a passage's accepted wording stands: 'waiting' while one is on its
-        way, 'available' when it has none made under the current instructions, otherwise None."""
+        way, 'available' when it has none made under the instructions as they read now (a review made
+        before the guidelines were reworded still counts, and a new one can be asked for), otherwise None."""
         if not head or edition.archived or not self.review_enabled(db, edition.project_id):
             return None
         if self._waiting_reviews(db, PairRevision.model_validate(head)):
             return 'waiting'
-        current = any(r['reviewer_kind'] == 'ai' and not r.get('policy_outdated') for r in reviews)
+        current = any(
+            r['reviewer_kind'] == 'ai' and not r.get('policy_outdated') and not r.get('policy_reworded')
+            for r in reviews
+        )
         return None if current else 'available'
 
     def review_passage(self, edition_id, segment_id, operation_id):
@@ -1154,7 +1158,7 @@ class Pipeline:
             policy_ref = self.r.artifact(db, self.s.policies.effective(db, edition))
             notes = self.s.annotations.review_notes(db, pair)
             queued = False
-            if not self.retain_review(db, pair, policy_ref, notes):
+            if not self.retain_review(db, pair, policy_ref, notes, exact=True):
                 draft = self.w.draft(db, edition_id, segment_id)
                 sequence = (
                     draft['sequence']
@@ -1172,12 +1176,12 @@ class Pipeline:
     def review_again(self, edition_id, operation_id):
         (
             """Review an edition's passages under its current instructions (weak spots T6): the same check """
-            "a glossary or\n"
-            "guidelines save starts, for instructions that changed without one, such as a new default. Like "
-            "that check it\n"
-            "follows Auto-review, reuses a review already made under these instructions, and takes over any "
-            "check still\n"
-            "pending, so asking twice queues nothing twice."
+            "a glossary\n"
+            "save starts, for instructions that changed without one, such as reworded guidelines or a new "
+            "default. Like\n"
+            "that check it follows Auto-review, reuses a review already made under these very instructions, "
+            "and takes\n"
+            "over any check still pending, so asking twice queues nothing twice."
         )
         payload = {'edition_id': edition_id}
         with self.r.transaction() as db:
@@ -1214,10 +1218,10 @@ class Pipeline:
         """In a policy save's transaction: find what changed for each edition. Reviewing the passages it
         affects follows in bounded chunks once the save commits (Backfills.policy_changed).
 
-        Guideline text alone starts no review. It speaks to every passage, so a save would review every
-        passage of every project that uses it; its reviews say they were made under earlier instructions
-        instead, and Review again reviews an edition when asked."""
-        from .passages import changed_terms, policy_parts
+        Guideline text alone starts no review and puts nothing out of date (Policies.currency). It speaks
+        to every passage, so a save would review every passage of every project that uses it; a review
+        under the new text runs when someone asks for one."""
+        from .passages import policy_delta
 
         projects = {}
         for edition_id, previous in before.items():
@@ -1225,8 +1229,7 @@ class Pipeline:
             if not self.review_enabled(db, edition.project_id):
                 continue
             current = self.s.policies.effective(db, edition)
-            global_change = any(part != 'guidelines' for part in policy_parts(previous, current))
-            terms = () if global_change else changed_terms(previous, current)
+            global_change, terms = policy_delta(previous, current)
             if not global_change and not terms:
                 continue
             projects.setdefault(edition.project_id, {})[edition_id] = {
@@ -1270,7 +1273,9 @@ class Pipeline:
     def _policy_review(self, db, pair, policy_ref, waiting):
         edition_id = pair.translation_edition_id
         notes = self.s.annotations.review_notes(db, pair)
-        existing_review = self.retain_review(db, pair, policy_ref, notes)
+        # A review under named instructions is matched on them exactly: Review again after a rewording of the
+        # guidelines reviews under the new text.
+        existing_review = self.retain_review(db, pair, policy_ref, notes, exact=True)
         key = pair.pair_revision_id + ':' + policy_ref
         job_id = 'policy_review_' + digest(key)[:32]
         # A review queued at acceptance can already cover a carried glossary change for this passage.
@@ -1497,13 +1502,19 @@ class Pipeline:
                 yield origin
                 current = origin
 
-    def existing_review(self, db, pair, policy_ref=None, editorial_notes=None):
+    def existing_review(self, db, pair, policy_ref=None, editorial_notes=None, *, exact=False):
+        """The verified AI review that covers this revision under a policy, and the revision's latest.
+
+        A review made before the guidelines were reworded still covers it (Policies.currency). With exact,
+        only one made under the very same instructions does: what a review someone asked for is matched
+        on, so that asking after a rewording reviews under the new text."""
         if editorial_notes is None:
             editorial_notes = self.s.annotations.review_notes(db, pair)
         policy_ref = policy_ref or pair.policy_snapshot_ref
         expected = policy_ref if isinstance(policy_ref, dict) else self.r.document(db, policy_ref)
         source = self.w.segment(db, pair.text_version_id, pair.segment_id).source_text
-        fingerprint = self.s.policies.fingerprint(expected, source)
+        compare = self.s.policies.fingerprint if exact else self.s.policies.currency
+        fingerprint = compare(expected, source)
         latest = None
         # Currentness is always evaluated under this revision's own binding. A carried revision may rely on
         # its origin's verified review only for identical content and Tibetan tokens, the same attached notes
@@ -1552,13 +1563,13 @@ class Pipeline:
                 if (
                     context.get('editorial_notes', []) == editorial_notes
                     and context.get('policy')
-                    and self.s.policies.fingerprint(context['policy'], source) == fingerprint
+                    and compare(context['policy'], source) == fingerprint
                 ):
                     return review, latest
         return None, latest
 
-    def retain_review(self, db, pair, policy_ref, editorial_notes):
-        existing, latest = self.existing_review(db, pair, policy_ref, editorial_notes)
+    def retain_review(self, db, pair, policy_ref, editorial_notes, *, exact=False):
+        existing, latest = self.existing_review(db, pair, policy_ref, editorial_notes, exact=exact)
         if not existing or existing['pair_revision_id'] == pair.pair_revision_id:
             return existing
         if latest and latest.get('reused_from_review_id') == existing['review_event_id']:
@@ -1586,7 +1597,11 @@ class Pipeline:
                 (digest(json_bytes(editorial_notes)), run.job_id),
             )
             policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
-            existing = self.retain_review(db, pair, policy_ref, editorial_notes)
+            # A job that names its instructions was asked for under them (one passage, Review again, a
+            # glossary or dictionary change); the review that follows an acceptance takes any current one.
+            existing = self.retain_review(
+                db, pair, policy_ref, editorial_notes, exact=bool(payload.get('policy_snapshot_ref'))
+            )
             pending = batch.pending_reviews(db)
         if existing and not pending:
             with self.r.transaction() as db:

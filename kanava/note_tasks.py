@@ -274,7 +274,7 @@ class NoteTasks:
             )
             project, _ = self.r.entity(db, request.project_id, Project, 'project')
             stale |= project.archived or getattr(edition, 'archived', False)
-            stale |= self.s.policies.fingerprint(context['policy'], source) != self.s.policies.fingerprint(
+            stale |= self.s.policies.currency(context['policy'], source) != self.s.policies.currency(
                 self.s.policies.effective(db, edition), source
             )
             body, completed, updated = response.body, response.outcome == 'completed' and not stale, None

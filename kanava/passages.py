@@ -163,7 +163,7 @@ def human_ready(row, edition_id):
 
 
 # What a policy says to every passage, as Policies.fingerprint compares it; the glossary is compared term by
-# term.
+# term. Policies.currency leaves the guidelines out (policy_delta).
 COMMON_PARTS = {
     'baseline': lambda value: value['baseline'],
     'language': lambda value: value['target_language'],
@@ -210,8 +210,9 @@ def changed_terms(before, after):
 
 
 def policy_delta(before, after):
-    """Compile the same applicable-policy difference as Policies.fingerprint."""
-    if policy_parts(before, after):
+    """Compile the same applicable-policy difference as Policies.currency: what puts a decision out of date.
+    Guideline wording does not, so it is no part of the difference."""
+    if any(part != 'guidelines' for part in policy_parts(before, after)):
         return True, ()
     return False, changed_terms(before, after)
 

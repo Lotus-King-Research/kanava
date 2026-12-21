@@ -104,7 +104,9 @@ test('changed mapping invalidates its preview and a changed library rejects stal
   await expect(modal).toHaveCount(0);
 });
 
-test('new instructions label earlier reviews and start no review until one is asked for', async ({page}) => {
+test('reworded guidelines leave reviews as they are and start a review only when one is asked for', async ({
+  page
+}) => {
   const {p, modal} = await open(page);
   await modal.getByRole('button', {name: 'Close', exact: true}).click();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
@@ -122,14 +124,10 @@ test('new instructions label earlier reviews and start no review until one is as
     );
   // Guideline text starts no review of its own: it would review every passage of every project that uses it.
   expect(await reviews()).toHaveLength(0);
-  // Back in the text: a guidelines change is the same for every passage, so the edition says it once, in Contents, with
-  // the way to review again; the passage's Review tab adds nothing, and its History keeps the record (weak spots T6).
+  // Back in the text nothing is out of date: Contents has no line about earlier instructions, and the passage's review
+  // and its History say nothing about them either.
   await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
-  const earlier = page.locator('.outline-rail .rail-earlier-text');
-  await expect(earlier).toHaveText(/^\d+ passages? reviewed under earlier instructions$/);
-  await expect(earlier).toHaveAttribute('data-tooltip', 'Reviewed before the guidelines changed.');
-  const again = page.locator('.outline-rail').getByRole('button', {name: 'Review again', exact: true});
-  await expect(again).toBeAttached();
+  await expect(page.locator('.outline-rail .rail-earlier-text')).toHaveCount(0);
   await page.locator('[data-segment="1"]').hover();
   await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await page.getByRole('tab', {name: /^Review/}).click();
@@ -138,16 +136,17 @@ test('new instructions label earlier reviews and start no review until one is as
   await expect(conversation).not.toContainText('before the');
   await expect(conversation).not.toContainText('earlier glossary');
   await page.getByRole('tab', {name: /^History/}).click();
-  await expect(
-    page.locator('#translation-versions').getByText('Reviewed before the guidelines changed.', {exact: true})
-  ).toBeVisible();
+  await expect(page.locator('#translation-versions')).toBeVisible();
+  await expect(page.locator('#translation-versions')).not.toContainText('Reviewed before');
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText(
     'Tibetan text.'
   );
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
-  expect(state.ready).toBe(false);
+  expect(state.reviews.at(-1).policy_outdated).toBe(false);
+  expect(state.reviews.at(-1).policy_reworded).toBe(true);
+  expect(state.policy.outdated).toBe(false);
   expect(state.draft).toBeNull();
-  // The passage asks for its own review under the new instructions, and the edition for the rest.
+  // The passage asks for its own review under the new text, and the palette's Review again for the rest.
   await page.getByRole('tab', {name: /^Review/}).click();
   const ask = page
     .locator('#passage-inspector .inspector-footer')
@@ -155,7 +154,13 @@ test('new instructions label earlier reviews and start no review until one is as
   await ask.click();
   await expect(ask).toHaveCount(0);
   expect((await reviews()).map((job: any) => job.state)).toEqual(['queued']);
-  await again.evaluate((node: HTMLElement) => node.click());
+  await page.keyboard.press('ControlOrMeta+k');
+  const search = page.getByRole('dialog', {name: 'Search', exact: true});
+  await expect(search).toBeVisible();
+  await page.keyboard.type('Review again');
+  await expect(search.getByRole('option').first()).toContainText('Review again');
+  await page.keyboard.press('Enter');
+  await expect(search).toBeHidden();
   await expect.poll(async () => (await reviews()).length).toBe(4);
 });
 

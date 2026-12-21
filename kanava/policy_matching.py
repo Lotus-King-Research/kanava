@@ -68,14 +68,12 @@ class PolicyMatcher:
                     fallback if self.outputs[fallback] else self.suffix_output[fallback]
                 )
         self.semantic_entries = [semantic_entry(entry) for entry in self.entries]
+        # What Policies.currency compares: guideline wording is no part of it, so rewording the guidelines
+        # leaves remembered and carried translations as current as they were.
         self.static = {
             'baseline': deepcopy(snapshot['baseline']),
             'language': snapshot['target_language'],
             'reference_dictionaries': deepcopy(snapshot.get('reference_dictionaries')),
-            'guidelines': [
-                {'precedence': item['precedence'], 'sections': deepcopy(item['sections'])}
-                for item in snapshot['guidelines']
-            ],
         }
         self.fingerprints = OrderedDict()
         self.sources = OrderedDict()
@@ -102,24 +100,23 @@ class PolicyMatcher:
     def applicable(self, source):
         return [self.entries[index] for index in self.matched_indices(source)]
 
-    def fingerprint(self, source):
+    def currency(self, source):
+        """Policies.currency of the compiled snapshot for one passage's source."""
         with self.lock:
             if source in self.sources:
                 self.sources.move_to_end(source)
                 return self.sources[source]
         with self.lock:
-            value = self._fingerprint(source)
+            value = self._currency(source)
             self.sources[source] = value
             if len(self.sources) > 32768:
                 self.sources.popitem(last=False)
         return value
 
     def equivalent(self, other, source):
-        return self.semantic_key == other.semantic_key or self.fingerprint(source) == other.fingerprint(
-            source
-        )
+        return self.semantic_key == other.semantic_key or self.currency(source) == other.currency(source)
 
-    def _fingerprint(self, source):
+    def _currency(self, source):
         indices = self.matched_indices(source)
         cached = self.fingerprints.get(indices)
         if cached is not None:
