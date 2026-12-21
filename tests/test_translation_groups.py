@@ -1,14 +1,23 @@
 """Translation groups: the segmenting agent marks the passages that belong together, and every agent turn
 sends one group (or, in Whole text mode, the whole text)."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.batch_processing import GROUP_PASSAGES, group_members, processing_groups
-from kanava.contracts import ProcessingSettings, Project, ProjectCreate
+from kanava.contracts import (
+    PipelineRun,
+    ProcessingSettings,
+    Project,
+    ProjectCreate,
+    RetainedProcessing,
+    current_processing,
+)
 from kanava.pipeline import LINE_STYLE_PROMPT, SEGMENT_PROMPT, SEGMENT_WINDOW_PROMPT, Pipeline
 from kanava.segmentation import (
     IndexedSegmentationResponse,
@@ -55,6 +64,56 @@ def test_a_group_longer_than_the_limit_is_split_into_balanced_parts():
 )
 def test_former_modes_load_as_groups(retained, mode):
     assert ProcessingSettings.model_validate(retained).model_dump() == {'mode': mode}
+
+
+@pytest.mark.parametrize(
+    ('stored', 'mode'),
+    [
+        ({'mode': 'batch', 'batch_size': 5}, 'group'),
+        ({'mode': 'segment', 'batch_size': 30}, 'group'),
+        ({'mode': 'whole', 'batch_size': 30}, 'whole'),
+    ],
+)
+def test_projects_and_runs_saved_before_groups_still_open_and_work_by_group(tmp_path, stored, mode):
+    """Reading a project or run checks it against its retained revision, so a setting saved before translation
+    groups must load exactly as saved; the work it starts runs by the current mode."""
+    app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
+    services = app.state.services
+    created = services.projects.create(
+        ProjectCreate(title='Saved before groups', text='བོད་ ཡིག།', include_word_translation=False), 'former'
+    )
+    project_id = created['project']['project_id']
+    worker = Pipeline(services, FixtureCli(services))
+    while worker.run_next():
+        pass
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        # What a library holds from before: the project's and its run's records as they were saved.
+        project, version = repo.entity(db, project_id)
+        repo.put_entity(db, project_id, 'project', {**project, 'processing': stored}, version, project_id)
+        [listed] = repo.entities(db, 'pipeline_run', project_id)
+        run_id = listed['pipeline_run_id']
+        run, version = repo.entity(db, run_id)
+        repo.put_entity(db, run_id, 'pipeline_run', {**run, 'processing': stored}, version, project_id)
+
+    with TestClient(app, headers={'X-Kanava-Client': 'groups-test'}) as client:
+        opened = client.get(f'/api/projects/{project_id}')
+        assert opened.status_code == 200, opened.text
+        assert opened.json()['project']['processing'] == stored
+    with repo.connection() as db:
+        project, _ = repo.entity(db, project_id, Project, 'project')
+        run, _ = repo.entity(db, run_id, PipelineRun, 'pipeline_run')
+        assert project.processing == run.processing == RetainedProcessing.model_validate(stored)
+        assert current_processing(project.processing) == ProcessingSettings(mode=mode)
+        job_id = services.projects.enqueue_processing_in(
+            db,
+            project_id,
+            created['editions'][0]['source_edition_id'],
+            [created['editions'][0]['translation_edition_id']],
+            auto_process=False,
+        )
+        payload = json.loads(db.execute('SELECT payload FROM jobs WHERE id=?', (job_id,)).fetchone()[0])
+    assert payload['processing'] == {'mode': mode}
 
 
 def test_former_modes_are_not_offered():

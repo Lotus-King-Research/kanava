@@ -1,13 +1,18 @@
 import {el, field, select} from './client';
-import type {ProcessingSettings} from './types';
+import type {ProcessingSettings, RetainedProcessing} from './types';
 
-export function processingControls(settings?: ProcessingSettings) {
+/** A setting saved before translation groups opens as the mode it now works as. */
+const currentProcessingMode = (
+  settings?: ProcessingSettings | RetainedProcessing
+): ProcessingSettings['mode'] => (settings?.mode === 'whole' ? 'whole' : 'group');
+
+export function processingControls(settings?: ProcessingSettings | RetainedProcessing) {
   const mode = select(
     [
       {value: 'group', label: 'By translation group'},
       {value: 'whole', label: 'Whole text'}
     ],
-    settings?.mode ?? 'group'
+    currentProcessingMode(settings)
   );
   const container = el('div', 'form-columns');
   container.append(
@@ -21,9 +26,8 @@ export function processingControls(settings?: ProcessingSettings) {
     container,
     fields: [mode],
     value: (): ProcessingSettings => ({mode: mode.value as ProcessingSettings['mode']}),
-    set: (next: ProcessingSettings) => {
-      // A form saved before translation groups recovers as one.
-      mode.value = next.mode === 'whole' ? 'whole' : 'group';
+    set: (next: ProcessingSettings | RetainedProcessing) => {
+      mode.value = currentProcessingMode(next);
     }
   };
 }
