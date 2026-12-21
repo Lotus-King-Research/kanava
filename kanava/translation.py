@@ -40,9 +40,11 @@ NAME_RULE = (
     "to a Sanskrit element (for example ཀུན་ཏུ་བཟང་པོ Küntuzangpo, སྤྱན་རས་གཟིགས Chenrezig, རྡོ་རྗེ་འཆང Dorje "
     "Chang, པདྨ་འབྱུང་གནས Pema Jungne, ཤཱཀྱ་ཐུབ་པ Shakya Thubpa). Never replace it with a Sanskrit equivalent "
     "or translate its meaning.\n"
-    "Keep one spelling for each name throughout the text. A glossary entry for a name gives its spelling; "
-    "where guideline prose names another form for it, this rule and the entry govern. Epithets, honorifics, "
-    "titles of works and mantras are not names: render them as the policy says."
+    "This rule decides whether a name is Sanskrit or Tibetan even where a glossary entry or the guidelines "
+    "give the other form, such as Samantabhadra for ཀུན་ཏུ་བཟང་པོ or Vajradhara for རྡོ་རྗེ་འཆང. A glossary "
+    "entry in the form this rule chooses sets the name's spelling. Keep one spelling for each name "
+    "throughout the text. Epithets, honorifics, titles of works and mantras are not names: render them as "
+    "the policy says."
 )
 
 TRANSLATION_INSTRUCTIONS = (

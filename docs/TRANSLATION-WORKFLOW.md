@@ -82,7 +82,8 @@ Every translation, correction and AI review follows one rule for names of people
 
 - A name the Tibetan spells as transliterated Sanskrit (ཧེ་རུ་ཀ, བི་མ་ལ་མི་ཏྲ) is given in Sanskrit without diacritics: ś and ṣ as sh, ṛ as ri, other marks dropped (Heruka, Vimalamitra, Manjushri).
 - Every other name is given as the Tibetan name in phonetics, never as its Sanskrit equivalent or a translation of its meaning: ཀུན་ཏུ་བཟང་པོ Küntuzangpo, སྤྱན་རས་གཟིགས Chenrezig, རྡོ་རྗེ་འཆང Dorje Chang. A name that joins Tibetan words to a Sanskrit element counts as Tibetan (པདྨ་འབྱུང་གནས Pema Jungne, ཤཱཀྱ་ཐུབ་པ Shakya Thubpa).
-- One spelling per name throughout a text. A glossary entry for a name sets its spelling; where guideline prose names another form, the rule and the entry win. Epithets, honorifics, titles of works and mantras are not names and follow the policy.
+- The rule decides Sanskrit or Tibetan even where a glossary entry or the guidelines give the other form: standard 2.1.1 still lists Samantabhadra for ཀུན་ཏུ་བཟང་པོ and Vajradhara for རྡོ་རྗེ་འཆང, and new work gives Küntuzangpo and Dorje Chang. Those rows were left as they are so that existing projects are not re-reviewed. A glossary entry in the form the rule chooses sets the name's spelling.
+- One spelling per name throughout a text. Epithets, honorifics, titles of works and mantras are not names and follow the policy.
 
 The rule changes no existing English and starts no reviews: earlier passages change only when a correction or review is asked for.
 

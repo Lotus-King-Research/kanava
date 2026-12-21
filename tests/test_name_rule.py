@@ -20,4 +20,10 @@ def test_the_rule_names_both_forms_and_the_mixed_case():
     assert 'ཀུན་ཏུ་བཟང་པོ Küntuzangpo' in rule
     assert 'རྡོ་རྗེ་འཆང Dorje Chang' in rule
     assert 'པདྨ་འབྱུང་གནས Pema Jungne' in rule
-    assert 'Samantabhadra' not in rule and 'Vajradhara' not in rule
+
+
+def test_the_rule_outranks_a_glossary_row_giving_a_tibetan_name_in_sanskrit():
+    # Standard 2.1.1 keeps Samantabhadra and Vajradhara rows; changing them would re-review old projects.
+    rule = translation.NAME_RULE
+    assert 'even where a glossary entry or the guidelines give the other form' in rule
+    assert 'Samantabhadra for ཀུན་ཏུ་བཟང་པོ' in rule and 'Vajradhara for རྡོ་རྗེ་འཆང' in rule
