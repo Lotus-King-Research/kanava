@@ -99,6 +99,9 @@ class Segment(Model):
     list_item_id: str | None
     boundary_uncertain: bool
     boundary_reason: str | None
+    # Hidden: the translation group, the consecutive passages that must be translated together. Translation,
+    # review and fixes run one group per turn. A passage without one (segmented before groups) is its own.
+    group_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SourcePart(Model):
@@ -125,6 +128,7 @@ class SegmentProposal(Model):
     list_item_id: str | None
     boundary_uncertain: bool
     boundary_reason: str | None
+    group_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SegmentationResponse(Model):
@@ -627,8 +631,35 @@ class PolicyRestore(Model):
 
 
 class ProcessingSettings(Model):
-    mode: Literal["segment", "batch", "whole"] = "segment"
-    batch_size: Annotated[int, Field(strict=True, ge=1, le=100)] = 30
+    """How agent work reaches the model. ``group``: one turn per translation group, the consecutive passages
+    the segmenting agent marked as belonging together; translation, review and fixes all follow it.
+    ``whole``: the whole text in one turn."""
+
+    mode: Literal["group", "whole"] = "group"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retained_modes(cls, value):
+        # Passage-by-passage and fixed-size batches were replaced by translation groups.
+        if isinstance(value, dict) and ("batch_size" in value or value.get("mode") in {"segment", "batch"}):
+            return {"mode": "whole" if value.get("mode") == "whole" else "group"}
+        return value
+
+
+class RetainedProcessing(Model):
+    """A processing setting a project or run saved before translation groups. The stored record keeps it as
+    saved, since reading a record checks it against its retained revision; the work runs as ``current``."""
+
+    mode: Literal["segment", "batch", "whole"]
+    batch_size: Annotated[int, Field(strict=True, ge=1, le=100)]
+
+    @property
+    def current(self) -> ProcessingSettings:
+        return ProcessingSettings(mode="whole" if self.mode == "whole" else "group")
+
+
+def current_processing(value: ProcessingSettings | RetainedProcessing | None) -> ProcessingSettings | None:
+    return value.current if isinstance(value, RetainedProcessing) else value
 
 
 class AutoFixSettings(Model):
@@ -786,7 +817,9 @@ class Project(ArtifactModel):
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
     final_edit_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     signoff_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
-    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing: RetainedProcessing | ProcessingSettings | None = Field(
+        default=None, union_mode="left_to_right", exclude_if=lambda value: value is None
+    )
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for
@@ -1054,7 +1087,9 @@ RunState = Literal["queued", "running", "paused", "cancelled", "blocked", "faile
 
 
 class PipelineRun(ArtifactModel):
-    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing: RetainedProcessing | ProcessingSettings | None = Field(
+        default=None, union_mode="left_to_right", exclude_if=lambda value: value is None
+    )
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
     pipeline_run_id: Identity
     job_id: Identity

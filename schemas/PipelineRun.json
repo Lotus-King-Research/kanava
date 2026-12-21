@@ -35,9 +35,26 @@
     },
     "ProcessingSettings": {
       "additionalProperties": false,
+      "description": "How agent work reaches the model. ``group``: one turn per translation group, the consecutive passages\nthe segmenting agent marked as belonging together; translation, review and fixes all follow it.\n``whole``: the whole text in one turn.",
       "properties": {
         "mode": {
-          "default": "segment",
+          "default": "group",
+          "enum": [
+            "group",
+            "whole"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "title": "ProcessingSettings",
+      "type": "object"
+    },
+    "RetainedProcessing": {
+      "additionalProperties": false,
+      "description": "A processing setting a project or run saved before translation groups. The stored record keeps it as\nsaved, since reading a record checks it against its retained revision; the work runs as ``current``.",
+      "properties": {
+        "mode": {
           "enum": [
             "segment",
             "batch",
@@ -47,14 +64,17 @@
           "type": "string"
         },
         "batch_size": {
-          "default": 30,
           "maximum": 100,
           "minimum": 1,
           "title": "Batch Size",
           "type": "integer"
         }
       },
-      "title": "ProcessingSettings",
+      "required": [
+        "mode",
+        "batch_size"
+      ],
+      "title": "RetainedProcessing",
       "type": "object"
     }
   },
@@ -69,13 +89,17 @@
     "processing": {
       "anyOf": [
         {
+          "$ref": "#/$defs/RetainedProcessing"
+        },
+        {
           "$ref": "#/$defs/ProcessingSettings"
         },
         {
           "type": "null"
         }
       ],
-      "default": null
+      "default": null,
+      "title": "Processing"
     },
     "max_parallel_segments": {
       "default": 1,

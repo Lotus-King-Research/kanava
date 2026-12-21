@@ -17,7 +17,7 @@ from .batch_processing import (
     BatchProcessing,
     CorrectionBatchResponse,
     ReviewBatchResponse,
-    queued_batch_size,
+    group_members,
 )
 from .contracts import (
     AnnotationInput,
@@ -556,18 +556,22 @@ class PassageFixes:
             return []
         with self.r.transaction() as db:
             self.p.guard(run.job_id)(db)
-            project, _ = self.r.entity(db, run.project_id, Project, 'project')
-            size = queued_batch_size(project.processing)
-            if size == 1:
+            group = [
+                sid
+                for sid in group_members(db, run.text_version_id, payload['segment_id'])
+                if sid != payload['segment_id']
+            ]
+            if not group:
                 return []
             settings, _ = self.r.setting(db, 'global', 'execution', {})
             current_profile = digest(json_bytes(ExecutionProfile.from_retained(settings)))
             rows = db.execute(
-                """SELECT j.* FROM jobs j LEFT JOIN entities r ON r.id=j.run_id
+                f"""SELECT j.* FROM jobs j LEFT JOIN entities r ON r.id=j.run_id
                 WHERE j.project_id=? AND j.kind='passage_fix' AND j.state='queued'
                 AND json_extract(j.payload,'$.automatic')=1
                 AND json_extract(j.payload,'$.edition_ids[0]')=?
                 AND json_extract(j.payload,'$.text_version_id')=?
+                AND json_extract(j.payload,'$.segment_id') IN ({','.join('?' * len(group))})
                 AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
                 AND coalesce(json_extract(r.data,'$.execution_profile_ref'),
                              json_extract(j.payload,'$.execution_profile_ref'),?)=?
@@ -576,10 +580,11 @@ class PassageFixes:
                     run.project_id,
                     run.edition_ids[0],
                     run.text_version_id,
+                    *group,
                     time.time(),
                     current_profile,
                     run.execution_profile_ref,
-                    size - 1,
+                    len(group),
                 ),
             ).fetchall()
             return [self.p.start_job_in(db, row)[1:] for row in rows]

@@ -379,6 +379,7 @@ def batched_corrections(tmp_path, monkeypatch):
         'auto-fix-backlog',
     )
     fixture = FixtureCli(s)
+    fixture.group_size = 3  # Translation groups 1–3 and 4–5.
     worker = Pipeline(s, fixture)
     # Give the queued fixes the same timestamp and IDs that sort out of enqueue order.
     job_ids = iter(f'fix_job_{suffix}' for suffix in (2, 3, 1, 4, 5))
@@ -422,14 +423,14 @@ def batched_corrections(tmp_path, monkeypatch):
                 'operation_id': 'batch-auto-fix',
                 'expected_version': 1,
                 'title': 'Auto-fix backlog',
-                'processing': {'mode': 'batch', 'batch_size': 3},
+                'processing': {'mode': 'group'},
             },
         )
         assert response.is_success, response.text
     return s, worker, fixture, eid, states
 
 
-def test_auto_fix_batches_corrections_and_reviews_with_the_saved_size(batched_corrections):
+def test_auto_fix_batches_corrections_and_reviews_by_translation_group(batched_corrections):
     s, worker, fixture, eid, states = batched_corrections
     assert worker.run_next(repairs=True)
     assert worker.run_next(repairs=True)
@@ -481,7 +482,7 @@ def test_batched_fixes_resume_review_without_repeating_corrections(batched_corre
         assert state['fix']['stage'] == 'fix_passed'
 
 
-def test_auto_fix_resumes_a_saved_batch_with_a_smaller_batch_size(batched_corrections):
+def test_auto_fix_resumes_a_saved_batch_after_a_processing_mode_change(batched_corrections):
     s, worker, fixture, eid, states = batched_corrections
 
     def stop_worker(operation):
@@ -496,10 +497,10 @@ def test_auto_fix_resumes_a_saved_batch_with_a_smaller_batch_size(batched_correc
     s.management.update_project(
         states[1]['head']['project_id'],
         ProjectManage(
-            operation_id='smaller-batches',
+            operation_id='whole-text',
             expected_version=2,
             title='Auto-fix backlog',
-            processing={'mode': 'batch', 'batch_size': 2},
+            processing={'mode': 'whole'},
         ),
     )
     resumed = Pipeline(s, fixture)
@@ -639,7 +640,7 @@ def test_batched_fix_members_keep_independent_guards_and_retries(batched_correct
                     operation_id='resume-once',
                     expected_version=2,
                     title='Auto-fix backlog',
-                    processing={'mode': 'segment'},
+                    processing={'mode': 'whole'},
                 ),
             )
             fixture.calls.clear()
@@ -701,7 +702,7 @@ def crash_after_saved_batch(worker, monkeypatch, crash_operation):
 
 
 @pytest.mark.parametrize('crash_operation', ['translation', 'review'])
-def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(
+def test_auto_fix_replays_saved_batch_after_a_processing_mode_change(
     batched_corrections, monkeypatch, crash_operation
 ):
     s, worker, fixture, eid, states = batched_corrections
@@ -714,15 +715,17 @@ def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(
             operation_id='one-at-a-time',
             expected_version=2,
             title='Auto-fix backlog',
-            processing={'mode': 'segment'},
+            processing={'mode': 'whole'},
         ),
     )
     fixture.calls.clear()
     resumed = Pipeline(s, fixture)
     resumed.recover_jobs()
     assert resumed.run_next(repairs=True)
+    # The mode does not regroup queued fixes: group 1–3 resumes together, the saved response is replayed, and
+    # only later work reaches the provider (passages 2 and 3 need a second round).
     assert [operation for operation, _ in fixture.calls] == (
-        ['review'] if crash_operation == 'translation' else []
+        ['review', 'translation', 'review'] if crash_operation == 'translation' else ['translation', 'review']
     )
     state = s.editor.state(eid, 1)
     assert state['fix']['stage'] == 'fix_passed' and state['head']['revision'] == 2

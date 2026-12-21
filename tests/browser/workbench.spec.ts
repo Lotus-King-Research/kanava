@@ -120,18 +120,11 @@ test('processing mode is selectable at import and editable in project settings',
   await page.goto('/');
   const modal = await newProject(page);
   const mode = modal.getByLabel('Processing mode', {exact: true});
-  const size = modal.getByRole('slider', {name: 'Batch size', exact: true});
   await modal.getByRole('checkbox', {name: 'Include Word translation'}).check();
-  await expect(mode).toHaveValue('segment');
-  await expect(size).toBeHidden();
-  await mode.selectOption('batch');
-  await expect(size).toHaveValue('30');
-  await expect(size).toHaveAttribute('min', '1');
-  await expect(size).toHaveAttribute('max', '100');
-  await expect(size).toHaveAttribute('step', '1');
-  await size.press('ArrowRight');
-  await expect(size).toHaveValue('31');
-  await modal.getByLabel('Title', {exact: true}).fill('Batch settings fixture');
+  await expect(mode).toHaveValue('group');
+  await expect(mode.locator('option')).toHaveText(['By translation group', 'Whole text']);
+  await expect(modal.getByRole('slider', {name: 'Batch size', exact: true})).toHaveCount(0);
+  await modal.getByLabel('Title', {exact: true}).fill('Processing settings fixture');
   await modal.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད།');
   const created = page.waitForResponse(
     r => r.url().endsWith('/api/projects') && r.request().method() === 'POST'
@@ -139,9 +132,9 @@ test('processing mode is selectable at import and editable in project settings',
   await modal.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project, editions} = await (await created).json();
   expect(editions.map((e: {purpose: string}) => e.purpose)).toEqual(['close', 'readable']);
-  expect(project.processing).toEqual({mode: 'batch', batch_size: 31});
+  expect(project.processing).toEqual({mode: 'group'});
   await expect(modal).toBeHidden();
-  await expect(page.locator('.bar-title-text')).toHaveText('Batch settings fixture');
+  await expect(page.locator('.bar-title-text')).toHaveText('Processing settings fixture');
 
   const card = (await openProjectSettings(page, 'Processing')).locator(
     `[data-project="${project.project_id}"]`
@@ -150,6 +143,5 @@ test('processing mode is selectable at import and editable in project settings',
     r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH'
   );
   await card.getByLabel('Processing mode', {exact: true}).selectOption('whole');
-  expect((await (await saved).json()).processing).toEqual({mode: 'whole', batch_size: 31});
-  await expect(card.getByRole('slider', {name: 'Batch size', exact: true})).toBeHidden();
+  expect((await (await saved).json()).processing).toEqual({mode: 'whole'});
 });

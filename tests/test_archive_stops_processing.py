@@ -209,7 +209,7 @@ def test_an_archived_editions_discarded_output_is_not_judged(library):
     assert first['head'] is None and [p['state'] for p in first['proposals']] == ['pending']
 
 
-def translate_first_by_hand(s, created, edition_id):
+def translate_first_by_hand(s, created, edition_id, group_id=None):
     """Fill one edition's first passage outside the run, so the run asks only its sibling for that passage."""
     version = created['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
@@ -224,6 +224,7 @@ def translate_first_by_hand(s, created, edition_id):
                 list_item_id=None,
                 boundary_uncertain=False,
                 boundary_reason=None,
+                group_id=group_id,
             )
         ]
         * 2,
@@ -235,13 +236,13 @@ def translate_first_by_hand(s, created, edition_id):
     s.translations.commit(request.request_id, retain_execution(s.workspace, request, response), response)
 
 
-@pytest.mark.parametrize('processing', [None, {'mode': 'batch', 'batch_size': 2}], ids=['passage', 'batch'])
-def test_an_edition_archived_as_a_passages_only_target_never_stops_its_siblings(tmp_path, processing):
+@pytest.mark.parametrize('grouped', [False, True], ids=['passage', 'group'])
+def test_an_edition_archived_as_a_passages_only_target_never_stops_its_siblings(tmp_path, grouped):
     """Archived mid-call while it is the only edition a passage was requested for, it receives nothing, and
     the run still translates and reviews its active sibling's remaining passages."""
-    s, created, fixture = make_library(tmp_path, **({'processing': processing} if processing else {}))
+    s, created, fixture = make_library(tmp_path)
     archived, active = [e['translation_edition_id'] for e in created['editions']]
-    translate_first_by_hand(s, created, active)
+    translate_first_by_hand(s, created, active, '1' if grouped else None)
     calls = []
 
     def archive_once(operation):
@@ -256,9 +257,9 @@ def test_an_edition_archived_as_a_passages_only_target_never_stops_its_siblings(
     assert written(s, archived) == (0, 0, 0)
     first, second = s.editor.state(active, 1), s.editor.state(active, 2)
     assert first['head'] is not None
-    if processing:
-        # One generation served both passages; its second passage was requested for both editions, so the
-        # active edition keeps that share as a proposal, never a partial commit.
+    if grouped:
+        # One generation served both passages of the group; its second passage was requested for both
+        # editions, so the active edition keeps that share as a proposal, never a partial commit.
         assert second['head'] is None and [p['state'] for p in second['proposals']] == ['pending']
     else:
         # The second passage was requested after the archive, for the active edition alone.

@@ -1479,7 +1479,7 @@ def test_schema_command_uses_native_api(native_cli, capsys, name):
     assert error['code'] == 'NOT_FOUND' and error['http_status'] == 404
 
 
-def test_batch_size_is_explicit_and_replays_original_setup(native_cli, capsys):
+def test_processing_mode_is_explicit_and_replays_original_setup(native_cli, capsys):
     services, policy = native_cli
     args = [
         '--no-profile',
@@ -1489,15 +1489,15 @@ def test_batch_size_is_explicit_and_replays_original_setup(native_cli, capsys):
         '--policy',
         str(policy),
         '--operation-id',
-        'prepare-batch',
+        'prepare-whole',
     ]
-    assert agent_cli.main([*args, '--batch-size', '8']) == 0
+    assert agent_cli.main([*args, '--processing', 'whole']) == 0
     result = json.loads(capsys.readouterr().out)
     payload = json.loads(services.pipeline.detail(result['job_id'])['job']['payload'])
-    assert payload['processing'] == {'mode': 'batch', 'batch_size': 8}
+    assert payload['processing'] == {'mode': 'whole'}
     assert agent_cli.main(args) == 0
     assert json.loads(capsys.readouterr().out) == result
-    assert agent_cli.main([*args, '--batch-size', '4']) == 1
+    assert agent_cli.main([*args, '--processing', 'group']) == 1
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'
 
     start = [
@@ -1507,11 +1507,11 @@ def test_batch_size_is_explicit_and_replays_original_setup(native_cli, capsys):
         '--policy',
         str(policy),
         '--operation-id',
-        'start-batch',
+        'start-group',
     ]
-    assert agent_cli.main([*start, '--batch-size', '4']) == 0
+    assert agent_cli.main([*start, '--processing', 'group']) == 0
     started = json.loads(capsys.readouterr().out)
     payload = json.loads(services.pipeline.detail(started['job_id'])['job']['payload'])
-    assert payload['processing'] == {'mode': 'batch', 'batch_size': 4}
+    assert payload['processing'] == {'mode': 'group'}
     assert agent_cli.main(start) == 0
     assert json.loads(capsys.readouterr().out) == started
