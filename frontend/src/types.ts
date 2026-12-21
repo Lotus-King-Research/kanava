@@ -220,6 +220,8 @@ export interface PassageMemory {
 }
 export interface SegmentState extends Row {
   fix?: PassageFix | null;
+  /** A review of the accepted wording can be asked for, or one is on its way; null when it has one or reviews are off. */
+  review_request?: 'available' | 'waiting' | null;
   validation_findings: {code: string; message: string}[];
   source_token_preference_version: number;
   preferred_source_snapshot_id: string | null;

@@ -344,6 +344,7 @@ export class Workbench {
   readonly footStanding = el('p', 'inspector-standing');
   readonly footSentence = el('p', 'inspector-sentence');
   readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link');
+  readonly reviewButton = button('Ask for a review', () => this.requestReview(), 'inspector-link');
   readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link');
   readonly pin = iconButton('pin', 'Keep the inspector beside the text', () => this.togglePin());
   readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1));
@@ -570,7 +571,7 @@ export class Workbench {
       footRow = el('div', 'inspector-foot-actions');
     this.commands.bind(this.readyButton, 'ready');
     delete this.readyButton.dataset.shortcut;
-    this.reviseButton.hidden = this.fixControl.hidden = true;
+    this.reviseButton.hidden = this.reviewButton.hidden = this.fixControl.hidden = true;
     this.footStanding.id = 'inspector-standing';
     this.footSentence.id = 'inspector-sentence';
     this.readyButton.setAttribute('aria-describedby', 'inspector-standing inspector-sentence');
@@ -578,6 +579,7 @@ export class Workbench {
     footRow.append(
       this.readyButton,
       this.reviseButton,
+      this.reviewButton,
       this.fixControl,
       el('kbd', 'shortcut', this.commands.shortcut('ready'))
     );

@@ -173,6 +173,7 @@ export const conversationSignature = (state: SegmentState) =>
     state.proposals,
     state.terminology_findings,
     state.fix,
+    state.review_request,
     state.ready,
     state.needs_policy_review,
     state.memory,

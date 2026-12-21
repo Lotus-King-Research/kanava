@@ -89,6 +89,7 @@ class Editor:
             None  # (db, version_id, segment_id) -> the source word grouping, made locally if missing.
         )
         self.on_committed = None
+        self.review_offer = None
         self.on_reviewed = None
         self.fix_status = None
         self.memory_status = None
@@ -723,7 +724,10 @@ class Editor:
         draft.sequence += 1
         draft.base_revision, draft.updated_at = pair.revision, now()
         self.write_draft_in(db, draft)
-        if self.on_committed and queue_review:
+        # A person's change to an accepted translation starts no review: one runs when they ask for it
+        # (Pipeline.review_passage). A passage's first translation, and wording an agent or Kanava accepts,
+        # has been read by no one, so its review follows.
+        if self.on_committed and queue_review and not (head and editor_actor() == "local-user"):
             self.on_committed(db, pair, draft.sequence)
         return pair
 
@@ -1750,6 +1754,10 @@ class Editor:
                 ),
                 "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy)
                 if self.fix_status
+                else None,
+                # Whether a review of the accepted wording can be asked for, or is on its way.
+                "review_request": self.review_offer(db, edition, head, reviews)
+                if self.review_offer
                 else None,
                 # Translation memory carried across a source checkpoint, and the earlier English offered
                 # instead.

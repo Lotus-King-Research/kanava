@@ -459,6 +459,15 @@ export class WorkbenchInspector {
       options || !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
     this.reviseButton.textContent =
       fix?.stage === 'fix_limit' ? 'Allow another round' : 'Ask the translator to revise';
+    // A person's own edit starts no review, so the passage offers one: of the accepted wording, never of a draft.
+    this.reviewButton.hidden =
+      options ||
+      !!draft ||
+      !state?.head ||
+      state.ready ||
+      active ||
+      state.review_request !== 'available' ||
+      (!!state.draft && state.draft.text !== state.head.target_text);
     this.fixControl.hidden = options || !active || !fix?.job_id;
     this.fixControl.textContent =
       fix?.state === 'paused'
@@ -690,19 +699,7 @@ export class WorkbenchInspector {
       },
       decide: (proposalId, decision) => this.decideSuggestion(id, eid, proposalId, decision),
       useMemory: (recordId, seen) => this.useMemorySuggestion(id, eid, recordId, seen),
-      changed: fresh => {
-        // A review that arrives while the tab is open updates the counts and the foot. After a save has set the active
-        // passage's state aside to be read again, the shown state still follows, so the foot and its controls agree.
-        if (this.active !== id || this.edition?.translation_edition_id !== eid) return;
-        const newer = (current: SegmentState | null) =>
-          !current ||
-          current.segment.segment_id !== id ||
-          ((fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) &&
-            (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0));
-        if (this.activeState?.segment.segment_id === id && newer(this.activeState)) this.activeState = fresh;
-        if (newer(this.inspected)) this.inspected = fresh;
-        this.syncInspector();
-      },
+      changed: fresh => this.takeState(id, eid, fresh),
       summarized: summary => {
         this.summary = summary;
         this.syncInspector();
@@ -832,6 +829,39 @@ export class WorkbenchInspector {
     }
     if (this.project) void this.pollProcessing().catch(report);
     await this.conversation?.refresh();
+  }
+  /** A newer state of the shown passage. A review that arrives while the tab is open updates the counts and the foot.
+   * After a save has set the active passage's state aside to be read again, the shown state still follows, so the foot
+   * and its controls agree. */
+  takeState(this: Workbench, id: number, eid: string, fresh: SegmentState) {
+    if (this.active !== id || this.edition?.translation_edition_id !== eid) return;
+    const newer = (current: SegmentState | null) =>
+      !current ||
+      current.segment.segment_id !== id ||
+      ((fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) &&
+        (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0));
+    if (this.activeState?.segment.segment_id === id && newer(this.activeState)) this.activeState = fresh;
+    if (newer(this.inspected)) this.inspected = fresh;
+    this.syncInspector();
+  }
+  /** A review of the accepted wording, when asked: a person's own edit starts none. */
+  async requestReview(this: Workbench) {
+    const id = this.active,
+      eid = this.edition?.translation_edition_id;
+    if (!id || !eid || !this.shownState(id)?.head) return;
+    const session = this.sessions.get(id);
+    if (session) await session.flush();
+    if (this.edition?.translation_edition_id !== eid || this.active !== id) return;
+    this.reviewButton.disabled = true;
+    try {
+      await api(`/editions/${eid}/segments/${id}/review`, 'POST');
+    } finally {
+      this.reviewButton.disabled = false;
+    }
+    if (this.project) void this.pollProcessing().catch(report);
+    // The Review tab reads the passage again itself; on another tab the foot still has to follow.
+    if (this.conversation) await this.conversation.refresh();
+    else this.takeState(id, eid, await api<SegmentState>(`/editions/${eid}/segments/${id}`));
   }
   /** Pause, resume or retry the passage's correction round. */
   async controlFix(this: Workbench) {

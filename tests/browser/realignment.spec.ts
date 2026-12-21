@@ -106,12 +106,24 @@ test('mapping completion keeps the active caret and pause, retry and cancellatio
   ).toEqual(caret);
 });
 
-test('manual revision acceptance queues a review visible in Processing', async ({page}) => {
+test('a manually accepted revision is reviewed when asked, and the review shows in Processing', async ({
+  page
+}) => {
   const eid = await open(page);
   await page.locator('[data-segment="1"]').hover();
   await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await page.getByRole('button', {name: 'Accept revision', exact: true}).click();
   await expect(page.getByText('Revision accepted.', {exact: true})).toBeVisible();
+  // A person's own change starts no review; the passage's foot asks for one.
+  const jobs = async () =>
+    (await (await page.request.get(`/api/editions/${eid}/segments/1`)).json()).review_request;
+  expect(await jobs()).toBe('available');
+  const ask = page
+    .locator('#passage-inspector .inspector-footer')
+    .getByRole('button', {name: 'Ask for a review', exact: true});
+  await ask.click();
+  await expect(ask).toHaveCount(0);
+  expect(await jobs()).toBe('waiting');
   await menuCommand(page, 'Processing');
   const review = page
     .locator('.run-card[data-state="queued"]')
