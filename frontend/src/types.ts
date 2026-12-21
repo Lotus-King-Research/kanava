@@ -1,6 +1,11 @@
 export interface ProcessingSettings {
   mode: 'group' | 'whole';
 }
+/** A setting a project saved before translation groups, kept as saved; it works as By translation group or Whole text. */
+export interface RetainedProcessing {
+  mode: 'segment' | 'batch' | 'whole';
+  batch_size: number;
+}
 export interface AutoFixSettings {
   enabled: boolean;
   rounds: number;
@@ -17,7 +22,7 @@ export interface Project {
   shared_by?: string;
   golden_preparation_id?: string;
   auto_fix?: AutoFixSettings;
-  processing?: ProcessingSettings;
+  processing?: ProcessingSettings | RetainedProcessing;
   include_word_translation?: boolean;
   project_id: string;
   title: string;

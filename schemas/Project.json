@@ -35,6 +35,33 @@
       },
       "title": "ProcessingSettings",
       "type": "object"
+    },
+    "RetainedProcessing": {
+      "additionalProperties": false,
+      "description": "A processing setting a project or run saved before translation groups. The stored record keeps it as\nsaved, since reading a record checks it against its retained revision; the work runs as ``current``.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "segment",
+            "batch",
+            "whole"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "batch_size": {
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Batch Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mode",
+        "batch_size"
+      ],
+      "title": "RetainedProcessing",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -118,13 +145,17 @@
     "processing": {
       "anyOf": [
         {
+          "$ref": "#/$defs/RetainedProcessing"
+        },
+        {
           "$ref": "#/$defs/ProcessingSettings"
         },
         {
           "type": "null"
         }
       ],
-      "default": null
+      "default": null,
+      "title": "Processing"
     },
     "include_word_translation": {
       "anyOf": [
