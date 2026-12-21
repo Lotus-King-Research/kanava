@@ -1,6 +1,5 @@
 export interface ProcessingSettings {
-  mode: 'segment' | 'batch' | 'whole';
-  batch_size: number;
+  mode: 'group' | 'whole';
 }
 export interface AutoFixSettings {
   enabled: boolean;

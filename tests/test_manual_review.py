@@ -4,9 +4,9 @@ import pytest
 from conftest import response_for, retain_execution
 from test_pipeline import FixtureCli
 from test_realignment import candidate, complete, decide
+from test_research_memory import grouped_library as grouped_library
 from test_research_memory import library as library
 
-from kanava.completion_contracts import ProjectManage
 from kanava.contracts import DraftCommit, DraftSave
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
@@ -44,17 +44,8 @@ def review_jobs(s):
 
 
 @pytest.mark.parametrize('second_action', ['complete', 'pause', 'invalid', 'pause_retry'])
-def test_queued_compatible_reviews_share_source_without_changing_job_controls(library, second_action):
-    s, project, eid, _ = library
-    s.management.update_project(
-        project['project']['project_id'],
-        ProjectManage(
-            operation_id=identity(),
-            expected_version=1,
-            title='Batch review',
-            processing={'mode': 'batch', 'batch_size': 2},
-        ),
-    )
+def test_queued_compatible_reviews_share_source_without_changing_job_controls(grouped_library, second_action):
+    s, project, eid, _ = grouped_library
     s.projects.ensure_words(project['source_edition']['active_text_version_id'], 2)
     request = s.translations.prepare([eid], 2, identity())
     response = response_for(request)

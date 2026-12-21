@@ -195,14 +195,13 @@ def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkey
     worker = services.pipeline
     native_execute = worker.cli.execute
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     original = fixture.execute
     fixture.execute = lambda request, operation, *args, **kwargs: (
         native_execute if operation == "review" else original
     )(request, operation, *args, **kwargs)
     worker.cli = fixture
-    project = services.projects.create(
-        ProjectCreate(text="བོད་ ཡིག།\n\nབོད་ ཡིག།", processing={"mode": "batch", "batch_size": 2}), "quota-wait"
-    )
+    project = services.projects.create(ProjectCreate(text="བོད་ ཡིག།\n\nབོད་ ཡིག།"), "quota-wait")
     job = project["job_id"]
     assert worker.run_next()
     blocked = worker.detail(job)
@@ -442,10 +441,11 @@ def test_retained_review_batch_switches_to_signed_in_cli(
     repo = services.workspace.repo
     worker = services.pipeline
     project = services.projects.create(
-        ProjectCreate(text="\n\n".join(["བོད་ ཡིག།"] * 4), processing={"mode": "batch", "batch_size": 2}),
+        ProjectCreate(text="\n\n".join(["བོད་ ཡིག།"] * 4)),
         "agy-fixture",
     )
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     fixture.fail_operation = "review"
     default = fixture.execute
 
