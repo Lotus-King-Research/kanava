@@ -205,7 +205,7 @@ export async function modelsPanel(panel: HTMLElement) {
     el(
       'p',
       'muted',
-      'GPT supports Sol only. Gemini supports Hydrogen, Carbon and Neon. Claude excludes Fable.'
+      'GPT supports Sol, and Astra from 6.3. Gemini supports Hydrogen, Carbon and Neon. Claude excludes Fable.'
     ),
     field('Provider', provider),
     field('Model name', model),

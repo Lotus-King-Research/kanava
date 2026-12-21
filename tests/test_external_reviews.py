@@ -1063,3 +1063,15 @@ def test_external_review_rejects_disallowed_models_and_undeclared_codex(review_w
         ),
     )
     assert accepted['model'] == 'gpt-7-sol'
+    astra = services.external_reviews.session(
+        run_id,
+        ReviewSessionOpen(
+            operation_id=key(),
+            reviewer_id='fixture-lead',
+            external_session_id=key(),
+            tool='Codex',
+            model='gpt-6.3-astra',
+            execution_evidence='Synthetic policy check.',
+        ),
+    )
+    assert astra['model'] == 'gpt-6.3-astra'

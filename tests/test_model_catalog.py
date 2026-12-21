@@ -174,6 +174,8 @@ def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeyp
     repo = s.workspace.repo
     blocked = [
         ('codex', 'gpt-6.2-astra'),
+        ('codex', 'gpt-6.4-astra'),
+        ('codex', 'gpt-6.3-astra-sol'),
         ('codex', 'gpt-6-luna'),
         ('codex', 'gpt-7-terra'),
         ('codex', 'gpt-8-sol-astra'),
@@ -234,6 +236,7 @@ def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeyp
         )
     for provider, name in [
         ('codex', 'gpt-10.4-sol'),
+        ('codex', 'gpt-6.3-astra'),
         ('claude', 'claude-sonnet-6'),
         ('gemini', 'gemini-5.1-carbon'),
         ('gemini', 'gemini-5-neon'),

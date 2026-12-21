@@ -10,7 +10,7 @@ import json
 import time
 from contextlib import contextmanager
 
-from .contracts import Proposal, ProposalDecision, require_model
+from .contracts import Proposal, ProposalDecision, model_allowed, require_model
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .review_contracts import (
@@ -421,7 +421,8 @@ class ExternalReviews:
         # to new work, without rewriting old records or blocking usage reports.
         tool = session["tool"].casefold()
         name = (session.get("model") or "").strip().casefold()
-        if any(word in name or word in tool for word in ("astra", "fable")):
+        astra = ("astra" in name or "astra" in tool) and not model_allowed("codex", name)
+        if astra or "fable" in name or "fable" in tool:
             fail("MODEL_UNAVAILABLE", "This external reviewer is disabled in Kanava.", 409)
         for provider, labels in (
             ("codex", ("codex", "gpt", "openai")),
