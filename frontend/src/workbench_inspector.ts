@@ -17,6 +17,7 @@ import {
   type PassageSummary
 } from './passage_conversation';
 import {footWords} from './passage_ready';
+import {markedWording, OptionsPanel, optionsKey, takeOption} from './passage_options';
 import {wordAdoption} from './word_adoption';
 import {toolState, readyState} from './pair_controls';
 import {glyph, stageOf} from './passage_state';
@@ -29,18 +30,28 @@ import {readText, textPoint} from './text';
 import type {Alignment, CorpusEntry, Draft, MemoryEntry, Pair, SegmentState, Token} from './types';
 import {stateKey, termsKey} from './workbench_text';
 
-/** The passage inspector shows only the selected passage, in three tabs. Notes are threads in Review. */
-export type InspectorTab = 'review' | 'words' | 'history';
+/** The passage inspector shows only the selected passage, in four tabs; it opens on Options. Notes are threads in
+ * Review. */
+export type InspectorTab = 'options' | 'review' | 'words' | 'history';
 /** The part of Words a command opened: the AI commands, the alignment editor or Phonetics. */
 export type WordsFocus = '' | 'research' | 'alignment' | 'phonetics';
 export const inspectorTabs: [InspectorTab, string][] = [
+  ['options', 'Options'],
   ['review', 'Review'],
   ['words', 'Words'],
   ['history', 'History']
 ];
 
-/** The passage inspector: its tabs, Review's conversation, Words, History and Ready in its foot. Its methods join the
- * Workbench class (main.ts), which holds the state they share; it is never made on its own. */
+/** Where Mark Ready accepts the passage's draft first (Accept and mark Ready): Options, where a wording is chosen, and
+ * Review, where suggestions are taken. */
+const acceptsDraft = (tab: InspectorTab) => tab === 'options' || tab === 'review';
+/** A saved draft other than the accepted revision as it stands, which Ready refuses until it is accepted. */
+const unacceptedDraft = (state: SegmentState) =>
+  !!state.draft &&
+  (!state.head || state.draft.text !== state.head.target_text || !state.draft.alignment_valid);
+
+/** The passage inspector: its tabs, Options, Review's conversation, Words, History and Ready in its foot. Its methods
+ * join the Workbench class (main.ts), which holds the state they share; it is never made on its own. */
 export class WorkbenchInspector {
   syncMarks(this: Workbench, row: HTMLElement) {
     const marks = row.querySelector<HTMLElement>('.passage-marks'),
@@ -194,6 +205,9 @@ export class WorkbenchInspector {
   }
   /** Tab content belongs to one project's passage: it goes when the project changes or source editing begins. */
   clearInspector(this: Workbench) {
+    this.optionsPanel?.dispose();
+    this.optionsPanel = null;
+    this.renderedOptions = '';
     this.conversation?.dispose();
     this.conversation = null;
     this.summary = null;
@@ -258,6 +272,9 @@ export class WorkbenchInspector {
   async renderPanel(this: Workbench, animate = true) {
     if (!this.inspectorMotion.open) return;
     // The count of what waits stays with its passage until it is counted again, so changing tabs never blanks it.
+    this.optionsPanel?.dispose();
+    this.optionsPanel = null;
+    this.renderedOptions = '';
     this.conversation?.dispose();
     this.conversation = null;
     this.versionsPane?.dispose();
@@ -297,7 +314,8 @@ export class WorkbenchInspector {
       await this.reviewTab();
       return;
     }
-    if (this.tab === 'words') this.wordsTab();
+    if (this.tab === 'options') this.optionsTab();
+    else if (this.tab === 'words') this.wordsTab();
     else await this.historyTab();
     if (replacement === this.inspectorBody) this.countWaiting();
   }
@@ -348,12 +366,14 @@ export class WorkbenchInspector {
     const notes = id && this.noteCountEdition === eid ? this.noteCounts.get(id) : undefined;
     const waiting = summary ? summary.yours + summary.translator + summary.open : 0;
     const counts: Record<InspectorTab, number> = {
+      options: state?.ready ? 0 : (state?.options?.length ?? 0),
       review: state?.ready ? 0 : waiting,
       words: 0,
       history: state?.head?.revision ?? 0
     };
     // Each count says what it counts where you point at it (#420): the gutter's ◆ counts findings, Review what is open.
     const units: Record<InspectorTab, string> = {
+      options: counts.options ? count(counts.options, 'other wording') : '',
       review: summary && counts.review ? `${openItems(summary.kinds)} open` : '',
       words: '',
       history: counts.history ? count(counts.history, 'accepted revision') : ''
@@ -372,21 +392,24 @@ export class WorkbenchInspector {
           : control.querySelector('.tab-label')!.textContent!
       );
     }
-    const draft = this.tab === 'review' ? state?.ready_draft : null;
+    const draft = acceptsDraft(this.tab) ? state?.ready_draft : null;
+    const acceptsOnReady = !!state && this.acceptsOnReady(state, liveText),
+      linksFirst = !!state && this.linksFirst(state, liveText);
     this.readyButton.textContent = draft
       ? draft.status === 'needs_links'
         ? 'Check word links'
         : 'Accept and mark Ready'
-      : state?.ready
-        ? 'Reopen review'
-        : 'Mark Ready';
+      : linksFirst
+        ? 'Link words'
+        : state?.ready
+          ? 'Reopen review'
+          : 'Mark Ready';
     this.readyButton.classList.toggle('primary', !state?.ready);
     this.readyButton.classList.toggle('quiet', !!state?.ready);
-    const acceptsOnReady = !!state && this.acceptsOnReady(state, liveText);
-    this.syncFoot(state, summary, notes?.open ?? 0, acceptsOnReady);
+    this.syncFoot(state, summary, notes?.open ?? 0, acceptsOnReady, linksFirst);
     const enabled = draft
       ? draft.status === 'ready' || (draft.status === 'needs_links' && !!state?.source_tokens)
-      : !!state?.head || acceptsOnReady;
+      : linksFirst || !!state?.head || acceptsOnReady;
     this.readyButton.disabled = !enabled || this.readyFlow.busy(eid, id);
     this.readyButton.title =
       state && !draft && !state.head && !acceptsOnReady
@@ -408,26 +431,35 @@ export class WorkbenchInspector {
     state: SegmentState | null,
     summary: PassageSummary | null,
     notes: number,
-    acceptsOnReady: boolean
+    acceptsOnReady: boolean,
+    linksFirst: boolean
   ) {
     const fix = state?.fix,
       active = !!fix && ['queued', 'running', 'paused', 'blocked', 'failed'].includes(fix.state ?? '');
-    const draft = this.tab === 'review' ? (state?.ready_draft ?? null) : null;
-    const {head, sentence, working} = footWords(state, summary, {
+    const draft = acceptsDraft(this.tab) ? (state?.ready_draft ?? null) : null;
+    const words = footWords(state, summary, {
       draft,
       acceptsOnReady,
       notes,
       complete: !!this.viewport && this.readyViewComplete === this.viewport
     });
+    const {head, working} = words,
+      sentence = linksFirst
+        ? 'Link its words and accept the revision in Words before marking Ready.'
+        : words.sentence;
     this.footStanding.textContent = head;
     this.footStanding.dataset.working = String(working);
     if (this.footSentence.textContent !== sentence) this.footSentence.textContent = sentence;
-    this.footStanding.hidden = !head;
-    this.footSentence.hidden = !sentence;
-    this.reviseButton.hidden = !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
+    // Options holds only the wordings and Mark Ready, with a line on what Mark Ready waits for when a chosen wording
+    // still needs its words linked.
+    const options = this.tab === 'options';
+    this.footStanding.hidden = options || !head;
+    this.footSentence.hidden = (options && !draft && !linksFirst) || !sentence;
+    this.reviseButton.hidden =
+      options || !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
     this.reviseButton.textContent =
       fix?.stage === 'fix_limit' ? 'Allow another round' : 'Ask the translator to revise';
-    this.fixControl.hidden = !active || !fix?.job_id;
+    this.fixControl.hidden = options || !active || !fix?.job_id;
     this.fixControl.textContent =
       fix?.state === 'paused'
         ? 'Resume'
@@ -439,7 +471,11 @@ export class WorkbenchInspector {
     const id = this.active,
       state = this.shownState(id);
     if (!id || !state) return;
-    const option = this.tab === 'review' ? state.ready_draft : null;
+    const option = acceptsDraft(this.tab) ? state.ready_draft : null;
+    if (!option && this.linksFirst(state)) {
+      await this.openTab('words', id, this.edition!.translation_edition_id, 'alignment', false);
+      return;
+    }
     if (option && state.draft) {
       if (option.status === 'ready') {
         await this.readyFlow.mark(id, advance, {
@@ -545,6 +581,66 @@ export class WorkbenchInspector {
       edge.setAttribute('aria-valuemin', String(min));
       edge.setAttribute('aria-valuemax', String(max));
     });
+  }
+  /** Options: the other wordings offered for the accepted wording (passage_options.ts). Resting on one shows it in the
+   * passage; choosing one makes it the working draft, as an edit that undo steps back from. */
+  optionsTab(this: Workbench) {
+    const eid = this.edition!.translation_edition_id,
+      id = this.active!,
+      state = this.activeState!;
+    const panel = new OptionsPanel(
+      {
+        language: this.edition!.target_language,
+        current: () => {
+          const live = this.sessions.get(id)?.node;
+          return live?.isConnected
+            ? readText(live)
+            : (this.shownState(id)?.draft?.text ?? this.shownState(id)?.head?.target_text ?? '');
+        },
+        preview: text => this.previewWording(id, eid, text),
+        take: optionId => this.chooseOption(id, eid, optionId)
+      },
+      state
+    );
+    this.optionsPanel = panel;
+    this.renderedOptions = optionsKey(state);
+    this.inspectorBody.append(panel.root);
+  }
+  /** A wording shown in the passage in place of its own while an option is pointed at, its changed words marked. The
+   * passage itself is left as it is, hidden under it, so its caret, draft and undo stay untouched; typing ends it. */
+  previewWording(this: Workbench, id: number, eid: string, text: string | null) {
+    const wrap = this.scroll.querySelector<HTMLElement>(`.pair-row[data-segment="${id}"] .target-wrap`),
+      target = wrap?.querySelector<HTMLElement>('.target-text.editable');
+    wrap?.querySelector('.option-preview')?.remove();
+    if (!wrap || !target) return;
+    if (text === null || this.edition?.translation_edition_id !== eid) {
+      delete wrap.dataset.previewing;
+      return;
+    }
+    const preview = el('div', 'target-text option-preview');
+    preview.lang = target.lang;
+    preview.setAttribute('aria-hidden', 'true');
+    preview.append(...markedWording(readText(target), text, 'option-preview-changed'));
+    target.after(preview);
+    wrap.dataset.previewing = 'true';
+    target.addEventListener('input', () => this.previewWording(id, eid, null), {once: true});
+  }
+  /** Take an option as the working draft: the guards are the draft and revision this editor holds once its edits are
+   * saved, so a newer draft from elsewhere is refused (passage_options.py). */
+  async chooseOption(this: Workbench, id: number, eid: string, optionId: string | null) {
+    const session = await this.editableSession(id, eid);
+    await session.flush();
+    if (session.conflicted) throw new Error('Resolve the draft conflict before choosing another wording.');
+    if (this.edition?.translation_edition_id !== eid || this.sessions.get(id) !== session)
+      throw new Error('The edition changed. Reopen this passage in its original edition.');
+    const draft = await takeOption(eid, id, optionId, {
+      sequence: session.sequence,
+      revision: session.revision
+    });
+    if (this.edition?.translation_edition_id === eid && this.sessions.get(id) === session) {
+      session.replace(draft);
+      if (this.active === id) await this.activate(id);
+    }
   }
   /** Review: the passage conversation (passage_conversation.ts). Suggestions keep the draft session's guards. */
   async reviewTab(this: Workbench) {
@@ -1398,6 +1494,17 @@ export class WorkbenchInspector {
     renderGroups();
   }
   /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
+  /** On Options, a chosen wording that Mark Ready cannot accept as it stands (a Word edition's draft): its words are
+   * linked and its revision accepted in Words first, where Mark Ready leads instead (Link words). */
+  linksFirst(this: Workbench, state: SegmentState, liveText?: string) {
+    return (
+      this.tab === 'options' &&
+      !state.ready &&
+      !state.ready_draft &&
+      !this.acceptsOnReady(state, liveText) &&
+      unacceptedDraft(state)
+    );
+  }
   acceptsOnReady(this: Workbench, state: SegmentState, liveText?: string) {
     if (state.ready || this.project?.pipeline.word_matching !== false) return false;
     // The inspector can offer Ready before autosave. The action still flushes and checks the saved draft.

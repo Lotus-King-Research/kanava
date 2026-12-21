@@ -40,6 +40,7 @@ import {
 } from './processing_status';
 import {OutlineRail, type Earlier} from './outline_rail';
 import type {PassageConversation, PassageSummary} from './passage_conversation';
+import type {OptionsPanel} from './passage_options';
 import {PassageReady} from './passage_ready';
 import type {wordBoundaries} from './token_boundaries';
 import './styles/index.css';
@@ -270,6 +271,8 @@ export class Workbench {
   settingsReload: (() => Promise<void>) | null = null;
   settingsRefreshPicker: (() => void) | null = null;
   conversation: PassageConversation | null = null;
+  /** The Options tab while it shows a passage's wordings (passage_options.ts). */
+  optionsPanel: OptionsPanel | null = null;
   summary: PassageSummary | null = null;
   composeIntent: boolean | NoteAnchor = false;
   noteIntent = '';
@@ -438,6 +441,8 @@ export class Workbench {
   panelIntent = 0;
   renderedPanel = '';
   renderedState = '';
+  /** The options the Options tab was drawn with (optionsKey). */
+  renderedOptions = '';
   /** The last state shown for the active passage: typing clears activeState until the passage is fetched again, and the header, counts and Ready keep it meanwhile. */
   inspected: SegmentState | null = null;
   /** Mark Ready and its Undo (passage_ready.ts). */
@@ -474,7 +479,7 @@ export class Workbench {
   selectionEdition: string | null = null;
   selectionBase = '';
   view: 'editor' | 'reader' = 'editor';
-  tab: InspectorTab = 'review';
+  tab: InspectorTab = 'options';
   wordsFocus: WordsFocus = '';
   private polling = false;
   phonetics = new Map<number, Phonetic>();
@@ -1106,10 +1111,22 @@ export class Workbench {
         when: passage,
         run: ({keyboard}) => {
           const advance = !keyboard || !document.activeElement?.matches('.thread-input');
-          return this.inspectorMotion.open && this.tab === 'review' && this.shownState()?.ready_draft
+          const state = this.shownState();
+          return this.inspectorMotion.open &&
+            (this.tab === 'options' || this.tab === 'review') &&
+            (state?.ready_draft || (state && this.linksFirst(state)))
             ? this.footerReady(advance)
             : this.readyFlow.mark(this.active!, advance);
         }
+      },
+      {
+        id: 'tab.options',
+        title: 'Options tab',
+        group: 'Passage',
+        keys: 'O',
+        aliases: ['Other wordings', 'Alternatives', 'Wordings'],
+        when: passage,
+        run: tab('options')
       },
       {
         id: 'tab.review',
@@ -2329,6 +2346,7 @@ export class Workbench {
       ArrowUp: () => this.stepLevel(-1),
       Enter: () => this.editPassage(id),
       r: () => this.readyFlow.mark(id),
+      o: () => this.openTab('options', id, eid, '', false),
       f: () => this.openTab('review', id, eid, '', false),
       w: () => this.openTab('words', id, eid, '', false),
       n: () => this.newNote(id, eid),

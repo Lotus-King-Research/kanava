@@ -506,6 +506,7 @@ class CarryForward:
             target_text=origin.target_text,
             alignment=origin.alignment,
             translation_issues=origin.translation_issues,
+            translation_options=origin.translation_options,
             policy_snapshot_ref=origin.policy_snapshot_ref,
             validation_record_id=validation.validation_record_id,
             created_at=now(),

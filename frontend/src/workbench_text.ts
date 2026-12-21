@@ -8,6 +8,7 @@ import {boundaryRecovery, wordBoundaries} from './token_boundaries';
 import {FloatingPanel} from './floating_panel';
 import {pairTool, readyState, toolbarKey} from './pair_controls';
 import {glyph, PassageStatus, passageStyles, stageOf, styleTags} from './passage_state';
+import {optionsKey} from './passage_options';
 import {PairDisclosure} from './surface_motion';
 import {
   type layouts,
@@ -815,6 +816,7 @@ export class WorkbenchText {
         if (this.active === row.segment.segment_id && this.inspectorMotion.open) {
           const text = readText(target);
           this.inspectorContext.textContent = text || 'Not translated yet';
+          if (this.tab === 'options') this.optionsPanel?.sync();
           // Update the first draft's button when the text becomes nonempty or is cleared.
           if (
             !session.head &&
@@ -857,16 +859,17 @@ export class WorkbenchText {
       tools.setAttribute('role', 'toolbar');
       tools.setAttribute('aria-label', `Passage ${row.segment.segment_id} tools`);
       tools.setAttribute('aria-keyshortcuts', 'Control+Alt+P Meta+Alt+P');
-      // The ring says whether the passage is Ready and opens its Review tab, where Mark Ready is; R marks it from here.
+      // The ring says whether the passage is Ready and opens the inspector's first tab, Options, which holds the
+      // wordings offered and Mark Ready; R marks it from here.
       const ready = pairTool('ready', 'Not Ready', () =>
-        this.openTab('review', row.segment.segment_id, eid, '', false)
+        this.openTab('options', row.segment.segment_id, eid, '', false)
       );
       readyState(ready, unit.ready);
       const map = pairTool('alignment', 'Alignment', () =>
         this.toggleTab('words', row.segment.segment_id, eid, 'alignment')
       );
       // The tooltips teach the chords that do the same for the active passage.
-      ready.dataset.shortcut = this.commands.shortcut('tab.review');
+      ready.dataset.shortcut = this.commands.shortcut('tab.options');
       map.dataset.shortcut = this.commands.shortcut('alignment');
       map.setAttribute('aria-expanded', 'false');
       map.setAttribute('aria-controls', 'passage-inspector');
@@ -1336,11 +1339,13 @@ export class WorkbenchText {
       render &&
       this.inspectorMotion.open &&
       (this.renderedPanel !== this.binding() ||
-        (this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history')))
+        (this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history')) ||
+        (this.tab === 'options' && this.renderedOptions !== optionsKey(state)))
     )
       await this.renderPanel(!prepared);
     else {
       if (render && this.tab === 'words' && termsKey(state) !== this.renderedTerms) this.refreshWords(true);
+      if (this.tab === 'options') this.optionsPanel?.sync();
       if (render && this.inspectorMotion.open && this.tab !== 'review') this.countWaiting();
       this.syncInspector();
     }

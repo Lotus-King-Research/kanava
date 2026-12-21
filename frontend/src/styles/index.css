@@ -20,6 +20,7 @@
 @import './features/inspector.css';
 @import './features/note-threads.css';
 @import './features/passage-conversation.css';
+@import './features/passage-options.css';
 @import './features/external-reviews.css';
 @import './features/completion.css';
 @import './features/glossary-pane.css';
