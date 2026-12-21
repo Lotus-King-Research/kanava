@@ -192,6 +192,68 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
   expect(errors).toEqual([]);
 });
 
+test('With word matching off, Options never asks for word links: Mark Ready follows the editor (#512)', async ({
+  page
+}) => {
+  const created = await page.request.post('/api/projects', {
+    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {title: 'Word matching off options', text: 'བོད་ཡིག།', auto_process: false}
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const fixture = await created.json();
+  expect(fixture.project.word_matching).toBe(false);
+  await page.request.post(
+    `/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`,
+    {headers}
+  );
+  // A saved draft and no accepted revision.
+  const eid = fixture.editions[0].translation_edition_id;
+  const saved = await page.request.put(`/api/editions/${eid}/segments/1/draft`, {
+    headers,
+    data: {
+      client_id: crypto.randomUUID(),
+      operation_id: crypto.randomUUID(),
+      expected_sequence: 0,
+      expected_parent_revision: 0,
+      text: 'First draft'
+    }
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await chooseProject(page, 'Word matching off options');
+  await goToPassage(page, 1);
+  const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await expect(passage).toHaveText('First draft');
+  const row = page.locator('.pair-row[data-segment="1"]');
+  await row.hover();
+  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  const inspector = page.locator('#passage-inspector'),
+    ready = inspector.locator('.inspector-ready');
+  await inspector.getByRole('tab', {name: /^Options/}).click();
+  await expect(ready).toHaveText('Mark Ready');
+  await expect(ready).toBeEnabled();
+  // An emptied editor leaves nothing to accept: Mark Ready waits, and no word links are asked for.
+  await passage.fill('   ');
+  expect(await ready.textContent()).toBe('Mark Ready');
+  expect(await ready.isDisabled()).toBe(true);
+  await passage.fill('Tibetan writing.');
+  expect(await ready.isEnabled()).toBe(true);
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/segments\/1\/(commit|ready)$/.test(request.url()))
+      writes.push(request.url().split('/').at(-1)!);
+  });
+  await ready.click();
+  await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
+  expect(writes).toEqual(['ready']);
+  const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
+  expect(state.head.target_text).toBe('Tibetan writing.');
+  expect(state.ready).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('With word matching off, Ready after accepting never undoes another window marking the new revision Ready', async ({
   page
 }) => {
