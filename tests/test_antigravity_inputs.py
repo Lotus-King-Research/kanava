@@ -230,13 +230,14 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(
     worker = services.pipeline
     native = worker.cli.execute
     fixture = FixtureCli(services)
+    fixture.group_size = 2
     original = fixture.execute
     fixture.execute = lambda request, operation, *args, **kw: (native if operation == 'review' else original)(
         request, operation, *args, **kw
     )
     worker.cli = fixture
     project = services.projects.create(
-        ProjectCreate(text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'batch', 'batch_size': 2}),
+        ProjectCreate(text='བོད་ ཡིག།\n\nབོད་ ཡིག།'),
         'file-fallback',
     )
     assert worker.run_next()

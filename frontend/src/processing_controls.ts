@@ -4,44 +4,26 @@ import type {ProcessingSettings} from './types';
 export function processingControls(settings?: ProcessingSettings) {
   const mode = select(
     [
-      {value: 'segment', label: 'Passage by passage'},
-      {value: 'batch', label: 'Batch'},
+      {value: 'group', label: 'By translation group'},
       {value: 'whole', label: 'Whole text'}
     ],
-    settings?.mode ?? 'segment'
+    settings?.mode ?? 'group'
   );
-  const size = el('input');
-  size.type = 'range';
-  size.min = '1';
-  size.max = '100';
-  size.step = '1';
-  size.value = String(settings?.batch_size ?? 30);
-  const value = el('output');
-  const sizeField = field('Batch size', size);
-  sizeField.append(value);
-  const sync = () => {
-    sizeField.hidden = mode.value !== 'batch';
-    value.textContent = size.value + (size.value === '1' ? ' passage' : ' passages');
-  };
-  mode.addEventListener('change', sync);
-  size.addEventListener('input', sync);
-  sync();
   const container = el('div', 'form-columns');
   container.append(
-    field('Processing mode', mode, 'Shared by Auto-translate, Auto-review and Auto-fix.'),
-    sizeField
+    field(
+      'Processing mode',
+      mode,
+      'Shared by Auto-translate, Auto-review and Auto-fix. A translation group is the passages that belong together, marked when the text is divided into passages.'
+    )
   );
   return {
     container,
-    fields: [mode, size],
-    value: (): ProcessingSettings => ({
-      mode: mode.value as ProcessingSettings['mode'],
-      batch_size: size.valueAsNumber
-    }),
+    fields: [mode],
+    value: (): ProcessingSettings => ({mode: mode.value as ProcessingSettings['mode']}),
     set: (next: ProcessingSettings) => {
-      mode.value = next.mode;
-      size.value = String(next.batch_size);
-      sync();
+      // A form saved before translation groups recovers as one.
+      mode.value = next.mode === 'whole' ? 'whole' : 'group';
     }
   };
 }

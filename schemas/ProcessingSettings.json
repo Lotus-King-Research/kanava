@@ -1,22 +1,15 @@
 {
   "additionalProperties": false,
+  "description": "How agent work reaches the model. ``group``: one turn per translation group, the consecutive passages\nthe segmenting agent marked as belonging together; translation, review and fixes all follow it.\n``whole``: the whole text in one turn.",
   "properties": {
     "mode": {
-      "default": "segment",
+      "default": "group",
       "enum": [
-        "segment",
-        "batch",
+        "group",
         "whole"
       ],
       "title": "Mode",
       "type": "string"
-    },
-    "batch_size": {
-      "default": 30,
-      "maximum": 100,
-      "minimum": 1,
-      "title": "Batch Size",
-      "type": "integer"
     }
   },
   "title": "ProcessingSettings",

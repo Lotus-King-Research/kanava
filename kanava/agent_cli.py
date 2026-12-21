@@ -903,11 +903,12 @@ def _parser():
     )
     for command in (prepare, translate, start):
         command.add_argument(
-            "--batch-size",
-            type=int,
-            metavar="PASSAGES",
-            choices=range(1, 101),
-            help="Maximum passages per model batch (1–100).",
+            "--processing",
+            choices=("group", "whole"),
+            help=(
+                "One model turn per translation group, the passages that belong together (default), or the "
+                "whole text in one turn."
+            ),
         )
     status = commands.add_parser("status", help="Read translation coverage and review readiness.")
     status.add_argument("project_id")
@@ -1247,14 +1248,13 @@ def _receipt(client, operation_id, step):
 
 
 def _processing(args, prior):
-    size = args.batch_size
-    if size is None and prior["found"]:
+    mode = args.processing
+    if mode is None and prior["found"]:
+        # A retry keeps the mode its first attempt recorded.
         result = prior["result"]
-        project = result.get("project", {})
-        size = result.get("requested_batch_size")
-        if project.get("processing", {}).get("mode") == "batch":
-            size = project["processing"]["batch_size"]
-    return {"processing": {"mode": "batch", "batch_size": size}} if size is not None else {}
+        recorded = result.get("project", {}).get("processing", {})
+        mode = result.get("requested_processing") or recorded.get("mode")
+    return {"processing": {"mode": mode}} if mode is not None else {}
 
 
 def _guideline_collections(client, edition_ids):

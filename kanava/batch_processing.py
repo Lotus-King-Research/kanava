@@ -18,7 +18,6 @@ from .contracts import (
     Model,
     ModelRequest,
     PairRevision,
-    Project,
     ReviewResponse,
     RunStep,
     TranslationResponse,
@@ -122,27 +121,68 @@ def compact_context(items):
     }
 
 
-def queued_batch_size(settings):
-    return settings.batch_size if settings and settings.mode != 'segment' else 1
+# The most passages one translation group sends in a turn. The segmenting agent is told the same limit; a
+# longer run is split into balanced parts.
+GROUP_PASSAGES = 30
+
+
+def _balanced(items, limit=GROUP_PASSAGES):
+    # Balance adjacent parts so a group does not end with a tiny remainder.
+    count = (len(items) + limit - 1) // limit
+    size, extra = divmod(len(items), count)
+    result, offset = [], 0
+    for index in range(count):
+        end = offset + size + (index < extra)
+        result.append(items[offset:end])
+        offset = end
+    return result
+
+
+def translation_groups(segments):
+    """Consecutive passages with one group_id, as the segmenting agent marked them; a passage without one
+    (segmented before groups existed) is a group of its own."""
+    runs = []
+    for segment in segments:
+        if runs and segment.group_id is not None and runs[-1][-1].group_id == segment.group_id:
+            runs[-1].append(segment)
+        else:
+            runs.append([segment])
+    return [part for run in runs for part in _balanced(run)]
 
 
 def processing_groups(segments, settings):
     if not segments:
         return []
-    if settings is None or settings.mode == "segment":
-        return [(segment,) for segment in segments]
-    if settings.mode == "whole":
+    if settings is not None and settings.mode == "whole":
         return [segments]
-    # Balance adjacent groups so a run does not end with a tiny remainder.
-    groups = (len(segments) + settings.batch_size - 1) // settings.batch_size
-    size, extra = divmod(len(segments), groups)
-    result = []
-    offset = 0
-    for index in range(groups):
-        end = offset + size + (index < extra)
-        result.append(segments[offset:end])
-        offset = end
-    return result
+    return translation_groups(segments)
+
+
+def group_members(db, text_version_id, segment_id):
+    """The passage IDs of segment_id's translation group, in order: the batch any queued work on that passage
+    joins, whatever the project's processing mode."""
+    row = db.execute(
+        "SELECT json_extract(data,'$.group_id') FROM segments WHERE text_version_id=? AND segment_id=?",
+        (text_version_id, segment_id),
+    ).fetchone()
+    if not row or row[0] is None:
+        return [segment_id]
+    ids = [
+        sid
+        for (sid,) in db.execute(
+            "SELECT segment_id FROM segments WHERE text_version_id=? AND json_extract(data,'$.group_id')=? "
+            "ORDER BY segment_id",
+            (text_version_id, row[0]),
+        )
+    ]
+    run = []
+    for sid in ids:
+        if run and sid != run[-1] + 1:
+            if segment_id in run:
+                break
+            run = []
+        run.append(sid)
+    return next(part for part in _balanced(run) if segment_id in part)
 
 
 class BatchProcessing:
@@ -192,7 +232,14 @@ class BatchProcessing:
                         identity_fields["queued_job_id"] = queued_jobs[request.request_id]
                 contexts.append({"request_id": request.request_id, "context": context, **identity_fields})
         instructions += (
-            "\nProcess every item independently within its surrounding text. "
+            (
+                "\nThe items are consecutive passages sent together because they belong together: work on "
+                "them as one unit, so each item's result fits the others, and keep each result to its own "
+                "passage. "
+            )
+            if operation in {"translation", "review"}
+            else "\nProcess every item independently within its surrounding text. "
+        ) + (
             "For each item, use shared context together with its own context. "
             "Return one result per item in the items array, copying each request_id. "
             "Never merge, drop or duplicate items."
@@ -674,9 +721,12 @@ class BatchProcessing:
                     "SELECT 1 FROM entities WHERE id=?", (self.p.step_id(self.run, key),)
                 ).fetchone():
                     return False
-                project, _ = self.r.entity(db, pair.project_id, Project, "project")
-                size = queued_batch_size(project.processing)
-                if size == 1:
+                group = [
+                    sid
+                    for sid in group_members(db, pair.text_version_id, pair.segment_id)
+                    if sid != pair.segment_id
+                ]
+                if not group:
                     return False
                 # Different revisions of one passage may need different reviews. Process
                 # them in queue order so an equivalent earlier result can be reused.
@@ -689,8 +739,9 @@ class BatchProcessing:
                       AND {REVIEW_JOB_AVAILABLE}
                       AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
                       AND v.edition_id=? AND v.text_version_id=?
+                      AND v.segment_id IN ({",".join("?" * len(group))})
                     ORDER BY j.created_at,j.id""",
-                    (pair.project_id, time.time(), pair.translation_edition_id, pair.text_version_id),
+                    (pair.project_id, time.time(), pair.translation_edition_id, pair.text_version_id, *group),
                 )
                 for row in rows:
                     if row["segment_id"] in seen:
@@ -709,8 +760,6 @@ class BatchProcessing:
                     if existing:
                         continue
                     members.append((row["id"], candidate, candidate_notes, payload["draft_sequence"]))
-                    if len(members) + 1 == size:
-                        break
         if not resumed and not members:
             return False
 

@@ -92,6 +92,18 @@
             }
           ],
           "title": "Boundary Reason"
+        },
+        "group_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Id"
         }
       },
       "required": [

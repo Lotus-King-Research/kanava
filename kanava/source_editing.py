@@ -76,6 +76,7 @@ def _partition(version, pieces):
                 list_item_id=piece['list_item_id'],
                 boundary_uncertain=piece['boundary_uncertain'],
                 boundary_reason=piece['boundary_reason'],
+                group_id=piece.get('group_id'),
             )
         )
         parts.append(
@@ -308,6 +309,8 @@ class SourceEditing:
                     'type': segment.type,
                     'formatting': formatting['formatting'] if index == 0 else 'body',
                     'list_item_id': segment.list_item_id,
+                    # A split or edited passage stays in its group; a joined one keeps the first's.
+                    'group_id': segment.group_id,
                     'source_content': segment.source_content,
                     'boundary_uncertain': preserve_boundaries and segment.boundary_uncertain,
                     'boundary_reason': segment.boundary_reason if preserve_boundaries else None,

@@ -99,6 +99,9 @@ class Segment(Model):
     list_item_id: str | None
     boundary_uncertain: bool
     boundary_reason: str | None
+    # Hidden: the translation group, the consecutive passages that must be translated together. Translation,
+    # review and fixes run one group per turn. A passage without one (segmented before groups) is its own.
+    group_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SourcePart(Model):
@@ -125,6 +128,7 @@ class SegmentProposal(Model):
     list_item_id: str | None
     boundary_uncertain: bool
     boundary_reason: str | None
+    group_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SegmentationResponse(Model):
@@ -627,8 +631,19 @@ class PolicyRestore(Model):
 
 
 class ProcessingSettings(Model):
-    mode: Literal["segment", "batch", "whole"] = "segment"
-    batch_size: Annotated[int, Field(strict=True, ge=1, le=100)] = 30
+    """How agent work reaches the model. ``group``: one turn per translation group, the consecutive passages
+    the segmenting agent marked as belonging together; translation, review and fixes all follow it.
+    ``whole``: the whole text in one turn."""
+
+    mode: Literal["group", "whole"] = "group"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retained_modes(cls, value):
+        # Passage-by-passage and fixed-size batches were replaced by translation groups.
+        if isinstance(value, dict) and ("batch_size" in value or value.get("mode") in {"segment", "batch"}):
+            return {"mode": "whole" if value.get("mode") == "whole" else "group"}
+        return value
 
 
 class AutoFixSettings(Model):

@@ -10,11 +10,11 @@ import pytest
 from conftest import response_for, retain_execution
 from fastapi.testclient import TestClient
 from test_manual_review import checkpoint, review_jobs
+from test_research_memory import grouped_library as grouped_library
 from test_research_memory import library as library
 
 from kanava.api import create_app
 from kanava.batch_processing import BatchResponse, ReviewBatchResponse, ReviewItem
-from kanava.completion_contracts import ProjectManage
 from kanava.contracts import (
     GeminiReviewProfile,
     GlossaryEntry,
@@ -169,18 +169,9 @@ def test_native_review_executes_hydrogen_without_codex_preflight(
     assert receipt["tokens"]["cached_input_tokens"] == 58
 
 
-def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(library, monkeypatch):
-    services, project, edition, _ = library
+def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(grouped_library, monkeypatch):
+    services, project, edition, _ = grouped_library
     project_id = project['project']['project_id']
-    services.management.update_project(
-        project_id,
-        ProjectManage(
-            operation_id=identity(),
-            expected_version=1,
-            title='Batch review',
-            processing={'mode': 'batch', 'batch_size': 2},
-        ),
-    )
     guidance = '## Independent QC\nApply this instruction and its project-specific exception.'
     services.policies.save(
         'review-guidance',

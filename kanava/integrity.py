@@ -211,6 +211,7 @@ def materialize_segments(
                 list_item_id=proposal.list_item_id,
                 boundary_uncertain=proposal.boundary_uncertain,
                 boundary_reason=proposal.boundary_reason,
+                group_id=proposal.group_id,
             )
         )
         parts.append(SourcePart(kind="segment", source_start=start, source_end=end, segment_id=i))
