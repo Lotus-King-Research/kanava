@@ -431,7 +431,9 @@ test('policy recovery remains independent in two browser windows', async ({page,
     await second.goto('/');
     await chooseProject(second, new RegExp(project.project.title));
     await openGuidelines(second);
-    await second.getByLabel('Collection', {exact: true}).selectOption(policyId);
+    // Guidelines opens on the collection in use. Choosing it again here would draw it again under the typing below; the
+    // next test covers typing while a collection is drawn again.
+    await expect(second.getByLabel('Collection', {exact: true})).toHaveValue(policyId);
     await second
       .getByRole('textbox', {name: 'Style and voice', exact: true})
       .fill('Second window unsaved policy.');
@@ -449,6 +451,64 @@ test('policy recovery remains independent in two browser windows', async ({page,
   } finally {
     await second.close();
   }
+});
+
+/** Holds the page's next read of this window's policy drafts: the read is answered, and the page takes the answer in
+ * only once released, as holdAnswer below does for the library's answers. */
+async function holdDraftRead(page: Page) {
+  await page.evaluate(() => {
+    const read = IDBObjectStore.prototype.getAll,
+      state = window as unknown as {draftRead: {held: boolean; release: () => void}};
+    let release!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    state.draftRead = {held: false, release};
+    IDBObjectStore.prototype.getAll = function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['getAll']>
+    ) {
+      const request = read.apply(this, args);
+      if (!this.transaction.db.name.includes('kanava-policy-drafts')) return request;
+      IDBObjectStore.prototype.getAll = read;
+      state.draftRead.held = true;
+      let take: IDBRequest['onsuccess'] = null;
+      Object.defineProperty(request, 'onsuccess', {get: () => take, set: handler => (take = handler)});
+      request.addEventListener('success', event => void released.then(() => take?.call(request, event)));
+      return request;
+    };
+  });
+  return {
+    held: () =>
+      page.waitForFunction(() => (window as unknown as {draftRead: {held: boolean}}).draftRead.held),
+    release: () =>
+      page.evaluate(() => (window as unknown as {draftRead: {release: () => void}}).draftRead.release())
+  };
+}
+
+test('a policy draft typed while Guidelines draws its collection again is kept', async ({page}) => {
+  await open(page);
+  const style = page.getByRole('textbox', {name: 'Style and voice', exact: true});
+  await style.fill('Saved starting policy.');
+  await save(page, 1);
+  const policyId = await page.getByLabel('Collection', {exact: true}).inputValue();
+  await page.reload();
+  await openGuidelines(page);
+  await expect(style).toHaveText('Saved starting policy.');
+  // Choosing the collection again draws it again, after reading this window's drafts. Typing in the fields still shown
+  // while that read is out starts the draft, which the collection drawn again continues.
+  await style.evaluate(node => node.setAttribute('data-drawn-first', ''));
+  const read = await holdDraftRead(page);
+  await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
+  await read.held();
+  await page.locator('[data-drawn-first]').fill('Typed while the collection was read.');
+  await read.release();
+  await expect(page.locator('[data-drawn-first]')).toHaveCount(0);
+  await expect(style).toHaveText('Typed while the collection was read.');
+  await expect(page.locator('.policy-save-status')).toHaveText(
+    'Changes saved · apply them to use them in translation.'
+  );
+  await page.reload();
+  await openGuidelines(page);
+  await expect(style).toHaveText('Typed while the collection was read.');
 });
 
 // Review follow-up for #242 (#244).

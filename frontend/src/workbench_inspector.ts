@@ -394,7 +394,7 @@ export class WorkbenchInspector {
     }
     const draft = acceptsDraft(this.tab) ? state?.ready_draft : null;
     const acceptsOnReady = !!state && this.acceptsOnReady(state, liveText),
-      linksFirst = !!state && this.linksFirst(state, liveText);
+      linksFirst = !!state && this.linksFirst(state);
     this.readyButton.textContent = draft
       ? draft.status === 'needs_links'
         ? 'Check word links'
@@ -1523,18 +1523,19 @@ export class WorkbenchInspector {
     );
     renderGroups();
   }
-  /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
   /** On Options, a chosen wording that Mark Ready cannot accept as it stands (a Word edition's draft): its words are
-   * linked and its revision accepted in Words first, where Mark Ready leads instead (Link words). */
-  linksFirst(this: Workbench, state: SegmentState, liveText?: string) {
+   * linked and its revision accepted in Words first, where Mark Ready leads instead (Link words). With word matching
+   * off there are no words to link: Mark Ready accepts the draft itself, or waits for text to accept (#512). */
+  linksFirst(this: Workbench, state: SegmentState) {
     return (
       this.tab === 'options' &&
+      this.project?.pipeline.word_matching !== false &&
       !state.ready &&
       !state.ready_draft &&
-      !this.acceptsOnReady(state, liveText) &&
       unacceptedDraft(state)
     );
   }
+  /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
   acceptsOnReady(this: Workbench, state: SegmentState, liveText?: string) {
     if (state.ready || this.project?.pipeline.word_matching !== false) return false;
     // The inspector can offer Ready before autosave. The action still flushes and checks the saved draft.

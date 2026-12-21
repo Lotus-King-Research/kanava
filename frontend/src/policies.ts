@@ -541,8 +541,9 @@ export class PolicyPane {
         }
     );
     const paired = this.paired,
-      local = await windowPolicyDraft(this.library, this.contextKey, this.choice, paired);
-    const editing =
+      choice = this.choice,
+      local = await windowPolicyDraft(this.library, this.contextKey, choice, paired);
+    const found =
       recovered ??
       (!copy && local
         ? (PolicyDraftSession.existing(local) ??
@@ -554,10 +555,19 @@ export class PolicyPane {
             local
           ))
         : null);
-    const history = editing
-      ? (editing.journal.history ??= emptyPolicyHistory())
-      : await savedPolicyHistory(this.library, value);
+    const saved = found ? null : await savedPolicyHistory(this.library, value);
     if (sequence !== this.editSequence || !this.root.isConnected) return;
+    // Typing in the fields still shown can start this window's draft of the collection while the reads above run, before
+    // its journal is written. The edit continues that draft: drawing the saved collection over it would leave the typing
+    // out of view and clear the window's draft choice, so a reload would open the saved collection without it.
+    const editing =
+      found ??
+      (!copy &&
+      this.draft?.policy.policy_id === choice &&
+      PolicyDraftSession.existing(this.draft.journal) === this.draft
+        ? this.draft
+        : null);
+    const history = editing ? (editing.journal.history ??= emptyPolicyHistory()) : saved!;
     this.draft = editing;
     this.content.inert = false;
     if (this.draft) value = this.draft.policy;
