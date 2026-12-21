@@ -122,11 +122,13 @@ def test_glossary_checks_name_their_rendering_only_when_asked(library):
         'guidelines': [],
     }
     plain = s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan texts.')
-    assert [check['code'] for check in plain] == ['TERMINOLOGY_REVIEW', 'DISCOURAGED_RENDERING']
+    assert [check['code'] for check in plain] == ['DISCOURAGED_RENDERING']
     assert all('form' not in check for check in plain)
     named = s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan texts.', forms=True)
-    assert [check['form'] for check in named] == ['text', 'texts']
+    assert [check['form'] for check in named] == ['texts']
     assert [{key: value for key, value in check.items() if key != 'form'} for check in named] == plain
-    # An allowed rendering satisfies the entry, with or without forms.
-    assert s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan script.') == []
-    assert s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan script.', forms=True) == []
+    # The entry's own rendering is never required: a plural, an allowed form or another wording raises
+    # nothing, with or without forms. Only a rendering the entry discourages does.
+    for english in ('Tibetan script.', 'Tibetan writings.', 'The letters of Tibet.'):
+        assert s.policies.checks(snapshot, 'བོད་ཡིག', english) == []
+        assert s.policies.checks(snapshot, 'བོད་ཡིག', english, forms=True) == []
