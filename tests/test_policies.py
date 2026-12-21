@@ -74,7 +74,7 @@ def test_unrelated_entry_update_keeps_ready_relevant_update_flags(work, segmente
     assert editor.state(eid, 1)["ready"]
 
 
-def test_guideline_updates_affect_all_passages_and_preserve_history(work, segmented):
+def test_guideline_updates_leave_passages_current_and_preserve_history(work, segmented):
     w, _, p, _ = work
     eid = segmented["editions"][0]["translation_edition_id"]
     with w.repo.transaction() as db:
@@ -85,5 +85,8 @@ def test_guideline_updates_affect_all_passages_and_preserve_history(work, segmen
         "p1",
     )
     with w.repo.connection() as db:
-        assert p.status(db, w.edition(db, eid), "anything", before)["outdated"]
-        assert w.repo.document(db, before)["guidelines"] == []
+        # Reworded guidelines put nothing out of date; the exact comparison still tells the two apart.
+        assert not p.status(db, w.edition(db, eid), "anything", before)["outdated"]
+        retained, current = w.repo.document(db, before), p.effective(db, w.edition(db, eid))
+        assert p.fingerprint(retained, "anything") != p.fingerprint(current, "anything")
+        assert retained["guidelines"] == []

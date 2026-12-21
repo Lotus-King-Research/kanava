@@ -18,6 +18,7 @@ from kanava.contracts import (
     EditionCreate,
     ExecutionProfile,
     ExecutionRecord,
+    GlossaryEntry,
     Mark,
     MemoryCarryForward,
     MemoryReuse,
@@ -553,20 +554,34 @@ def test_carried_review_is_current_only_under_an_equivalent_binding(book):
     assert (
         status['reviewed'] == 2
     )  # Passages 1 and 5 keep a current review; corrected passages await native work.
-    # A policy change for the new binding makes the carried review stale instead of being inherited.
-    s.policies.save(
-        'child-guideline',
-        PolicyInput(
-            name='New style',
-            scope='edition',
-            scope_id=child,
-            guidelines={'style': 'Prefer plain modern English.'},
-        ),
-        'child-guideline',
+    # Reworded guidelines for the new binding leave the carried review current; only a review someone asks
+    # for is matched on the exact instructions.
+    reworded = PolicyInput(
+        name='New style',
+        scope='edition',
+        scope_id=child,
+        guidelines={'style': 'Prefer plain modern English.'},
     )
+    s.policies.save('child-guideline', reworded, 'child-guideline')
     with s.workspace.repo.connection() as db:
         policy = s.policies.effective(db, s.workspace.edition(db, child))
         pair = PairRevision.model_validate(s.workspace.head(db, child, 5))
+        source = s.workspace.segment(db, pair.text_version_id, 5).source_text
+        assert s.pipeline.existing_review(db, pair, policy, [])[0] is not None
+        assert s.pipeline.existing_review(db, pair, policy, [], exact=True)[0] is None
+    # A change to the passage's own glossary terms makes the carried review stale instead of being inherited.
+    s.policies.save(
+        'child-guideline',
+        reworded.model_copy(
+            update={
+                'expected_revision': 1,
+                'entries': [GlossaryEntry(entry_id='term', headword=source[:3], preferred='term')],
+            }
+        ),
+        'child-term',
+    )
+    with s.workspace.repo.connection() as db:
+        policy = s.policies.effective(db, s.workspace.edition(db, child))
         assert s.pipeline.existing_review(db, pair, policy, [])[0] is None
 
 

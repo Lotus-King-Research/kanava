@@ -954,6 +954,14 @@ def test_review_status_uses_native_current_human_ready_not_historical_row(accept
             scope="project",
             scope_id=project["project"]["project_id"],
             guidelines={"style": "Changed instructions."},
+            # A term of the passage's own Tibetan: reworded guidelines alone leave a Ready mark as it is.
+            entries=[
+                GlossaryEntry(
+                    entry_id="term",
+                    headword=services.editor.state(eid, 1)["segment"]["source_text"][:3],
+                    preferred="term",
+                )
+            ],
         ),
         key(),
     )

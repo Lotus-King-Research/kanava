@@ -1244,7 +1244,13 @@ class Editor:
                 ref = digest(json_bytes(retained)) if retained else None
             review['policy_snapshot_ref'] = ref
             review['policy_outdated'] = (
-                self.p.fingerprint(retained, source) != self.p.fingerprint(current, source)
+                self.p.currency(retained, source) != self.p.currency(current, source) if retained else None
+            )
+            # Still current, though the guidelines were reworded since: it counts as it did, and a review
+            # under the new text can be asked for (Pipeline.review_offer).
+            review['policy_reworded'] = (
+                not review['policy_outdated']
+                and self.p.fingerprint(retained, source) != self.p.fingerprint(current, source)
                 if retained
                 else None
             )
@@ -1700,9 +1706,9 @@ class Editor:
             ):
                 proposal = self.r.load(db, p[0], kind="proposal")
                 retained = self.r.document(db, proposal["policy_snapshot_ref"])
-                proposal["policy_outdated"] = self.p.fingerprint(
+                proposal["policy_outdated"] = self.p.currency(
                     retained, segment.source_text
-                ) != self.p.fingerprint(current_policy, segment.source_text)
+                ) != self.p.currency(current_policy, segment.source_text)
                 proposal["policy_change"] = (
                     policy_change(retained, current_policy, segment.source_text)
                     if proposal["policy_outdated"]

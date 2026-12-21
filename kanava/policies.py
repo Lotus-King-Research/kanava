@@ -470,28 +470,37 @@ class Policies:
         }
 
     def fingerprint(self, snapshot: dict, source: str) -> str:
-        # Collection version changes alone do not invalidate unrelated segments.
-        entries = [semantic_entry(e) for e in self.applicable(snapshot, source)]
+        """Exactly what a policy says to one passage, guideline wording included. A review someone asks for
+        is matched on this, so asking after the guidelines were reworded reviews under the new text."""
         sections = [
             {"precedence": g["precedence"], "sections": g["sections"]} for g in snapshot["guidelines"]
         ]
-        return digest(
-            json_bytes(
-                {
-                    "baseline": snapshot["baseline"],
-                    "language": snapshot["target_language"],
-                    "entries": sorted(entries, key=lambda e: json_bytes(e)),
-                    "guidelines": sections,
-                    "reference_dictionaries": snapshot.get('reference_dictionaries'),
-                }
-            )
-        )
+        return digest(json_bytes({**self._standing(snapshot, source), "guidelines": sections}))
+
+    def currency(self, snapshot: dict, source: str) -> str:
+        """What a decision about one passage stays current under: the baseline rules, the target language,
+        the glossary entries that apply to its Tibetan and the reference dictionaries.
+
+        Guideline wording is no part of it. Rewording the guidelines leaves reviews, Ready marks, accepted
+        translations and remembered ones as they are; a review under the new text runs when someone asks
+        for it (Pipeline.review_passage, Pipeline.review_again)."""
+        return digest(json_bytes(self._standing(snapshot, source)))
+
+    def _standing(self, snapshot: dict, source: str) -> dict:
+        # Collection version changes alone do not invalidate unrelated segments.
+        entries = [semantic_entry(e) for e in self.applicable(snapshot, source)]
+        return {
+            "baseline": snapshot["baseline"],
+            "language": snapshot["target_language"],
+            "entries": sorted(entries, key=lambda e: json_bytes(e)),
+            "reference_dictionaries": snapshot.get('reference_dictionaries'),
+        }
 
     def status(self, db, edition: TranslationEdition, source: str, policy_ref: str) -> dict:
         retained = self.r.document(db, policy_ref)
         current = self.effective(db, edition)
         return {
-            "outdated": self.fingerprint(retained, source) != self.fingerprint(current, source),
+            "outdated": self.currency(retained, source) != self.currency(current, source),
             "current_ref": digest(json_bytes(current)),
             "retained_ref": policy_ref,
             "conflicts": [c for c in current["conflicts"] if c["headword"] in source],

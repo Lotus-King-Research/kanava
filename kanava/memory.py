@@ -220,9 +220,9 @@ class Memory:
         compatible = None
         if policy is not None and policy_ref:
             if comparisons is None:
-                compatible = self.p.fingerprint(
+                compatible = self.p.currency(
                     self.r.document(db, policy_ref), row['source_text']
-                ) == self.p.fingerprint(policy, row['source_text'])
+                ) == self.p.currency(policy, row['source_text'])
             else:
                 retained = self.policy_matcher(db, policy_ref, comparisons['retained'])
                 compatible = retained.equivalent(comparisons['query'], row['source_text'])

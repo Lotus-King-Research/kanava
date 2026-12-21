@@ -239,6 +239,8 @@ export interface SegmentState extends Row {
     outcome: string /** A later review of the same kind replaced it: history, not owed. */;
     superseded?: boolean;
     policy_outdated?: boolean | null;
+    /** Still current, though the guidelines were reworded since it was made. */
+    policy_reworded?: boolean | null;
     policy_collections?: {name: string; revision: number}[];
     findings: {note: string}[];
   }[];

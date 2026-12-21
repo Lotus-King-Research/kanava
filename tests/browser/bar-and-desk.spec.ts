@@ -425,7 +425,7 @@ test('the Reader shows text only, with review state on demand, stanzas grouped, 
   await expect(bar(page).locator('.bar-draft')).toHaveText(/Draft/i);
 });
 
-test('a guideline change withdraws Ready from the bar, and Read says the text is a draft again', async ({
+test('reworded guidelines leave Ready as it is; a glossary change withdraws it and Read says draft again', async ({
   page
 }) => {
   const p = await alignment(page);
@@ -440,15 +440,32 @@ test('a guideline change withdraws Ready from the bar, and Read says the text is
   await selectView(page, 'reader');
   await expect(bar(page).locator('.bar-progress-text')).toHaveText('4 / 4 Ready');
   await expect(bar(page).locator('.bar-draft')).toBeHidden();
-  // A new project guideline applies to every passage, so the editor withholds each Ready mark.
-  const saved = await page.request.put(`/api/policies/policy_${crypto.randomUUID().replaceAll('-', '')}`, {
-    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
-    data: {
+  const policy = `/api/policies/policy_${crypto.randomUUID().replaceAll('-', '')}`,
+    house = {
       name: 'House style',
       scope: 'project',
       scope_id: p.project.project_id,
       guidelines: {style: 'Prefer plain words.'}
-    }
+    };
+  const save = (data: object) =>
+    page.request.put(policy, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data});
+  // A new project guideline speaks to every passage, and leaves each Ready mark as it is.
+  const reworded = await save(house);
+  expect(reworded.ok(), await reworded.text()).toBeTruthy();
+  const index = await (await page.request.get(`/api/editions/${eid}/reading-index?items=false`)).json();
+  expect(index.counts.ready).toBe(4);
+  await expect(bar(page).locator('.bar-progress-text')).toHaveText('4 / 4 Ready');
+  await expect(bar(page).locator('.bar-draft')).toBeHidden();
+  // A glossary entry for a term of each passage's own Tibetan puts its Ready mark out of date.
+  const terms = new Set<string>();
+  for (const id of [1, 2, 3, 4]) {
+    const state = await (await page.request.get(`/api/editions/${eid}/segments/${id}`)).json();
+    terms.add(state.segment.source_text.slice(0, 3));
+  }
+  const saved = await save({
+    ...house,
+    expected_revision: 1,
+    entries: [...terms].map((headword, i) => ({entry_id: `term-${i}`, headword, preferred: `term ${i}`}))
   });
   expect(saved.ok(), await saved.text()).toBeTruthy();
   await expect(bar(page).locator('.bar-progress-text')).toHaveText('0 / 4 Ready');

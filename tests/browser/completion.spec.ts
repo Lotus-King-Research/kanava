@@ -300,12 +300,31 @@ test('policy impact opens the attributed edition and exact source passage withou
   page
 }) => {
   const p = await open(page);
+  // A glossary entry for a term of each passage's own Tibetan changes what its accepted translation was made
+  // under. Guideline wording alone affects no passage, so the report after such a save would be empty.
+  const terms = new Set<string>();
+  for (const id of [1, 2, 3, 4]) {
+    const state = await (
+      await page.request.get(`/api/editions/${p.editions[0].translation_edition_id}/segments/${id}`)
+    ).json();
+    terms.add(state.segment.source_text.slice(0, 3));
+  }
+  const saved = await page.request.put(`/api/policies/policy_${crypto.randomUUID().replaceAll('-', '')}`, {
+    headers: {'X-Kanava-Client': 'browser-test', 'X-Operation-Id': crypto.randomUUID()},
+    data: {
+      name: 'Project terms',
+      scope: 'project',
+      scope_id: p.project.project_id,
+      entries: [...terms].map((headword, i) => ({entry_id: `term-${i}`, headword, preferred: `term ${i}`}))
+    }
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
   await openGuidelines(page);
   await page
     .getByRole('textbox', {name: 'Style and voice', exact: true})
     .fill('Explicit new review requirement.');
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
-  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
+  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
   await page.getByRole('button', {name: 'Affected passages', exact: true}).click();
   const impact = page.getByRole('dialog', {name: 'Affected passages', exact: true});
   await expect(impact.getByRole('button', {name: 'Open affected passage', exact: true})).toHaveCount(8);

@@ -756,7 +756,9 @@ class BatchProcessing:
                         continue
                     candidate = self.r.load(db, row["pair_id"], PairRevision, "pair_revision")
                     candidate_notes = self.s.annotations.review_notes(db, candidate)
-                    existing, _ = self.p.existing_review(db, candidate, policy_ref, candidate_notes)
+                    existing, _ = self.p.existing_review(
+                        db, candidate, policy_ref, candidate_notes, exact="policy_snapshot_ref" in payload
+                    )
                     if existing:
                         continue
                     members.append((row["id"], candidate, candidate_notes, payload["draft_sequence"]))
