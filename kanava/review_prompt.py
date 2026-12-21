@@ -6,6 +6,7 @@ import regex
 
 from .completed_series_spec import POLICY_HASHES
 from .integrity import digest, json_bytes
+from .translation import NAME_RULE
 
 INSTRUCTIONS = (
     "Independently review each exact Tibetan–translation pair. Use the complete Tibetan in whole_source when "
@@ -15,6 +16,7 @@ INSTRUCTIONS = (
     "meaning, unsupported additions, omissions, boundary-crossing readings, negation, qualifications, names, "
     "mantras, ambiguity, transliteration, terminology, and edition purpose. Structural alignment supports "
     "review but is not proof of fidelity.\n"
+    "Check every name against this rule. " + NAME_RULE + "\n"
     "Follow each policy's reference_dictionaries permissions. Organization glossary names the governing "
     "terminology; Reference dictionaries are separate author dictionaries.\n"
     "Follow reference_dictionary_access for this execution when supplied; it supersedes retained dictionary "
