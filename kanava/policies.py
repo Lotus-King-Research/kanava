@@ -499,9 +499,16 @@ class Policies:
 
     def checks(self, snapshot: dict, source: str, target: str, *, forms: bool = False) -> list[dict]:
         (
-            """Glossary checks of a translation. With forms, each also names the rendering it is about, """
-            "for the Review tab\n"
-            "(weak spots T9); what model requests and retained records hold is unchanged."
+            """Glossary checks of a translation: the renderings its entries discourage that occur in it. """
+            "With forms,\n"
+            "each also names the rendering it is about, for the Review tab (weak spots T9); what model "
+            "requests and\n"
+            "retained records hold is unchanged.\n\n"
+            "Whether an entry's own rendering was used is not checked here. A search for one English form "
+            "cannot tell a\n"
+            "plural, an inflection or an approved exception from a miss, so that question stays with the "
+            "review, which\n"
+            "reads the passage with the entry beside it."
         )
         findings = []
         folded = target.casefold()
@@ -516,20 +523,6 @@ class Policies:
             )
 
         for entry in self.applicable(snapshot, source):
-            renderings = [entry["preferred"], *entry["allowed"]]
-            if entry["mandatory"] and not any(occurs(rendering) for rendering in renderings):
-                findings.append(
-                    {
-                        "code": "TERMINOLOGY_REVIEW",
-                        "entry_id": entry["entry_id"],
-                        "headword": entry["headword"],
-                        **({"form": entry["preferred"]} if forms else {}),
-                        "message": (
-                            f"Preferred rendering '{entry['preferred']}' was not found; "
-                            "review context and inflection."
-                        ),
-                    }
-                )
             for form in entry["discouraged"]:
                 if occurs(form):
                     findings.append(
