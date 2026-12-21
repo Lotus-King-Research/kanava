@@ -32,6 +32,19 @@ from .passage_options import offered
 from .policies import Policies
 from .storage import editor_actor, identity, now
 
+NAME_RULE = (
+    "Names of people, deities, places and lineages take one of two forms. A name the Tibetan spells as "
+    "transliterated Sanskrit (for example ཧེ་རུ་ཀ, བི་མ་ལ་མི་ཏྲ, མཉྫུ་ཤྲཱི) is given in Sanskrit without "
+    "diacritics: write ś and ṣ as sh, ṛ as ri, and drop every other mark (Heruka, Vimalamitra, Manjushri).\n"
+    "Every other name is given as the Tibetan name in phonetics, including a name that joins Tibetan words "
+    "to a Sanskrit element (for example ཀུན་ཏུ་བཟང་པོ Küntuzangpo, སྤྱན་རས་གཟིགས Chenrezig, རྡོ་རྗེ་འཆང Dorje "
+    "Chang, པདྨ་འབྱུང་གནས Pema Jungne, ཤཱཀྱ་ཐུབ་པ Shakya Thubpa). Never replace it with a Sanskrit equivalent "
+    "or translate its meaning.\n"
+    "Keep one spelling for each name throughout the text. A glossary entry for a name gives its spelling; "
+    "where guideline prose names another form for it, this rule and the entry govern. Epithets, honorifics, "
+    "titles of works and mantras are not names: render them as the policy says."
+)
+
 TRANSLATION_INSTRUCTIONS = (
     "Translate only the identified source segment, using the full source exclusively as context.\n"
     "Produce exactly one output for each requested translation edition. Preserve all source meaning, "
@@ -45,7 +58,7 @@ TRANSLATION_INSTRUCTIONS = (
     "an adjoining line just to make the target line stand alone. Keep each line's meaning with its own "
     "source passage.\n"
     "Follow the retained glossary and guidelines; report conflicts when applying them would distort the "
-    "source.\n"
+    "source.\n" + NAME_RULE + "\n"
     "Follow the reference_dictionaries permissions in each policy. Organization glossary names the governing "
     "terminology; Reference dictionaries are separate author dictionaries.\n"
     "Each edition's context.policies entry references its complete applicable rules in "

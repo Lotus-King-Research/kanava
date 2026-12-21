@@ -60,7 +60,7 @@ from .segmentation import (
 )
 from .signoff import SignoffPreparation
 from .storage import identity, now
-from .translation import NO_WORD_LINKS, TRANSLATION_INSTRUCTIONS
+from .translation import NAME_RULE, NO_WORD_LINKS, TRANSLATION_INSTRUCTIONS
 
 SEGMENT_RULES = (
     "Use whole_source for line breaks and context. Atoms are syllables/punctuation, not words or passages; a "
@@ -127,6 +127,7 @@ REVIEW_PROMPT = (
     "qualifications, names/mantras,\n"
     "ambiguous readings, transliteration, terminology and guidelines. Structural alignment is not proof of "
     "semantic fidelity.\n"
+    "Check every name against this rule. " + NAME_RULE + "\n"
     "For a verse line within a longer sentence, check its capitalization, punctuation and grammatical role "
     "against the\n"
     "neighbouring source lines. A dependent phrase can remain dependent. Flag a redundant subject or object "
