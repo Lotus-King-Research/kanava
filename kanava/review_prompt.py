@@ -35,8 +35,12 @@ INSTRUCTIONS = (
     "Return pass, changes_requested or uncertain. Give one concise finding per material issue, with the code,"
     " explanation and exact anchors. Source IDs refer to the supplied snapshot and target spans use exact "
     "zero-based Unicode scalar offsets. Include a suggested replacement only for one exact contiguous target "
-    "span and keep the explanation separate. Omit empty findings on a pass. For a batch, return exactly one "
-    "verdict for each supplied item, copying its identifier into the field required by the response schema. "
+    "span and keep the explanation separate. When a finding asks for other wording and one span can carry "
+    "it, give that replacement: the editor is offered it as an alternative wording of the passage. "
+    "translator_options lists the complete wordings the translator already offers; never suggest a "
+    "replacement that would give one of them again. Omit empty findings on a pass. For a batch, return "
+    "exactly one verdict for each supplied item, copying its identifier into the field required by the "
+    "response schema. "
     "Do not merge, omit or duplicate items. Do not rewrite the translation, call tools, or mark the text "
     "Ready."
 )
@@ -301,6 +305,8 @@ def compact_review_prompt(workspace, prompt):
                 row['boundary_uncertainty'] = segment['boundary_reason']
             if pair['translation_issues']:
                 row['translation_issues'] = pair['translation_issues']
+            if pair.get('translation_options'):
+                row['translator_options'] = [option['text'] for option in pair['translation_options']]
             if member.get('golden_source') is not None:
                 row['golden_source'] = member['golden_source']
             if member['editorial_notes']:

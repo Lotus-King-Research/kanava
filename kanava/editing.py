@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from . import passage_points
+from . import passage_options, passage_points
 from .contracts import (
     ChangeRecord,
     Diagnostic,
@@ -16,6 +16,7 @@ from .contracts import (
     DraftSave,
     FormattingInput,
     Mark,
+    OptionChoice,
     PairRevision,
     PointDecision,
     Proposal,
@@ -666,6 +667,13 @@ class Editor:
             created_at=now(),
         )
         self.r.record(db, validation.validation_record_id, "validation", validation)
+        issues = (
+            translation_issues
+            if translation_issues is not None
+            else head["translation_issues"]
+            if head and head["source_token_snapshot_id"] == source.token_snapshot_id
+            else []
+        )
         pair = PairRevision(
             pair_revision_id=identity("pair_"),
             project_id=edition.project_id,
@@ -686,16 +694,19 @@ class Editor:
             target_token_snapshot_id=target.token_snapshot_id,
             target_text=draft.text,
             alignment=draft.alignment,
-            translation_issues=(
-                translation_issues
-                if translation_issues is not None
-                else head["translation_issues"]
-                if head and head["source_token_snapshot_id"] == source.token_snapshot_id
-                else []
-            ),
+            translation_issues=issues,
             policy_snapshot_ref=policy_ref,
             validation_record_id=validation.validation_record_id,
             created_at=now(),
+            # The translator's other wordings stay offered while the accepted wording stands; new wording
+            # brings its own.
+            translation_options=passage_options.carried(
+                head.get("translation_options") or [], head["translation_issues"], issues
+            )
+            if head
+            and head["target_text"] == draft.text
+            and head["source_token_snapshot_id"] == source.token_snapshot_id
+            else [],
         )
         self.t.append_pair(db, pair)
         # Retain rich-text marks as their own exact revision-bound artifact, without changing pair semantics.
@@ -917,25 +928,7 @@ class Editor:
             ]
             adjusted = []
             if marks and full and final_edit:
-                language = self.w.edition(db, edition_id).target_language
-                profile = self.w.character(db)
-                before, after = (
-                    target_tokens(text, language, profile),
-                    target_tokens(new_text, language, profile),
-                )
-                # Match whole words so a shared letter cannot inherit a changed word's formatting.
-                blocks = SequenceMatcher(
-                    None, [t.text for t in before], [t.text for t in after], autojunk=False
-                )
-                for old, new, size in blocks.get_matching_blocks()[:-1]:
-                    start, end = before[old].start, before[old + size - 1].end
-                    shift = after[new].start - start
-                    for mark in marks:
-                        left, right = max(mark.start, start), min(mark.end, end)
-                        if left < right:
-                            adjusted.append(
-                                mark.model_copy(update={"start": left + shift, "end": right + shift})
-                            )
+                adjusted = self.carry_marks(db, edition_id, marks, text, new_text)
             else:
                 for mark in marks:
                     if any(
@@ -985,6 +978,105 @@ class Editor:
             }
         self.r.finish_operation(db, request.operation_id, request, result)
         return result
+
+    def carry_marks(self, db, edition_id: str, marks: list[Mark], text: str, new_text: str) -> list[Mark]:
+        """The marks of `text` that stay on the words `new_text` keeps; a changed word keeps none."""
+        language = self.w.edition(db, edition_id).target_language
+        profile = self.w.character(db)
+        before, after = target_tokens(text, language, profile), target_tokens(new_text, language, profile)
+        # Match whole words so a shared letter cannot inherit a changed word's formatting.
+        blocks = SequenceMatcher(None, [t.text for t in before], [t.text for t in after], autojunk=False)
+        adjusted = []
+        for old, new, size in blocks.get_matching_blocks()[:-1]:
+            start, end = before[old].start, before[old + size - 1].end
+            shift = after[new].start - start
+            for mark in marks:
+                left, right = max(mark.start, start), min(mark.end, end)
+                if left < right:
+                    adjusted.append(mark.model_copy(update={"start": left + shift, "end": right + shift}))
+        return adjusted
+
+    def options_in(self, db, head, reviews=None):
+        """The other wordings offered for the accepted wording (passage_options.py)."""
+        if not head:
+            return []
+        return passage_options.options(
+            head, self._reviews(db, head["pair_revision_id"]) if reviews is None else reviews
+        )
+
+    def take_option(self, edition_id: str, segment_id: int, request: OptionChoice):
+        """Make one of the passage's options its working draft, or its accepted wording again (option_id
+        null).
+
+        Like any edit it is an undoable draft attributed to whoever takes it; it clears Ready and is never
+        Ready itself. The words the option shares with the current draft keep their formatting."""
+        payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, request.operation_id, payload)
+            if previous is not None:
+                return previous
+            head, current = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
+            if not head:
+                fail("NOT_FOUND", "This passage has no accepted wording to offer other wordings for.", 404)
+            if head["revision"] != request.expected_parent_revision:
+                fail(
+                    "DRAFT_CONFLICT",
+                    "This passage changed in another window or after the operation began.",
+                    409,
+                )
+            before = current["text"] if current else head["target_text"]
+            if request.option_id is None:
+                chosen, text, alignment = None, head["target_text"], self._head_alignment(head)
+                marks = [Mark.model_validate(m) for m in self.retained_marks(db, head)]
+            else:
+                chosen = next(
+                    (o for o in self.options_in(db, head) if o["option_id"] == request.option_id), None
+                )
+                if chosen is None:
+                    fail("OPTION_UNAVAILABLE", "This wording is no longer offered for the passage.", 409)
+                text, alignment = chosen["text"], None
+                marks = self.carry_marks(
+                    db,
+                    edition_id,
+                    [
+                        Mark.model_validate(m)
+                        for m in (current["marks"] if current else self.retained_marks(db, head))
+                    ],
+                    before,
+                    text,
+                )
+            provenance = self.r.artifact(
+                db,
+                {
+                    "schema_version": 1,
+                    "kind": "option_choice",
+                    "option_id": request.option_id,
+                    "offered_for": head["pair_revision_id"],
+                    "by": chosen["by"] if chosen else None,
+                    "before": before,
+                    "after": text,
+                },
+            )
+            draft = self.save_in(
+                db,
+                edition_id,
+                segment_id,
+                DraftSave(
+                    operation_id=identity("option_"),
+                    client_id=request.client_id,
+                    expected_sequence=request.expected_sequence,
+                    expected_parent_revision=request.expected_parent_revision,
+                    text=text,
+                    alignment=alignment,
+                    source_token_snapshot_id=head["source_token_snapshot_id"],
+                    marks=marks,
+                    origin="accepted_suggestion" if chosen else "human",
+                    provenance_ref=provenance,
+                ),
+            )
+            result = draft.model_dump()
+            self.r.finish_operation(db, request.operation_id, payload, result)
+            return result
 
     def formatting(self, version_id: str, segment_id: int, request: FormattingInput):
         payload = {"text_version_id": version_id, "segment_id": segment_id, "request": request.model_dump()}
@@ -1666,6 +1758,8 @@ class Editor:
                 else None,
                 "proposals": proposals,
                 "reviews": reviews,
+                # The other wordings the translator and the reviewer offer for the accepted wording (Options).
+                "options": self.options_in(db, head, reviews),
                 # What the review, the translator and the checks raise about the accepted wording, each
                 # answerable.
                 "points": self.points_in(

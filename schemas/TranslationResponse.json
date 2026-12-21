@@ -139,6 +139,31 @@
       "title": "TranslationIssue",
       "type": "object"
     },
+    "TranslationOption": {
+      "additionalProperties": false,
+      "description": "Another complete wording of the passage that the translator offers, and the doubts (translation_issues,\nby index) it answers another way.",
+      "properties": {
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "issues": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": "Issues",
+          "type": "array"
+        }
+      },
+      "required": [
+        "text",
+        "issues"
+      ],
+      "title": "TranslationOption",
+      "type": "object"
+    },
     "TranslationOutput": {
       "additionalProperties": false,
       "properties": {
@@ -172,6 +197,13 @@
           },
           "title": "Translation Issues",
           "type": "array"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/TranslationOption"
+          },
+          "title": "Options",
+          "type": "array"
         }
       },
       "required": [
@@ -179,7 +211,8 @@
         "target_language",
         "target_text",
         "alignment",
-        "translation_issues"
+        "translation_issues",
+        "options"
       ],
       "title": "TranslationOutput",
       "type": "object"

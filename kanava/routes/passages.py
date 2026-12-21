@@ -19,6 +19,7 @@ from ..contracts import (
     DraftSave,
     EditionCreate,
     FormattingInput,
+    OptionChoice,
     PassageFixInput,
     PassageMerge,
     PointDecision,
@@ -186,6 +187,10 @@ def register_passage_routes(app, services):
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/ready")
     def ready(edition_id: str, segment_id: int, body: ReadyInput, x_operation_id: str = Header()):
         return services.editor.ready(edition_id, segment_id, body, x_operation_id)
+
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/options")
+    def take_option(edition_id: str, segment_id: int, body: OptionChoice):
+        return services.editor.take_option(edition_id, segment_id, body)
 
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}")
     def decide_point(edition_id: str, segment_id: int, point_id: str, body: PointDecision):

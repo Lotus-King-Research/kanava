@@ -122,6 +122,17 @@ Which entries apply to a passage, and so when its reviews are current, is unchan
 
 Technical retries of a failed model call are separate from the round limit.
 
+## Options
+
+The translator and the reviewer offer other complete wordings of a passage; the passage inspector's first tab, Options, shows them for the editor to choose between ([PRODUCT.md](PRODUCT.md#the-passage-inspector)).
+
+- **The translator** returns `options` with every translation: the whole passage as it would read had one of its own `translation_issues` doubts gone another way, with the indexes of the doubts it answers, at most four. A wording that repeats the translation or another option, or answers no doubt, is dropped. They belong to the revision they were offered for: a commit of the same wording keeps them (renumbered when doubts were resolved), a new wording leaves none.
+- **The reviewer** sees the translator's options (`translator_options` in its rows) and offers a replacement only where one span carries its finding. Each such suggestion of a current review becomes a wording, the replacement set into the accepted text; one that would repeat a wording already offered, or the accepted wording itself, is not added. A newer review of the same kind replaces them.
+- `GET /api/editions/{id}/segments/{n}` lists them under `options` (`option_id`, `text`, `by`: `translator`, `reviewer` or `you`, and the doubts or findings each answers).
+- **Choosing one** (`POST /api/editions/{id}/segments/{n}/options` with `option_id`, `operation_id`, `client_id` and the exact `expected_sequence` and `expected_parent_revision`; CLI `take-option`) saves it as the passage's draft, with the option, who offered it and the revision it was offered for as provenance: History names the translator or the suggestion as the wording's source, and the choice stays with whoever made it. `option_id: null` takes the accepted wording back with its alignment and marks. A stale sequence or revision is refused (`DRAFT_CONFLICT`), as is an option no longer offered (`OPTION_UNAVAILABLE`). Choosing never accepts the wording or grants Ready: accepting it matches its words again, as for any edited wording, and Ready stays the person's decision.
+
+Translations and reviews made before options existed offer none until the passage is translated or reviewed again.
+
 ## Word matching
 
 Word matching links each English word to the Tibetan words it translates. New projects start with it off for Readable alone and on when you include a Word translation. You can choose either setting independently. Existing projects keep their setting.

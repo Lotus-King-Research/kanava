@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "description": "Another complete wording of the passage that the translator offers, and the doubts (translation_issues,\nby index) it answers another way.",
+  "properties": {
+    "text": {
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "issues": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "title": "Issues",
+      "type": "array"
+    }
+  },
+  "required": [
+    "text",
+    "issues"
+  ],
+  "title": "TranslationOption",
+  "type": "object"
+}

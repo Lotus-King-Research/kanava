@@ -157,7 +157,7 @@ test('alignment toggles symmetrically, follows the selected pair and leaves the 
   await expect(target).toHaveText(before!);
 });
 
-test('the Ready ring shows the passage state and opens its review; R marks and reopens it without losing the icon', async ({
+test('the Ready ring shows the passage state and opens its options; R marks and reopens it without losing the icon', async ({
   page
 }) => {
   await open(page);
@@ -165,10 +165,10 @@ test('the Ready ring shows the passage state and opens its review; R marks and r
     ready = pair.locator('.ready-action');
   await expect(ready).toHaveAccessibleName('Not Ready');
   await expect(ready).not.toHaveAttribute('aria-pressed');
-  // The ring opens the Review tab, where Mark Ready is; it never marks Ready itself.
+  // The ring opens the inspector's first tab, Options, where Mark Ready is; it never marks Ready itself.
   await ready.focus();
   await ready.press('Space');
-  await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', {name: /^Options/})).toHaveAttribute('aria-selected', 'true');
   await expect(ready).toHaveAccessibleName('Not Ready');
   // R marks it Ready from the passage; the ring follows, and the next passage takes focus.
   await pair.locator('.target-text').click();

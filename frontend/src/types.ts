@@ -250,6 +250,16 @@ export interface SegmentState extends Row {
   accept_on_ready?: boolean;
   word_draft_available?: boolean;
   points?: Point[];
+  /** The other wordings the translator and the reviewer offer for the accepted wording (Options). */
+  options?: PassageOption[];
+}
+/** A complete wording offered in place of the accepted one (passage_options.py): the translator's own, or the reviewer's
+ * suggestion set into the passage. Each reason is a doubt or finding it answers. */
+export interface PassageOption {
+  option_id: string;
+  text: string;
+  by: 'translator' | 'reviewer' | 'you';
+  reasons: {kind: 'doubt' | 'finding'; index: number; code: string; note: string; review_event_id?: string}[];
 }
 /** One voice in a passage point (passage_points.py): a finding of a current review, the translator's own doubt, or a check. */
 export interface PointVoice {
