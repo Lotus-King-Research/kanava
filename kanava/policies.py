@@ -20,6 +20,107 @@ BASELINE = (
 )
 
 
+TERM_END = "་༌།༎ \u00a0"
+# Readings of one overlapping run are compared exhaustively up to this many occurrences.
+READINGS_LIMIT = 12
+
+
+def occurrences(source: str, term: str):
+    """Spans where a glossary term stands in the source, without its closing tsheg or shad.
+
+    Matching is the literal matching of `Policies.applicable`, so a prefixed verb stem still
+    meets its unprefixed headword.
+    """
+    core = term.rstrip(TERM_END)
+    if not core:
+        return
+    start = source.find(term)
+    while start >= 0:
+        yield start, start + len(core)
+        start = source.find(term, start + 1)
+
+
+def governing(entries: list[dict], source: str, flawed) -> set[int]:
+    """Which applicable entries govern an occurrence of their own in the source.
+
+    A whole expression governs its occurrence: an entry found only inside a longer entry's
+    occurrence does not. Where occurrences cross without either containing the other, the
+    source can be read either way; the reading that leaves the fewest entries with findings
+    is taken, the leftmost longest on a tie. `flawed(index)` says whether an entry has findings.
+    """
+    slots: dict[tuple[int, int], set[int]] = {}
+    for index, entry in enumerate(entries):
+        for term in (entry["headword"], *entry["aliases"]):
+            for span in occurrences(source, term) if term else ():
+                slots.setdefault(span, set()).add(index)
+    # An entry whose matching term is only a tsheg or a space has no span to compare: it stays checked.
+    governed = set(range(len(entries))) - set().union(*slots.values())
+    run: list[tuple[int, int]] = []
+    reach = 0
+    for span in [*sorted(slots, key=lambda s: (s[0], -s[1])), None]:
+        if span is not None and run and span[0] < reach:
+            run.append(span)
+            reach = max(reach, span[1])
+            continue
+        for chosen in _reading(run, slots, flawed):
+            governed |= slots[chosen]
+        if span is not None:
+            run, reach = [span], span[1]
+    return governed
+
+
+def _reading(run, slots, flawed):
+    if len(run) < 2:
+        return run
+
+    def overlap(a, b):
+        return a[0] < b[1] and b[0] < a[1]
+
+    def longest_first():
+        chosen = []
+        for span in sorted(run, key=lambda s: (s[0] - s[1], s[0])):
+            if not any(overlap(span, other) for other in chosen):
+                chosen.append(span)
+        return chosen
+
+    if len(run) > READINGS_LIMIT:
+        return longest_first()
+
+    def within(inner, outer):
+        return outer[0] <= inner[0] and inner[1] <= outer[1] and inner != outer
+
+    def admissible(chosen):
+        for span in run:
+            if span in chosen:
+                continue
+            crossing = [other for other in chosen if overlap(span, other)]
+            # Left out with room to stand, or left out in favour of its own parts.
+            if not crossing or all(within(other, span) for other in crossing):
+                return False
+        return True
+
+    best = None
+
+    def choose(position, chosen):
+        nonlocal best
+        if position == len(run):
+            if admissible(chosen):
+                rank = (
+                    sum(flawed(index) for span in chosen for index in slots[span]),
+                    sorted((start, -end) for start, end in chosen),
+                )
+                if best is None or rank < best[0]:
+                    best = (rank, list(chosen))
+            return
+        span = run[position]
+        if not any(overlap(span, other) for other in chosen):
+            choose(position + 1, [*chosen, span])
+        choose(position + 1, chosen)
+
+    choose(0, [])
+    return best[1] if best else longest_first()
+
+
 def selection(r, db, project_id):
     """A project's collection choices: the shared collections it uses (None: every shared collection that is
     not selected-only), the glossary it chose, and whether it has chosen one."""
@@ -501,9 +602,9 @@ class Policies:
         (
             """Glossary checks of a translation. With forms, each also names the rendering it is about, """
             "for the Review tab\n"
-            "(weak spots T9); what model requests and retained records hold is unchanged."
+            "(weak spots T9); what model requests and retained records hold is unchanged.\n"
+            "An entry is checked where it governs an occurrence of its own (see governing)."
         )
-        findings = []
         folded = target.casefold()
 
         def occurs(form):
@@ -515,7 +616,11 @@ class Policies:
                 )
             )
 
-        for entry in self.applicable(snapshot, source):
+        applicable = self.applicable(snapshot, source)
+        by_entry = []
+        for entry in applicable:
+            findings = []
+            by_entry.append(findings)
             renderings = [entry["preferred"], *entry["allowed"]]
             if entry["mandatory"] and not any(occurs(rendering) for rendering in renderings):
                 findings.append(
@@ -541,7 +646,10 @@ class Policies:
                             "message": f"Discouraged rendering '{form}' occurs in the translation.",
                         }
                     )
-        return findings
+        governed = governing(applicable, source, lambda index: bool(by_entry[index]))
+        return [
+            finding for index, findings in enumerate(by_entry) if index in governed for finding in findings
+        ]
 
     def impact(self, policy_id: str) -> dict:
         with self.r.connection() as db:

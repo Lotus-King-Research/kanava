@@ -130,3 +130,83 @@ def test_glossary_checks_name_their_rendering_only_when_asked(library):
     # An allowed rendering satisfies the entry, with or without forms.
     assert s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan script.') == []
     assert s.policies.checks(snapshot, 'བོད་ཡིག', 'Tibetan script.', forms=True) == []
+
+
+def glossary_snapshot(*rows):
+    return {
+        'entries': [
+            {
+                **GlossaryEntry(entry_id=f'term-{i}', headword=headword, preferred=preferred).model_dump(),
+                'precedence': 0,
+                'collection_id': 'retained',
+                'collection_revision': 1,
+            }
+            for i, (headword, preferred) in enumerate(rows)
+        ],
+        'baseline': {'fidelity': 'exact'},
+        'target_language': 'en',
+        'guidelines': [],
+    }
+
+
+def flagged(s, snapshot, source, target):
+    return [check['headword'] for check in s.policies.checks(snapshot, source, target)]
+
+
+def test_a_whole_expression_governs_its_own_occurrence(library):
+    s, _, _, _ = library
+    snapshot = glossary_snapshot(('སེམས་', 'ordinary mind'), ('རླུང་', 'wind'), ('རླུང་སེམས་', 'wind-mind'))
+    assert flagged(s, snapshot, 'རླུང་སེམས་ནི།', 'This is wind-mind.') == []
+    # Its parts do not stand in for it.
+    assert flagged(s, snapshot, 'རླུང་སེམས་ནི།', 'The ordinary mind of wind.') == ['རླུང་སེམས་']
+    # A part that also stands alone is still checked.
+    assert flagged(s, snapshot, 'སེམས་དང་རླུང་སེམས་', 'Mind and wind-mind.') == ['སེམས་']
+    assert flagged(s, snapshot, 'སེམས་དང་རླུང་སེམས་', 'Ordinary mind and wind-mind.') == []
+    # Matching still feeds the policy fingerprint and the listed glossary entries unchanged.
+    assert [e['headword'] for e in s.policies.applicable(snapshot, 'རླུང་སེམས་')] == ['སེམས་', 'རླུང་', 'རླུང་སེམས་']
+
+
+def test_crossing_terms_are_read_the_way_the_translation_reads_them(library):
+    s, _, _, _ = library
+    snapshot = glossary_snapshot(
+        ('ཀྱེ་', 'O'), ('ཀྱེ་མ་', 'Ah'), ('རིག་པ་', 'awareness'), ('མ་རིག་པ་', 'ignorance')
+    )
+    assert flagged(s, snapshot, 'ཀྱེ་མ་རིག་པ་', 'Ah, awareness!') == []
+    assert flagged(s, snapshot, 'ཀྱེ་མ་རིག་པ་', 'O ignorance!') == []
+    # Neither reading is met: the leftmost longest is reported.
+    assert flagged(s, snapshot, 'ཀྱེ་མ་རིག་པ་', 'Listen to knowing.') == ['ཀྱེ་མ་', 'རིག་པ་']
+    # A shorter term is not chosen where the longer one has room to stand.
+    assert flagged(s, snapshot, 'ཀྱེ་མ་རིག་པ་', 'O awareness!') == ['ཀྱེ་མ་']
+
+
+def test_literal_matching_still_meets_prefixed_stems_and_particles(library):
+    s, _, _, _ = library
+    snapshot = glossary_snapshot(('སྒོམ་', 'meditation'), ('བླ་མ', 'lama'))
+    assert flagged(s, snapshot, 'བསྒོམ་པའི་ཤེས་རབ།', 'The discerning knowing of cultivation.') == ['སྒོམ་']
+    assert flagged(s, snapshot, 'བླ་མའི་ཐུགས།', "The teacher's mind.") == ['བླ་མ']
+    # A term that is only a tsheg has no span to compare and stays checked.
+    assert flagged(s, glossary_snapshot(('་', 'mark')), 'བླ་མའི་ཐུགས།', 'Nothing.') == ['་']
+
+
+def test_entries_sharing_a_headword_are_each_checked(library):
+    s, _, _, _ = library
+    snapshot = glossary_snapshot(('ལྟ་སྟངས་', 'gaze'), ('ལྟ་སྟངས་', 'way of looking'))
+    assert flagged(s, snapshot, 'ལྟ་སྟངས་ནི།', 'The gaze.') == ['ལྟ་སྟངས་']
+    assert [c['entry_id'] for c in s.policies.checks(snapshot, 'ལྟ་སྟངས་ནི།', 'Nothing.')] == [
+        'term-0',
+        'term-1',
+    ]
+
+
+def test_a_long_run_of_crossing_terms_falls_back_to_longest_first(library):
+    s, _, _, _ = library
+    syllables = [f'{chr(0x0F40 + i)}་' for i in range(16)]
+    snapshot = glossary_snapshot(
+        *((a + b, f'pair{i}') for i, (a, b) in enumerate(zip(syllables, syllables[1:], strict=False)))
+    )
+    source = ''.join(syllables)
+    assert flagged(s, snapshot, source, 'Nothing.') == [
+        a + b for a, b in zip(syllables[::2], syllables[1::2], strict=True)
+    ]
+    target = ' '.join(f'pair{i}' for i in range(0, 15, 2))
+    assert flagged(s, snapshot, source, target) == []

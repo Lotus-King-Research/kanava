@@ -106,6 +106,14 @@ Saving a glossary, guidelines, a shared-collection choice or Reference dictionar
 
 A change that no save starts a check for, such as a new built-in default, still leaves reviews made under earlier instructions. The edition says so once, in the Contents rail ("N passages reviewed under earlier instructions"), rather than on every passage; a passage says it only when its own glossary terms changed. **Review again** (`POST /api/editions/{id}/review-again`, with an `X-Operation-Id`) starts the same `policy_review` check a save does, follows Auto-review (`AUTO_REVIEW_OFF` when it is off), and queues nothing twice for a retried operation. The rule for when a review is current is unchanged. `GET /api/editions/{id}/reading-index?items=false` returns the counts, `reviewed_before` and `policy_changes` without the passages.
 
+### Glossary checks
+
+Beside the AI review, each passage gets Kanava's own glossary check. A mandatory entry whose term stands in the Tibetan raises a finding when neither its preferred nor an allowed rendering is in the English; a discouraged rendering that is present raises one too.
+
+An entry is checked where it governs an occurrence of its own. A whole expression governs its occurrence, so an entry found only inside a longer entry's term (སེམས་ inside རླུང་སེམས་) raises nothing there. Where two entries' terms cross without either containing the other (ཀྱེ་མ་ with རིག་པ་, against ཀྱེ་ with མ་རིག་པ་), the check takes the reading the English satisfies, and reports the leftmost longest reading when the English satisfies neither. Choosing between the readings is the review's work.
+
+Which entries apply to a passage, and so when its reviews are current, is unchanged: every entry whose term occurs.
+
 ## Corrections and Auto-fix
 
 - **Ask the translator to revise** (the passage inspector's foot; `POST /api/editions/{id}/segments/{n}/fix`, CLI `fix-passage`) queues one correction and a fresh review of the result.
