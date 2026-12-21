@@ -40,7 +40,18 @@ EDITOR_INSTRUCTIONS = (
 )
 
 
-def passage_finding(repo, db, head, review, policy_ref, terminology, issues):
+def kept_evidence(repo, db, ref):
+    try:
+        value = repo.document(db, ref)
+    except KanavaError:
+        return None
+    return value if isinstance(value, dict) and set(value) == set(EVIDENCE) else None
+
+
+def passage_finding(repo, db, head, review, policy_ref, terminology, issues, same_policy=None):
+    """A passage's sign-off evidence and the decision recorded on it, if that decision is still about this
+    evidence. `same_policy(ref)` says whether the policy a decision was made under still says the same to
+    this passage (Policies.currency)."""
     edition_id, segment_id = head["translation_edition_id"], head["segment_id"]
     findings = {
         "review_outcome": review["outcome"],
@@ -58,7 +69,18 @@ def passage_finding(repo, db, head, review, policy_ref, terminology, issues):
     }
     input_ref = digest(json_bytes(evidence))
     decision, _ = repo.setting(db, edition_id, f"signoff:{segment_id}", {})
-    current = decision if decision.get("input_ref") == input_ref else None
+    kept = decision.get("input_ref")
+    if kept and kept != input_ref and same_policy:
+        # A decision stands through a rewording of the guidelines, as the review it rests on does. Its own
+        # evidence stays the passage's evidence, so the decision's reference still names what it decided on.
+        earlier = kept_evidence(repo, db, kept)
+        if (
+            earlier
+            and digest(json_bytes({**earlier, "policy_snapshot_ref": policy_ref})) == input_ref
+            and same_policy(earlier["policy_snapshot_ref"])
+        ):
+            evidence, input_ref = earlier, kept
+    current = decision if kept == input_ref else None
     return {
         **evidence,
         "input_ref": input_ref,
@@ -137,6 +159,14 @@ class SignoffPreparation:
         self.w.audit(db, project_id, "signoff.resumed", {"cycle": cycle})
         return True
 
+    def _retain(self, db, item):
+        """Keeps a passage's evidence and the policy it names. Whether a decision still stands after the
+        guidelines are reworded is read from that policy (passage_finding)."""
+        retain_evidence(self.r, db, item)
+        policy = self.s.policies.effective(db, self.w.edition(db, item["translation_edition_id"]))
+        if digest(json_bytes(policy)) == item["policy_snapshot_ref"]:
+            self.r.artifact(db, policy)
+
     def _report(self, db, project_id):
         from .translation_workflow import status
 
@@ -180,7 +210,7 @@ class SignoffPreparation:
                     :BATCH_SIZE
                 ]
                 for item in batch:
-                    retain_evidence(self.r, db, item)
+                    self._retain(db, item)
                 inputs = [item["input_ref"] for item in batch]
                 job_id = identity("signoff_job_")
                 payload = {
@@ -313,7 +343,7 @@ class SignoffPreparation:
                 fail("VALIDATION_FAILED", "Explain the decision for each passage.")
             edition_id, segment_id = item["translation_edition_id"], item["segment_id"]
             key = f"signoff:{segment_id}"
-            retain_evidence(self.r, db, item)
+            self._retain(db, item)
             _, version = self.r.setting(db, edition_id, key)
             record = {
                 "input_ref": decision.input_ref,
