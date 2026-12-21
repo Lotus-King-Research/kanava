@@ -61,8 +61,10 @@ One persistent queue per project, run by the pipeline worker:
 | Word tokenization | Botok, offline. Word boundaries can be corrected by hand later. | none |
 | Translation and word alignment | Every edition of a passage at once, each English word linked to its Tibetan (unless [word matching](#word-matching) is off). | `translation` |
 | Phonetics | BoPhono's Lotus King Translation (LKT) scheme, deterministic, from the current word snapshot, with project exceptions. Revisions keep their scheme and provenance; generating over a human-corrected passage makes a comparison candidate. | none |
-| Glossary and guideline checks | Check the accepted English against the applicable glossary and guidelines. | none |
+| Glossary checks | Flag a rendering the glossary discourages, and glossary entries that conflict, in the accepted English. | none |
 | AI review | Each accepted revision is reviewed under its current inputs. | `review` |
+
+Kanava does not check that a glossary entry's own rendering appears in the English. A search for one English form cannot tell a plural, an inflected form or an approved exception from a miss, so it raised more false findings than true ones. The translator and the AI review receive the entry and judge its use in the passage. To catch a rendering that must not be used, list it under the entry's discouraged renderings: every passage that still has it is flagged.
 
 A revision accepted by hand or by an agent queues its own attributed review. Saved text or word-boundary corrections schedule word-link proposals, which wait for an explicit decision; they never rewrite the saved words. Research requests and proposed word-link repairs share the queue and can run between translated passages.
 

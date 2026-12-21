@@ -129,11 +129,11 @@ def glossary_checks(monkeypatch, s, *codes):
     """Kanava's glossary checks of the passage, as named here."""
     checks = [
         {
-            'code': 'TERMINOLOGY_REVIEW',
+            'code': 'DISCOURAGED_RENDERING',
             'entry_id': f'term-{code}',
             'headword': code,
             'form': code,
-            'message': f"Preferred rendering '{code}' was not found; review context and inflection.",
+            'message': f"Discouraged rendering '{code}' occurs in the translation.",
         }
         for code in codes
     ]

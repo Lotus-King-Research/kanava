@@ -407,11 +407,13 @@ def test_final_edit_uses_review_and_policy_evidence_without_freezing_passages(ap
     (job,) = final_jobs(client, pid)
     assert job['state'] == 'completed'
     state = client.get(f'/api/editions/{eid}/segments/1').json()
-    assert state['terminology_findings'] and not state['ready']
+    assert not state['ready']
     (proposal,) = state['proposals']
     assert proposal['new_text'] == 'These Tibetan texts.'
-    if review_state == 'discouraged':
-        assert any(f['code'] == 'DISCOURAGED_RENDERING' for f in state['terminology_findings'])
+    # The plural of the entry's own rendering raises nothing; only a rendering it discourages does.
+    assert [f['code'] for f in state['terminology_findings']] == (
+        ['DISCOURAGED_RENDERING'] if review_state == 'discouraged' else []
+    )
     context = next(prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'final_edit')
     passage = context['passages'][0]
     assert passage['reviewed_policy_warnings'] == state['terminology_findings']
