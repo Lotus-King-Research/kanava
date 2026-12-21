@@ -17,6 +17,7 @@ from .contracts import (
     TextVersion,
     TokenSnapshot,
     TranslationEdition,
+    current_processing,
 )
 from .domain import Workspace
 from .errors import KanavaError, fail
@@ -214,7 +215,7 @@ class Projects:
         payload["automatic"] = automatic
         if paused and automatic:
             payload["pipeline_paused"] = True
-        processing = processing or project.processing
+        processing = processing or current_processing(project.processing)
         if processing is not None:
             payload["processing"] = processing.model_dump()
         if max_parallel_segments != 1:
