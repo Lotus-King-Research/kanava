@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .contracts import PhoneticEdit, PhoneticRevision, PhoneticUnit, SourceEdition
 from .domain import Workspace
-from .errors import fail
+from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, strict_text
 from .policies import governs, selection, supplies_entries
 from .storage import identity, now
@@ -102,6 +102,23 @@ def input_fingerprint(snapshot_ref, profile_ref, exceptions_ref):
     )
 
 
+def said(exceptions):
+    """What phonetic exceptions say, apart from the revision of the collection each one comes from. Saving a
+    collection again raises that number and changes nothing phonetics are made from."""
+
+    def plain(item):
+        return {key: value for key, value in item.items() if key != 'policy_revision'}
+
+    return {
+        **exceptions,
+        'entries': [plain(item) for item in exceptions['entries']],
+        'conflicts': [
+            {**conflict, 'entries': [plain(item) for item in conflict['entries']]}
+            for conflict in exceptions['conflicts']
+        ],
+    }
+
+
 @lru_cache(maxsize=1)
 def _lkt_converter() -> UnicodeToApi:
     return UnicodeToApi(schema=SCHEME, options={'unknownSyllableMarker': True})
@@ -176,6 +193,28 @@ class Phonetics:
         data, _ = self.r.setting(db, version_id, f'phonetic:{segment_id}', None)
         return self.r.load(db, data['record_id'], PhoneticRevision, 'phonetic_revision') if data else None
 
+    def made_from(self, db, revision, snapshot_ref, exceptions, exceptions_ref, same=None):
+        """Whether a phonetic revision was made from these word boundaries and exceptions, under its own
+        conventions. Exceptions that differ only in the revision of the collection that supplies them are the
+        same exceptions (`said`): saving a glossary or its guidelines again leaves phonetics as current as
+        they were. `same` remembers that comparison across the passages of one read."""
+
+        def fingerprint(ref):
+            return input_fingerprint(snapshot_ref, revision.profile_ref, ref)
+
+        if revision.input_fingerprint == fingerprint(exceptions_ref):
+            return True
+        if revision.input_fingerprint != fingerprint(revision.exceptions_ref):
+            return False
+        same = {} if same is None else same
+        if revision.exceptions_ref not in same:
+            try:
+                earlier = self.r.document(db, revision.exceptions_ref)
+            except KanavaError:
+                earlier = None
+            same[revision.exceptions_ref] = earlier is not None and said(earlier) == said(exceptions)
+        return same[revision.exceptions_ref]
+
     def generate(
         self, source_id: str, segment_id: int, *, text_version_id: str | None = None, guard=None
     ) -> PhoneticRevision:
@@ -195,7 +234,11 @@ class Phonetics:
             snapshot_ref = self.r.reference(db, snapshot.token_snapshot_id)
             fingerprint = input_fingerprint(snapshot_ref, self.w.phonetic_ref, exceptions_ref)
             current = self.current(db, segment.text_version_id, segment_id)
-            if current and current.input_fingerprint == fingerprint:
+            if (
+                current
+                and current.profile_ref == self.w.phonetic_ref
+                and self.made_from(db, current, snapshot_ref, exceptions, exceptions_ref)
+            ):
                 return current
             candidate_id = (
                 "phonetic_candidate_" + digest(f"{segment.text_version_id}:{segment_id}:{fingerprint}")[:32]
