@@ -163,3 +163,76 @@ test('reworded guidelines leave reviews as they are and start a review only when
   await expect(search).toBeHidden();
   await expect.poll(async () => (await reviews()).length).toBe(4);
 });
+
+test('large imported collections page every term and retain edits beyond the first page', async ({page}) => {
+  const {p, modal} = await open(page);
+  const raw =
+    'headword,preferred\n' + Array.from({length: 126}, (_, i) => `བོད་ ${i},Tibetan ${i}`).join('\n');
+  await page.getByLabel('Paste glossary data', {exact: true}).fill(raw);
+  await page.getByRole('button', {name: 'Inspect input', exact: true}).click();
+  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
+  await expect(modal).toContainText('126 entries to import');
+  await page.getByRole('button', {name: 'Accept import', exact: true}).click();
+  await expect(modal).toHaveCount(0);
+  await glossaryTerms(page);
+  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(50);
+  await page.getByRole('button', {name: 'Next terms', exact: true}).click();
+  await page.getByRole('button', {name: 'Next terms', exact: true}).click();
+  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(26);
+  await page.locator('.glossary-entry').last().locator('summary').click();
+  await page
+    .locator('.glossary-entry')
+    .last()
+    .getByLabel('Preferred translation', {exact: true})
+    .fill('Final retained term');
+  await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
+  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
+  await page.getByLabel('Filter terms', {exact: true}).fill('Final retained term');
+  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(1);
+  const policy = (await (await page.request.get('/api/policies')).json()).find(
+    (c: any) => c.scope_id === p.project.project_id
+  );
+  expect(policy.entries).toHaveLength(126);
+  expect(policy.entries[0].preferred).toBe('Tibetan 0');
+  expect(policy.entries[125].preferred).toBe('Final retained term');
+});
+
+test('a delayed replacement preview cannot accept the previous import snapshot', async ({page}) => {
+  const {p, modal} = await open(page);
+  await map(page, 'Tibetan,English\nབོད་,Tibetan');
+  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
+  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toBeEnabled();
+  const oldReport = await modal
+    .getByRole('link', {name: 'Download complete import report'})
+    .getAttribute('href');
+  let release!: () => void, observed!: () => void;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const started = new Promise<void>(resolve => {
+    observed = resolve;
+  });
+  await page.route('**/api/policy-imports/previews', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    observed();
+    await held;
+    await route.continue();
+  });
+  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
+  await started;
+  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toHaveCount(0);
+  await expect(modal).toContainText('Generating import preview');
+  release();
+  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toBeEnabled();
+  await expect(modal.getByRole('link', {name: 'Download complete import report'})).not.toHaveAttribute(
+    'href',
+    oldReport!
+  );
+  await modal.getByRole('button', {name: 'Accept import', exact: true}).click();
+  await expect(modal).toHaveCount(0);
+  const collections = await (await page.request.get('/api/policies')).json();
+  const own = collections.filter((policy: any) => policy.scope_id === p.project.project_id);
+  expect(own).toHaveLength(1);
+  expect(own[0].entries).toHaveLength(1);
+  expect(own[0].revision).toBe(1);
+});
