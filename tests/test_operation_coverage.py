@@ -243,6 +243,10 @@ HUMAN_CALLERS = {
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/ready'): 'passage_ready.ts:once',
     (
         'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/review',
+    ): 'workbench_inspector.ts:requestReview',
+    (
+        'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}',
     ): 'workbench_inspector.ts:restoreRevision',
     (
@@ -452,6 +456,7 @@ AGENT_OPERATIONS = {
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions'): 'use-memory-suggestion',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/options'): 'take-option',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/ready'): 'reopen-passage',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/review'): 'review-passage',
     ('POST', '/api/jobs/{job_id}/control'): 'control',
     ('POST', '/api/projects/policy-setup'): 'prepare',
     ('POST', '/api/projects/{project_id}/concordance/records'): 'concordance-register-records',

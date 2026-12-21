@@ -957,7 +957,11 @@ def _parser():
     fix.add_argument("--review-event-id", required=True)
     fix.add_argument("--expected-revision", type=int, required=True)
     fix.add_argument("--expected-draft-sequence", type=int, required=True)
-    for command in (passage, alignments, commit, reopen, save_draft, fix):
+    review_passage = commands.add_parser(
+        "review-passage", help="Ask for an AI review of a passage's accepted translation."
+    )
+    review_passage.add_argument("--operation-id", required=True)
+    for command in (passage, alignments, commit, reopen, save_draft, fix, review_passage):
         command.add_argument("edition_id")
         command.add_argument("segment_id", type=int)
     proposals = commands.add_parser(
@@ -1078,6 +1082,7 @@ def _parser():
         reopen,
         save_draft,
         fix,
+        review_passage,
         phonetics,
         export,
         reader,
@@ -1688,6 +1693,13 @@ def _execute(client, args):
                 "expected_revision": args.expected_revision,
                 "expected_draft_sequence": args.expected_draft_sequence,
             },
+        )
+    if args.command == "review-passage":
+        return api_request(
+            client,
+            "POST",
+            f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/review",
+            operation_id=args.operation_id,
         )
     if args.command == "alignments":
         return api_request(

@@ -104,9 +104,7 @@ test('changed mapping invalidates its preview and a changed library rejects stal
   await expect(modal).toHaveCount(0);
 });
 
-test('new instructions queue review and label earlier reviews and suggestions without changing text', async ({
-  page
-}) => {
+test('new instructions label earlier reviews and start no review until one is asked for', async ({page}) => {
   const {p, modal} = await open(page);
   await modal.getByRole('button', {name: 'Close', exact: true}).click();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
@@ -118,17 +116,20 @@ test('new instructions queue review and label earlier reviews and suggestions wi
     .fill('Use short, direct sentences.');
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
-  const jobs = await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json();
-  expect(jobs.filter((job: any) => job.kind === 'review')).toHaveLength(4);
+  const reviews = async () =>
+    (await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json()).filter(
+      (job: any) => job.kind === 'review'
+    );
+  // Guideline text starts no review of its own: it would review every passage of every project that uses it.
+  expect(await reviews()).toHaveLength(0);
   // Back in the text: a guidelines change is the same for every passage, so the edition says it once, in Contents, with
   // the way to review again; the passage's Review tab adds nothing, and its History keeps the record (weak spots T6).
   await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
   const earlier = page.locator('.outline-rail .rail-earlier-text');
   await expect(earlier).toHaveText(/^\d+ passages? reviewed under earlier instructions$/);
   await expect(earlier).toHaveAttribute('data-tooltip', 'Reviewed before the guidelines changed.');
-  await expect(
-    page.locator('.outline-rail').getByRole('button', {name: 'Review again', exact: true})
-  ).toBeAttached();
+  const again = page.locator('.outline-rail').getByRole('button', {name: 'Review again', exact: true});
+  await expect(again).toBeAttached();
   await page.locator('[data-segment="1"]').hover();
   await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await page.getByRole('tab', {name: /^Review/}).click();
@@ -146,6 +147,16 @@ test('new instructions queue review and label earlier reviews and suggestions wi
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.ready).toBe(false);
   expect(state.draft).toBeNull();
+  // The passage asks for its own review under the new instructions, and the edition for the rest.
+  await page.getByRole('tab', {name: /^Review/}).click();
+  const ask = page
+    .locator('#passage-inspector .inspector-footer')
+    .getByRole('button', {name: 'Ask for a review', exact: true});
+  await ask.click();
+  await expect(ask).toHaveCount(0);
+  expect((await reviews()).map((job: any) => job.state)).toEqual(['queued']);
+  await again.evaluate((node: HTMLElement) => node.click());
+  await expect.poll(async () => (await reviews()).length).toBe(4);
 });
 
 test('large imported collections page every term and retain edits beyond the first page', async ({page}) => {

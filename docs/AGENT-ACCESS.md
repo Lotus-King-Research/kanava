@@ -156,6 +156,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Passages and alignment | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `word-draft-save`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `alignment-prepare`, `alignment-decide`, `memory-reuse` |
 | Reopen a passage | `reopen-passage EDITION PASSAGE --revision N --operation-id ID` |
 | Review again under current instructions | `review-again EDITION --operation-id ID` |
+| Ask for a review of one passage | `review-passage EDITION PASSAGE --operation-id ID` |
 | Post a note or reply | `note-post PROJECT --input FILE` (`ThreadPost`, with `parent_id` for a reply) |
 | Edit, assign or close a note | `note-update PROJECT NOTE --input FILE` (`ThreadUpdate`) |
 | Retry Translator work on a note | `note-retry PROJECT NOTE --input FILE` (`ThreadRetry`) |
