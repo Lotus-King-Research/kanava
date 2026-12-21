@@ -1,0 +1,89 @@
+/* Options, the passage inspector's first tab (passage_options.ts): the wordings offered for a passage as cards to
+   choose between, made as the Golden Edition's readings are. A wording is prose, set as the conversation sets it; the
+   words it changes are marked as the readings mark theirs. Resting on a card shows it in the passage, its changed
+   words marked there too, and unfolds after a moment why it is offered. */
+@layer features {
+  .passage-options { display: flex; flex-direction: column; gap: var(--space-2); min-inline-size: 0; }
+  .passage-options[aria-busy=true] .option-card { cursor: progress; }
+  .option-list { display: grid; gap: var(--space-2); min-inline-size: 0; }
+  .option-card {
+    display: grid;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-container);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: border-color var(--motion-fast) var(--motion-curve), background-color var(--motion-fast) var(--motion-curve);
+  }
+  .option-card:hover { border-color: var(--border); background: var(--raised); }
+  .option-card[data-chosen=true],
+  .option-card[data-chosen=true]:hover { border-color: var(--accent-text); background: var(--selected); }
+  .option-card[data-by=draft] { cursor: default; }
+  .option-card:has(.option-choice:focus-visible) { outline: var(--focus-ring) solid var(--accent-text); outline-offset: var(--focus-offset); }
+  .option-choice {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+    inline-size: 100%;
+    min-block-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: start;
+    white-space: normal;
+    cursor: inherit;
+  }
+  .option-choice:hover, .option-choice:active { background: transparent; }
+  .option-choice:focus-visible { outline: none; }
+  /* The choice's own mark: a ring, filled when the passage reads this way. */
+  .option-choice::after {
+    content: '';
+    flex: none;
+    inline-size: var(--space-4);
+    block-size: var(--space-4);
+    margin-block-start: var(--space-1);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    transition: border-color var(--motion-fast) var(--motion-curve);
+  }
+  .option-choice[aria-checked=true]::after {
+    border-color: var(--accent-text);
+    background: radial-gradient(circle closest-side, var(--accent-text) 50%, transparent 58%);
+  }
+  .option-text { min-inline-size: 0; font: var(--note-size) / var(--leading-prose) var(--font-prose); white-space: pre-wrap; }
+  /* The words a wording changes from the passage as it stands, marked as the readings mark theirs. */
+  .option-differs, .option-preview-changed { background: linear-gradient(var(--accent-text), var(--accent-text)) 0 92% / 100% var(--indicator) no-repeat; }
+  .option-sources { display: grid; gap: var(--space-1); color: var(--muted); font-size: var(--text-sm); }
+  .option-card[data-by=translator] .option-source, .option-card[data-by=reviewer] .option-source, .option-card[data-by=you] .option-source { color: var(--ink); }
+  .option-more {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition: grid-template-rows var(--motion-slow) var(--motion-curve), opacity var(--motion-slow) var(--motion-curve), visibility var(--motion-slow) var(--motion-curve);
+  }
+  .option-card:is(:hover, :focus-within) .option-more {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition-delay: var(--reveal-delay);
+  }
+  /* Once open it stays open while the pointer is over the list (passage_options.ts). */
+  .option-card[data-unfolded=true] .option-more { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+  .option-reasons { display: grid; gap: var(--space-1); min-block-size: 0; margin: 0; padding: 0; overflow: hidden; list-style: none; }
+  .option-reason { font: italic var(--text-sm) / var(--leading-ui) var(--font-prose); }
+  @media (hover: none) {
+    .option-more { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+  }
+  /* A wording shown in the passage while its option is pointed at: the passage stays as it is, out of sight under it,
+     so its caret, draft and undo are untouched. */
+  .target-wrap[data-previewing=true] { position: relative; }
+  .target-wrap[data-previewing=true] > .target-text.editable { position: absolute; opacity: 0; pointer-events: none; }
+}

@@ -152,7 +152,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Hosted account | `library-select --input FILE` (`{"name":"RESTORED_LIBRARY"}`), `agent-credential-list`, `agent-credential-revoke CREDENTIAL`, `agent-token-revoke` |
 | Source editions | `source-edition-derive`, `source-edition-rename`, `source-draft-open`, `source-draft-save`, `source-draft-window`, `source-draft-position-save`, `source-draft-finish`, `source-draft-abandon` |
 | Read and Translate | `reading-window`, `reading-position-save`, `editing-window`, `editing-position-save` |
-| Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
+| Change work | `fix-passage`, `accept-proposals`, `take-option`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
 | Passages and alignment | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `word-draft-save`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `alignment-prepare`, `alignment-decide`, `memory-reuse` |
 | Reopen a passage | `reopen-passage EDITION PASSAGE --revision N --operation-id ID` |
 | Review again under current instructions | `review-again EDITION --operation-id ID` |
@@ -216,7 +216,7 @@ Reuse the operation ID if the request times out. The same saved publication uses
 To act on a review finding:
 
 1. `passage EDITION SEGMENT` shows the accepted revision, the draft, the current review and its proposals.
-2. `accept-proposals PROPOSAL_ID … --operation-id ID` applies only the chosen suggestions to the draft and queues word alignment when needed. When no proposal fits, `save-draft EDITION SEGMENT --input draft.json` writes a native `DraftSave` (`client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended alignment, marks, source snapshot and provenance). Stale writes fail instead of refreshing the base.
+2. `accept-proposals PROPOSAL_ID … --operation-id ID` applies only the chosen suggestions to the draft and queues word alignment when needed. `take-option EDITION SEGMENT OPTION_ID --operation-id ID --expected-sequence N --expected-parent-revision N` makes one of the passage's offered wordings (`passage` lists them under `options`) the draft, and `accepted` in place of the option ID takes the accepted wording back ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#options)). When no proposal or option fits, `save-draft EDITION SEGMENT --input draft.json` writes a native `DraftSave` (`client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended alignment, marks, source snapshot and provenance). Stale writes fail instead of refreshing the base.
 3. `alignments EDITION SEGMENT` lists the mapping proposals; `accept-alignment REQUEST_ID --operation-id ID` accepts a suitable one.
 4. `commit EDITION SEGMENT --operation-id ID --expected-sequence N --expected-parent-revision N --reason TEXT` accepts the draft and queues a fresh AI review.
 

@@ -217,12 +217,30 @@ class TranslationRequest(ArtifactModel):
     policy_snapshot_ref: Hash
 
 
+class TranslationOption(Model):
+    """Another complete wording of the passage that the translator offers, and the doubts (translation_issues,
+    by index) it answers another way."""
+
+    text: Annotated[str, Field(min_length=1)]
+    issues: list[Offset]
+
+
 class TranslationOutput(Model):
     translation_edition_id: Identity
     target_language: Language
     target_text: Annotated[str, Field(min_length=1)]
     alignment: list[ProposedAlignment]
     translation_issues: list[TranslationIssue]
+    # Required of the model, so its strict response schema lists it; a response retained before options
+    # existed has none.
+    options: list[TranslationOption]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retained_without_options(cls, value):
+        if isinstance(value, dict) and "options" not in value:
+            return {**value, "options": []}
+        return value
 
 
 class TranslationResponse(Model):
@@ -268,6 +286,11 @@ class PairRevision(ArtifactModel):
     policy_snapshot_ref: Hash
     validation_record_id: Identity
     created_at: str
+    # The other wordings the translator offered for this revision (passage_options.py); a revision without
+    # any keeps the form it always had.
+    translation_options: list[TranslationOption] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class Mark(Model):
@@ -1087,6 +1110,18 @@ class ProcessInput(Model):
 class MemoryReuse(Model):
     operation_id: Identity
     record_id: Identity
+    client_id: Identity
+    expected_sequence: Offset
+    expected_parent_revision: Offset
+
+
+class OptionChoice(Model):
+    """Take one of the wordings the agents offer for a passage's accepted wording (passage_options.py) as its
+    working draft, or the accepted wording back (option_id null). The guards are the draft and revision the
+    options were read with, so newer work is never replaced."""
+
+    operation_id: Identity
+    option_id: Identity | None
     client_id: Identity
     expected_sequence: Offset
     expected_parent_revision: Offset

@@ -78,6 +78,9 @@ class TranslationVersions:
                 proposals = [self.r.load(db, p) for p in provenance.get('proposal_ids', [])]
                 if proposals and all(p.get('request_id') for p in proposals):
                     return 'translator'
+                # A wording the translator offered among a passage's options is the translator's own.
+                if provenance.get('kind') == 'option_choice' and provenance.get('by') == 'translator':
+                    return 'translator'
             if provenance.get('actor') == 'translator-ai':
                 return 'translator'
         if origin == 'accepted_suggestion':

@@ -1018,6 +1018,29 @@ def _parser():
         required=True,
         help="Exact accepted revision inspected by the caller (0 if absent).",
     )
+    option = commands.add_parser(
+        "take-option",
+        help=(
+            "Make one of a passage's offered wordings (its options) the working draft, or the accepted "
+            "wording again (no human Ready)."
+        ),
+    )
+    option.add_argument("edition_id")
+    option.add_argument("segment_id", type=int)
+    option.add_argument(
+        "option_id",
+        help="An option_id from the passage's options, or 'accepted' for the accepted wording as it stands.",
+    )
+    option.add_argument("--operation-id", required=True)
+    option.add_argument(
+        "--expected-sequence", type=int, required=True, help="Exact draft sequence inspected by the caller."
+    )
+    option.add_argument(
+        "--expected-parent-revision",
+        type=int,
+        required=True,
+        help="Exact accepted revision the options were read for.",
+    )
     export = commands.add_parser(
         "export", help="Render and download a publication through the native task queue."
     )
@@ -1635,6 +1658,20 @@ def _execute(client, args):
             json={
                 "operation_id": args.operation_id,
                 "record_id": args.record_id,
+                "client_id": "agent-cli",
+                "expected_sequence": args.expected_sequence,
+                "expected_parent_revision": args.expected_parent_revision,
+            },
+        )
+    if args.command == "take-option":
+        return api_request(
+            client,
+            "POST",
+            f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/options",
+            operation_id=args.operation_id,
+            json={
+                "operation_id": args.operation_id,
+                "option_id": None if args.option_id == "accepted" else args.option_id,
                 "client_id": "agent-cli",
                 "expected_sequence": args.expected_sequence,
                 "expected_parent_revision": args.expected_parent_revision,

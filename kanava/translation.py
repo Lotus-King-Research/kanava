@@ -28,6 +28,7 @@ from .integrity import (
     validate_alignment,
     validate_tokens,
 )
+from .passage_options import offered
 from .policies import Policies
 from .storage import editor_actor, identity, now
 
@@ -56,6 +57,14 @@ TRANSLATION_INSTRUCTIONS = (
     "preserve those relationships even when the full glossary headword is inflected or absent. Proposed "
     "alternatives are not approved equivalents;\n"
     "keep any guideline-permitted provisional usage explicit in translation_issues.\n"
+    "Where another defensible reading or rendering would answer a translation_issues doubt, offer it in "
+    "options: the complete\n"
+    "passage as it would then read, worded exactly as target_text except where that doubt leads it to "
+    "differ, with issues\n"
+    "listing the zero-based indexes of the translation_issues it answers. Offer each wording once and never "
+    "target_text itself\n"
+    "or a merely restyled copy. Options need no alignment. Return options=[] when no doubt has a real "
+    "alternative.\n"
     "Every non-whitespace source/target token occurrence needs exactly one alignment group. Use many-to-many "
     "lexical groups.\n"
     "target_grammar owns target-only grammatical words: source_token_ids=[], nonempty target_spans, and an "
@@ -623,6 +632,9 @@ class Translations:
                             policy_snapshot_ref=target.edition_policy_ref,
                             validation_record_id=validation.validation_record_id,
                             created_at=now(),
+                            translation_options=offered(
+                                output.options, output.target_text, len(output.translation_issues)
+                            ),
                         )
                         self.append_pair(db, pair)
                         if retain_unaligned:

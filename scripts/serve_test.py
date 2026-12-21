@@ -18,8 +18,11 @@ from kanava.contracts import (
 from kanava.storage import identity, now
 
 
-def translate(services, project, version_id, segment_id, words, text, operation_id, provenance, issues=()):
-    """Commit a fixture translation of one passage, aligned as a single lexical group."""
+def translate(
+    services, project, version_id, segment_id, words, text, operation_id, provenance, issues=(), options=()
+):
+    """Commit a fixture translation of one passage, aligned as a single lexical group, with the other wordings
+    (`options`, each a text and the indexes of the `issues` it answers) the translator offers."""
     r = services.workspace.repo
     services.projects.tokenize(version_id, segment_id, words, provenance)
     request = services.translations.prepare(
@@ -44,6 +47,7 @@ def translate(services, project, version_id, segment_id, words, text, operation_
                     "target_language": e.target_language,
                     "target_text": text,
                     "translation_issues": [{**issue, "source_token_ids": ids[:1]} for issue in issues],
+                    "options": [{"text": wording, "issues": list(answers)} for wording, answers in options],
                     "alignment": [
                         {
                             "source_token_ids": ids,
@@ -170,6 +174,32 @@ def review_fixture(services, edition_id, segment_id, outcome='changes_requested'
     )
 
 
+# The reviewer's findings on "Tibetan text." for the options fixture.
+OPTION_FINDINGS = [
+    {
+        'code': 'word_choice',
+        'note': 'The passage names the writing itself.',
+        'source_token_ids': [1],
+        'target_spans': [{'start': 8, 'end': 12}],
+        'suggestion': 'writing',
+    },
+    {
+        'code': 'terminology',
+        'note': 'Script is the established word here.',
+        'source_token_ids': [1],
+        'target_spans': [{'start': 8, 'end': 12}],
+        'suggestion': 'script',
+    },
+    {
+        'code': 'register',
+        'note': 'The first word is right as it stands.',
+        'source_token_ids': [1],
+        'target_spans': [{'start': 0, 'end': 7}],
+        'suggestion': 'Tibetan',
+    },
+]
+
+
 PEOPLE = {'person-first': 'first', 'person-second': 'second'}
 AGENTS = {'grant-first': {'account_id': 'person-first', 'label': 'Research agent'}}
 
@@ -203,7 +233,18 @@ def as_person(app):
     return routed
 
 
-def seed(services, title="Typography and editing fixture", operation_id="fixture-import", uncertainty=False):
+# The other wordings the translator offers for the first passage when the fixture has options: one for each
+# doubt, and one that answers both.
+TRANSLATOR_OPTIONS = [('Tibetan script.', [0]), ('The Tibetan letters.', [0, 1])]
+
+
+def seed(
+    services,
+    title="Typography and editing fixture",
+    operation_id="fixture-import",
+    uncertainty=False,
+    options=False,
+):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
     project = services.projects.create(
@@ -247,10 +288,21 @@ def seed(services, title="Typography and editing fixture", operation_id="fixture
                 {
                     "code": "ambiguous_reading",
                     "note": "Retained source uncertainty from the initial translation fixture.",
-                }
+                },
+                *(
+                    [
+                        {
+                            "code": "other_uncertainty",
+                            "note": "Whether the word names the script or the language.",
+                        }
+                    ]
+                    if options
+                    else []
+                ),
             ]
-            if uncertainty and segment_id == 1
+            if (uncertainty or options) and segment_id == 1
             else (),
+            TRANSLATOR_OPTIONS if options and segment_id == 1 else (),
         )
     return project
 
@@ -544,6 +596,16 @@ if __name__ == '__main__':
                 identity('uncertainty-fixture_'),
                 uncertainty=True,
             )
+
+        @app.post('/__test/options/project')
+        def create_options_fixture():
+            # The first passage offers the translator's two other wordings and the reviewer's: one new, one
+            # the translator already offers (not added again), one the words as they stand (not added).
+            s = app.state.services
+            p = seed(s, identity('Options fixture '), identity('options-fixture_'), options=True)
+            for edition in p['editions']:
+                review_fixture(s, edition['translation_edition_id'], 1, findings=OPTION_FINDINGS)
+            return p
 
         @app.post('/__test/source/project')
         def create_source_fixture():

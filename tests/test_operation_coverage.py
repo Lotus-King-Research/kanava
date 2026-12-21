@@ -234,6 +234,10 @@ HUMAN_CALLERS = {
     ): 'workbench_inspector.ts:useMemorySuggestion',
     (
         'POST',
+        '/api/editions/{edition_id}/segments/{segment_id}/options',
+    ): 'passage_options.ts:takeOption',
+    (
+        'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}',
     ): 'passage_conversation.ts:decidePoint',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/ready'): 'passage_ready.ts:once',
@@ -446,6 +450,7 @@ AGENT_OPERATIONS = {
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/commit'): 'commit',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'fix-passage',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions'): 'use-memory-suggestion',
+    ('POST', '/api/editions/{edition_id}/segments/{segment_id}/options'): 'take-option',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/ready'): 'reopen-passage',
     ('POST', '/api/jobs/{job_id}/control'): 'control',
     ('POST', '/api/projects/policy-setup'): 'prepare',
