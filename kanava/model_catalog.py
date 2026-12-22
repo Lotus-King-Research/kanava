@@ -32,9 +32,10 @@ ROLES = {
     "review": "Review",
     "final_edit": "Final edit",
     "annotation": "Note replies",
-    "alignment": "Word alignment",
     "research": "Research",
 }
+# Roles that no longer exist. A stored catalogue, or a Settings window opened earlier, may still assign them.
+RETIRED_ROLES = {"alignment"}
 
 
 class Choice(Model):
@@ -56,6 +57,14 @@ class Assignments(Model):
     slots: dict[Slot, str]
     roles: dict[str, Slot]
     custom: list[Choice] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def without_retired(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("roles"), dict):
+            roles = {role: slot for role, slot in data["roles"].items() if role not in RETIRED_ROLES}
+            return {**data, "roles": roles}
+        return data
 
     @model_validator(mode="after")
     def complete(self):

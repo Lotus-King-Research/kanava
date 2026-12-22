@@ -26,7 +26,6 @@ def notes_workflow(tmp_path):
                 json={
                     'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
                     'title': 'Editorial review fixture',
-                    'word_matching': True,
                 },
             )
         assert response.status_code == 200
@@ -200,7 +199,6 @@ def test_review_notes_exclude_other_scopes_and_disclose_unresolved_anchors(notes
             expected_sequence=0,
             expected_parent_revision=1,
             text='Written text.',
-            alignment=head['alignment'],
         ),
     )
     head = services.editor.commit(

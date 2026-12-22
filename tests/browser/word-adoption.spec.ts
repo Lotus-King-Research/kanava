@@ -3,7 +3,7 @@ import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'word-adoption-fixture'};
 const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
 async function open(page: Page) {
-  const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
@@ -32,11 +32,11 @@ async function correct(page: Page, eid: string, boundaries = [2, 4, 5, 8]) {
   expect(response.ok()).toBeTruthy();
   return response.json();
 }
-const alignment = (page: Page) =>
-  page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true});
-const openAlignment = async (page: Page) => {
+const words = (page: Page) =>
+  page.locator('[data-segment="1"]').getByRole('button', {name: 'Words', exact: true});
+const openWords = async (page: Page) => {
   await page.locator('[data-segment="1"]').hover();
-  await alignment(page).click();
+  await words(page).click();
 };
 
 test('compare and adopt another edition’s grouping, then undo without changing text or history', async ({
@@ -45,7 +45,7 @@ test('compare and adopt another edition’s grouping, then undo without changing
   const {eid, other} = await open(page);
   const before = await state(page, eid);
   const changed = await correct(page, other);
-  await openAlignment(page);
+  await openWords(page);
   await page.getByText('Compare word groupings', {exact: true}).click();
   await expect(page.locator('.word-grouping')).toHaveCount(2);
   for (const line of await page.locator('.word-grouping').all())
@@ -55,19 +55,20 @@ test('compare and adopt another edition’s grouping, then undo without changing
   await expect(page.locator('.word-adoption')).toHaveCount(0);
   const after = await state(page, eid);
   expect(after.head).toEqual(before.head);
+  // The wording stays as it is, on the adopted grouping, as a draft to accept.
   expect(after.draft.text).toBe(before.head.target_text);
-  expect(after.draft.alignment).toBeNull();
+  expect(after.accept_on_ready).toBe(true);
   expect(after.source_tokens).toEqual(changed.source_tokens);
-  await expect(page.locator('.mapping-proposals').getByText('queued', {exact: true})).toBeVisible();
+  await expect(page.getByText('Word grouping adopted.', {exact: true})).toBeVisible();
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.press(`${ctrl}+z`);
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity', 'saved');
   const undone = await state(page, eid);
   expect(undone.source_tokens).toEqual(before.source_tokens);
-  expect(undone.draft.alignment).toEqual(before.head.alignment);
+  expect(undone.draft.text).toBe(before.head.target_text);
   expect(undone.head).toEqual(before.head);
   await page.reload();
-  await openAlignment(page);
+  await openWords(page);
   await expect(page.locator('.word-adoption')).toBeVisible();
 });
 
@@ -75,19 +76,19 @@ test('a changed preferred grouping rejects the displayed comparison', async ({pa
   const {eid, other} = await open(page);
   const before = await state(page, eid);
   await correct(page, other);
-  await openAlignment(page);
+  await openWords(page);
   await correct(page, other, [1, 4, 5, 8]);
   await page.getByRole('button', {name: 'Adopt preferred grouping', exact: true}).click();
   await expect(
-    page.getByText('The preferred word grouping changed. Reopen Alignment to compare it again.', {
+    page.getByText('The preferred word grouping changed. Open Words to compare it again.', {
       exact: true
     })
   ).toBeVisible();
   const after = await state(page, eid);
   expect(after.head).toEqual(before.head);
   expect(after.draft).toBeNull();
-  if ((await alignment(page).getAttribute('aria-pressed')) === 'true') await openAlignment(page);
-  await openAlignment(page);
+  if ((await words(page).getAttribute('aria-pressed')) === 'true') await openWords(page);
+  await openWords(page);
   await page.getByRole('button', {name: 'Adopt preferred grouping', exact: true}).click();
   await expect(page.locator('.word-adoption')).toHaveCount(0);
   expect((await state(page, eid)).source_tokens.tokens[0].end).toBe(1);
@@ -96,7 +97,7 @@ test('a changed preferred grouping rejects the displayed comparison', async ({pa
 test('a delayed adoption response cannot overwrite the edition switched to', async ({page}) => {
   const {eid, other} = await open(page);
   await correct(page, other);
-  await openAlignment(page);
+  await openWords(page);
   let release!: () => void;
   const held = new Promise<void>(resolve => {
     release = resolve;
@@ -118,11 +119,7 @@ test('a delayed adoption response cannot overwrite the edition switched to', asy
   await target.fill('The other edition keeps its own words.');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity', 'saved');
   release();
-  await expect(
-    page.getByText('Word grouping adopted. Review the proposed alignment before saving a revision.', {
-      exact: true
-    })
-  ).toBeVisible();
+  await expect(page.getByText('Word grouping adopted.', {exact: true})).toBeVisible();
   await expect(target).toHaveText('The other edition keeps its own words.');
   expect((await state(page, eid)).draft.text).toBe('Tibetan text.');
 });

@@ -268,7 +268,6 @@ def place(services, project_id):
 
 # What the Library table lists under Activity & attention, each with its singular and plural reading.
 ATTENTION = (
-    ('alignment', '{unit} needs alignment', '{unit}s need alignment'),
     ('draft', 'unaccepted draft', 'unaccepted drafts'),
     ('untranslated', 'untranslated {unit}', 'untranslated {unit}s'),
     ('ai_findings', '{unit} with findings', '{unit}s with findings'),

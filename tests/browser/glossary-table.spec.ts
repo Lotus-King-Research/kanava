@@ -12,7 +12,7 @@ const columns = [
   'Status and open questions'
 ];
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json(),
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json(),
     id = crypto.randomUUID();
   const created = await page.request.put('/api/policies/' + id, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},

@@ -2,7 +2,7 @@ import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
 const headers = {'X-Kanava-Client': 'versions-fixture'};
 async function setup(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   return p;

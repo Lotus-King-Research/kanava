@@ -66,7 +66,7 @@ from .segmentation import (
 )
 from .signoff import SignoffPreparation
 from .storage import identity, now
-from .translation import NAME_RULE, NO_WORD_LINKS, TRANSLATION_INSTRUCTIONS
+from .translation import NAME_RULE, TRANSLATION_INSTRUCTIONS
 
 GROUP_RULE = (
     "Set group_id on every {unit}: its translation group, the consecutive {unit}s that make up one sentence "
@@ -146,8 +146,7 @@ REVIEW_PROMPT = (
     "the required JSON.\n"
     "Check source meaning, unsupported additions, omissions, neighbouring-segment contamination, negation, "
     "qualifications, names/mantras,\n"
-    "ambiguous readings, transliteration, terminology and guidelines. Structural alignment is not proof of "
-    "semantic fidelity.\n"
+    "ambiguous readings, transliteration, terminology and guidelines.\n"
     "Check every name against this rule. " + NAME_RULE + "\n"
     "For a verse line within a longer sentence, check its capitalization, punctuation and grammatical role "
     "against the\n"
@@ -211,8 +210,6 @@ RETRYABLE = {
     'TARGET_MISMATCH',
     'RESPONSE_ENVELOPE_INVALID',
     'ALIGNMENT_REFERENCE_INVALID',
-    'ALIGNMENT_KIND_INVALID',
-    'ALIGNMENT_OWNERSHIP_INVALID',
     'EXECUTION_FAILED',
     'EXECUTION_TIMEOUT',
     'REVIEW_INPUT_TRUNCATED',
@@ -580,16 +577,13 @@ class Pipeline:
                         "TARGET_MISMATCH",
                         "Requested editions do not share this exact source edition/version.",
                     )
-            # Imported English is never retranslated; it is aligned and accepted as it stands.
+            # Imported English is never retranslated; it is accepted as it stands.
             kept = self.s.imported_acceptance.imported(db, request.edition_ids)
             editions = [eid for eid in request.edition_ids if eid not in kept]
             if not editions:
                 fail(
                     "IMPORTED_ENGLISH",
-                    (
-                        "Imported English is never retranslated. Use Align imported English in Processing to "
-                        "accept it unchanged."
-                    ),
+                    "Imported English is never retranslated. Accept it unchanged in Processing.",
                     409,
                 )
             result = {
@@ -637,10 +631,6 @@ class Pipeline:
         """
         if stage == 'auto_fix':
             return self.backfills.switched(db, project.project_id, stage, enabled)
-        if stage == 'word_matching':
-            return (
-                None  # Waiting automatic word-linking jobs finish without a model call (realignment.process).
-            )
         if stage in {'final_edit', 'prepare_signoff'}:
             if not enabled:
                 kind = 'final_edit' if stage == 'final_edit' else 'signoff'
@@ -934,7 +924,19 @@ class Pipeline:
             elif row['kind'] == 'research':
                 self.s.research.process(self, run, profile, preflight, payload)
             elif row['kind'] == 'alignment':
-                self.s.realignment.process(self, run, profile, preflight, payload)
+                if payload.get('imported_acceptance'):
+                    self.s.imported_acceptance.process(self, run, profile, preflight, payload)
+                else:
+                    # Queued while each word was linked: it ends here, with no model call.
+                    with self.r.transaction() as db:
+                        request_id = payload['alignment_request_id']
+                        item, version = self.r.entity(db, request_id, kind='alignment_request')
+                        if not item['result_ref']:
+                            item['state'] = 'superseded'
+                            self.r.put_entity(
+                                db, request_id, 'alignment_request', item, version, item['project_id']
+                            )
+                    self.update_run(run, state='completed', current_stage='word_matching_off')
             elif row['kind'] == 'passage_fix':
                 self.fixes.process(run, profile, preflight, payload)
             elif row['kind'] == 'review':
@@ -1492,7 +1494,7 @@ class Pipeline:
             ).fetchone()
             if row:
                 starts.append(self.r.load(db, row[0], PairRevision, 'pair_revision'))
-        content, tokens = {'target_text', 'alignment', 'translation_issues', 'source_sha256'}, None
+        content, tokens = {'target_text', 'translation_issues', 'source_sha256'}, None
         for current in starts:
             for _ in range(64):
                 if current.origin != 'memory_reuse':
@@ -1576,7 +1578,6 @@ class Pipeline:
                     'source_sha256',
                     'source_token_snapshot_id',
                     'target_text',
-                    'alignment',
                     'translation_issues',
                 }
                 if binding.model_dump(include=fields) != {k: original.get(k) for k in fields}:
@@ -1774,7 +1775,6 @@ class Pipeline:
         *,
         halted=None,
         initial_repair=None,
-        without_model=None,
     ):
         step = self.prepare_step(run, key, request_factory)
         with self.r.connection() as db:
@@ -1874,15 +1874,6 @@ class Pipeline:
                 else None
             )
         cancel = JobCancellation(self, run.job_id, halted)
-
-        def finish_locally():
-            if without_model is None or cancel.is_set():
-                return None
-            result = without_model(context)
-            if result is not None:
-                self.finish_step(step, result)
-            return result
-
         retained_error = None
         if candidate is not None and not cancel.is_set():
             try:
@@ -1909,8 +1900,6 @@ class Pipeline:
                     ),
                     None,
                 )
-        if (result := finish_locally()) is not None:
-            return result
         if quota_wait is not None:
             if cancel.is_set():
                 raise Interrupted()
@@ -1947,24 +1936,17 @@ class Pipeline:
             if cancel.is_set():
                 raise Interrupted()
             model_context = context
-            if step.operation in {'review', 'alignment', 'annotation'} and context.get('policy'):
+            if step.operation in {'review', 'annotation'} and context.get('policy'):
                 model_context = {**context, 'policy': self.s.policies.model_context(context['policy'])}
-            model_instructions = instructions
-            if step.operation == 'alignment':
-                model_context = self.s.realignment.model_context(model_context)
-                model_instructions += '\n' + self.s.realignment.TOKEN_TABLE_NOTE
-            prompt = {'instructions': model_instructions, 'request': request, 'context': model_context}
+            prompt = {'instructions': instructions, 'request': request, 'context': model_context}
             from .dictionary_access import execution_policy
 
             with self.r.connection() as db:
                 prompt['reference_dictionary_access'] = execution_policy(self.r, db, run.project_id, context)
-                links = step.operation != 'translation' or self.w.word_matching(db, run.project_id)
             prompt['instructions'] += (
                 '\nFollow reference_dictionary_access for this execution; it supersedes retained '
                 'dictionary permissions.'
             )
-            if not links:
-                prompt['instructions'] += '\n' + NO_WORD_LINKS
             if repair:
                 prompt['previous_attempt_diagnostics'] = repair
             with self.r.transaction() as db:
@@ -1977,8 +1959,6 @@ class Pipeline:
                     checked = None
                     if isinstance(selected, ExecutionProfile):
                         checked = preflight(selected) if callable(preflight) else preflight
-                    if (result := finish_locally()) is not None:
-                        return result
                     execution = self.cli.execute(
                         step.request_id,
                         step.operation,
@@ -2038,8 +2018,6 @@ class Pipeline:
                         and retry == profile.retry_limit
                     ):
                         queue_exhaustion(self.r, db, run, exc.code)
-                if (result := finish_locally()) is not None:
-                    return result
                 if (
                     step.operation == 'review'
                     and not is_batch
@@ -2519,7 +2497,6 @@ class Pipeline:
                                 execution.attempt_id,
                                 value,
                                 guard=guard,
-                                retain_unaligned=True,
                             ),
                             halted=halted,
                         )
@@ -2668,7 +2645,6 @@ class Pipeline:
                 reason=finding.note,
                 policy_snapshot_ref=policy_ref,
                 source_token_snapshot_id=pair.source_token_snapshot_id,
-                proposed_alignment=None,
                 created_at=execution.completed_at,
             )
             proposals.append(proposal)

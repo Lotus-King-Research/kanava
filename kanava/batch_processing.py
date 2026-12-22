@@ -11,7 +11,6 @@ from pydantic import SkipValidation, ValidationError, field_serializer
 
 from .backfill import POLICY
 from .contracts import (
-    AlignmentResponse,
     Diagnostic,
     ExecutionProfile,
     GeminiReviewProfile,
@@ -57,13 +56,7 @@ class CorrectionBatchResponse(PartialBatchResponse[TranslationResponse]):
         return BatchResponse[TranslationResponse].model_json_schema(*args, **kwargs)
 
 
-class AlignmentBatchResponse(PartialBatchResponse[AlignmentResponse]):
-    @classmethod
-    def model_json_schema(cls, *args, **kwargs):
-        return BatchResponse[AlignmentResponse].model_json_schema(*args, **kwargs)
-
-
-MEMBER_SCHEMAS = {'review': ReviewItem, 'alignment': AlignmentResponse}
+MEMBER_SCHEMAS = {'review': ReviewItem}
 
 
 def passage_of(binding, batch_context):
@@ -88,8 +81,6 @@ MEMBER_VALIDATION_ERRORS = {
     "RESPONSE_ENVELOPE_INVALID",
     "TARGET_MISMATCH",
     "ALIGNMENT_REFERENCE_INVALID",
-    "ALIGNMENT_KIND_INVALID",
-    "ALIGNMENT_OWNERSHIP_INVALID",
 }
 
 # A policy change or a switch-on check can still replace queued policy reviews. Keep them waiting
@@ -225,9 +216,8 @@ class BatchProcessing:
                 else:
                     context = self.r.document(db, request.context_ref)
                     identity_fields = {}
-                if operation in {"review", "alignment"}:
-                    context["policy"] = self.s.policies.model_context(context["policy"])
                 if operation == "review":
+                    context["policy"] = self.s.policies.model_context(context["policy"])
                     if queued_jobs and request.request_id in queued_jobs:
                         identity_fields["queued_job_id"] = queued_jobs[request.request_id]
                 contexts.append({"request_id": request.request_id, "context": context, **identity_fields})
@@ -405,7 +395,7 @@ class BatchProcessing:
                 db.execute("SAVEPOINT batch_member")
                 try:
                     ref = self.r.record(db, child.attempt_id, "execution", child)
-                    if operation in {"translation", "alignment"}:
+                    if operation == "translation":
                         # The validated parent executed every member using the same profile.
                         member = self.r.load(db, member_id)
                         if member["execution_profile_ref"] != child.execution_profile_ref:
@@ -422,18 +412,7 @@ class BatchProcessing:
                     if apply_member:
                         apply_member(db, result, child)
                     elif operation == 'translation':
-                        committed = self.s.translations.commit(
-                            member_id, child.attempt_id, result, db=db, retain_unaligned=True
-                        )
-                        if error := committed.get("alignment_error"):
-                            failure = failure or KanavaError(
-                                error["code"],
-                                f"Batch item {member_id} (passage {binding['target_segment_id']}): "
-                                f"{error['message']}",
-                                diagnostics=[
-                                    Diagnostic.model_validate(item) for item in error["diagnostics"]
-                                ],
-                            )
+                        self.s.translations.commit(member_id, child.attempt_id, result, db=db)
                     else:
                         request = self.r.load(db, member_id, ModelRequest, "model_request")
                         context = self.r.document(db, request.context_ref)

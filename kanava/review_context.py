@@ -38,10 +38,14 @@ class ReviewContext:
             segment_id,
             neighbor_radius=retained['scope']['neighbor_radius'],
             legacy_formatting=legacy_formatting,
+            # A context captured while each word was linked holds every passage's links.
+            word_links=any(item['kind'] == 'alignment' for item in retained['items']),
         )
         return digest(json_bytes(current)) == context_ref
 
-    def build_in(self, db, edition, segment_id, *, neighbor_radius=1, legacy_formatting=False):
+    def build_in(
+        self, db, edition, segment_id, *, neighbor_radius=1, legacy_formatting=False, word_links=False
+    ):
         """Return the complete item inventory for an explicitly bounded source window.
 
         Notes and resources are not silently capped: callers paginate the immutable
@@ -261,28 +265,31 @@ class ReviewContext:
                     relation=relation,
                     snapshot_ref=self.r.reference(db, snapshot.token_snapshot_id),
                 )
-            alignment = current.get('alignment') if current else None
-            alignment_valid = bool(alignment is not None and (not draft or draft.get('alignment_valid')))
-            add(
-                'alignment_' + str(sid),
-                'alignment',
-                {
-                    'segment_id': sid,
-                    'state': 'available'
-                    if alignment_valid
-                    else 'invalid'
-                    if alignment is not None
-                    else 'missing',
-                    'alignment': alignment,
-                    'alignment_valid': alignment_valid,
-                    'source_token_snapshot_id': snapshot_id,
-                    'current_record_ref': current_ref,
-                    'diagnostics': current.get('diagnostics', []) if current else [],
-                    'fine_alignment_verified': False,
-                },
-                relation=relation,
-                segment_id=sid,
-            )
+            if word_links:
+                # Rebuilt only to tell whether a context captured with word links still matches its passage
+                # (is_current_in): a new context holds none.
+                alignment = current.get('alignment') if current else None
+                alignment_valid = bool(alignment is not None and (not draft or draft.get('alignment_valid')))
+                add(
+                    'alignment_' + str(sid),
+                    'alignment',
+                    {
+                        'segment_id': sid,
+                        'state': 'available'
+                        if alignment_valid
+                        else 'invalid'
+                        if alignment is not None
+                        else 'missing',
+                        'alignment': alignment,
+                        'alignment_valid': alignment_valid,
+                        'source_token_snapshot_id': snapshot_id,
+                        'current_record_ref': current_ref,
+                        'diagnostics': current.get('diagnostics', []) if current else [],
+                        'fine_alignment_verified': False,
+                    },
+                    relation=relation,
+                    segment_id=sid,
+                )
             for note in self.s.annotations.evidence_notes(
                 db,
                 {

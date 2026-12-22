@@ -29,7 +29,6 @@ def test_writes_without_an_explicit_editor_keep_system_attribution(tmp_path):
     services = Services(tmp_path)
     project = seed(services)
     eid = project['editions'][0]['translation_edition_id']
-    head = services.editor.state(eid, 1)['head']
     draft = services.editor.save(
         eid,
         1,
@@ -39,7 +38,6 @@ def test_writes_without_an_explicit_editor_keep_system_attribution(tmp_path):
             expected_sequence=0,
             expected_parent_revision=1,
             text='Tibetan book.',
-            alignment=head['alignment'],
         ),
     )
     committed = services.editor.commit(
@@ -210,21 +208,14 @@ def test_background_ai_attribution_and_genuine_human_ready_are_preserved(tmp_pat
             ] == expected
 
 
-@pytest.mark.parametrize(
-    'client_id,actor,origin',
-    [('agent-cli', 'agent', 'accepted_suggestion'), ('browser-client', 'local-user', 'human')],
-)
-def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
-    tmp_path, client_id, actor, origin
-):
-    from test_realignment import MappingCli
-
+@pytest.mark.parametrize('client_id,actor', [('agent-cli', 'agent'), ('browser-client', 'local-user')])
+def test_proposal_commit_preserves_lineage_for_an_agent_and_a_person(tmp_path, client_id, actor):
     app = create_app(tmp_path, enable_workers=False)
     services, repo = app.state.services, app.state.services.workspace.repo
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
         response = client.post(
             '/api/projects',
-            json={'text': 'བོད་ ཡིག།', 'word_matching': True},
+            json={'text': 'བོད་ ཡིག།'},
             headers={'X-Operation-Id': 'correction-import'},
         )
         assert response.status_code == 200, response.text
@@ -245,7 +236,7 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
         )
         assert response.status_code == 200, response.text
         corrected = response.json()['draft']
-        assert corrected['origin'] == 'accepted_suggestion' and not corrected['alignment_valid']
+        assert corrected['origin'] == 'accepted_suggestion' and corrected['alignment'] == []
         versions = client.get(f'/api/editions/{eid}/segments/1/versions').raise_for_status().json()['items']
         assert versions[0]['author'] == 'translator'
         assert versions[0]['saved_by'] == ('agent' if actor == 'agent' else 'reviewer')
@@ -258,39 +249,18 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
             assert provenance['actor'] == actor and provenance['proposal_ids'] == [proposal['proposal_id']]
             assert repo.document(db, provenance['input_provenance_ref'])['actor'] == actor
         response = client.post(
-            f'/api/editions/{eid}/segments/1/alignment-proposals',
-            json={
-                'operation_id': 'align-correction',
-                'expected_sequence': corrected['sequence'],
-                'expected_parent_revision': 1,
-                'expected_source_snapshot_id': corrected['source_token_snapshot_id'],
-            },
-        )
-        assert response.status_code == 200, response.text
-        mapping = response.json()
-        services.pipeline.cli = MappingCli(services)
-        assert services.pipeline.run_next()
-        response = client.post(
-            f"/api/alignment-proposals/{mapping['request_id']}/decide",
-            json={'operation_id': 'accept-mapping', 'client_id': client_id, 'decision': 'accept'},
-        )
-        assert response.status_code == 200, response.text
-        mapped = response.json()['draft']
-        assert (
-            mapped['origin'] == origin and mapped['text'] == corrected['text'] and mapped['alignment_valid']
-        )
-        response = client.post(
             f'/api/editions/{eid}/segments/1/commit',
             json={
                 'operation_id': 'commit-correction',
-                'expected_sequence': mapped['sequence'],
+                'expected_sequence': corrected['sequence'],
                 'expected_parent_revision': 1,
-                'reason': 'Apply the reviewed correction with validated mapping.',
+                'reason': 'Apply the reviewed correction.',
             },
         )
         assert response.status_code == 200, response.text
         committed = response.json()['revision']
-        assert committed['revision'] == 2 and committed['origin'] == origin
+        assert committed['revision'] == 2 and committed['origin'] == 'accepted_suggestion'
+        assert committed['target_text'] == corrected['text'] and committed['alignment'] == []
         history = client.get(f'/api/editions/{eid}/segments/1/history').json()
         assert [(item['revision'], item['by']) for item in history] == [(2, taker), (1, 'ai')]
         if actor == 'agent':
@@ -302,23 +272,17 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
             change = repo.document(db, committed['change_record_ref'])
             lineage = repo.document(db, change['lineage_ref'])
             assert change['actor'] == actor and lineage['actor'] == actor
-            if actor == 'agent':
-                assert lineage['kind'] == 'suggestion_acceptance' and lineage['proposal_ids'] == [
-                    proposal['proposal_id']
-                ]
-                assert (committed['request_id'], committed['attempt_id']) == (
-                    proposal['request_id'],
-                    proposal['attempt_id'],
-                )
-                acceptance = repo.document(db, lineage['alignment_acceptance_ref'])
-            else:
-                assert committed['request_id'] is None and committed['attempt_id'] is None
-                acceptance = repo.document(db, lineage['input_provenance_ref'])
-            assert acceptance['kind'] == 'alignment_acceptance' and acceptance['actor'] == actor
-            assert acceptance['request_id'] == mapping['request_id']
-            assert repo.document(db, acceptance['result_ref'])['execution_ref']
+            # The wording is the reviewer's suggestion whoever took it: the revision names that review.
+            assert lineage['kind'] == 'suggestion_acceptance' and lineage['proposal_ids'] == [
+                proposal['proposal_id']
+            ]
+            assert (committed['request_id'], committed['attempt_id']) == (
+                proposal['request_id'],
+                proposal['attempt_id'],
+            )
             assert db.execute('SELECT count(*) FROM ready WHERE ready=1').fetchone()[0] == 0
-        for kind in ['draft.saved', 'proposal.accepted', 'alignment.accepted']:
+            assert db.execute("SELECT count(*) FROM jobs WHERE kind='alignment'").fetchone()[0] == 0
+        for kind in ['draft.saved', 'proposal.accepted']:
             assert events(repo, eid, kind)[-1]['actor'] == actor
         # An agent's committed correction queues a fresh attributed AI review; a person's queues none until
         # they ask for it. Neither is ever human approval.
@@ -343,11 +307,7 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(
 @pytest.mark.parametrize(
     'client_id,actor,origin', [('agent-cli', 'agent', 'agent'), ('browser-client', 'local-user', 'human')]
 )
-def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues(
-    tmp_path, client_id, actor, origin
-):
-    from test_realignment import MappingCli
-
+def test_arbitrary_draft_commit_retains_origin_guards_marks_and_issues(tmp_path, client_id, actor, origin):
     from kanava.contracts import TranslationIssue
 
     app = create_app(tmp_path, enable_workers=False)
@@ -369,7 +329,7 @@ def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
         response = client.post(
             '/api/projects',
-            json={'text': 'བོད་ ཡིག།', 'word_matching': True},
+            json={'text': 'བོད་ ཡིག།'},
             headers={'X-Operation-Id': 'draft-import'},
         )
         assert response.status_code == 200, response.text
@@ -390,7 +350,7 @@ def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues
         response = client.put(f'/api/editions/{eid}/segments/1/draft', json=body)
         assert response.status_code == 200, response.text
         draft = response.json()
-        assert draft['origin'] == origin and draft['marks'] == marks and not draft['alignment_valid']
+        assert draft['origin'] == origin and draft['marks'] == marks and draft['alignment'] == []
         # The caller's unchanged human-default payload must replay after effective origin attribution.
         replay = client.put(f'/api/editions/{eid}/segments/1/draft', json=body)
         assert replay.status_code == 200 and replay.json() == draft
@@ -401,29 +361,9 @@ def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues
         with repo.connection() as db:
             provenance = repo.document(db, draft['provenance_ref'])
             assert provenance['actor'] == actor and provenance['kind'] == origin + '_draft_edit'
-        response = client.post(
-            f'/api/editions/{eid}/segments/1/alignment-proposals',
-            json={
-                'operation_id': 'direct-map',
-                'expected_sequence': draft['sequence'],
-                'expected_parent_revision': 1,
-                'expected_source_snapshot_id': draft['source_token_snapshot_id'],
-            },
-        )
-        assert response.status_code == 200, response.text
-        request_id = response.json()['request_id']
-        services.pipeline.cli = MappingCli(services)
-        assert services.pipeline.run_next()
-        response = client.post(
-            f'/api/alignment-proposals/{request_id}/decide',
-            json={'operation_id': 'direct-map-accept', 'client_id': client_id, 'decision': 'accept'},
-        )
-        assert response.status_code == 200, response.text
-        mapped = response.json()['draft']
-        assert mapped['origin'] == origin and mapped['text'] == draft['text'] and mapped['marks'] == marks
         commit_body = {
             'operation_id': 'direct-commit',
-            'expected_sequence': mapped['sequence'],
+            'expected_sequence': draft['sequence'],
             'expected_parent_revision': 1,
             'reason': 'Correct the exact wording.',
         }
@@ -437,13 +377,7 @@ def test_arbitrary_draft_alignment_commit_retains_origin_guards_marks_and_issues
             change = repo.document(db, pair['change_record_ref'])
             lineage = repo.document(db, change['lineage_ref'])
             assert change['actor'] == actor and lineage['actor'] == actor
-            acceptance = repo.document(
-                db,
-                lineage['alignment_acceptance_ref'] if actor == 'agent' else lineage['input_provenance_ref'],
-            )
-            assert acceptance['kind'] == 'alignment_acceptance' and acceptance['actor'] == actor
-            assert acceptance['request_id'] == request_id
-            assert repo.document(db, acceptance['result_ref'])['execution_ref']
+            assert lineage['kind'] == origin + '_draft_edit'
             assert services.editor.retained_marks(db, pair) == marks
             assert db.execute('SELECT count(*) FROM revisions WHERE edition_id=?', (eid,)).fetchone()[0] == 2
         final = client.get(f'/api/editions/{eid}/segments/1').json()
@@ -517,7 +451,7 @@ def test_source_tokens_adoption_and_history_restore_retain_request_actor(
         with two_translations():
             created = client.post(
                 '/api/projects',
-                json={'text': 'བོད་ ཡིག།', 'word_matching': True},
+                json={'text': 'བོད་ ཡིག།'},
                 headers={'X-Operation-Id': 'source-actor-import'},
             ).json()
         services.pipeline.cli = FixtureCli(services)
@@ -668,7 +602,7 @@ def test_a_later_review_supersedes_earlier_findings_and_ready_records_when_it_wa
     ) as client:
         project = client.post(
             '/api/projects',
-            json={'text': 'བོད་ ཡིག།', 'word_matching': False},
+            json={'text': 'བོད་ ཡིག།'},
             headers={'X-Operation-Id': 'supersede-import'},
         ).json()
         services.pipeline.cli = FixtureCli(services)

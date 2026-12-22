@@ -1,7 +1,7 @@
 import type {Workbench} from '../main';
 import {recoveryStorage} from '../account';
 import {processingControls} from '../processing_controls';
-import {pipelineControls, pipelineDefaults, wordMatchingControl, wordMatchingHint} from '../project_pipeline';
+import {pipelineControls, pipelineDefaults} from '../project_pipeline';
 import {LibraryBrowser} from '../library_browser';
 import {completedImportForm} from '../completed_import';
 import {dictionaryChoices, type DictionaryAccess} from '../dictionary_access';
@@ -132,13 +132,6 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
   const processing = processingControls(),
     pipeline = pipelineDefaults(),
     controls = pipelineControls(pipeline);
-  // Word matching as Settings has it (cohesion C22): its own switch, after the pipeline's.
-  const wordMatching = wordMatchingControl(
-    false,
-    enabled => enabled,
-    false,
-    wordMatchingHint + ' You can change this later in Settings.'
-  );
   const create = button(
     'Create project',
     async () => {
@@ -158,7 +151,6 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
           url: mode.value === 'url' ? url.value : null,
           preserve_source_lines: mode.value === 'paste' && keepLines.checked,
           target_language: 'en',
-          word_matching: wordMatching.enabled,
           processing: processing.value(),
           ...stages,
           prepare_signoff: pipeline.prepare_signoff,
@@ -183,7 +175,6 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
     lineBreaks,
     processing.container,
     controls.section,
-    wordMatching.section,
     dictionaries.root
   );
   // A Golden Edition: its place takes the witnesses and lists the preparations already started.

@@ -4,7 +4,7 @@ import {openPublish} from './view_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 async function open(page: Page) {
-  const response = await page.request.post('/__test/alignment/project', {
+  const response = await page.request.post('/__test/pairs/project', {
     headers: {'X-Kanava-Client': 'browser-test'}
   });
   expect(response.ok()).toBeTruthy();
@@ -349,7 +349,7 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page
     .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.locator('.words-phonetics > summary').click();
   await page.getByRole('button', {name: 'Generate LKT phonetics', exact: true}).click();
@@ -363,7 +363,7 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page
     .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.locator('.words-phonetics > summary').click();
   await expect(text).toHaveText('Exact é KVP correction.');

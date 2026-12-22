@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .contracts import (
     AnnotationInput,
@@ -109,11 +109,17 @@ class WorkspacePreferences(Model):
     searchQuery: Annotated[str, Field(max_length=1000)] = ''
     searchScope: Literal['all', 'source', 'target', 'annotations'] = 'all'
     passageFilter: Literal[
-        'all', 'untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready'
+        'all', 'untranslated', 'draft', 'ai_findings', 'policy_updates', 'not_ready', 'ready'
     ] = 'all'
     sidebar_width: Annotated[int, Field(ge=180, le=480)] | None = None
     inspector_width: Annotated[int, Field(ge=300, le=900)] | None = None
     sidebar_collapsed: bool = False
+
+    @field_validator('passageFilter', mode='before')
+    @classmethod
+    def former_filter(cls, value):
+        # A workspace saved on the passages that needed word links opens on every passage.
+        return 'all' if value == 'alignment' else value
 
 
 class WorkspaceSave(Model):

@@ -34,7 +34,7 @@ def change_other(s, p, eid, cuts=None):
     )
 
 
-def test_adoption_keeps_text_marks_history_and_preference_and_queues_mapping(library, person_actor):
+def test_adoption_keeps_text_marks_history_and_preference(library, person_actor):
     s, p, eid, pair = library
     e, r = s.editor, s.workspace.repo
     e.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
@@ -48,7 +48,6 @@ def test_adoption_keeps_text_marks_history_and_preference_and_queues_mapping(lib
             expected_sequence=0,
             expected_parent_revision=1,
             text=pair['target_text'],
-            alignment=pair['alignment'],
             marks=[{'start': 0, 'end': 7, 'kind': 'italic'}],
         ),
     )
@@ -61,15 +60,14 @@ def test_adoption_keeps_text_marks_history_and_preference_and_queues_mapping(lib
     current = e.state(eid, 1)
     assert current['head'] == pair and current['segment'] == state['segment'] and not current['ready']
     assert current['draft']['text'] == draft['text'] and current['draft']['marks'] == draft['marks']
-    assert current['draft']['alignment'] is None and not current['draft']['alignment_valid']
+    # The draft is the same text under the adopted grouping: a change to accept, with nothing queued for it.
+    assert current['draft']['source_token_snapshot_id'] == changed['source_tokens']['token_snapshot_id']
+    assert (current['draft']['alignment'], current['draft']['alignment_valid']) == ([], True)
+    assert current['accept_on_ready']
     assert current['preferred_source_tokens'] is None
     assert current['source_token_preference_version'] == state['source_token_preference_version']
-    queued = s.realignment.list(eid, 1)
-    assert (
-        len(queued) == 1
-        and queued[0]['automatic']
-        and queued[0]['base']['source_snapshot_id'] == changed['source_tokens']['token_snapshot_id']
-    )
+    with r.connection() as db:
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='alignment'").fetchone()[0] == 0
     with r.connection() as db:
         provenance = r.document(db, r.document(db, result['draft']['provenance_ref'])['input_provenance_ref'])
         assert provenance['kind'] == 'source_token_adoption'
@@ -109,26 +107,29 @@ def test_adoption_rejects_changed_comparison_atomically(library, change):
             ),
         )
     before = s.editor.state(eid, 1)
-    queued = s.realignment.list(eid, 1)
     with pytest.raises(KanavaError) as exc:
         s.editor.adopt_source_tokens(eid, 1, request)
     assert exc.value.code in {'TOKEN_SNAPSHOT_CONFLICT', 'DRAFT_CONFLICT'}
-    assert s.editor.state(eid, 1) == before and s.realignment.list(eid, 1) == queued
+    assert s.editor.state(eid, 1) == before
 
 
-def test_queue_failure_rolls_back_adoption_and_ready(library, monkeypatch, person_actor):
+def test_a_failed_adoption_rolls_back_the_draft_and_ready(library, monkeypatch, person_actor):
     s, p, eid, pair = library
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     change_other(s, p, eid)
     state = s.editor.state(eid, 1)
     assert state['ready']
-    monkeypatch.setattr(
-        s.editor, 'on_saved', lambda *args: (_ for _ in ()).throw(RuntimeError('queue failure'))
-    )
+    audit = s.workspace.audit
+
+    def failing(db, entity, action, *args, **kwargs):
+        if action == 'source.tokens.adopted':
+            raise RuntimeError('write failure')
+        return audit(db, entity, action, *args, **kwargs)
+
+    monkeypatch.setattr(s.workspace, 'audit', failing)
     with pytest.raises(RuntimeError):
         s.editor.adopt_source_tokens(eid, 1, adoption(state))
     assert s.editor.state(eid, 1) == state
-    assert s.realignment.list(eid, 1) == []
 
 
 def test_adoption_clears_ready_and_portable_restore_retains_dependency_graph(library, tmp_path, person_actor):
@@ -148,10 +149,4 @@ def test_adoption_clears_ready_and_portable_restore_retains_dependency_graph(lib
         backup.enqueue('restore', upload_id=upload(backup, archive['archive_path']), destination=str(target)),
     )
     restored = Services(target)
-    # A restored library holds its jobs: the draft's word links are no longer being checked there.
-    assert current['ready_draft'] == {'status': 'checking', 'alignment_request_id': None}
-    assert restored.editor.state(eid, 1) == {
-        **current,
-        'ready_draft': {'status': 'needs_links', 'alignment_request_id': None},
-    }
-    assert restored.realignment.list(eid, 1)[0]['state'] == 'paused'
+    assert restored.editor.state(eid, 1) == current

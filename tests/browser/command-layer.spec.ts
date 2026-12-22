@@ -804,10 +804,10 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   // Closing the bar shows every passage again (the text reloads, so wait for it).
   await expect(find).toHaveCount(0);
   await expect.poll(() => page.locator('.pair-row').count()).toBeGreaterThan(1);
-  // The alignment filter's empty state, as the review describes it.
-  await palette(page, 'Show only: Alignment needs attention');
-  await expect(page.locator('.empty-state')).toContainText('No passages need alignment.');
-  await expect(page.locator('.empty-state')).toContainText('All 22 are aligned.');
+  // A filter chosen from the palette has the same empty state.
+  await palette(page, 'Show only: Drafts');
+  await expect(page.locator('.empty-state')).toContainText('No drafts.');
+  await expect(page.locator('.empty-state')).toContainText('Every translation is an accepted revision.');
   await page.locator('.empty-state').getByRole('button', {name: 'Show all passages', exact: true}).click();
   await expect(row(page, 1)).toBeVisible();
   await expect(page.getByRole('region', {name: 'Find in text', exact: true})).toHaveCount(0);

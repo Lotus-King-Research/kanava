@@ -1,8 +1,7 @@
 import type {PointVoice} from './types';
 
 /** Kanava's own checks in plain words (weak spots T9): what is wrong, then what to do. The check's name, which the
- * stored records use, goes in a detail line. An alignment check names its words (passage_points.py anchors it on them):
- * the English (`en`) or the Tibetan (`bo`). */
+ * stored records use, goes in a detail line. */
 export interface PlainCheck {
   /** What the checks found, after "Checks" in the message's heading. */
   what: string;
@@ -12,30 +11,16 @@ export interface PlainCheck {
 }
 
 const named = (code: string | null) => (code ?? 'check').replaceAll('_', ' ').toLowerCase();
-const quoted = (words: string | undefined) => (words ? `“${words}”` : '');
+const quoted = (words: string | null | undefined) => (words ? `“${words}”` : '');
 /** A reason as the end of a sentence: its own full stop is kept, and one is added where it has none. */
 const sentence = (text: string) => (text.trim() ? text.trim().replace(/[.!?…]?$/, end => end || '.') : '');
 
-export function plainCheck(voice: PointVoice, words: {en?: string; bo?: string}): PlainCheck {
+export function plainCheck(voice: PointVoice): PlainCheck {
   const reason = sentence(voice.note),
     detail = cap(named(voice.code));
   const term = voice.headword ? quoted(voice.headword) : 'its term',
-    form = quoted(voice.form ?? undefined);
+    form = quoted(voice.form);
   switch (voice.code) {
-    case 'TARGET_GRAMMAR_REVIEW':
-      return {
-        what: 'found added English',
-        detail,
-        problem: `${quoted(words.en) || 'These English words'} ${words.en ? 'has' : 'have'} no counterpart in the Tibetan.${reason ? ` ${reason}` : ''}`,
-        fix: 'Keep the wording if the English needs it; otherwise take the words out.'
-      };
-    case 'SOURCE_IMPLICIT_REVIEW':
-      return {
-        what: 'found Tibetan left unsaid',
-        detail,
-        problem: `${quoted(words.bo) || 'These Tibetan words'} ${words.bo ? 'is' : 'are'} not said in the English.${reason ? ` ${reason}` : ''}`,
-        fix: 'Keep the wording if the English already carries the meaning; otherwise translate the words.'
-      };
     case 'TERMINOLOGY_REVIEW':
       return {
         what: 'found a glossary rendering missing',

@@ -54,12 +54,8 @@ export const paths = {
   left: ['M12.75 4.5 7.25 10l5.5 5.5'],
   right: ['M7.25 4.5 12.75 10l-5.5 5.5'],
   pin: ['M7.5 2.75h5M8.5 2.75v4.75L5.5 11h9l-3-3.5V2.75', 'M10 11v6.25'],
-  // Passage tools: word boundaries, alignment (links crossing between the two texts), Ready and the passage style.
+  // Passage tools: word boundaries, Ready and the passage style.
   boundaries: ['M3 6.5h4M3 10h4M3 13.5h4M13 6.5h4M13 10h4M13 13.5h4', 'M10 3.5v13'],
-  alignment: [
-    'M2.75 4.75h3M14.25 4.75h3M2.75 15.25h3M14.25 15.25h3',
-    'M5.75 4.75c5 0 3.5 10.5 8.5 10.5M5.75 15.25c5 0 3.5-10.5 8.5-10.5'
-  ],
   ready: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M6.75 10.25 9 12.5l4.25-4.75'],
   style: ['M8.75 3.5h6M12.5 3.5v13M8.75 3.5v13', 'M8.75 3.5a3.25 3.25 0 0 0 0 6.5'],
   // Settings: two sliders, each with its knob.

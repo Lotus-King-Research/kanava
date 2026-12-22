@@ -27,9 +27,7 @@ from kanava.storage import identity, now
 def research_library(tmp_path, group_id=None):
     s = Services(tmp_path)
     with two_translations():
-        p = s.projects.create(
-            ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།', word_matching=True), 'import'
-        )
+        p = s.projects.create(ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།'), 'import')
     version = p['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
@@ -213,7 +211,7 @@ def test_literal_and_approximate_memory_and_language_filter(library):
     assert s.memory.search('བོད་', edition_id='no such edition')['entries'] == []
 
 
-def test_memory_reuse_preserves_origin_and_requires_fresh_alignment(library):
+def test_memory_reuse_preserves_origin_and_is_accepted_without_links(library):
     s, _, eid, pair = library
     entry = s.memory.search('Tibetan')['entries'][0]
     draft = s.memory.reuse(
@@ -227,17 +225,15 @@ def test_memory_reuse_preserves_origin_and_requires_fresh_alignment(library):
             expected_parent_revision=1,
         ),
     )
-    assert draft['origin'] == 'memory_reuse' and draft['alignment'] is None
-    with pytest.raises(KanavaError, match='alignment'):
-        s.editor.commit(
-            eid,
-            1,
-            DraftCommit(
-                operation_id='commit', expected_sequence=1, expected_parent_revision=1, reason='Reuse'
-            ),
-        )
+    assert (draft['origin'], draft['alignment'], draft['alignment_valid']) == ('memory_reuse', [], True)
+    accepted = s.editor.commit(
+        eid,
+        1,
+        DraftCommit(operation_id='commit', expected_sequence=1, expected_parent_revision=1, reason='Reuse'),
+    )['revision']
+    assert (accepted['revision'], accepted['origin'], accepted['alignment']) == (2, 'memory_reuse', [])
+    assert accepted['target_text'] == entry['target_text'] and accepted['parent_revision'] == pair['revision']
     with s.workspace.repo.connection() as db:
-        assert s.workspace.head(db, eid, 1)['pair_revision_id'] == pair['pair_revision_id']
         origin = s.workspace.repo.document(db, draft['provenance_ref'])
         assert origin['memory_record_ref'] == entry['record_ref']
 
@@ -259,7 +255,7 @@ def test_memory_reuse_route_protects_the_current_draft(library):
         assert (draft['text'], draft['origin'], draft['alignment']) == (
             entry['target_text'],
             'memory_reuse',
-            None,
+            [],
         )
         refused = client.post(passage + '/reuse', json={**body, 'operation_id': 'stale-reuse'})
         assert (refused.status_code, refused.json()['code']) == (409, 'DRAFT_CONFLICT')
@@ -434,25 +430,15 @@ def test_generated_alternatives_and_historical_readiness_are_in_memory(library, 
     assert not prior['ready'] and prior['was_ready']
 
 
-def test_invalid_draft_alignment_does_not_authorize_research_target_edits(library):
+def test_a_tibetan_selection_lets_research_suggest_an_edit_anywhere_in_the_translation(library):
     s, p, eid, pair = library
-    s.editor.save(
-        eid,
-        1,
-        DraftSave(
-            operation_id=identity(),
-            client_id='test',
-            text='Changed.',
-            expected_sequence=0,
-            expected_parent_revision=1,
-            alignment=[],
-        ),
-    )
+    save(s, eid, 'Changed.')
     prepared = s.research.prepare(p['project']['project_id'], research_input(s, eid, 'suggest_translation'))
     with s.workspace.repo.connection() as db:
         request = s.workspace.repo.load(db, prepared['request_id'], ModelRequest)
         context = s.workspace.repo.document(db, request.context_ref)
-        assert context['allowed_target_spans'] == []
+        # No word links say which English renders the selected Tibetan, so the whole draft is open to it.
+        assert context['allowed_target_spans'] == [{'start': 0, 'end': len('Changed.')}]
 
 
 def test_memory_per_passage_keeps_other_editions_beyond_many_revisions(library):

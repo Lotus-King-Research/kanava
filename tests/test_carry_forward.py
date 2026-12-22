@@ -10,7 +10,6 @@ from kanava import agent_cli
 from kanava.api import Services, create_app
 from kanava.completion_contracts import ProjectManage
 from kanava.contracts import (
-    AlignmentGroup,
     Diagnostic,
     Draft,
     DraftCommit,
@@ -70,24 +69,6 @@ def translate(s, editions, segment_id):
                     'target_language': t.target_language,
                     'target_text': texts[t.translation_edition_id],
                     'translation_issues': [],
-                    'alignment': [
-                        {
-                            'source_token_ids': [1, 3],
-                            'target_spans': [{'start': 0, 'end': len(texts[t.translation_edition_id])}],
-                            'kind': 'lexical',
-                            'reason': None,
-                            'transliteration_tag': None,
-                            'transliteration_profile_ref': None,
-                        },
-                        {
-                            'source_token_ids': [4],
-                            'target_spans': [],
-                            'kind': 'punctuation',
-                            'transliteration_tag': None,
-                            'transliteration_profile_ref': None,
-                            'reason': 'Tibetan terminal shad represented by target punctuation.',
-                        },
-                    ],
                 }
                 for t in request.edition_targets
             ],
@@ -159,9 +140,7 @@ def book(tmp_path):
     s = Services(tmp_path)
     with two_translations():
         project = s.projects.create(
-            ProjectCreate(
-                title='Carry forward', text='\n\n'.join(t for t, _ in PASSAGES), word_matching=True
-            ),
+            ProjectCreate(title='Carry forward', text='\n\n'.join(t for t, _ in PASSAGES)),
             'import',
         )
     version = project['source_edition']['active_text_version_id']
@@ -243,7 +222,6 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
             expected_parent_revision=1,
             text=head['target_text'],
             source_token_snapshot_id=head['source_token_snapshot_id'],
-            alignment=[AlignmentGroup.model_validate(g) for g in head['alignment']],
             marks=[Mark(start=0, end=5, kind='italic')],
         ),
     )
@@ -286,7 +264,7 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
                 )
                 assert (new['target_text'], new['alignment'], new['translation_issues']) == (
                     old['target_text'],
-                    old['alignment'],
+                    [],
                     old['translation_issues'],
                 )
                 assert (
@@ -323,7 +301,6 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
         and 'governing_policy' in carried['checks']
         and carried['policy_current']
     )
-    assert 'mapping_revalidated' in carried['checks']
     marked = s.editor.state(child_other, 5)
     assert marked['marks'] == [{'start': 0, 'end': 5, 'kind': 'italic', 'href': None}]
     assert marked['memory']['carried']['revision']['origin']['revision'] == 2
@@ -619,6 +596,7 @@ def imported_drafts(s, project):
                     text=text,
                     text_sha256=digest(text),
                     source_token_snapshot_id=None,
+                    # As packages wrote a working draft while each word was linked.
                     alignment=None,
                     alignment_valid=False,
                     diagnostics=[
@@ -651,17 +629,13 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
             'Reviewed English 5.',
             'memory_reuse',
             [{'start': 0, 'end': 8, 'kind': 'bold', 'href': None}],
-            None,
+            [],
         )
         assert s.workspace.head(db, child, 5) is None and not s.pipeline.needs_translation(db, child, 5)
         assert s.pipeline.needs_translation(db, child, 3) and s.workspace.draft(db, child, 3) is None
     memory = s.editor.state(child, 5)['memory']
     assert memory['carried']['draft']['current'] and memory['carried']['draft']['origin']['kind'] == 'draft'
-    # The imported draft had no mapping, so none was checked again: its provenance does not claim one.
-    assert (
-        'mapping_revalidated' not in memory['carried']['draft']['checks']
-        and 'exact_tibetan' in memory['carried']['draft']['checks']
-    )
+    assert 'exact_tibetan' in memory['carried']['draft']['checks']
     assert s.editor.state(child, 3)['memory']['suggestions'][0]['target_text'] == 'Reviewed English 3.'
 
 
@@ -795,12 +769,12 @@ def test_carried_currentness_follows_the_editions_instructions_now(book):
     assert (carried['policy_current'], carried['policy_current_when_carried']) == (False, True)
 
 
-def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path, monkeypatch, capsys):
+def test_api_and_cli_show_the_same_retained_text_and_provenance(tmp_path, monkeypatch, capsys):
     app = create_app(tmp_path / 'library', enable_workers=False)
     s = app.state.services
     with two_translations():
         project = s.projects.create(
-            ProjectCreate(title='CLI carry', text='\n\n'.join(t for t, _ in PASSAGES), word_matching=True),
+            ProjectCreate(title='CLI carry', text='\n\n'.join(t for t, _ in PASSAGES)),
             'cli-import',
         )
     version = project['source_edition']['active_text_version_id']
@@ -837,7 +811,7 @@ def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path
     cli_state = json.loads(capsys.readouterr().out)
     api_state = client.get(f'/api/editions/{child}/segments/1').json()
     assert cli_state['head'] == api_state['head'] and cli_state['memory'] == api_state['memory']
-    assert cli_state['head']['target_text'] == 'Main English 1.' and cli_state['head']['alignment']
+    assert cli_state['head']['target_text'] == 'Main English 1.' and cli_state['head']['alignment'] == []
     assert cli_state['memory']['carried']['revision']['origin']['translation_edition_id'] == main
 
     assert agent_cli.main(['--no-profile', 'carry-forward', child, '--outcome', 'translate']) == 0

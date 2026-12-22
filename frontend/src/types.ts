@@ -67,14 +67,6 @@ export interface Token {
   text: string;
   kind: 'lexical' | 'punctuation' | 'whitespace';
 }
-export interface Alignment {
-  source_token_ids: number[];
-  target_token_ids: number[];
-  kind: 'lexical' | 'punctuation' | 'source_implicit' | 'target_grammar' | 'transliteration';
-  reason: string | null;
-  transliteration_tag: string | null;
-  transliteration_profile_ref: string | null;
-}
 export interface Mark {
   start: number;
   end: number;
@@ -86,8 +78,6 @@ export interface Draft {
   base_revision: number;
   text: string;
   source_token_snapshot_id: string | null;
-  alignment: Alignment[] | null;
-  alignment_valid: boolean;
   marks: Mark[];
   diagnostics: {code: string; message: string}[];
   origin: string;
@@ -99,7 +89,6 @@ export interface Pair {
   revision: number;
   target_text: string;
   source_token_snapshot_id: string;
-  alignment: Alignment[];
   policy_snapshot_ref: string;
   created_at: string;
   origin: string;
@@ -107,12 +96,11 @@ export interface Pair {
   target_token_snapshot_id: string;
   imported?: ImportedRevision;
 }
-/** The completed package an accepted revision's English came from (unchanged), and the model that aligned it. */
+/** The completed package an accepted revision's English came from (unchanged). */
 export interface ImportedRevision {
   package_id: string;
   source_revision: string;
   source_pair_id: string;
-  alignment_model: string | null;
 }
 export interface SourceContent {
   kind: 'text' | 'image' | 'empty' | 'metadata' | 'graphic';
@@ -187,7 +175,7 @@ export interface CarriedRecord {
   origin: MemoryOrigin;
   binding: Record<string, unknown>;
   checks: string[];
-  carried: {alignment_groups?: number; marks?: number; translation_issues?: number};
+  carried: {marks?: number; translation_issues?: number};
   policy_current?: boolean | null;
   policy_current_when_carried?: boolean | null;
   actor: string;
@@ -224,7 +212,6 @@ export interface SegmentState extends Row {
   fix?: PassageFix | null;
   /** A review of the accepted wording can be asked for, or one is on its way; null when it has one or reviews are off. */
   review_request?: 'available' | 'waiting' | null;
-  validation_findings: {code: string; message: string}[];
   source_token_preference_version: number;
   preferred_source_snapshot_id: string | null;
   preferred_source_tokens: {token_snapshot_id: string; tokens: Token[]} | null;
@@ -252,7 +239,7 @@ export interface SegmentState extends Row {
   terminology_findings: {message: string}[];
   terms?: Term[];
   memory?: PassageMemory | null;
-  ready_draft?: {status: 'ready' | 'checking' | 'needs_links'; alignment_request_id: string | null} | null;
+  /** The passage holds a draft that is not its accepted wording: Mark Ready, or Accept draft, accepts it. */
   accept_on_ready?: boolean;
   points?: Point[];
   /** The other wordings the translator and the reviewer offer for the accepted wording (Options). */
@@ -428,6 +415,8 @@ export interface RunDetail {
   job: Job;
   editions?: string[];
   segment_id?: number;
+  /** The run accepts imported English. */
+  imported?: boolean;
   run: {
     current_stage: string;
     current_segment: number;

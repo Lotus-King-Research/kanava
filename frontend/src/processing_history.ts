@@ -28,7 +28,8 @@ interface Usage {
 const kinds: Record<string, string> = {
   pipeline: 'Translation run',
   review: 'Review',
-  alignment: 'Alignment',
+  // Runs kept from when each word of a translation was linked to its Tibetan.
+  alignment: 'Word links',
   research: 'Research',
   annotation: 'Note',
   passage_fix: 'Passage correction',
@@ -48,10 +49,10 @@ const stages: Record<string, string> = {
   ai_review_retained: 'review kept',
   review_retry_wait: 'waiting to retry review automatically',
   stage_failures: 'some passages failed',
-  alignment: 'aligning',
-  alignment_proposed: 'alignment suggested',
-  alignment_superseded: 'alignment replaced',
-  word_matching_off: 'word matching off',
+  alignment: 'linking words',
+  alignment_proposed: 'word links suggested',
+  alignment_superseded: 'word links replaced',
+  word_matching_off: 'word links no longer made',
   acceptance: 'accepting passages',
   fix_translation: 'applying correction',
   fix_review: 'reviewing correction',
@@ -85,7 +86,7 @@ const operations: Record<string, string> = {
   policy_checks: 'Checking terms',
   review: 'Reviewing',
   ai_review: 'Reviewing',
-  alignment: 'Aligning',
+  alignment: 'Linking words',
   research: 'Researching',
   annotation: 'Answering',
   segmentation: 'Dividing into passages',
@@ -223,7 +224,7 @@ export async function processingHistory(
         usage.replaceChildren(el('p', 'muted processing-usage', 'Tokens · could not be read'));
     }
   );
-  // Imported English is aligned and accepted as it stands; translation runs never take it.
+  // Imported English is accepted as it stands; translation runs never take it.
   const imported = await importedEditions(editionIds);
   for (const status of imported) root.append(importedPanel(status, refresh));
   const translatable = editionIds.filter(id => !imported.some(status => status.edition_id === id));
@@ -372,15 +373,13 @@ export async function processingHistory(
                 : '';
           const state = `${runState(job.state)}${error ? ` · ${reason(error.code)}` : stage ? ` · ${stage}` : ''}`;
           // What ran, on which edition, how it ended, how many passages, how long, and when (coherence review W5).
-          line.replaceChildren(el('span', 'run-kind', label(job.kind, kinds)));
+          line.replaceChildren(
+            el('span', 'run-kind', detail.imported ? 'Imported English' : label(job.kind, kinds))
+          );
           if (detail.editions?.length)
             line.append(el('span', 'run-edition muted', detail.editions.join(' · ')));
           line.append(el('span', 'run-state', state));
-          if (
-            run &&
-            (job.kind === 'pipeline' || (job.kind === 'alignment' && run.total_segments > 1)) &&
-            run.total_segments
-          )
+          if (run && (job.kind === 'pipeline' || detail.imported) && run.total_segments)
             line.append(
               el(
                 'span',

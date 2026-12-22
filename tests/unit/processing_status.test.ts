@@ -104,8 +104,12 @@ describe('the chip', () => {
     );
   });
   it('names other work by its kind and passage', () => {
-    expect(chip(summary('running', {active: job({kind: 'alignment', segment: 7})})).text).toBe(
-      'Aligning passage 7'
+    expect(chip(summary('running', {active: job({kind: 'review', segment: 7})})).text).toBe(
+      'Reviewing passage 7'
+    );
+    // The one work still queued under the kind word linking had.
+    expect(chip(summary('running', {active: job({kind: 'alignment'})})).text).toBe(
+      'Accepting imported English'
     );
     expect(chip(summary('running', {active: job({kind: 'something_new'})})).text).toBe('Working');
   });

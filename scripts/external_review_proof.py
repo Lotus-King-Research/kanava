@@ -130,10 +130,7 @@ def native_baseline(client, edition_id):
             source, draft = row['segment'], row['draft']
             require(draft is not None and row['head'] is None, 'ALL_INPUTS_MUST_REMAIN_UNACCEPTED_DRAFTS')
             require(draft['sequence'] == 1 and draft['base_revision'] == 0, 'ORIGINAL_DRAFT_BINDING_CHANGED')
-            require(
-                draft['alignment'] is None and not draft['alignment_valid'],
-                'UNSUPPLIED_ALIGNMENT_WAS_INVENTED',
-            )
+            require(not draft['alignment'], 'WORD_LINKS_WERE_INVENTED')
             require(sha(source['source_text'].encode()) == source['source_sha256'], 'SOURCE_HASH_MISMATCH')
             require(sha(draft['text'].encode()) == draft['text_sha256'], 'DRAFT_HASH_MISMATCH')
             rows.append(
@@ -570,18 +567,17 @@ def prove(args, report):
                 'TERMINOLOGY_EXCLUDED_WORKING_DRAFTS',
             )
             require(
-                not qc['alignment_aware_qc_complete']
+                not qc['lexical_qc_complete']
                 and not qc['historical_revisions_counted_as_independent_usages'],
                 'TERMINOLOGY_COMPLETENESS_MISREPORTED',
             )
             require(
                 all(
-                    item['alignment_state'] == 'missing'
-                    and item['lexical_verdict'] == 'not_checked'
-                    and any(finding['code'] == 'ALIGNMENT_INCOMPLETE' for finding in item['findings'])
+                    item['lexical_verdict'] == 'not_checked'
+                    and any(finding['code'] == 'LEXICAL_VERDICT_NOT_CHECKED' for finding in item['findings'])
                     for item in qc_items
                 ),
-                'MISSING_ALIGNMENT_WAS_A_LEXICAL_VERDICT',
+                'A_LEXICAL_VERDICT_WAS_ASSERTED',
             )
             for item, original in zip(qc_items, baseline, strict=True):
                 require(
@@ -606,8 +602,7 @@ def prove(args, report):
                 'segments': len(qc_items),
                 'selection': qc['selection'],
                 'input_kinds': qc['input_kinds'],
-                'alignment_incomplete': len(qc_items),
-                'alignment_aware_qc_complete': False,
+                'lexical_qc_complete': False,
                 'lexical_verdicts_asserted': 0,
                 'not_checked': qc['not_checked'],
             }

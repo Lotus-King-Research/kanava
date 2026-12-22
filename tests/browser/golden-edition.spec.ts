@@ -93,7 +93,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.setViewportSize({width: 1440, height: 900});
-  const translation = await page.request.post('/__test/alignment/project', {headers: headers()});
+  const translation = await page.request.post('/__test/pairs/project', {headers: headers()});
   expect(translation.ok()).toBe(true);
   const {project: previousProject} = await translation.json();
   await page.goto('/?project=' + previousProject.project_id);

@@ -193,14 +193,13 @@ def test_fully_automatic_project_creation_and_retry(native_cli, capsys, command,
     assert first["job_state"] == job_state
     assert agent_cli.main(["--no-profile", "api-get", f"/api/projects/{first['project_id']}"]) == 0
     detail = json.loads(capsys.readouterr().out)
-    # The translation preset keeps sign-off preparation and word matching independent.
+    # The translation preset keeps sign-off preparation independent.
     assert detail["pipeline"] == {
         "auto_translate": True,
         "auto_review": True,
         "auto_fix": True,
         "final_edit": True,
         "prepare_signoff": False,
-        "word_matching": False,
     }
     assert detail["project"]["auto_fix"] == {"enabled": True, "rounds": rounds}
     assert agent_cli.main(args) == 0
@@ -1133,18 +1132,14 @@ def test_wait_zero_budget_does_not_issue_an_expired_request(monkeypatch, capsys)
 @pytest.fixture
 def reviewed_cli(native_cli, capsys):
     services, policy = native_cli
-    assert agent_cli.main([*translate(policy), '--word-matching']) == 0
+    assert agent_cli.main(translate(policy)) == 0
     project = json.loads(capsys.readouterr().out)
     services.pipeline.cli = FixtureCli(services)
     assert services.pipeline.run_next()
     return services, project['edition_ids'][0]
 
 
-def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli, capsys, monkeypatch):
-    from datetime import UTC, datetime, timedelta
-
-    from test_realignment import MappingCli
-
+def test_selected_proposal_and_commit_queue_native_review(reviewed_cli, capsys):
     services, eid = reviewed_cli
     assert agent_cli.main(['passage', eid, '1']) == 0
     passage = json.loads(capsys.readouterr().out)
@@ -1155,46 +1150,11 @@ def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli
     accepted = json.loads(capsys.readouterr().out)
     assert accepted['draft']['text'] == 'Written Tibetan text.'
     assert accepted['draft']['client_id'] == 'agent-cli'
-    assert not accepted['draft']['alignment_valid']
     assert agent_cli.main(accept) == 0
     assert json.loads(capsys.readouterr().out) == accepted
-    assert (
-        agent_cli.main(
-            [
-                'commit',
-                eid,
-                '1',
-                '--operation-id',
-                'unaligned-commit',
-                '--expected-sequence',
-                str(accepted['draft']['sequence']),
-                '--expected-parent-revision',
-                '1',
-            ]
-        )
-        == 1
-    )
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'ALIGNMENT_INCOMPLETE'
-    assert agent_cli.main(['alignments', eid, '1']) == 0
-    queued = json.loads(capsys.readouterr().out)
-    assert len(queued) == 1 and queued[0]['state'] == 'queued' and queued[0]['automatic']
-    services.pipeline.cli = MappingCli(services)
-    # Advance the worker clock past automatic alignment's two-second debounce.
-    available = (
-        (datetime.now(UTC) + timedelta(seconds=3)).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-    )
-    with monkeypatch.context() as clock:
-        clock.setattr('kanava.pipeline.now', lambda: available)
-        assert services.pipeline.run_next()
-    assert agent_cli.main(['alignments', eid, '1']) == 0
-    alignment = json.loads(capsys.readouterr().out)[0]
-    assert alignment['state'] == 'pending' and alignment['result']['response']['alignment']
-    accept_alignment = ['accept-alignment', alignment['request_id'], '--operation-id', 'selected-alignment']
-    assert agent_cli.main(accept_alignment) == 0
-    mapped = json.loads(capsys.readouterr().out)
-    assert mapped['draft']['alignment_valid'] and mapped['draft']['text'] == accepted['draft']['text']
-    assert agent_cli.main(accept_alignment) == 0
-    assert json.loads(capsys.readouterr().out) == mapped
+    # The corrected text is accepted as it stands: no word links are made or waited for.
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='alignment'").fetchone()[0] == 0
     commit = [
         'commit',
         eid,
@@ -1202,7 +1162,7 @@ def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli
         '--operation-id',
         'accepted-correction',
         '--expected-sequence',
-        str(mapped['draft']['sequence']),
+        str(accepted['draft']['sequence']),
         '--expected-parent-revision',
         '1',
         '--reason',
@@ -1252,7 +1212,6 @@ def test_commit_guard_preserves_edits_made_after_inspection(reviewed_cli, capsys
             expected_sequence=0,
             expected_parent_revision=1,
             text='Written text.',
-            alignment=head['alignment'],
         ),
     )
     assert agent_cli.main(['passage', eid, '1']) == 0
@@ -1266,7 +1225,6 @@ def test_commit_guard_preserves_edits_made_after_inspection(reviewed_cli, capsys
             expected_sequence=inspected['draft']['sequence'],
             expected_parent_revision=1,
             text='Human revision.',
-            alignment=head['alignment'],
         ),
     )
     command = [
@@ -1361,16 +1319,6 @@ def test_save_draft_preserves_full_native_payload_and_supplied_guards(tmp_path, 
         'expected_parent_revision': 3,
         'text': 'བོད་\nWritten text.',
         'source_token_snapshot_id': 'tokens_source',
-        'alignment': [
-            {
-                'source_token_ids': [1],
-                'target_token_ids': [1],
-                'kind': 'lexical',
-                'reason': None,
-                'transliteration_tag': None,
-                'transliteration_profile_ref': None,
-            }
-        ],
         'marks': [{'start': 0, 'end': 4, 'kind': 'italic', 'href': None}],
         'origin': 'agent',
         'provenance_ref': 'a' * 64,
@@ -1429,7 +1377,6 @@ def test_save_draft_native_receipt_retries_and_stale_guards(reviewed_cli, tmp_pa
         'text': 'Corrected Tibetan text.',
         'origin': 'agent',
         'source_token_snapshot_id': head['source_token_snapshot_id'],
-        'alignment': None,
         'marks': [],
     }
     path = tmp_path / 'draft.json'
@@ -1438,7 +1385,7 @@ def test_save_draft_native_receipt_retries_and_stale_guards(reviewed_cli, tmp_pa
     assert agent_cli.main(command) == 0
     saved = json.loads(capsys.readouterr().out)
     assert saved['sequence'] == 1 and saved['text'] == body['text'] and saved['origin'] == 'agent'
-    assert not saved['alignment_valid']
+    assert (saved['alignment'], saved['alignment_valid']) == ([], True)
     assert agent_cli.main(command) == 0
     assert json.loads(capsys.readouterr().out) == saved
     with agent_cli.httpx.Client(base_url='http://127.0.0.1:8743') as http:

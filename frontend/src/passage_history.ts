@@ -64,7 +64,7 @@ export interface Revision {
     | 'agent'
     | 'human'
     | null;
-  imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null};
+  imported?: {source_revision: string; source_pair_id: string};
   ready_events?: ReadyChange[];
 }
 export interface HistoryEvent {
@@ -178,7 +178,6 @@ export function carriedNodes(carried: CarriedRecord) {
       )
     );
   const kept = [
-    counts.alignment_groups ? counted(counts.alignment_groups, 'alignment group', 'alignment groups') : '',
     counts.marks ? counted(counts.marks, 'mark', 'marks') : '',
     counts.translation_issues
       ? counted(counts.translation_issues, 'translator’s note', 'translator’s notes')
@@ -259,7 +258,7 @@ export function passageEvents(revisions: Revision[], state: SegmentState): Histo
         body: () => review.findings.map(finding => prose(finding.note))
       });
     }
-  // Imported English is accepted exactly as delivered; only its word links are the model's.
+  // Imported English is accepted exactly as delivered.
   for (const revision of revisions) {
     const imported = revision.imported;
     if (!imported) continue;
@@ -267,7 +266,7 @@ export function passageEvents(revisions: Revision[], state: SegmentState): Histo
       key: `import:${revision.pair_revision_id}`,
       time: revision.created_at,
       who: 'import',
-      what: `supplied this English unchanged (${imported.source_pair_id}); ${imported.alignment_model ? `word links by ${imported.alignment_model}` : 'accepted without word links'}`,
+      what: `supplied this English unchanged (${imported.source_pair_id})`,
       meta: [`revision ${revision.revision}`],
       body: () => []
     });

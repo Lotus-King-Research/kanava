@@ -794,16 +794,14 @@ def test_unsegmented_status_tracks_the_requested_source(tmp_path):
 
 def test_attention_phrases_agree_with_their_numbers():
     # The Library table's Activity & attention reads correctly at one and at many (coherence review B7).
-    totals = {'alignment': 1, 'draft': 1, 'untranslated': 0, 'ai_findings': 27, 'policy_updates': 2}
+    totals = {'draft': 1, 'untranslated': 0, 'ai_findings': 27, 'policy_updates': 2}
     assert desk.attention_counts(totals) == [
-        '1 passage needs alignment',
         '1 unaccepted draft',
         '27 passages with findings',
         '2 passages whose instructions changed',
     ]
-    assert desk.attention_counts({'alignment': 3, 'draft': 0}) == ['3 passages need alignment']
+    assert desk.attention_counts({'draft': 3, 'ai_findings': 0}) == ['3 unaccepted drafts']
     assert desk.attention_counts(totals, 2) == [
-        '1 translation needs alignment across 2 editions',
         '1 unaccepted draft across 2 editions',
         '27 translations with findings across 2 editions',
         '2 translations whose instructions changed across 2 editions',

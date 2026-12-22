@@ -48,7 +48,6 @@ from .projects import Projects
 from .publication_tasks import PublicationTasks
 from .publications import Publications
 from .reading import Reading
-from .realignment import Realignment
 from .research import Research
 from .resource_worker import ResourceWorker
 from .routes import (
@@ -103,11 +102,7 @@ class Services:
         self.resource_worker = ResourceWorker(self.dictionaries)
         self.research = Research(self)
         self.pipeline = Pipeline(self)
-        self.realignment = Realignment(self)
         self.imported_acceptance = ImportedAcceptance(self)
-        self.editor.on_saved = self.realignment.on_saved
-        self.editor.realignment = self.realignment
-        self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(
             version_id, segment_id, db=db
         )

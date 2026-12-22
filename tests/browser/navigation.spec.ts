@@ -3,7 +3,7 @@ import {chooseProject, menuCommand, goToPassage, showRail, readingCommand} from 
 import {selectView} from './view_helpers';
 const headers = {'X-Kanava-Client': 'navigation-tests'};
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();

@@ -11,9 +11,9 @@ from .case_folding import matcher
 from .errors import fail
 from .integrity import digest, json_bytes
 from .passage_points import answered as answered_points
-from .passage_points import to_review
+from .passage_points import open_count, to_review
 
-FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
+FILTERS = ('untranslated', 'draft', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
 # Each edition's current policy reference by policy inputs, with each retained snapshot's verdict per passage.
 # The bar polls Ready progress, so a large glossary is read and compared again only after a policy or
 # selection changes. Verdicts, not the changed terms (possibly a whole glossary), are kept between requests.
@@ -24,6 +24,12 @@ CURRENT_POLICY_LIMIT = 32
 CURRENT_POLICY_LOCK = threading.Lock()
 VERDICT_LIMIT = 25_000
 DELTA_LIMIT = 64
+# The points still open on a revision accepted while every word was linked, by the record that counted them
+# then. That count includes the notes on the revision's word links, which are no longer points, so the points
+# of such a passage are read again: once for each record, kept here between requests.
+LINKED_OPEN: OrderedDict[tuple, int] = OrderedDict()
+LINKED_OPEN_LIMIT = 20_000
+LINKED_OPEN_LOCK = threading.Lock()
 
 
 def changed_for(delta, source):
@@ -45,10 +51,8 @@ AI_REVIEW = """SELECT ar.content FROM events ev
 DIRTY = (
     "(d.record_id IS NOT NULL AND (h.record_id IS NULL OR\n"
     "    json_extract(d.data,'$.text') IS NOT v.target_text OR\n"
-    "    COALESCE(json_extract(d.data,'$.alignment_valid'),0) != 1 OR\n"
     "    json_extract(d.data,'$.source_token_snapshot_id') IS NOT json_extract(ha.content,"
     "'$.source_token_snapshot_id') OR\n"
-    "    json_extract(d.data,'$.alignment') IS NOT json_extract(ha.content,'$.alignment') OR\n"
     "    COALESCE(json_extract(d.data,'$.marks'),'[]') != COALESCE(json_extract(ma.content,'$.marks'),'[]')))"
 )
 # The passages of one edition that carry a Ready mark on their current accepted revision.
@@ -76,11 +80,8 @@ READY_MARKS = (
 
 
 # What Ready asks a person to acknowledge on a revision, counted where the passage is marked (coherence review
-# V5): its validation diagnostics, and the glossary and guideline checks retained when it was reviewed. A
-# check against a glossary that changed since is the passage's policy update, which the policy_updates flag
-# carries.
-VALIDATION_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(va.content,'$.diagnostics')),0)
-    FROM records vr JOIN artifacts va ON va.hash=vr.artifact_ref WHERE vr.id={validation})"""
+# V5): the glossary and guideline checks retained when it was reviewed. A check against a glossary that
+# changed since is the passage's policy update, which the policy_updates flag carries.
 TERM_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(pa.content,'$.findings')),0)
     FROM records pr JOIN artifacts pa ON pa.hash=pr.artifact_ref WHERE pr.id='policy_check_'||{revision})"""
 
@@ -88,9 +89,8 @@ TERM_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(pa.content,'$
 def finding_count(issues, review, checks=0):
     (
         """Findings on a revision: its translation issues, the latest AI review's findings, and `checks`, """
-        "its validation\n"
-        "diagnostics and retained glossary checks. A review that did not pass without naming a finding still "
-        "counts as one."
+        "its retained\n"
+        "glossary checks. A review that did not pass without naming a finding still counts as one."
     )
     if not review:
         return issues + checks
@@ -113,17 +113,11 @@ def ai_findings(db, head, answered=None):
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
     review = json.loads(review[0]) if review else None
-    validation = (
-        db.execute(
-            'SELECT ' + VALIDATION_FINDINGS.format(validation='?'), (head.get('validation_record_id'),)
-        ).fetchone()[0]
-        or 0
-    )
     terms = (
         db.execute('SELECT ' + TERM_FINDINGS.format(revision='?'), (head['pair_revision_id'],)).fetchone()[0]
         or 0
     )
-    counted = finding_count(len(head.get('translation_issues') or []), review, validation + terms)
+    counted = finding_count(len(head.get('translation_issues') or []), review, terms)
     if not answered or head['segment_id'] not in answered:
         return counted
     head_ref = db.execute(
@@ -254,7 +248,7 @@ class Passages:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             outdated = self._outdated(db, edition)
-            answered = answered_points(db, edition_id)
+            answered = self.answered(db, edition)
             # English matches in any case, Tibetan exactly (#404): each text is read for the needle as `read`
             # gives it.
             needle, read = matcher(query)
@@ -298,9 +292,6 @@ class Passages:
                     "'$.translation_issues')),0) AS translation_findings,\n"
                     "                  COALESCE("
                 )
-                + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')")
-                + """,0)
-                    + COALESCE("""
                 + TERM_FINDINGS.format(revision='h.record_id')
                 + """,0) AS check_findings,
                   json_extract(d.data,'$.policy_snapshot_ref') AS draft_policy,
@@ -308,8 +299,6 @@ class Passages:
                 + DIRTY
                 + (
                     " AS dirty,\n"
-                    "                  CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,"
-                    "'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,\n"
                     "                  rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,"
                     "\n"
                     "                  re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS "
@@ -376,7 +365,6 @@ class Passages:
                 flags = dict(
                     untranslated=not bool(target.strip()),
                     draft=bool(row['dirty']),
-                    alignment=bool(target.strip()) and not bool(row['aligned']),
                     ai_findings=bool(
                         to_review(
                             answered,
@@ -436,6 +424,44 @@ class Passages:
                 'status': status,
             }
 
+    def answered(self, db, edition):
+        (
+            """The passages of an edition whose points someone answered, with how many are still open """
+            "(passage_points.answered). A record made on a revision that carries word-link notes counted "
+            "those among its open\n"
+            "points; its count is taken from the passage's points as they are now (LINKED_OPEN)."
+        )
+        edition_id = edition.translation_edition_id
+        found = answered_points(db, edition_id)
+        pending = [segment_id for segment_id, entry in found.items() if entry['open']]
+        if not pending:
+            return found
+        rows = db.execute(
+            "SELECT h.segment_id,hr.artifact_ref FROM heads h "
+            "JOIN records hr ON hr.id=h.record_id JOIN artifacts ha ON ha.hash=hr.artifact_ref "
+            "JOIN records vr ON vr.id=json_extract(ha.content,'$.validation_record_id') "
+            "JOIN artifacts va ON va.hash=vr.artifact_ref "
+            "WHERE h.edition_id=? AND h.segment_id IN (SELECT value FROM json_each(?)) "
+            "AND COALESCE(json_array_length(json_extract(va.content,'$.diagnostics')),0)>0",
+            (edition_id, json.dumps(pending)),
+        ).fetchall()
+        for segment_id, head_ref in rows:
+            entry = found[segment_id]
+            if entry['pair_revision_ref'] != head_ref:
+                continue
+            key = (edition_id, segment_id, digest(json_bytes(entry)))
+            with LINKED_OPEN_LOCK:
+                still = LINKED_OPEN.get(key)
+            if still is None:
+                head = self.w.head(db, edition_id, segment_id)
+                still = open_count(self.s.editor.points_in(db, edition, segment_id, head))
+                with LINKED_OPEN_LOCK:
+                    LINKED_OPEN[key] = still
+                    while len(LINKED_OPEN) > LINKED_OPEN_LIMIT:
+                        LINKED_OPEN.popitem(last=False)
+            found[segment_id] = {**entry, 'open': still}
+        return found
+
     def waiting(self, edition_id, db):
         (
             """Waiting for you on one edition (coherence review W4): its passages with findings and no """
@@ -456,9 +482,6 @@ class Passages:
                 " AS translation_findings,\n"
                 "              COALESCE("
             )
-            + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')")
-            + """,0)
-                + COALESCE("""
             + TERM_FINDINGS.format(revision='h.record_id')
             + """,0) AS check_findings,
               """
@@ -483,7 +506,7 @@ class Passages:
             (edition_id,),
         )
         waiting = {'count': 0, 'first': None}
-        answered = answered_points(db, edition_id)
+        answered = self.answered(db, self.w.edition(db, edition_id))
         for row in rows:
             review = json.loads(row['ai_review']) if row['ai_review'] else None
             if not to_review(

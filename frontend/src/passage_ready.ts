@@ -10,8 +10,7 @@ import type {Draft, Pair, SegmentState} from './types';
  * (passage_points.py), and the notice that follows offers Undo. Nothing asks first. The row's ring only shows whether
  * the passage is Ready. The rules are the backend's Ready operation; this is the flow around it. */
 
-export type DraftApproval = {revision: number; sequence: number; alignment_request_id: string | null};
-type ReadyDraft = NonNullable<SegmentState['ready_draft']>;
+export type DraftApproval = {revision: number; sequence: number};
 
 /** The points Mark Ready would keep: those nobody answered, and those the translator was asked about. */
 export const openPoints = (state: SegmentState) =>
@@ -28,12 +27,12 @@ export interface ReadyHost {
   activate(id: number): Promise<void>;
   session(id: number): DraftSession | undefined;
   editableSession(id: number, eid: string): Promise<DraftSession>;
-  /** Word matching off: Mark Ready on an edited passage first accepts the edit. */
+  /** Mark Ready on an edited passage first accepts the edit. */
   acceptsOnReady(state: SegmentState): boolean;
   /** Ready started or finished on a passage: the foot's button and the row's ring follow. */
   busy(id: number, busy: boolean): void;
   /** Ready was saved or removed: the row, the counts and, when advancing, the next passage follow. */
-  settled(id: number, eid: string, state: SegmentState, ready: boolean, advance: boolean): Promise<void>;
+  settled(id: number, eid: string, ready: boolean, advance: boolean): Promise<void>;
 }
 
 export class PassageReady {
@@ -49,6 +48,27 @@ export class PassageReady {
     const eid = this.host.edition();
     if (!eid) return;
     await this.flight(id, eid, () => this.once(id, eid, advance, editorTiming('ready'), false, approval));
+  }
+  /** Accepts the passage's draft as its revision and leaves Ready alone: a review can then be asked of the wording. */
+  async accept(id: number) {
+    const eid = this.host.edition();
+    if (!eid) return;
+    await this.flight(id, eid, async () => {
+      const host = this.host;
+      await host.flush();
+      if (host.edition() !== eid) return;
+      // Read after the save: wording typed back to the accepted one leaves nothing to accept.
+      await host.activate(id);
+      if (host.edition() !== eid || host.active() !== id) return;
+      if (!host.state()?.accept_on_ready) {
+        notify('Nothing to accept: this is the accepted wording.');
+        return;
+      }
+      await this.acceptDraft(id, eid, 'Accepted as it stands');
+      if (host.edition() !== eid) return;
+      notify('Draft accepted.');
+      if (host.active() === id) await host.activate(id);
+    });
   }
   private async flight(id: number, eid: string, work: () => Promise<void>) {
     const key = `${eid}:${id}`;
@@ -93,7 +113,7 @@ export class PassageReady {
       const session = host.session(id);
       if (!session || session.conflicted || session.dirty || session.composing)
         throw new Error('The draft changed. Review the current draft before marking Ready.');
-      approval = {sequence: session.sequence, revision: session.revision, alignment_request_id: null};
+      approval = {sequence: session.sequence, revision: session.revision};
     }
     if (
       approval &&
@@ -101,18 +121,18 @@ export class PassageReady {
     ) {
       throw new Error('The draft changed. Review the current draft before marking Ready.');
     }
-    const unlinked = !approval && !accepted && host.acceptsOnReady(state);
+    const edited = !approval && !accepted && host.acceptsOnReady(state);
     const accept = async (): Promise<void> => {
-      await this.acceptDraft(id, eid);
+      await this.acceptDraft(id, eid, 'Accepted when marked Ready');
       return this.once(id, eid, advance, timing, true);
     };
     if (!state.head && !approval) {
-      if (unlinked) return accept();
-      throw new Error('Accept an aligned translation revision before marking Ready.');
+      if (edited) return accept();
+      throw new Error('Translate this passage before marking Ready.');
     }
     // After accepting, Ready is set, never toggled: another window may already have marked the new revision Ready.
     const target = !!approval || accepted || !state.ready;
-    if (accepted && state.ready) return this.done(id, eid, state, true, advance, 0, state.head!.revision);
+    if (accepted && state.ready) return this.done(id, eid, true, advance, 0, state.head!.revision);
     let result: {revision?: number; kept?: number; pair?: Pair; draft?: Draft};
     try {
       // Ready keeps the wording on whatever is still open, as the foot said before it was pressed (Q14).
@@ -120,12 +140,11 @@ export class PassageReady {
         revision: approval?.revision ?? state.head!.revision,
         acknowledge_findings: target,
         ready: target,
-        ...(approval
-          ? {accept_draft: {sequence: approval.sequence, alignment_request_id: approval.alignment_request_id}}
-          : {})
+        ...(approval ? {accept_draft: {sequence: approval.sequence}} : {})
       });
     } catch (error) {
-      if (unlinked && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept();
+      // The backend's code for a draft that was never accepted (its name is from when each word was linked).
+      if (edited && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept();
       throw error;
     }
     timing('save');
@@ -133,21 +152,12 @@ export class PassageReady {
       const session = host.session(id);
       if (session && session.sequence < result.draft.sequence) session.replace(result.draft, result.pair);
     }
-    await this.done(
-      id,
-      eid,
-      state,
-      target,
-      advance,
-      result.kept ?? 0,
-      result.revision ?? state.head!.revision
-    );
+    await this.done(id, eid, target, advance, result.kept ?? 0, result.revision ?? state.head!.revision);
     if (target && advance) timing('advance');
   }
   private async done(
     id: number,
     eid: string,
-    state: SegmentState,
     ready: boolean,
     advance: boolean,
     kept: number,
@@ -157,27 +167,27 @@ export class PassageReady {
     if (ready)
       notifyUndo(
         `${passageLabel(id)} marked Ready.${kept ? ` ${cap(counted(kept, 'point', 'points'))} recorded as kept.` : ''}`,
-        () => this.flight(id, eid, () => this.undo(id, eid, state, revision))
+        () => this.flight(id, eid, () => this.undo(id, eid, revision))
       );
     else notify('Ready marking removed.');
-    await this.host.settled(id, eid, state, ready, advance);
+    await this.host.settled(id, eid, ready, advance);
   }
   /** Undo takes back that one Ready, on the revision it was given, from wherever you are now. It never marks Ready. */
-  private async undo(id: number, eid: string, state: SegmentState, revision: number) {
+  private async undo(id: number, eid: string, revision: number) {
     await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {
       revision,
       acknowledge_findings: false,
       ready: false
     });
     notify('Ready marking removed.');
-    await this.host.settled(id, eid, state, false, false);
+    await this.host.settled(id, eid, false, false);
   }
-  /** Word matching off: accept the passage's edited text as its revision, without word links. */
-  private async acceptDraft(id: number, eid: string) {
+  /** Accepts the passage's edited text as its revision. */
+  private async acceptDraft(id: number, eid: string, reason: string) {
     const session = await this.host.editableSession(id, eid);
     await session.flush();
     if (session.conflicted)
-      throw new Error('This passage changed in another window. Check it before marking Ready.');
+      throw new Error('This passage changed in another window. Check it before accepting it.');
     const result = await api<{revision: Pair; draft: Draft}>(
       `/editions/${eid}/segments/${id}/commit`,
       'POST',
@@ -185,7 +195,7 @@ export class PassageReady {
         operation_id: operation(),
         expected_sequence: session.sequence,
         expected_parent_revision: session.revision,
-        reason: 'Accepted when marked Ready; word matching is off'
+        reason
       }
     );
     session.replace(result.draft, result.revision);
@@ -199,8 +209,6 @@ export interface FootWords {
   working: boolean;
 }
 export interface FootContext {
-  /** The working draft the Review tab offers, if any. */
-  draft: ReadyDraft | null;
   acceptsOnReady: boolean;
   /** Open notes on the passage, while the conversation has not counted its threads. */
   notes: number;
@@ -214,18 +222,17 @@ export function footWords(
 ): FootWords {
   const fix = state?.fix,
     active = !!fix && ['queued', 'running', 'paused', 'blocked', 'failed'].includes(fix.state ?? '');
-  const running = active && ['queued', 'running'].includes(fix!.state ?? ''),
-    draft = context.draft;
+  const running = active && ['queued', 'running'].includes(fix!.state ?? '');
   let head = '',
     sentence = '';
   if (!state) {
     head = '';
     sentence = '';
-  } else if (!state.head && !draft) {
+  } else if (!state.head) {
     head = 'Not translated yet';
     sentence = context.acceptsOnReady
       ? 'Mark Ready accepts this draft as its first revision.'
-      : 'Accept an aligned translation revision before marking Ready.';
+      : 'Translate this passage before marking Ready.';
   } else if (state.ready) {
     head = 'Ready';
     sentence = state.needs_policy_review
@@ -249,16 +256,6 @@ export function footWords(
         : running
           ? 'The review comes back here when the round is done.'
           : 'Try the round again, or settle the points yourself.');
-  } else if (draft) {
-    head = 'Draft saved';
-    sentence =
-      draft.status === 'ready'
-        ? 'Word links ready to accept.'
-        : draft.status === 'checking'
-          ? 'Checking word links…'
-          : state.source_tokens
-            ? 'This draft needs word links.'
-            : 'Waiting for Tibetan word grouping.';
   } else {
     const reviewed = state.reviews.some(review => review.reviewer_kind === 'ai');
     const points = openPoints(state),
@@ -302,5 +299,5 @@ export function footWords(
             : 'Ready records that you reviewed it yourself.';
   }
   if (state && context.complete) sentence = 'All passages in this view are Ready.';
-  return {head, sentence, working: running || (!active && draft?.status === 'checking')};
+  return {head, sentence, working: running};
 }

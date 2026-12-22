@@ -277,36 +277,28 @@ test('multiline rich text uses exact scalar offsets for formatting, links and un
   ).toContainEqual({start: 3, end: 7, kind: 'link', href: 'https://example.org/term'});
 });
 
-test('undoing accepted alignment retains its immutable revision and clears Ready', async ({page}) => {
+test('undoing an accepted edit retains its immutable revision and clears Ready', async ({page}) => {
   await open(page);
   const row = page.locator('[data-segment="3"]');
   const target = row.getByRole('textbox', {name: 'Translation passage 3', exact: true});
   await target.fill('Space.');
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
-  await row.hover();
-  await row.getByRole('button', {name: 'Alignment', exact: true}).click();
-  await expect(page.locator('.token-bank')).toHaveCount(2);
-  for (const token of await page.locator('.token-bank .token').all()) await token.click();
-  await page.getByRole('button', {name: 'Link selected words', exact: true}).click();
-  await page.getByRole('button', {name: 'Accept revision', exact: true}).click();
-  await expect(page.getByText('Revision accepted.', {exact: true})).toBeVisible();
+  // Mark Ready accepts the edit as the next revision.
   await target.press('ControlOrMeta+Alt+Enter');
   await expect(row.locator('.save-status')).toHaveAttribute('data-stage', 'ready');
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const accepted = await (await page.request.get(`/api/editions/${edition}/segments/3`)).json();
   expect(accepted.ready).toBe(true);
+  expect(accepted.head.target_text).toBe('Space.');
   await target.press(`${ctrl}+z`);
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   const undone = await (await page.request.get(`/api/editions/${edition}/segments/3`)).json();
   expect(undone.head).toEqual(accepted.head);
-  // With word matching off, the unlinked draft is saved as valid, with no links.
-  expect(undone.draft.alignment).toEqual([]);
-  expect(undone.draft.alignment_valid).toBe(true);
   expect(undone.ready).toBe(false);
   await target.press(`${ctrl}+Shift+z`);
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   const redone = await (await page.request.get(`/api/editions/${edition}/segments/3`)).json();
-  expect(redone.draft.alignment).toEqual(accepted.head.alignment);
+  expect(redone.draft.text).toBe(accepted.head.target_text);
   expect(redone.ready).toBe(false);
 });
 

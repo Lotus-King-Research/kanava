@@ -3,7 +3,7 @@ import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'qc-regression'};
 async function phonetics(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const path = `/api/source-editions/${p.source_edition.source_edition_id}/phonetics/1`;
   await page.request.post(path + '/generate', {headers, data: {}});
   await page.goto('/');
@@ -12,7 +12,7 @@ async function phonetics(page: Page) {
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page
     .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.locator('.words-phonetics > summary').click();
   const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true});
@@ -56,7 +56,7 @@ test('QC typing while phonetic acceptance responds is retained as a new draft', 
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page
     .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.locator('.words-phonetics > summary').click();
   await expect(text).toHaveText('Later typing must survive.');
@@ -84,7 +84,7 @@ test('QC accepting an engine candidate refreshes a clean phonetic session', asyn
 test('QC reverting the inspector width before the debounce leaves no phantom recovery copy', async ({
   page
 }) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   const layout = page.getByRole('region', {name: 'Settings', exact: true}),
@@ -165,7 +165,7 @@ for (const reload of [false, true])
       await page.locator('.segment-row[data-segment="1"]').hover();
       await page
         .locator('.segment-row[data-segment="1"]')
-        .getByRole('button', {name: 'Alignment', exact: true})
+        .getByRole('button', {name: 'Words', exact: true})
         .click();
       await page.locator('.words-phonetics > summary').click();
     } else await page.getByRole('button', {name: 'Retry phonetic draft save', exact: true}).click();
@@ -183,7 +183,7 @@ for (const reload of [false, true])
   });
 
 test('QC note typing after Save stays open and checkpoints as the next revision', async ({page}) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   const modal = await newNoteDetails(page);
@@ -221,7 +221,7 @@ test('QC note typing after Save stays open and checkpoints as the next revision'
 });
 
 test('QC bibliography metadata edits preserve unchanged quotation formatting', async ({page}) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const marks = [{start: 0, end: 6, kind: 'bold', href: null}];
   const ref = await page.request.put(
     `/api/projects/${p.project.project_id}/bibliography/${p.project.project_id}-qc-formatted`,
@@ -258,7 +258,7 @@ test('QC bibliography metadata edits preserve unchanged quotation formatting', a
 
 for (const reload of [false, true])
   test(`QC uncertain note save replays its original identity, reload=${reload}`, async ({page}) => {
-    const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+    const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
     await page.goto('/');
     await chooseProject(page, new RegExp(p.project.title));
     let modal = await newNoteDetails(page);
@@ -311,7 +311,7 @@ test('QC rejected phonetic acceptance can be corrected without replaying invalid
 });
 
 test('QC rejected empty note can be corrected and saved', async ({page}) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   const modal = await newNoteDetails(page);
@@ -328,7 +328,7 @@ test('QC rejected empty note can be corrected and saved', async ({page}) => {
 });
 
 test('QC unsaved note journals stay independent in two tabs of the same browser', async ({page}) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const other = await page.context().newPage();
   async function openNote(tab: Page) {
     await tab.goto('/');
@@ -359,7 +359,7 @@ test('QC unsaved note journals stay independent in two tabs of the same browser'
 });
 
 test('QC legacy unscoped note journals migrate only after explicit recovery and save', async ({page}) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   let modal = await newNoteDetails(page);
@@ -413,7 +413,7 @@ test('QC replay after a pre-commit connection loss displays the newly accepted p
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page
     .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.locator('.words-phonetics > summary').click();
   await expect(page.locator('.phonetic-workbench')).toContainText('Phonetic revision 2');

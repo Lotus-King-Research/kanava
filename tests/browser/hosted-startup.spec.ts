@@ -52,7 +52,7 @@ test('opens the Library, resumes work, and follows a bookmark while the inventor
   page,
   context
 }) => {
-  const response = await page.request.post('/__test/alignment/project', {
+  const response = await page.request.post('/__test/pairs/project', {
     headers: {'X-Kanava-Client': 'completed-ui-tests'}
   });
   expect(response.ok(), await response.text()).toBeTruthy();

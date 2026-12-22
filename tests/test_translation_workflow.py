@@ -203,7 +203,6 @@ def test_missing_review_and_differing_draft_are_incomplete(workflow):
     assert any(
         b['code'] == 'AI_REVIEW_MISSING_OR_STALE' and b['segment_ids'] == [1, 2] for b in report['blockers']
     )
-    services.editor.on_saved = None
     services.editor.save(
         eid,
         1,
@@ -213,7 +212,6 @@ def test_missing_review_and_differing_draft_are_incomplete(workflow):
             expected_sequence=0,
             expected_parent_revision=1,
             text='Changed text.',
-            alignment=None,
         ),
     )
     report = status(services, project['project']['project_id'])

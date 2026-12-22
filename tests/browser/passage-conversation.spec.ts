@@ -6,7 +6,7 @@ import {chooseProject} from './navigation_helpers';
 // synthetic; nothing calls a model.
 const headers = {'X-Kanava-Client': 'passage-conversation'};
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   // Earlier specs can install library-wide glossaries in the shared test server.
   const selection = await page.request.put(`/api/projects/${p.project.project_id}/shared-policies`, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
@@ -46,28 +46,19 @@ async function note(page: Page, pid: string, eid: string, body: string, assigned
   return response.json();
 }
 
-test('a draft is approved with current word links, and the other edition is left as it was', async ({
-  page
-}) => {
+test('Mark Ready accepts a draft as it stands, and the other edition is left as it was', async ({page}) => {
   const {eid, other} = await open(page);
   const path = `/api/editions/${eid}/segments/1`;
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).fill('Tibetan writing.');
   await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   await show(page);
-  const ready = foot(page).getByRole('button', {name: 'Accept and mark Ready', exact: true});
-  await expect(ready).toBeDisabled();
-  const items = await (await page.request.get(`${path}/alignment-proposals`)).json();
-  expect(
-    (
-      await page.request.post(`/__test/alignment/complete/${items[0].request_id}?uncertain=false`, {headers})
-    ).ok()
-  ).toBeTruthy();
+  const ready = foot(page).getByRole('button', {name: 'Mark Ready', exact: true});
   await expect(ready).toBeEnabled();
   await ready.click();
   await expect.poll(async () => (await (await page.request.get(path)).json()).ready).toBe(true);
   const state = await (await page.request.get(path)).json();
   expect(state.head.target_text).toBe('Tibetan writing.');
-  expect(state.draft.alignment_valid).toBe(true);
+  expect(state.accept_on_ready).toBe(false);
   const otherState = await (await page.request.get(`/api/editions/${other}/segments/1`)).json();
   expect(otherState.draft).toBeNull();
   expect(otherState.head.target_text).toBe('Tibetan text.');
@@ -90,7 +81,6 @@ test('review rounds are told in History among the saved versions, and Review kee
       expected_parent_revision: state.head.revision,
       text: 'Written text.',
       source_token_snapshot_id: state.head.source_token_snapshot_id,
-      alignment: state.head.alignment,
       marks: []
     }
   });
@@ -183,7 +173,6 @@ test('changed check messages replace cached text without a new revision', async 
     const response = await route.fetch(),
       state = await response.json();
     // A check reaches the Review tab as a point's voice, as passage_points.py composes it.
-    state.validation_findings = [{code: 'fixture', message}];
     state.points = [
       {
         point_id: 'fixture-check',
@@ -684,38 +673,23 @@ test('a suggestion with no recorded taker is never yours, and one with no arriva
   await expect(taken).not.toContainText('You took it');
 });
 
-test('Check word links asks about the draft the flush saved, not the one shown before it (#374)', async ({
-  page
-}) => {
+test('Accept draft accepts the draft the flush saved, not the one shown before it (#374)', async ({page}) => {
   const {eid} = await open(page);
   const path = `/api/editions/${eid}/segments/1`,
     box = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await box.fill('Tibetan writing.');
   await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity', 'saved');
-  await page.route(
-    url => url.pathname === path,
-    async route => {
-      if (route.request().method() !== 'GET') return route.fallback();
-      const state = await (await route.fetch()).json();
-      await route.fulfill({
-        json: {...state, ready_draft: {status: 'needs_links', alignment_request_id: null}}
-      });
-    }
-  );
   await show(page);
-  const check = foot(page).getByRole('button', {name: 'Check word links', exact: true});
-  await expect(check).toBeEnabled();
-  // An edit still waiting to be saved when Check word links is pressed: the flush saves it first.
+  const accept = foot(page).getByRole('button', {name: 'Accept draft', exact: true});
+  await expect(accept).toBeEnabled();
+  // An edit still waiting to be saved when Accept draft is pressed: the flush saves it first.
   await box.press('End');
   await box.pressSequentially(' Again');
-  const proposed = page.waitForResponse(
-    response =>
-      response.url().endsWith(`${path}/alignment-proposals`) && response.request().method() === 'POST'
-  );
-  await check.click();
-  const response = await proposed;
-  expect(response.ok(), await response.text()).toBeTruthy();
-  const saved = (await (await page.request.get(path)).json()).draft;
-  expect(saved.text).toBe('Tibetan writing. Again');
-  expect(response.request().postDataJSON().expected_sequence).toBe(saved.sequence);
+  await accept.click();
+  await expect
+    .poll(async () => (await (await page.request.get(path)).json()).head.target_text)
+    .toBe('Tibetan writing. Again');
+  const state = await (await page.request.get(path)).json();
+  expect(state.head.revision).toBe(2);
+  expect(state.ready).toBe(false);
 });

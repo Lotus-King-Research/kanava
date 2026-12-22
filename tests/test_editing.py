@@ -19,37 +19,39 @@ def accepted(work, segmented):
     return Editor(w, policies, translations), result["revisions"][0]
 
 
-def save_input(text, sequence=0, revision=1, operation="save1", alignment=None, **kwargs):
+def save_input(text, sequence=0, revision=1, operation="save1", **kwargs):
     return DraftSave(
         client_id="window1",
         operation_id=operation,
         expected_sequence=sequence,
         expected_parent_revision=revision,
         text=text,
-        alignment=alignment,
         **kwargs,
     )
 
 
-def test_draft_survives_restart_even_without_alignment(work, accepted):
+def test_draft_survives_restart_and_is_accepted_as_it_stands(work, accepted):
     editor, pair = accepted
     eid = pair["translation_edition_id"]
     draft = editor.save(eid, 1, save_input("A new inline edit."))
-    assert draft["alignment_valid"] is False
+    assert (draft["alignment"], draft["alignment_valid"], draft["diagnostics"]) == ([], True, [])
     editor2 = Editor(work[0], work[2], work[3])
     state = editor2.state(eid, 1)
     assert state["draft"]["text"] == "A new inline edit."
-    assert state["head"]["revision"] == 1
-    with pytest.raises(KanavaError) as exc:
-        editor2.commit(
-            eid,
-            1,
-            DraftCommit(
-                operation_id="commit", expected_sequence=1, expected_parent_revision=1, reason="Save edit"
-            ),
-        )
-    assert exc.value.code == "ALIGNMENT_INCOMPLETE"
-    assert editor2.state(eid, 1)["draft"]["text"] == "A new inline edit."
+    assert state["head"]["revision"] == 1 and state["accept_on_ready"]
+    accepted_edit = editor2.commit(
+        eid,
+        1,
+        DraftCommit(
+            operation_id="commit", expected_sequence=1, expected_parent_revision=1, reason="Save edit"
+        ),
+    )["revision"]
+    assert (accepted_edit["revision"], accepted_edit["target_text"], accepted_edit["alignment"]) == (
+        2,
+        "A new inline edit.",
+        [],
+    )
+    assert not editor2.state(eid, 1)["accept_on_ready"]
 
 
 def test_late_model_result_cannot_replace_unsaved_head_draft(work, segmented):
@@ -83,12 +85,10 @@ def test_draft_two_windows_detect_conflict(accepted):
     assert set(results) == {1, "DRAFT_CONFLICT"}
 
 
-def test_valid_manual_alignment_creates_revision_without_fabricated_ai(accepted):
+def test_a_typed_edit_creates_a_revision_without_fabricated_ai(accepted):
     editor, pair = accepted
     eid = pair["translation_edition_id"]
-    groups = editor._head_alignment(pair)
-    draft = editor.save(eid, 1, save_input("Different words.", alignment=groups))
-    assert draft["alignment_valid"]
+    editor.save(eid, 1, save_input("Different words."))
     result = editor.commit(
         eid,
         1,
@@ -140,7 +140,6 @@ def test_suggestion_uses_scalar_range_with_repeated_strings(accepted):
         )
     )
     assert result["draft"]["text"] == "😃 the word, the phrase"
-    assert not result["draft"]["alignment_valid"]
     assert result["draft"]["origin"] == "accepted_suggestion"
     assert (
         editor.decide(

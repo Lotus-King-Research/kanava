@@ -98,7 +98,6 @@ test('a localized source correction keeps unchanged English with its provenance 
     .filter({hasText: 'carried the accepted wording forward'});
   await expect(carried).toBeVisible();
   await expect(carried).toContainText('revision 1, passage 1 of the earlier source');
-  await expect(carried).toContainText('Kept one alignment group');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.origin).toBe('memory_reuse');
   expect(state.ready).toBe(false);
@@ -196,11 +195,11 @@ test('an offered earlier wording never overwrites a newer draft the editor has n
   expect(state.draft.sequence).toBe(1);
 });
 
-test('a carried working draft whose word links travelled is only waiting to be accepted', async ({page}) => {
+test('a carried working draft is waiting to be accepted', async ({page}) => {
   const p = await (await page.request.post('/__test/carry/project', {headers})).json();
   const source = p.source_edition,
     parent = p.editions[0].translation_edition_id;
-  // Another edition holds a working draft of passage 1 with the earlier edition's word links, and no accepted revision.
+  // Another edition holds a working draft of passage 1, and no accepted revision.
   const created = await page.request.post(`/api/projects/${p.project.project_id}/editions`, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
     data: {
@@ -221,12 +220,10 @@ test('a carried working draft whose word links travelled is only waiting to be a
       expected_sequence: 0,
       expected_parent_revision: 0,
       text: head.target_text,
-      source_token_snapshot_id: head.source_token_snapshot_id,
-      alignment: head.alignment
+      source_token_snapshot_id: head.source_token_snapshot_id
     }
   });
   expect(saved.ok(), await saved.text()).toBeTruthy();
-  expect((await saved.json()).alignment_valid).toBe(true);
   const opened = await (
     await page.request.post(`/api/source-editions/${source.source_edition_id}/drafts/open`, {
       headers,
@@ -254,15 +251,13 @@ test('a carried working draft whose word links travelled is only waiting to be a
     (e: {parent_edition_id: string}) => e.parent_edition_id === drafted
   ).translation_edition_id;
   const memory = (await (await page.request.get(`/api/editions/${child}/segments/1`)).json()).memory;
-  expect(memory.carried.draft.carried.alignment_groups).toBeGreaterThan(0);
-  expect(memory.carried.draft.checks).toContain('mapping_revalidated');
+  expect(memory.carried.draft.current).toBe(true);
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await page.getByLabel('Translation edition', {exact: true}).selectOption(child);
   await show(page, 1);
   await expect(conversation(page).locator('.conv-standing')).toContainText('Working draft carried from');
   await expect(conversation(page).locator('.conv-standing')).toContainText('waiting to be accepted');
-  await expect(conversation(page).locator('.conv-standing')).not.toContainText('aligned');
 });
 
 test('Finish names what every new edition kept and left for translation, never one edition’s counts alone', async ({

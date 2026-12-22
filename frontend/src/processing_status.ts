@@ -84,7 +84,8 @@ const stages: Record<string, string> = {
 /** Work that isn't a run over the whole text, by kind. */
 const kinds: Record<string, string> = {
   review: 'Reviewing',
-  alignment: 'Aligning',
+  // The one work still queued under this kind accepts imported English.
+  alignment: 'Accepting imported English',
   research: 'Researching',
   annotation: 'Answering a note',
   pipeline: 'Translating',

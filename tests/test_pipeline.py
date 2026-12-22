@@ -23,6 +23,7 @@ from kanava.contracts import (
     SourceDraftSave,
     SourcePassageEdit,
     TokenizationResponse,
+    TranslationIssue,
     TranslationResponse,
 )
 from kanava.errors import fail
@@ -35,6 +36,13 @@ from kanava.segmentation import (
     validate_ranges,
 )
 from kanava.storage import identity, now
+
+
+def doubt_nothing(output):
+    """Makes a translation fail its checks: its doubt names a Tibetan word the passage does not have."""
+    output.translation_issues = [
+        TranslationIssue(code='other_uncertainty', source_token_ids=[999], note='A doubt about no word.')
+    ]
 
 
 class FixtureCli:
@@ -141,7 +149,6 @@ class FixtureCli:
             result = TokenizationResponse(tokens=['བོད་', 'ཡིག', '།'])
         elif operation == 'translation':
             request = prompt['request']
-            ids = [t['token_id'] for t in context['source_tokens']['tokens'] if t['kind'] != 'whitespace']
             result = TranslationResponse.model_validate(
                 {
                     'request_id': request_id,
@@ -153,16 +160,6 @@ class FixtureCli:
                             'translation_edition_id': e['translation_edition_id'],
                             'target_language': e['target_language'],
                             'target_text': 'Tibetan text.',
-                            'alignment': [
-                                {
-                                    'source_token_ids': ids,
-                                    'target_spans': [{'start': 0, 'end': 13}],
-                                    'kind': 'lexical',
-                                    'reason': None,
-                                    'transliteration_tag': None,
-                                    'transliteration_profile_ref': None,
-                                }
-                            ],
                             'translation_issues': [],
                         }
                         for e in request['edition_targets']
@@ -196,7 +193,7 @@ def queued(tmp_path):
     p = Pipeline(s, fixture)
     with two_translations():
         result = s.projects.create(
-            ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=True), 'import1'
+            ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།'), 'import1'
         )
     return s, p, fixture, result
 
@@ -254,9 +251,7 @@ def test_attempt_failure_history_keeps_errors_after_a_successful_retry(queued):
     def invalid_first(operation, value):
         if operation == 'translation' and sum(op == 'translation' for op, _ in fixture.calls) == 1:
             value = value.model_copy(deep=True)
-            value.outputs[0].alignment[0].kind = 'source_implicit'
-            value.outputs[0].alignment[0].source_token_ids = []
-            value.outputs[0].alignment[0].reason = 'its'
+            doubt_nothing(value.outputs[0])
         return value
 
     fixture.transform_result = invalid_first
@@ -271,8 +266,7 @@ def test_attempt_failure_history_keeps_errors_after_a_successful_retry(queued):
     assert len(page['items']) == 1
     failure = page['items'][0]
     assert failure['segment_id'] == 1 and failure['operation'] == 'translation'
-    assert failure['attempt_id'] and failure['error']['code'] == 'VALIDATION_FAILED'
-    assert any(d['code'] == 'ALIGNMENT_KIND_INVALID' for d in failure['error']['diagnostics'])
+    assert failure['attempt_id'] and failure['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
     assert client.get(url, params={'after': page['next_after']}).json()['items'] == []
 
 
@@ -697,7 +691,7 @@ def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monk
     pipeline = Pipeline(services, fixture)
     with two_translations():
         project = services.projects.create(
-            ProjectCreate(title='Batch recovery', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=True),
+            ProjectCreate(title='Batch recovery', text='བོད་ ཡིག།\n\nབོད་ ཡིག།'),
             'batch-import',
         )
     job_id = project['job_id']
@@ -823,36 +817,6 @@ def test_interactive_research_runs_between_translations_before_review(queued, mo
     assert len([c for c in fixture.calls if c[0] == 'translation']) == 2
 
 
-def test_mapping_requests_run_between_translation_passages(queued, monkeypatch):
-    from test_realignment import MappingCli, request
-
-    s, pipeline, fixture, project = queued
-    item = None
-
-    generate = pipeline.phonetics.generate
-
-    def enqueue(source_id, segment_id, **kwargs):
-        nonlocal item
-        result = generate(source_id, segment_id, **kwargs)
-        if segment_id == 1 and item is None:
-            item = request(s, project['editions'][0]['translation_edition_id'])
-        return result
-
-    monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
-    assert pipeline.run_next()
-    assert pipeline.detail(project['job_id'])['run']['completed_segments'] == 0
-    assert s.editor.state(project['editions'][0]['translation_edition_id'], 1)['head']
-    assert pipeline.detail(project['job_id'])['run']['state'] == 'queued'
-    mapping_cli = MappingCli(s)
-    pipeline.cli = mapping_cli
-    assert pipeline.run_next()
-    assert pipeline.detail(item['job_id'])['job']['state'] == 'completed'
-    pipeline.cli = fixture
-    assert pipeline.run_next()
-    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
-    assert len([c for c in fixture.calls if c[0] == 'translation']) == 2
-
-
 def test_instructions_changed_during_first_translation_apply_to_its_review(queued):
     from kanava.contracts import PolicyInput
 
@@ -909,7 +873,6 @@ def parallel_project(tmp_path, width, segments):
                 title='Bounded parallel fixture',
                 text='\n\n'.join(['བོད་ ཡིག།'] * segments),
                 max_parallel_segments=width,
-                word_matching=True,
             ),
             'parallel-import',
         )
@@ -1063,7 +1026,6 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
                 title='Failure isolation',
                 text='\n\n'.join(['བོད་ ཡིག།'] * 4),
                 max_parallel_segments=1,
-                word_matching=True,
             ),
             'review-failure',
         )
@@ -1206,7 +1168,6 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
     project = services.projects.create(
         ProjectCreate(
             title='Batch repair evidence',
-            word_matching=True,
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
         ),
         'batch-repair',
@@ -1220,8 +1181,7 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
         nonlocal original
         if operation == 'translation' and original is None:
             result = result.model_copy(deep=True)
-            group = result.items[0].outputs[0].alignment[0]
-            group.kind, group.source_token_ids, group.reason = 'source_implicit', [], 'its'
+            doubt_nothing(result.items[0].outputs[0])
             original = result.model_dump()
             if interrupt:
                 worker.stopping.set()
@@ -1237,12 +1197,12 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
     translations = [prompt for operation, prompt in fixture.calls if operation == 'translation']
     retry = next(prompt for prompt in translations if 'previous_attempt_diagnostics' in prompt)
     repair = retry['previous_attempt_diagnostics']
-    assert repair['error']['code'] == 'VALIDATION_FAILED'
+    assert repair['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
     assert original['items'][0]['request_id'] in repair['error']['message']
     assert 'passage 1' in repair['error']['message']
-    assert any(d['code'] == 'ALIGNMENT_KIND_INVALID' for d in repair['error']['diagnostics'])
     assert repair['candidate']['items'][0]['request_id'] == original['items'][0]['request_id']
-    assert repair['candidate']['items'][0]['outputs'][0]['alignment'][0]['kind'] == 'source_implicit'
+    doubt = repair['candidate']['items'][0]['outputs'][0]['translation_issues'][0]
+    assert doubt['source_token_ids'] == [999]
     assert retry['context'] == translations[0]['context'] and retry['request'] == translations[0]['request']
     edition = project['editions'][0]['translation_edition_id']
     assert services.editor.state(edition, 2)['head']['revision'] == 1
@@ -1868,9 +1828,7 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(
             and len([op for op, _ in fixture.calls if op == 'translation']) == 1
         ):
             result = result.model_copy(deep=True)
-            result.outputs[0].alignment[0].kind = 'source_implicit'
-            result.outputs[0].alignment[0].source_token_ids = []
-            result.outputs[0].alignment[0].reason = 'its'
+            doubt_nothing(result.outputs[0])
         return result
 
     fixture.transform_result = invalid_first
@@ -1911,20 +1869,14 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(
         assert [prompt['request']['target_segment_id'] for prompt in resumed_translations] == [2]
     else:
         repair = resumed_translations[0]['previous_attempt_diagnostics']
-        assert repair['error']['code'] == 'VALIDATION_FAILED'
+        assert repair['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
         if repair_timeout:
             assert resumed_translations[1]['previous_attempt_diagnostics'] == repair
         assert (
             repair['candidate']['outputs'][0]['target_text']
             == original_candidate['outputs'][0]['target_text']
         )
-        alignment = repair['candidate']['outputs'][0]['alignment'][0]
-        assert (
-            alignment['kind'] == 'source_implicit'
-            and alignment['source_token_ids'] == []
-            and alignment['reason'] == 'its'
-        )
-        assert 'transliteration_tag' not in alignment
+        assert repair['candidate']['outputs'][0]['translation_issues'][0]['source_token_ids'] == [999]
         original_prompt = next(prompt for op, prompt in fixture.calls if op == 'translation')
         assert resumed_translations[0]['context'] == original_prompt['context']
         assert resumed_translations[0]['request'] == original_prompt['request']

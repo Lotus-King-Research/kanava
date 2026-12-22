@@ -1,7 +1,7 @@
 """Frozen current-working-text inventory for the terminology QC integration.
 
 This exposes existing literal policy candidates and exact source occurrences.
-It does not turn missing/coarse alignment or similarity into a lexical verdict.
+It does not turn similarity into a lexical verdict.
 """
 
 from .errors import fail
@@ -49,20 +49,13 @@ def terminology_inventory(review, run_id, offset=0, limit=50):
                         )
                         occurrences.append(occurrence)
                         start = segment["source_text"].find(word, start + 1)
-            alignment = current.get("alignment") if current else None
-            if alignment is None:
-                state, code = "missing", "ALIGNMENT_INCOMPLETE"
-            elif binding["draft_ref"] and not current.get("alignment_valid"):
-                state, code = "invalid", "ALIGNMENT_INVALID"
-            else:
-                state, code = "present_not_independently_validated", "ALIGNMENT_REVIEW_REQUIRED"
             findings = [
                 {
-                    "category": "alignment",
-                    "code": code,
+                    "category": "lexical",
+                    "code": "LEXICAL_VERDICT_NOT_CHECKED",
                     "message": (
-                        "Fine source-to-target alignment has not been established for this frozen review "
-                        "input; no occurrence-level lexical verdict is asserted."
+                        "Nothing ties a word of this frozen review input to the word it renders; no "
+                        "occurrence-level lexical verdict is asserted."
                     ),
                 }
             ]
@@ -74,8 +67,6 @@ def terminology_inventory(review, run_id, offset=0, limit=50):
                     "source_text": segment["source_text"],
                     "target_text": target,
                     "occurrences": occurrences,
-                    "alignment": alignment,
-                    "alignment_state": state,
                     "findings": findings,
                     "segment_presence_candidates": candidates,
                     "candidate_method": "existing literal segment presence check",
@@ -94,10 +85,10 @@ def terminology_inventory(review, run_id, offset=0, limit=50):
             "total": len(entries),
             "offset": offset,
             "next_offset": offset + len(items) if offset + len(items) < len(entries) else None,
-            "alignment_aware_qc_complete": False,
+            "lexical_qc_complete": False,
             "semantic_review_may_proceed": True,
             "not_checked": [
-                "alignment-aware lexical meaning",
+                "occurrence-level lexical meaning",
                 "unlisted-word consistency",
                 "ranking calibration",
             ],

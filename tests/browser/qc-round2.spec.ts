@@ -4,7 +4,7 @@ const headers = {'X-Kanava-Client': 'qc-round2'};
 const pane = (page: Page) => page.locator('.glossary-pane');
 const cells = (source = '', target = '') => [source, target, '', '', '', '', '', ''];
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const ids = [crypto.randomUUID(), crypto.randomUUID()];
   for (const [i, id] of ids.entries()) {
     const r = await page.request.put(`/api/policies/${id}`, {
@@ -170,7 +170,7 @@ test('QC typing during a glossary response must not silently rebase over a concu
 });
 
 async function notes(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   return p;

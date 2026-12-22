@@ -56,8 +56,7 @@ def test_original_and_every_autosave_have_exact_hash_and_stable_versions(version
 
 def test_checkpoints_and_acceptance_do_not_relabel_ai_written_text(versions, person_actor):
     s, _, history, eid = versions
-    state = s.editor.state(eid, 1)
-    draft = save(s, eid, 'Tibetan text.', alignment=s.editor._head_alignment(state['head']))
+    draft = save(s, eid, 'Tibetan text.')
     s.editor.commit(
         eid,
         1,
@@ -97,7 +96,6 @@ def test_failed_and_replayed_saves_do_not_invent_versions(versions):
 
 def test_paging_is_complete_and_never_crosses_pair_or_edition(versions):
     s, p, history, eid = versions
-    s.editor.on_saved = None
     for n in range(54):
         save(s, eid, f'Wording {n}.')
     first = history.page(eid, 1, limit=20)
@@ -229,8 +227,7 @@ def test_an_index_mismatch_is_not_presented_as_valid_history(versions):
 
 def test_reused_ai_text_keeps_its_author_after_human_acceptance(versions, person_actor):
     s, p, history, eid = versions
-    state = s.editor.state(eid, 1)
-    draft = save(s, eid, 'Tibetan text.', alignment=s.editor._head_alignment(state['head']))
+    draft = save(s, eid, 'Tibetan text.')
     accepted = s.editor.commit(
         eid,
         1,

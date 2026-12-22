@@ -86,11 +86,10 @@ def test_status_filters_keep_accepted_checkpoints_distinct_from_dirty_drafts(pub
             expected_sequence=0,
             expected_parent_revision=1,
             text=state['head']['target_text'],
-            alignment=state['head']['alignment'],
             marks=[{'kind': 'italic', 'start': 0, 'end': 7}],
         ),
     )
-    assert ids(s, eid, 'draft') == [1] and ids(s, eid, 'alignment') == [] and ids(s, eid, 'ready') == [2]
+    assert ids(s, eid, 'draft') == [1] and ids(s, eid, 'ready') == [2]
     accepted = s.editor.commit(
         eid,
         1,
@@ -113,7 +112,7 @@ def test_status_filters_keep_accepted_checkpoints_distinct_from_dirty_drafts(pub
             text='A changed translation.',
         ),
     )
-    assert ids(s, eid, 'draft') == [1] and ids(s, eid, 'alignment') == [1]
+    assert ids(s, eid, 'draft') == [1]
     assert ids(s, eid, 'untranslated') == []
 
 
@@ -217,7 +216,6 @@ def test_latest_ai_review_is_separate_from_human_ready_and_never_transfers_revis
             expected_sequence=0,
             expected_parent_revision=1,
             text=pair['target_text'],
-            alignment=pair['alignment'],
         ),
     )
     s.editor.commit(
@@ -419,7 +417,7 @@ def test_unresolved_navigation_uses_source_order_filters_and_current_edition(pub
     assert not any('source_text' in i or 'target_text' in i for i in result['items'])
 
 
-def test_empty_and_whitespace_drafts_are_untranslated_without_fake_alignment_work(published):
+def test_empty_and_whitespace_drafts_are_untranslated(published):
     s, _, request = published
     eid = request.translation_edition_id
     s.editor.save(
@@ -434,7 +432,6 @@ def test_empty_and_whitespace_drafts_are_untranslated_without_fake_alignment_wor
         ),
     )
     assert ids(s, eid, 'untranslated') == [1] and ids(s, eid, 'draft') == [1]
-    assert ids(s, eid, 'alignment') == []
     assert s.editor.state(eid, 1)['draft']['text'] == '\u2003\n'
 
 

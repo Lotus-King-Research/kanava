@@ -47,7 +47,7 @@ COMMANDS = {
         "GET",
         "/api/review-runs/{run_id}/terminology",
         ("run_id",),
-        "Inspect frozen working-draft terminology occurrences and alignment limitations.",
+        "Inspect frozen working-draft terminology occurrences and what was not checked.",
     ),
     "review-context": (
         "POST",

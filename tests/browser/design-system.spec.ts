@@ -156,7 +156,7 @@ test('views, panes and popovers use one type scale and the 4 px grid', async ({p
   const row = page.locator('.pair-row[data-segment="1"]');
   await tab(page, 'words', async () => {
     await row.hover();
-    await row.locator('.alignment-action').click();
+    await row.locator('.words-action').click();
   });
   await audit(page, 'words', seen);
   for (const name of ['Review', 'History']) {

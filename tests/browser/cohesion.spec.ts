@@ -3,8 +3,8 @@ import {chooseProject, menuCommand, openGuidelines} from './navigation_helpers';
 
 // The cohesion pass of 7 December 2026 (docs/history/COHESION-20261207.md): each test names the IDs it keeps.
 const headers = {'X-Kanava-Client': 'cohesion-fixture'};
-async function aligned(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+async function pairs(page: Page) {
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   return p;
@@ -13,7 +13,7 @@ async function aligned(page: Page) {
 test('C8, C9, C10, C30: Guidelines offers the draft actions that apply, and a click in a field writes there', async ({
   page
 }) => {
-  await aligned(page);
+  await pairs(page);
   await openGuidelines(page);
   const style = page.getByRole('textbox', {name: 'Style and voice', exact: true});
   await expect(style).toBeVisible();
@@ -57,7 +57,7 @@ test('C8, C9, C10, C30: Guidelines offers the draft actions that apply, and a cl
 test('C12: an empty Notes place says there are none yet, or that none match a filter, once', async ({
   page
 }) => {
-  await aligned(page);
+  await pairs(page);
   await menuCommand(page, 'Notes');
   const notes = page.getByRole('region', {name: 'Notes', exact: true});
   await expect(notes.locator('.empty-state')).toContainText('No notes on this project yet.');
@@ -74,7 +74,7 @@ test('C12: an empty Notes place says there are none yet, or that none match a fi
 });
 
 test('C20: project search counts passages and notes and cuts its excerpts at words', async ({page}) => {
-  await aligned(page);
+  await pairs(page);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   const words = Array.from({length: 40}, (_, i) => `word${i}`),
     middle = 'needleword';

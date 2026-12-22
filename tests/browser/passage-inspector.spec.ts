@@ -372,23 +372,12 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     }
   ],
   [
-    'the Alignment tool opens Words at the alignment',
-    page => tool(page, 4, 'Alignment'),
+    'the Words tool opens Words',
+    page => tool(page, 4, 'Words'),
     async page => {
       await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true');
-      await expect(page.locator('.words-alignment')).toHaveAttribute('open', '');
-      await expect(page.locator('.relationship')).toHaveCount(1);
-    }
-  ],
-  [
-    'Ctrl/⌘ + Alt + M opens Words at the alignment',
-    async page => {
-      await row(page, 4).getByRole('textbox').click();
-      await page.keyboard.press('ControlOrMeta+Alt+m');
-    },
-    async page => {
-      await expect(page.locator('.words-alignment')).toHaveAttribute('open', '');
-      await expect(page.locator('.token-bank')).toHaveCount(2);
+      await expect(title(page)).toHaveText('Passage 4');
+      await expect(page.locator('.words-selection')).toContainText('Select words in this passage');
     }
   ],
   [
@@ -425,7 +414,7 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
   [
     'Phonetics opens its editor in Words',
     async page => {
-      await tool(page, 4, 'Alignment');
+      await tool(page, 4, 'Words');
       await page.locator('.words-phonetics > summary').click();
     },
     async page => {
@@ -454,7 +443,7 @@ for (const width of [1280, 1440, 1920])
     const canvas = () => page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width);
     const closed = await lines(page),
       block = await canvas();
-    await tool(page, 6, 'Alignment');
+    await tool(page, 6, 'Words');
     await settle(page);
     // Below the docking width the text makes room once, at a narrower measure (coherence review Q8); where the inspector
     // docks, nothing moves. Switching tabs changes nothing either way, and closing gives the lines back.
@@ -479,7 +468,7 @@ for (const width of [1280, 1440, 1920])
     if (width !== 1440) return;
     // Docked by default where the text keeps two thirds of its measure; floating is a choice, and either way the inspector's
     // coming and going changes nothing.
-    await tool(page, 6, 'Alignment');
+    await tool(page, 6, 'Words');
     const pin = inspector(page).getByRole('button', {
       name: 'Keep the inspector beside the text',
       exact: true
@@ -518,7 +507,7 @@ test('where too little text would remain beside it, the inspector floats over th
   try {
     // The text makes room while at least 24 rem of it remains (coherence review Q8); at 960 px the widest inspector leaves less.
     await open(page, 960);
-    await tool(page, 4, 'Alignment');
+    await tool(page, 4, 'Words');
     await settle(page);
     await page.getByRole('separator', {name: 'Inspector width', exact: true}).focus();
     await page.keyboard.press('End');
@@ -571,7 +560,7 @@ test('the inspector’s motion animates only transform and opacity', async ({pag
           })
       );
     let seen = watch();
-    await tool(page, 4, 'Alignment');
+    await tool(page, 4, 'Words');
     expect(await seen).toEqual(['opacity', 'transform']);
     seen = watch();
     await tab(page, 'History').click();
@@ -657,7 +646,7 @@ test('one inspector width, resized by dragging or from the keyboard, and remembe
   }
 });
 
-test('Words shows another window’s glossary change when the passage is activated again, keeping alignment open (#335)', async ({
+test('Words shows another window’s glossary change when the passage is activated again, keeping its open sections (#335)', async ({
   page
 }) => {
   const p = await open(page),
@@ -679,11 +668,12 @@ test('Words shows another window’s glossary change when the passage is activat
   expect((await save(0, 'primordial wisdom')).ok()).toBeTruthy();
   await page.reload();
   await jump(page, 9);
-  await tool(page, 9, 'Alignment');
+  await tool(page, 9, 'Words');
   await expect(page.locator('.words-terms .words-term')).toContainText('primordial wisdom');
-  const alignment = page.locator('.words-alignment');
-  await expect(alignment).toHaveAttribute('open', '');
-  await alignment.evaluate(node => {
+  const research = page.locator('.words-research');
+  await research.locator('summary').click();
+  await expect(research).toHaveAttribute('open', '');
+  await research.evaluate(node => {
     (node as HTMLElement & {kept?: boolean}).kept = true;
   });
   expect((await save(1, 'pristine awareness')).ok()).toBeTruthy();
@@ -691,15 +681,13 @@ test('Words shows another window’s glossary change when the passage is activat
   await expect(page.locator('.words-terms .words-term')).toContainText('pristine awareness');
   await expect(page.locator('.words-terms')).not.toContainText('primordial wisdom');
   expect(
-    await alignment.evaluate(
+    await research.evaluate(
       node => (node as HTMLElement & {kept?: boolean}).kept === true && (node as HTMLDetailsElement).open
     )
   ).toBe(true);
 });
 
-test('selecting text answers in Words at once: counterpart, glossary term and dictionary entry', async ({
-  page
-}) => {
+test('selecting text answers in Words at once: glossary term and dictionary entry', async ({page}) => {
   const p = await open(page);
   // A project glossary term and a dictionary entry for ཡེ་ཤེས་ (passage 9).
   expect(
@@ -764,7 +752,7 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
   ).toBeTruthy();
   await page.reload();
   await jump(page, 9);
-  await tool(page, 9, 'Alignment');
+  await tool(page, 9, 'Words');
   await tab(page, 'Words').click();
   await expect(page.locator('.words-selection')).toContainText('Select words in this passage');
   await expect(page.locator('.words-terms .words-term')).toContainText('primordial wisdom');
@@ -780,7 +768,6 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
       document.dispatchEvent(new Event('selectionchange'));
     });
   await expect(page.locator('.words-selection .selection-preview')).toHaveText('ཡེ་ཤེས་');
-  await expect(page.locator('.words-counterpart-text')).toHaveText('Primordial wisdom is present.');
   // The glossary term the selection meets is marked, first, in the passage's terms (weak spots E3).
   await expect(page.locator('.words-terms .words-term[data-match=true]')).toContainText('primordial wisdom');
   await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('ཡེ་ཤེས་');
@@ -788,7 +775,7 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
     'Primordial wisdom; gnosis.'
   );
   await expect(page.locator('.words-terms .words-term[data-match=true]')).toHaveCount(1);
-  // The translation side looks up the Tibetan it is aligned with.
+  // A selection in the translation finds the term by its rendering; the dictionaries are searched by Tibetan.
   await row(page, 9)
     .getByRole('textbox')
     .evaluate(node => {
@@ -800,8 +787,9 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
       document.dispatchEvent(new Event('selectionchange'));
     });
   await expect(page.locator('.words-selection .selection-preview')).toHaveText('Primordial');
-  await expect(page.locator('.words-counterpart-text')).toContainText('ཡེ་ཤེས་');
-  // Add to glossary opens the Glossary with both words in its quick entry; Esc comes back.
+  await expect(page.locator('.words-terms .words-term[data-match=true]')).toContainText('primordial wisdom');
+  await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('');
+  // Add to glossary opens the Glossary with the Tibetan in its quick entry, the English left to type.
   await row(page, 9)
     .locator('.source-text')
     .evaluate(node => {
@@ -818,16 +806,12 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
   await expect(page.locator('.glossary-quick-fields').getByLabel('Tibetan', {exact: true})).toHaveValue(
     'ཡེ་ཤེས་'
   );
-  await expect(page.locator('.glossary-quick-fields').getByLabel('English', {exact: true})).toHaveValue(
-    'Primordial wisdom is present.'
-  );
+  await expect(page.locator('.glossary-quick-fields').getByLabel('English', {exact: true})).toHaveValue('');
 });
 
-test('Words leads with what applies and hides what is empty; a selection on the text chooses words to link (weak spots E3)', async ({
-  page
-}) => {
+test('Words leads with what applies and hides what is empty (weak spots E3)', async ({page}) => {
   await open(page);
-  await tool(page, 4, 'Alignment');
+  await tool(page, 4, 'Words');
   // No selection: one line says what selecting does; memory has nothing to search; terms show only when some apply.
   await expect(page.locator('.words-selection')).toHaveText(/^Select words in this passage/);
   await expect(page.locator('.words-selection .pane-section-header')).toHaveCount(0);
@@ -846,37 +830,12 @@ test('Words leads with what applies and hides what is empty; a selection on the 
     );
   expect(order.filter(name => name !== 'words-terms')).toEqual([
     'words-selection',
-    'words-alignment',
     'words-dictionary',
     'words-research',
     'words-phonetics'
   ]);
   // One heading voice: every section is named by a pane-section label.
   await expect(inspector(page).locator('.words-answer-label, h4')).toHaveCount(0);
-  // With the alignment open, words selected on the passage text are the words chosen to link, one side at a time.
-  await expect(page.locator('.words-alignment')).toHaveAttribute('open', '');
-  const choose = (side: string, end: number) =>
-    row(page, 4)
-      .locator(side === 'source' ? '.source-text' : '[data-side=target]')
-      .evaluate((node, end) => {
-        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()!,
-          range = document.createRange();
-        range.setStart(text, 0);
-        range.setEnd(text, end);
-        getSelection()!.removeAllRanges();
-        getSelection()!.addRange(range);
-        document.dispatchEvent(new Event('selectionchange'));
-      }, end);
-  const tibetan = page.locator('.token-bank.tibetan .token.selected'),
-    english = page.locator('.token-bank:not(.tibetan) .token.selected');
-  await expect(tibetan).toHaveCount(0);
-  await expect(english).toHaveCount(0);
-  await choose('source', 2);
-  await expect(tibetan).not.toHaveCount(0);
-  const chosen = await tibetan.allTextContents();
-  await choose('target', 3);
-  await expect(english).not.toHaveCount(0);
-  expect(await tibetan.allTextContents()).toEqual(chosen);
 });
 
 test('a reload keeps the inspector open at its tab, and a closed one closed (weak spots X4)', async ({
@@ -899,7 +858,7 @@ test('a reload keeps the inspector open at its tab, and a closed one closed (wea
 
 test('one dictionary lookup, in Words, and one catalogue, in a dialog', async ({page}) => {
   await open(page);
-  await tool(page, 4, 'Alignment');
+  await tool(page, 4, 'Words');
   await expect(page.getByRole('searchbox', {name: 'Dictionary query', exact: true})).toHaveCount(1);
   await expect(page.getByLabel('Lookup mode', {exact: true})).toHaveCount(1);
   await page.locator('.words-research > summary').click();

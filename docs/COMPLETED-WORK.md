@@ -21,7 +21,7 @@ In the app: **New project → Completed work**, choose the package file, inspect
 
 ## What an import creates
 
-- **One project** with the source as native passages and **one English draft edition**, its passages holding the delivered English as durable drafts with import provenance: no accepted revision, no fine alignment, zero jobs, no Ready.
+- **One project** with the source as native passages and **one English draft edition**, its passages holding the delivered English as durable drafts with import provenance: no accepted revision, zero jobs, no Ready.
 - **Three identities, kept apart.** Original files keep their exact bytes, path and SHA-256. Extracted payloads (source projection and English with its emphasis and note calls turned into native marks and attachments) have their own hashes. Ordered external pair IDs map explicitly to native passages, and external note IDs to native notes that may attach to several passages.
 - **Typed source objects.** Passages can carry `source_content`: original pair ID, roles, chapter or part, a preceding wrapper heading, and hash-bound assets, of kind `text`, `image`, `empty`, `metadata` or `graphic`. Image-only source text is exactly empty, and only explicit nontext objects may have empty source. The editor and Reader show original IDs, roles and wrapper headings; image objects display inline.
 - **Notes** keep their full original record and exact content, with editable `body` and `body_marks`, original status and import actor. Reviewed dispositions become completed notes; open flags stay open. Delivered external reviews are evidence, never native AI approval.
@@ -41,16 +41,14 @@ Supported structures are the paired-text and golden-object contracts of the four
 
 ## Accept imported English without changing it
 
-Ready needs an accepted revision, and AI review and policy checks read accepted revisions, so imported drafts would stay drafts forever. One operation takes an imported edition to accepted text: words (local tokenization), phonetics (deterministic; a conflicting exception is recorded, not blocking), word alignment by the model catalogue's `alignment` role in batches, then commits of every unchanged draft whose mapping validates. A draft someone changed after import is never sent to the model and is listed as changed.
+Ready needs an accepted revision, and AI review and policy checks read accepted revisions, so imported drafts would stay drafts forever. One operation takes an imported edition to accepted text, without any model call: words (local tokenization), phonetics (deterministic; a conflicting exception is recorded, not blocking), then commits of every unchanged draft as it stands. A draft someone changed after import is left for the editor and listed as changed.
 
 | | API | CLI |
 | --- | --- | --- |
 | What the edition still needs; no writes | `GET /api/editions/{edition_id}/imported-acceptance` | `kanava agent imported-status EDITION_ID` |
-| Start one durable run | `POST /api/editions/{edition_id}/imported-acceptance` (`ImportedAcceptanceStart`) | `kanava agent imported-accept EDITION_ID --operation-id ID [--batch-size 1–40] [--parallel 1–4]` |
+| Start one durable run | `POST /api/editions/{edition_id}/imported-acceptance` (`ImportedAcceptanceStart`) | `kanava agent imported-accept EDITION_ID --operation-id ID` |
 
-With [word matching](TRANSLATION-WORKFLOW.md#word-matching) switched off, the same operation asks no model: after words and phonetics it accepts every unchanged draft as it stands, without word links, in one pass (the action then reads **Accept imported English**).
-
-In the app: Processing → **Imported English** → **Align and accept imported English**. Each accepted revision is committed as agent work, with lineage naming the package, the unchanged English and the alignment's model evidence, `ai_review: not performed` and `human_ready: false`. The run queues no AI review, even with Auto-review on; Ready becomes possible for a person on each accepted passage. [IMPORTED-ACCEPTANCE.md](IMPORTED-ACCEPTANCE.md) is the operation's full reference: bounded requests, provenance and verification.
+In the app: Processing → **Imported English** → **Accept imported English**. Each accepted revision is committed as agent work, with lineage naming the package and the unchanged English, `ai_review: not performed` and `human_ready: false`. The run queues no AI review, even with Auto-review on; Ready becomes possible for a person on each accepted passage. [IMPORTED-ACCEPTANCE.md](IMPORTED-ACCEPTANCE.md) is the operation's full reference: provenance and verification.
 
 Imported English is never retranslated by any translation run. A source correction carries imported working drafts into the new edition as drafts ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#source-corrections-keep-unchanged-english)).
 

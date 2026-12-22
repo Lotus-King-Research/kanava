@@ -41,7 +41,6 @@ class Projects:
     def __init__(self, workspace: Workspace):
         self.w = workspace
         self.r = workspace.repo
-        self.on_tokenized = None
 
     def processing_priority(self, db):
         data, version = self.r.setting(db, "global", PROCESSING_PRIORITY, {})
@@ -183,7 +182,6 @@ class Projects:
             "auto_fix": bool((project.get("auto_fix") or {}).get("enabled")),
             "final_edit": bool(project.get("final_edit_cycle")),
             "prepare_signoff": bool(project.get("signoff_cycle")),
-            "word_matching": project.get("word_matching", True) is not False,
         }
 
     def enqueue_processing_in(
@@ -254,28 +252,24 @@ class Projects:
     ) -> dict:
         from .dictionary_access import KEY, require_user, validate
 
-        # Receipts have always omitted matching when enabled. Keep explicit opt-ins on the wire.
-        def receipt(matching):
-            data = request.model_dump(exclude={"word_matching"} if matching else set())
+        def receipt(data):
             if golden_preparation_id is None:
                 return data
             return {"request": data, "golden_preparation_id": golden_preparation_id}
 
-        payload = receipt(request.word_matching)
+        payload = receipt(request.model_dump())
 
         def replay(connection):
             try:
                 return self.r.operation(connection, operation_id, payload)
             except KanavaError as exc:
-                # Before the Readable-only default changed, an omitted switch meant on. Only an
-                # omitted switch may replay that exact older input, never an explicit change.
-                if (
-                    exc.code != "IDEMPOTENCY_CONFLICT"
-                    or request.word_matching
-                    or "word_matching" in request.model_fields_set
-                ):
+                if exc.code != "IDEMPOTENCY_CONFLICT":
                     raise
-                return self.r.operation(connection, operation_id, receipt(True))
+                # A project made while each project chose whether to link words recorded that choice in its
+                # receipt when it was off. A retry of that creation no longer states it.
+                return self.r.operation(
+                    connection, operation_id, receipt({**request.model_dump(), "word_matching": False})
+                )
 
         if request.reference_dictionaries:
             require_user()
@@ -326,9 +320,9 @@ class Projects:
                 auto_review=request.auto_review,
                 final_edit_cycle=identity("cycle_") if request.final_edit else None,
                 signoff_cycle=identity("cycle_") if request.prepare_signoff else None,
-                word_matching=request.word_matching,
                 selected_source_edition_id=source_id,
                 golden_preparation_id=golden_preparation_id,
+                word_matching=False,  # Retained field: see Project.word_matching.
                 created_at=now(),
                 updated_at=now(),
             )
@@ -657,6 +651,4 @@ class Projects:
             )
             if operation_id:
                 self.r.finish_operation(db, operation_id, payload, snapshot.model_dump())
-            if self.on_tokenized:
-                self.on_tokenized(db, version_id, segment_id)
             return snapshot

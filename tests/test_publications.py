@@ -18,7 +18,6 @@ from kanava.contracts import (
     PublicationDocument,
     PublicationRequest,
     ReadyInput,
-    TranslationResponse,
 )
 from kanava.errors import KanavaError
 
@@ -31,19 +30,7 @@ def published(work, segmented, person_actor):
     editions = [e['translation_edition_id'] for e in segmented['editions']]
     for segment_id in [1, 2]:
         request = translations.prepare(editions, segment_id, f'request-{segment_id}')
-        response = response_for(request).model_dump()
-        with w.repo.connection() as db:
-            snapshot = w.load_snapshot(
-                db, request.source_token_snapshot_id, request.text_version_id, segment_id, 'source'
-            )
-        for output in response['outputs']:
-            output['alignment'] = [
-                {
-                    **output['alignment'][0],
-                    'source_token_ids': [t.token_id for t in snapshot.tokens if t.kind != 'whitespace'],
-                }
-            ]
-        response = TranslationResponse.model_validate(response)
+        response = response_for(request)
         translations.commit(request.request_id, retain_execution(w, request, response), response)
         services.phonetics.generate(source, segment_id)
     request = PublicationRequest(source_edition_id=source, translation_edition_id=editions[0])
@@ -808,7 +795,6 @@ def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(publish
     )
     from kanava.contracts import DraftCommit
 
-    head = services.editor.state(request.translation_edition_id, 1)['head']
     services.editor.save(
         request.translation_edition_id,
         1,
@@ -818,7 +804,6 @@ def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(publish
             expected_sequence=0,
             expected_parent_revision=1,
             text='Different text.',
-            alignment=services.editor._head_alignment(head),
         ),
     )
     services.editor.commit(

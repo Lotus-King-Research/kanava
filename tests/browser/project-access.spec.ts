@@ -189,7 +189,7 @@ test('a username typed while a grant is pending stays for the next grant', async
 });
 
 test("a shared project's glossary table names its project", async ({page}) => {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const project = p.project.project_id,
     policy = 'glossary-' + crypto.randomUUID();
   await page.request.put(`/api/policies/${policy}`, {

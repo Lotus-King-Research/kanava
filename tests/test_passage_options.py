@@ -153,22 +153,13 @@ def test_taking_options_makes_each_the_draft_and_the_accepted_wording_comes_back
     head = state(s, eid)['head']
     script, letters, writing = state(s, eid)['options']
     draft = take(s, eid, letters['option_id'])
-    assert (draft['text'], draft['origin'], draft['alignment']) == (
-        'The Tibetan letters.',
-        'accepted_suggestion',
-        None,
-    )
+    assert (draft['text'], draft['origin']) == ('The Tibetan letters.', 'accepted_suggestion')
     draft = take(s, eid, writing['option_id'])
     assert (draft['text'], draft['sequence']) == ('Tibetan writing.', 2)
     # The options still belong to the same accepted wording, so each can be taken in turn.
     assert state(s, eid)['options'] == [script, letters, writing]
     back = take(s, eid, None)
-    assert (back['text'], back['origin'], back['alignment_valid'], back['sequence']) == (
-        head['target_text'],
-        'human',
-        True,
-        3,
-    )
+    assert (back['text'], back['origin'], back['sequence']) == (head['target_text'], 'human', 3)
     assert state(s, eid)['head'] == head
 
 
@@ -293,8 +284,6 @@ def test_the_same_wording_keeps_the_translators_options_and_a_new_one_brings_its
             expected_parent_revision=2,
             text='Tibetan writing.',
             source_token_snapshot_id=head['source_token_snapshot_id'],
-            # The same words in the same places, so the accepted word matching still holds.
-            alignment=head['alignment'],
         ),
     )
     commit(sequence + 1, 'New wording.')

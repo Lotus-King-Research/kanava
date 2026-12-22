@@ -19,7 +19,7 @@ import {autosave, formSave, type Autosave} from './autosave';
 import {mountConcordanceSources} from './concordance_sources';
 import {mountDictionaryAccess} from './dictionary_access';
 import {processingControls} from './processing_controls';
-import {pipelineControls, type PipelineSetting, wordMatchingControl} from './project_pipeline';
+import {pipelineControls, type PipelineStage} from './project_pipeline';
 import type {SourceDraftState} from './source_editor';
 import type {Edition, Project, ProjectDetail, SourceEdition} from './types';
 interface ManagedEdition extends Edition {
@@ -118,11 +118,6 @@ export class ProjectSettings {
       (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()),
       {rounds: project.auto_fix?.rounds, disabled: project.archived}
     );
-    const words = wordMatchingControl(
-      detail.pipeline.word_matching !== false,
-      enabled => this.setStage('word_matching', enabled, () => saving?.flush()),
-      project.archived
-    );
     const titled = () => !!title.value.trim();
     const general = formSave(`kanava-settings:project:${project.project_id}`, {
       values: () => ({
@@ -197,7 +192,7 @@ export class ProjectSettings {
         ? 'Restore the project to switch its pipeline stages.'
         : 'Processing settings apply to new runs. Pipeline switches take effect at once.'
     );
-    run.append(processing.container, pipeline.section, words.section);
+    run.append(processing.container, pipeline.section);
     if (detail.processing_priority && !project.archived && !detail.shared_by) {
       const priority = detail.processing_priority,
         control = el('input');
@@ -378,16 +373,12 @@ export class ProjectSettings {
     this.sections.set(key, node);
     return node;
   }
-  private setStage(stage: PipelineSetting, enabled: boolean, settle: () => Promise<void> | undefined) {
+  private setStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
     const write = this.stages.catch(() => {}).then(() => this.writeStage(stage, enabled, settle));
     this.stages = write;
     return write;
   }
-  private async writeStage(
-    stage: PipelineSetting,
-    enabled: boolean,
-    settle: () => Promise<void> | undefined
-  ) {
+  private async writeStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
     const detail = this.detail,
       project = detail.project;
     // The project's other settings save first, so both writes see the same version.
@@ -789,7 +780,7 @@ export class ProjectSettings {
       el(
         'p',
         'muted',
-        `${summary.accepted} accepted passages; ${summary.drafts} current drafts. Copied text starts as drafts and requires alignment and review.`
+        `${summary.accepted} accepted passages; ${summary.drafts} current drafts. Copied text starts as drafts, to be accepted and reviewed.`
       ),
       dialogActions(
         button(

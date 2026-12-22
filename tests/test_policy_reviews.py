@@ -208,7 +208,6 @@ def test_policy_review_draft_binding_survives_restart_and_marks_intervening_sugg
             expected_sequence=0,
             expected_parent_revision=1,
             text=pair["target_text"],
-            alignment=pair["alignment"],
         ),
     )
     policy(s, project, again=eid)
@@ -223,7 +222,6 @@ def test_policy_review_draft_binding_survives_restart_and_marks_intervening_sugg
             expected_sequence=draft["sequence"],
             expected_parent_revision=1,
             text=pair["target_text"],
-            alignment=pair["alignment"],
             marks=[{"start": 0, "end": 7, "kind": "italic"}],
         ),
     )

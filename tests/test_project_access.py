@@ -124,7 +124,6 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
         'expected_sequence': 0,
         'expected_parent_revision': 0,
         'text': 'Dharma.',
-        'alignment': None,
     }
     written = editor.put(passage + '/draft', headers=USER, json=draft)
     assert written.status_code == 200, written.text

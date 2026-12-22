@@ -60,7 +60,7 @@ export function wordBoundaries(
   const help = el(
     'p',
     'muted boundary-help',
-    'Space splits a word. Backspace or Delete joins words at a boundary or across a selection. ⌘Z undoes. Done or Esc saves the grouping. Review word links after saving.'
+    'Space splits a word. Backspace or Delete joins words at a boundary or across a selection. ⌘Z undoes. Done or Esc saves the grouping. The passage is then a draft to accept.'
   );
   help.id = `boundary-help-${crypto.randomUUID()}`;
   help.hidden = true;
