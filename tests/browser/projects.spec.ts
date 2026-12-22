@@ -241,8 +241,12 @@ test('keys move to a project, open its details with → and show its editions wi
   ).toBeVisible();
   await page.keyboard.press('+');
   await expect(view.locator('tr.ledger-edition:visible')).toHaveCount(p.editions.length);
-  for (const edition of p.editions as {name: string}[])
-    await expect(view.locator('tr.ledger-edition:visible').filter({hasText: edition.name})).toHaveCount(1);
+  // One row for each edition, by name: the editions are listed in name order.
+  await expect(view.locator('tr.ledger-edition:visible .ledger-edition-name')).toHaveText(
+    [...(p.editions as {name: string; target_language: string}[])]
+      .sort((a, b) => (a.name < b.name ? -1 : 1))
+      .map(edition => `${edition.name} · ${edition.target_language}`)
+  );
   await page.keyboard.press('ArrowLeft');
   await expect(details(view, p.project.project_id)).toBeHidden();
 });
