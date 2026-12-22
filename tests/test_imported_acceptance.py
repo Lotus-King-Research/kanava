@@ -1,7 +1,4 @@
-"""Imported English → accepted text: fixed words, phonetics, batched model alignment, exact commits.
-
-The model responses here are explicitly labelled structural fixtures, not live linguistic alignment.
-"""
+"""Imported English → accepted text: fixed words, phonetics, exact commits. No model is asked."""
 
 import json
 
@@ -19,7 +16,7 @@ from kanava.integrity import digest
 from kanava.pipeline import Pipeline
 from kanava.storage import AUDIT_ACTOR, KANAVA_AUTOMATION, identity
 from kanava.translation_workflow import status as workflow_status
-from scripts.imported_fixture import AlignCli
+from scripts.imported_fixture import NoModelCli
 
 WORDS = ['བོད།', 'ཆོས།', 'སངས་རྒྱས།', 'བླ་མ།', 'སེམས།', 'རིག་པ།', 'སྟོང་པ།', 'འོད་གསལ།']
 ENGLISH = [
@@ -147,17 +144,18 @@ def imported(client, count=5):
     return response.json()
 
 
-def drain(s, cli, limit=50):
-    pipeline = Pipeline(s, cli)
+def drain(s, limit=50):
+    """Run every queued job. The worker CLI refuses any model call."""
+    pipeline = Pipeline(s, NoModelCli())
     for _ in range(limit):
         if not pipeline.run_next():
             return pipeline
     raise AssertionError('The queue did not drain.')
 
 
-def start(client, edition_id, **body):
+def start(client, edition_id):
     response = client.post(
-        f'/api/editions/{edition_id}/imported-acceptance', json={'operation_id': identity('accept_'), **body}
+        f'/api/editions/{edition_id}/imported-acceptance', json={'operation_id': identity('accept_')}
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -168,7 +166,7 @@ def english(s, edition_id, count):
         return [s.workspace.draft(db, edition_id, sid) for sid in range(1, count + 1)]
 
 
-def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_provenance(client):
+def test_imported_english_is_committed_unchanged_with_truthful_provenance(client):
     s = client.app.state.services
     result = imported(client, 5)
     eid, pid = result['edition_id'], result['project_id']
@@ -187,44 +185,25 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['imported'] and status['pending'] == 5 and status['accepted'] == 0
     assert status['package']['source_revision'] == 'pinned-test-commit'
+    # What a window opened before word links were removed still reads: no links, and nothing failed.
+    assert (status['word_matching'], status['failed'], status['failures']) == (False, 0, [])
 
-    job = start(client, eid, batch_size=2)
-    cli = AlignCli(s)
-    drain(s, cli)
+    job = start(client, eid)
+    drain(s)  # No model call of any kind: the worker CLI would refuse one.
 
-    # Three batch calls (2 + 2 + 1 passages); no per-passage jobs were queued by tokenization.
-    assert [call['batch'] for call in cli.calls] == [True, True, True]
-    assert sorted(len(call['members']) for call in cli.calls) == [1, 2, 2]
-    # Each passage carries its own exact neighbourhood, two passages on either side.
-    first = next(
-        call
-        for call in cli.calls
-        if call['members']
-        and len(call['members']) == 2
-        and call['prompt']['context']['items'][0]['context']['binding']['segment_id'] == 1
-    )
-    windows = [
-        (
-            item['context']['source_window']['first_segment_id'],
-            item['context']['source_window']['last_segment_id'],
-        )
-        for item in first['prompt']['context']['items']
-    ]
-    assert windows == [(1, 3), (1, 4)]
     with s.workspace.repo.connection() as db:
         kinds = [row[0] for row in db.execute('SELECT kind FROM jobs WHERE project_id=?', (pid,))]
         assert kinds == ['alignment']  # No AI review queued, although auto-review is on by default.
         assert db.execute('SELECT count(*) FROM ready').fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM records WHERE kind='execution'").fetchone()[0] == 0
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['accepted_unchanged'], status['pending'], status['failed']) == (
-        5,
-        5,
-        0,
-        0,
-    )
+    assert (status['accepted'], status['accepted_unchanged'], status['pending']) == (5, 5, 0)
     assert status['words'] == 5 and status['phonetics'] == 5 and status['ready_possible']
     assert status['job']['job_id'] == job['job_id'] and status['job']['state'] == 'completed'
-    assert status['job']['current_stage'] == 'imported_accepted'
+    assert status['job']['current_stage'] == 'imported_accepted' and status['job']['completed_segments'] == 5
+    # Processing names the run for what it does, not for the kind it is queued under.
+    summary = client.get(f"/api/jobs/{job['job_id']}/summary").raise_for_status().json()
+    assert summary['imported'] is True and summary['job']['kind'] == 'alignment'
 
     r = s.workspace.repo
     with r.connection() as db:
@@ -234,18 +213,19 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
             assert head['target_text'] == imported_draft['text']
             assert digest(head['target_text']) == result['mappings'][sid - 1]['payload_sha256']
             assert s.editor.retained_marks(db, head) == imported_draft['marks']
-            # Kanava accepts the imported English in its own name.
+            # Kanava accepts the imported English in its own name, with no word links.
             assert head['origin'] == 'agent' and head['request_id'] is None and head['attempt_id'] is None
+            assert head['alignment'] == []
             change = r.document(db, head['change_record_ref'])
             assert change['actor'] == KANAVA_AUTOMATION
             lineage = r.document(db, change['lineage_ref'])
-            assert lineage['kind'] == 'imported_english_alignment' and lineage['actor'] == KANAVA_AUTOMATION
+            assert lineage['kind'] == 'imported_english_acceptance' and lineage['actor'] == KANAVA_AUTOMATION
             assert lineage['english'] == 'imported package text, unchanged'
             assert lineage['source_revision'] == 'pinned-test-commit'
             assert (
                 lineage['source_pair_id'] == f'WORK-{sid}' and lineage['package_id'] == result['package_id']
             )
-            assert lineage['alignment']['requested_model'] == 'fixture-aligner'
+            assert not {'alignment', 'word_matching'} & set(lineage)
             assert lineage['human_ready'] is False and lineage['ai_review'] == 'not performed'
             # The import baseline stays reachable through draft ancestry.
             previous = r.document(db, lineage['previous_draft_ref'])
@@ -260,8 +240,6 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     assert len(versions) > 1 and versions[0]['saved_by'] == KANAVA_AUTOMATION
     assert all(item['author'] == 'imported' for item in versions)
     assert versions[-1] == {**initial, 'current': False}
-    versions = client.get(f'/api/editions/{eid}/segments/1/versions').raise_for_status().json()['items']
-    assert versions[0]['saved_by'] == KANAVA_AUTOMATION
     page = client.get(f'/api/editions/{eid}/segments/1/history-page').json()
     assert page['items'][0]['imported']['source_revision'] == 'pinned-test-commit'
     # The original package export is unchanged, file for file.
@@ -294,74 +272,41 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
         AUDIT_ACTOR.reset(token)
 
 
-def test_a_mapping_that_cannot_validate_leaves_the_draft_with_its_reason(client):
-    s = client.app.state.services
-    result = imported(client, 4)
-    eid = result['edition_id']
-    before = english(s, eid, 4)
-    start(client, eid, batch_size=4)
-    cli = AlignCli(s, broken={3})
-    drain(s, cli)
-    # One batch call, then three bounded single-passage attempts for the passage it could not settle.
-    assert [call['batch'] for call in cli.calls] == [True, False, False, False]
-    assert all(call['prompt'].get('previous_attempt_diagnostics') for call in cli.calls[1:])
-    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['failed'], status['pending']) == (3, 1, 0)
-    failure = status['failures'][0]
-    assert (
-        failure['segment_id'] == 3
-        and failure['pair_id'] == 'WORK-3'
-        and failure['code'] == 'VALIDATION_FAILED'
+def edit(s, edition_id, segment_id, text):
+    state = s.editor.state(edition_id, segment_id)
+    return s.editor.save(
+        edition_id,
+        segment_id,
+        DraftSave(
+            client_id='editor',
+            operation_id=identity(),
+            text=text,
+            expected_sequence=state['draft']['sequence'],
+            expected_parent_revision=0,
+        ),
     )
-    assert any(d['code'].startswith('ALIGNMENT_') for d in failure['diagnostics'])
-    assert status['job']['current_stage'] == 'imported_drafts_remain'
-    with s.workspace.repo.connection() as db:
-        assert s.workspace.head(db, eid, 3) is None
-        assert s.workspace.draft(db, eid, 3) == before[2]  # The draft is exactly as imported.
-    # The passage's own alignment list explains it in the editor.
-    items = client.get(f'/api/editions/{eid}/segments/3/alignment-proposals').json()
-    assert items[0]['state'] == 'failed' and items[0]['failure']['code'] == failure['code']
-
-    # A later run retries only what is still waiting.
-    start(client, eid)
-    cli = AlignCli(s)
-    drain(s, cli)
-    assert [call['members'] for call in cli.calls][0].__len__() == 1
-    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['failed']) == (4, 0)
 
 
 def test_english_changed_after_import_is_left_for_the_editor(client):
     s = client.app.state.services
     result = imported(client, 3)
     eid = result['edition_id']
-    state = s.editor.state(eid, 2)
-    edited = s.editor.save(
-        eid,
-        2,
-        DraftSave(
-            client_id='editor',
-            operation_id=identity(),
-            text='Dharma, revised.',
-            expected_sequence=state['draft']['sequence'],
-            expected_parent_revision=0,
-        ),
-    )
+    edited = edit(s, eid, 2, 'Dharma, revised.')
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert (status['pending'], status['changed']) == (2, 1)
     assert status['changed_passages'] == [{'segment_id': 2, 'pair_id': 'WORK-2'}]
     start(client, eid)
-    cli = AlignCli(s)
-    drain(s, cli)
-    assert sorted(m for call in cli.calls for m in call['members']).__len__() == 2
+    drain(s)
     with s.workspace.repo.connection() as db:
         assert s.workspace.head(db, eid, 2) is None
         assert s.workspace.draft(db, eid, 2)['text'] == edited['text']
         assert s.workspace.head(db, eid, 1) and s.workspace.head(db, eid, 3)
-    # No passage failed, but one draft remains, so the run does not claim the edition accepted.
-    assert (
-        client.get(f'/api/editions/{eid}/imported-acceptance').json()['job']['current_stage']
-        == 'imported_drafts_remain'
+    # One draft remains, so the run does not claim the edition accepted.
+    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
+    assert (status['accepted'], status['changed'], status['job']['current_stage']) == (
+        2,
+        1,
+        'imported_drafts_remain',
     )
 
 
@@ -380,17 +325,7 @@ def test_translation_never_retranslates_or_overwrites_imported_english(client):
     with s.workspace.repo.transaction() as db:
         job_id = s.projects.enqueue_processing_in(db, pid, source_id, [eid], automatic=False)
 
-    class NoModel:
-        def preflight(self, profile):
-            return {'fixture': True}
-
-        def recover_interrupted(self):
-            return True
-
-        def execute(self, *args, **kwargs):
-            raise AssertionError('Imported English must never reach a translation model.')
-
-    drain(s, NoModel())
+    drain(s)
     with s.workspace.repo.connection() as db:
         assert db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()[0] == 'completed'
         run = json.loads(
@@ -402,15 +337,6 @@ def test_translation_never_retranslates_or_overwrites_imported_english(client):
         assert not db.execute('SELECT 1 FROM proposal_state').fetchone()
         assert not db.execute('SELECT 1 FROM heads').fetchone()
     assert english(s, eid, 3) == before
-
-
-def test_tokenizing_imported_drafts_outside_a_run_still_queues_passage_alignment(client):
-    """The run only suspends the per-passage queue while it owns the edition."""
-    s = client.app.state.services
-    result = imported(client, 2)
-    eid = result['edition_id']
-    s.projects.ensure_words(result['text_version_id'], 1)
-    assert [item['state'] for item in s.realignment.list(eid, 1)] == ['queued']
 
 
 def test_start_rules_and_cli_adapter(client, tmp_path, monkeypatch, capsys):
@@ -433,21 +359,11 @@ def test_start_rules_and_cli_adapter(client, tmp_path, monkeypatch, capsys):
     )
     assert agent_cli.main(['--no-profile', 'imported-status', eid]) == 0
     assert json.loads(capsys.readouterr().out)['pending'] == 2
-    assert (
-        agent_cli.main(
-            ['--no-profile', 'imported-accept', eid, '--operation-id', 'cli-accept', '--batch-size', '2']
-        )
-        == 0
-    )
+    assert agent_cli.main(['--no-profile', 'imported-accept', eid, '--operation-id', 'cli-accept']) == 0
     started = json.loads(capsys.readouterr().out)
     assert started['state'] == 'queued'
     # The same operation replays; a second concurrent run is refused.
-    assert (
-        agent_cli.main(
-            ['--no-profile', 'imported-accept', eid, '--operation-id', 'cli-accept', '--batch-size', '2']
-        )
-        == 0
-    )
+    assert agent_cli.main(['--no-profile', 'imported-accept', eid, '--operation-id', 'cli-accept']) == 0
     assert json.loads(capsys.readouterr().out)['job_id'] == started['job_id']
     with pytest.raises(KanavaError) as running:
         s.imported_acceptance.start(eid, ImportedAcceptanceStart(operation_id='second'))
@@ -456,83 +372,66 @@ def test_start_rules_and_cli_adapter(client, tmp_path, monkeypatch, capsys):
         payload = json.loads(
             db.execute('SELECT payload FROM jobs WHERE id=?', (started['job_id'],)).fetchone()[0]
         )
-    assert payload['imported_acceptance']['batch_size'] == 2 and payload['edition_ids'] == [eid]
+    assert set(payload['imported_acceptance']) == {'package_id', 'operation_id', 'started_by'}
+    assert payload['edition_ids'] == [eid]
+    # The batch settings of the run that asked a model for word links are gone with it.
+    arguments = ['--no-profile', 'imported-accept', eid, '--operation-id', 'x', '--batch-size', '2']
+    assert agent_cli.main(arguments) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'ARGUMENT_ERROR'
+    refused = client.post(
+        f'/api/editions/{eid}/imported-acceptance', json={'operation_id': identity(), 'batch_size': 2}
+    )
+    assert refused.status_code == 422
 
 
-def test_a_paused_run_resumes_without_repeating_completed_calls(client):
+def test_a_paused_run_resumes_where_it_stopped(client, monkeypatch):
     s = client.app.state.services
     result = imported(client, 4)
     eid = result['edition_id']
-    job = start(client, eid, batch_size=2, parallel=1)
-    cli = AlignCli(s)
-    pipeline = Pipeline(s, cli)
-    original = cli.execute
+    job = start(client, eid)
+    pipeline = Pipeline(s, NoModelCli())
+    accept, accepted = s.imported_acceptance._accept, []
 
-    def pause_after_first(*args, **kwargs):
-        value = original(*args, **kwargs)
-        if len(cli.calls) == 1:
+    def pause_after_first(context, segment_id):
+        accept(context, segment_id)
+        accepted.append(segment_id)
+        if len(accepted) == 1:
             pipeline.control(job['job_id'], 'pause')
-        return value
 
-    cli.execute = pause_after_first
+    monkeypatch.setattr(s.imported_acceptance, '_accept', pause_after_first)
     pipeline.run_next()
     with s.workspace.repo.connection() as db:
         assert db.execute('SELECT state FROM jobs WHERE id=?', (job['job_id'],)).fetchone()[0] == 'paused'
+        assert db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (eid,)).fetchone()[0] == 1
     pipeline.control(job['job_id'], 'resume')
-    cli.execute = original
     while pipeline.run_next():
         pass
-    assert len(cli.calls) == 2  # The first batch's retained call was reused, not repeated.
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['accepted'] == 4 and status['job']['state'] == 'completed'
+    # The passage accepted before the pause was not accepted twice.
+    assert [s.editor.state(eid, sid)['head']['revision'] for sid in range(1, 5)] == [1] * 4
 
 
-class DroppingCli(AlignCli):
-    """Leaves the last passage out of the first batch answer."""
-
-    def __init__(self, s, broken=()):
-        super().__init__(s, broken)
-        self.dropped = None
-
-    def execute(self, request_id, operation, prompt, model, profile, **kwargs):
-        if 'items' in prompt['context'] and self.dropped is None:
-            self.dropped = prompt['context']['items'][-1]['request_id']
-            prompt = {**prompt, 'context': {**prompt['context'], 'items': prompt['context']['items'][:-1]}}
-        return super().execute(request_id, operation, prompt, model, profile, **kwargs)
-
-
-def test_a_passage_missing_from_a_batch_answer_is_settled_alone(client):
+def test_a_draft_changed_during_a_run_is_left_for_the_editor(client, monkeypatch):
     s = client.app.state.services
-    result = imported(client, 3)
+    result = imported(client, 6)
     eid = result['edition_id']
-    start(client, eid, batch_size=3)
-    cli = DroppingCli(s)
-    drain(s, cli)
-    assert [(call['batch'], len(call['members'])) for call in cli.calls] == [(True, 2), (False, 1)]
-    assert cli.calls[1]['request_id'] == cli.dropped
-    repair = cli.calls[1]['prompt']['previous_attempt_diagnostics']['error']
-    assert repair['code'] == 'RESPONSE_ENVELOPE_INVALID'
-    assert {d['code'] for d in repair['diagnostics']} == {'BATCH_ITEM_MISSING'}
+    start(client, eid)
+    accept = s.imported_acceptance._accept
+
+    def edit_meanwhile(context, segment_id):
+        if segment_id == 1:  # An editor changes a waiting passage while the run is under way.
+            edit(s, eid, 5, 'Edited meanwhile.')
+        accept(context, segment_id)
+
+    monkeypatch.setattr(s.imported_acceptance, '_accept', edit_meanwhile)
+    drain(s)
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['failed']) == (3, 0)
-
-
-def test_scattered_passages_get_bounded_source_windows(client):
-    s = client.app.state.services
-    result = imported(client, 8)
-    eid = result['edition_id']
-    start(client, eid, batch_size=4)
-    drain(s, AlignCli(s, broken={2, 7}))
-    assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['failed'] == 2
-    start(client, eid, batch_size=4, parallel=1)  # One call at a time: their order is asserted.
-    cli = AlignCli(s)
-    drain(s, cli)
-    windows = [
-        [p['segment_id'] for p in call['prompt']['context']['shared']['source_window']['passages']]
-        for call in cli.calls
-    ]
-    assert windows == [[1, 2, 3, 4], [5, 6, 7, 8]]  # Each waiting passage with two neighbours on either side.
-    assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['accepted'] == 8
+    assert (status['accepted'], status['changed']) == (5, 1)
+    assert status['job']['current_stage'] == 'imported_drafts_remain'
+    with s.workspace.repo.connection() as db:
+        assert s.workspace.head(db, eid, 5) is None
+        assert s.workspace.draft(db, eid, 5)['text'] == 'Edited meanwhile.'
 
 
 def test_a_shared_editor_sees_the_status_but_only_the_owner_starts_a_run(hosted):
@@ -560,106 +459,6 @@ def test_a_shared_editor_sees_the_status_but_only_the_owner_starts_a_run(hosted)
     )
     assert refused.status_code == 403 and refused.json()['code'] == 'PROJECT_OWNER_REQUIRED'
     assert owner.get(f'/api/editions/{edition}/imported-acceptance').json()['can_start'] is True
-
-
-def test_batches_split_only_when_the_cli_budget_would_refuse_them(client, monkeypatch):
-    """The split uses the CLI's own budget rule, including the model's extended window."""
-    import types
-
-    from kanava.contracts import ExecutionProfile
-
-    s = client.app.state.services
-    acceptance = s.imported_acceptance
-    with s.workspace.repo.transaction() as db:
-        run = types.SimpleNamespace(execution_profile_ref=s.workspace.repo.artifact(db, ExecutionProfile()))
-    checked = {
-        'context_window': 500_000,
-        'effective_context_window': 475_000,
-        'model_metadata': {'max_context_window': 872_000, 'effective_context_window_percent': 95},
-    }
-    sizes = {}
-    monkeypatch.setattr(acceptance, '_context_bytes', lambda requests: sizes[len(requests)])
-    sizes.update({4: 600_000, 2: 300_000, 1: 150_000})
-    assert [
-        len(part) for part in acceptance._fit({'run': run, 'preflight': lambda _: checked}, [object()] * 4)
-    ] == [4]
-    sizes.update({4: 900_000, 2: 450_000})
-    assert [
-        len(part) for part in acceptance._fit({'run': run, 'preflight': lambda _: checked}, [object()] * 4)
-    ] == [2, 2]
-    # Without model metadata (a fixture or an unavailable preflight) the standard default applies.
-    sizes.update({4: 450_000, 2: 225_000})
-    assert [
-        len(part)
-        for part in acceptance._fit({'run': run, 'preflight': lambda _: {'fixture': True}}, [object()] * 4)
-    ] == [2, 2]
-
-
-class EditingCli(AlignCli):
-    """An editor changes one waiting passage while the first batch is with the model."""
-
-    def __init__(self, s, edition_id, segment_id):
-        super().__init__(s)
-        self.edition_id, self.segment_id, self.edited = edition_id, segment_id, False
-
-    def execute(self, request_id, operation, prompt, model, profile, **kwargs):
-        if not self.edited:
-            self.edited = True
-            state = self.s.editor.state(self.edition_id, self.segment_id)
-            self.s.editor.save(
-                self.edition_id,
-                self.segment_id,
-                DraftSave(
-                    client_id='editor',
-                    operation_id=identity(),
-                    text='Edited meanwhile.',
-                    expected_sequence=state['draft']['sequence'],
-                    expected_parent_revision=0,
-                ),
-            )
-        return super().execute(request_id, operation, prompt, model, profile, **kwargs)
-
-
-def test_a_draft_changed_during_a_run_is_never_sent_to_the_model(client):
-    s = client.app.state.services
-    result = imported(client, 6)
-    eid = result['edition_id']
-    start(client, eid, batch_size=3, parallel=1)
-    cli = EditingCli(s, eid, 5)
-    drain(s, cli)
-    # Every call of the run, repairs included: none carries the edited passage.
-    assert [len(call['members']) for call in cli.calls] == [3, 2]
-    assert all(
-        'Edited meanwhile.' not in json.dumps(call['prompt'], ensure_ascii=False) for call in cli.calls
-    )
-    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['changed']) == (5, 1)
-    with s.workspace.repo.connection() as db:
-        assert s.workspace.head(db, eid, 5) is None
-
-
-def test_a_batch_recorded_before_its_repairs_resumes_with_single_passage_calls(client, monkeypatch):
-    from kanava.pipeline import Interrupted
-
-    s = client.app.state.services
-    result = imported(client, 3)
-    eid = result['edition_id']
-    start(client, eid, batch_size=3, parallel=1)
-    cli = AlignCli(s, broken={2})
-    pipeline = Pipeline(s, cli)
-
-    def stop(*args, **kwargs):
-        raise Interrupted()  # The worker stopped between the batch and its repairs.
-
-    monkeypatch.setattr(s.imported_acceptance, '_single', stop)
-    pipeline.run_next()
-    monkeypatch.undo()
-    while pipeline.run_next():
-        pass
-    # The batch's unresolved passage gets its own repair calls, never a fresh batch.
-    assert [call['batch'] for call in cli.calls] == [True, False, False, False]
-    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
-    assert (status['accepted'], status['failed']) == (2, 1)
 
 
 def test_a_mixed_translation_request_records_the_imported_english_it_kept(client):

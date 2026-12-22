@@ -87,7 +87,7 @@
   .passage-merge-bar > [role=status] { margin-inline-end: auto; }
   .passage-glyph { display: inline-flex; flex: none; }
   .passage-glyph svg { display: block; inline-size: var(--glyph); block-size: var(--glyph); }
-  .passage-state:is([data-shape=ready], [data-shape=alignment]), .passage-mark:is([data-mark=finding], [data-open=true]) { color: var(--accent-text); }
+  .passage-state[data-shape=ready], .passage-mark:is([data-mark=finding], [data-open=true]) { color: var(--accent-text); }
   .style-tag { letter-spacing: var(--tracking-label); text-transform: uppercase; }
 
   /* Tools: one floating cluster that ends on the text measure, just above the first line. */

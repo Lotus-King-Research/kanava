@@ -155,7 +155,6 @@ def test_reader_and_editor_retain_accepted_marks_after_reload(published):
             expected_sequence=0,
             expected_parent_revision=1,
             text=text,
-            alignment=services.editor._head_alignment(state['head']),
             marks=marks,
         ),
     )
@@ -214,7 +213,6 @@ def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(publishe
             expected_sequence=0,
             expected_parent_revision=1,
             text=original,
-            alignment=services.editor._head_alignment(head),
             marks=[Mark(start=0, end=len(original), kind='italic')],
         ),
     )
@@ -233,7 +231,6 @@ def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(publishe
             expected_sequence=changed['sequence'],
             expected_parent_revision=1,
             text=original,
-            alignment=services.editor._head_alignment(head),
             action='undo',
         ),
     )

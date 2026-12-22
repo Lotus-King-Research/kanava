@@ -49,7 +49,7 @@ async function expand(view: Locator, id: string, title: string) {
   return details(view, id);
 }
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   return p;
@@ -364,7 +364,7 @@ test('background refresh preserves a focused details retry until focus moves awa
 });
 
 test('background refresh preserves a selection spanning two project details', async ({page}) => {
-  const another = await page.request.post('/__test/alignment/project', {headers});
+  const another = await page.request.post('/__test/pairs/project', {headers});
   expect(another.ok()).toBeTruthy();
   const other = await another.json();
   const p = await open(page);

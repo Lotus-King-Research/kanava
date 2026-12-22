@@ -30,7 +30,7 @@ def shared_project(app, owner, first, second):
     created = owner.post(
         '/api/projects',
         headers={**USER, 'X-Operation-Id': 'names'},
-        json={'title': 'Names', 'text': 'བོད་ ཡིག།', 'auto_process': False, 'word_matching': False},
+        json={'title': 'Names', 'text': 'བོད་ ཡིག།', 'auto_process': False},
     )
     assert created.status_code == 200, created.text
     data = created.json()
@@ -70,7 +70,6 @@ def accept(client, passage, text, sequence, revision, operation):
             'expected_sequence': sequence,
             'expected_parent_revision': revision,
             'text': text,
-            'alignment': None,
         },
     )
     assert saved.status_code == 200, saved.text

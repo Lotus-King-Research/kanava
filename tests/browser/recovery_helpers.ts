@@ -10,9 +10,9 @@ export type Fixture = {
 };
 export const save = (page: Page) => page.locator('.app-bar .bar-save');
 export const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
-export const fixture = async (page: Page, kind: 'alignment' | 'source' = 'alignment'): Promise<Fixture> =>
+export const fixture = async (page: Page, kind: 'pairs' | 'source' = 'pairs'): Promise<Fixture> =>
   (await page.request.post(`/__test/${kind}/project`, {headers})).json();
-export async function project(page: Page, kind: 'alignment' | 'source' = 'alignment') {
+export async function project(page: Page, kind: 'pairs' | 'source' = 'pairs') {
   const p = await fixture(page, kind);
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
@@ -62,7 +62,7 @@ export async function phoneticText(page: Page) {
   await page.locator('.segment-row[data-segment="1"]').hover();
   await page
     .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.locator('.words-phonetics > summary').click();
   const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true});

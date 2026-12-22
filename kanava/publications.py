@@ -11,7 +11,6 @@ from .backups import FONTS
 from .contracts import (
     Diagnostic,
     Mark,
-    PairRevision,
     Project,
     PublicationAnnotation,
     PublicationDocument,
@@ -29,7 +28,6 @@ from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, validate_manifest, validate_tokens
 from .publication_content import note_order_fields, note_segment, order_note_ids
 from .storage import identity, now
-from .word_matching import validate_accepted_alignment
 
 
 def passages(first, last):
@@ -132,9 +130,6 @@ class Publications:
                 segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref)
             )
             validate_tokens(text, target.tokens, self.w.character(db, target.character_profile_ref))
-            validate_accepted_alignment(
-                db, PairRevision.model_validate(head), source.tokens, target.tokens, self.w.phonetic_profiles
-            )
             validation = self.r.load(db, head['validation_record_id'], ValidationRecord, 'validation')
             if validation.result != 'pass':
                 fail('PUBLICATION_INVALID', 'A selected accepted translation lacks structural validation.')
@@ -178,9 +173,7 @@ class Publications:
             dirty = not head or any(
                 [
                     draft['text'] != head['target_text'],
-                    draft['alignment'] != head['alignment'],
                     draft['source_token_snapshot_id'] != head['source_token_snapshot_id'],
-                    not draft['alignment_valid'],
                     draft['marks'] != marks,
                 ]
             )

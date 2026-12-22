@@ -643,7 +643,6 @@ def validate_series(package):
                 "policy_cells": 8,
                 "files": len(files),
                 "bytes": sum(map(len, files.values())),
-                "fine_alignment": "absent",
                 "native_state": "unaccepted_draft",
                 "jobs_created": 0,
                 "external_review": "retained evidence; not native execution",

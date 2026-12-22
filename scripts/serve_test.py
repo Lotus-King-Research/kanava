@@ -4,7 +4,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import uvicorn
-from fastapi import HTTPException
 
 from kanava.api import create_app
 from kanava.contracts import (
@@ -22,8 +21,8 @@ from scripts.fixture_editions import two_translations
 def translate(
     services, project, version_id, segment_id, words, text, operation_id, provenance, issues=(), options=()
 ):
-    """Commit a fixture translation of one passage, aligned as a single lexical group, with the other wordings
-    (`options`, each a text and the indexes of the `issues` it answers) the translator offers."""
+    """Commit a fixture translation of one passage, with the other wordings (`options`, each a text and the
+    indexes of the `issues` it answers) the translator offers."""
     r = services.workspace.repo
     services.projects.tokenize(version_id, segment_id, words, provenance)
     request = services.translations.prepare(
@@ -49,16 +48,6 @@ def translate(
                     "target_text": text,
                     "translation_issues": [{**issue, "source_token_ids": ids[:1]} for issue in issues],
                     "options": [{"text": wording, "issues": list(answers)} for wording, answers in options],
-                    "alignment": [
-                        {
-                            "source_token_ids": ids,
-                            "target_spans": [{"start": 0, "end": len(text)}],
-                            "kind": "lexical",
-                            "reason": None,
-                            "transliteration_tag": None,
-                            "transliteration_profile_ref": None,
-                        }
-                    ],
                 }
                 for e in request.edition_targets
             ],
@@ -254,7 +243,6 @@ def seed(
                 title=title,
                 author="Browser acceptance fixture",
                 text='\n\n'.join([source] * 4),
-                word_matching=True,
             ),
             operation_id,
         )
@@ -377,7 +365,6 @@ def rhythm(services):
                 title=identity('Rhythm fixture '),
                 author='Synthetic pair-row rhythm fixture',
                 text='\n\n'.join(bo for bo, *_ in RHYTHM),
-                word_matching=True,
             ),
             operation_id,
         )
@@ -473,20 +460,15 @@ if __name__ == '__main__':
             return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
 
         @app.post('/__test/imported-acceptance/run')
-        def run_imported_fixture(broken: str = '', edition: str = ''):
-            # Structural word-alignment fixture, never live AI. Only queued imported-English runs are taken,
-            # whatever other specs left in this shared server's queue. Broken passages name their edition, so
-            # another spec's queued run never fails by sharing a passage number.
-            if broken and not edition:
-                raise HTTPException(400, 'broken passages need their edition')
+        def run_imported_fixture():
+            # Only queued imported-English runs are taken, whatever other specs left in this shared server's
+            # queue. The work reaches no model.
             from kanava.contracts import ExecutionProfile
             from kanava.pipeline import Pipeline
-            from scripts.imported_fixture import AlignCli
+            from scripts.imported_fixture import NoModelCli
 
             s = app.state.services
-            pipeline = Pipeline(
-                s, AlignCli(s, broken={int(sid) for sid in broken.split(',') if sid}, edition=edition or None)
-            )
+            pipeline = Pipeline(s, NoModelCli())
             with s.workspace.repo.transaction() as db:
                 rows = db.execute(
                     "SELECT * FROM jobs WHERE state='queued' AND kind='alignment' "
@@ -499,7 +481,7 @@ if __name__ == '__main__':
                         s.workspace.repo.document(db, run.execution_profile_ref)
                     )
                 try:
-                    s.realignment.process(pipeline, run, profile, pipeline.cli.preflight, payload)
+                    s.imported_acceptance.process(pipeline, run, profile, pipeline.cli.preflight, payload)
                 except Exception as exc:
                     pipeline.handle_job_error(run, row['kind'], exc)
             return {'processed': len(claimed)}
@@ -559,9 +541,9 @@ if __name__ == '__main__':
 
             return typography_fixture(app.state.services)
 
-        @app.post('/__test/alignment/project')
-        def create_alignment_fixture():
-            return seed(app.state.services, identity('Alignment fixture '), identity('alignment-fixture_'))
+        @app.post('/__test/pairs/project')
+        def create_pair_fixture():
+            return seed(app.state.services, identity('Pair fixture '), identity('pair-fixture_'))
 
         @app.post('/__test/rhythm/project')
         def create_rhythm_fixture():
@@ -616,9 +598,7 @@ if __name__ == '__main__':
             source = ['བོད་ ཡིག།', 'ཆོས་ཀྱི་དབྱིངས།']
             with two_translations():
                 p = s.projects.create(
-                    ProjectCreate(
-                        title=identity('Source fixture '), text='\n\n'.join(source), word_matching=True
-                    ),
+                    ProjectCreate(title=identity('Source fixture '), text='\n\n'.join(source)),
                     identity('source-fixture_'),
                 )
             with s.workspace.repo.transaction() as db:
@@ -660,7 +640,6 @@ if __name__ == '__main__':
                     ProjectCreate(
                         title=identity('Carry fixture '),
                         text='\n\n'.join(bo for bo, _, _ in lines),
-                        word_matching=True,
                     ),
                     operation_id,
                 )
@@ -742,72 +721,6 @@ if __name__ == '__main__':
         @app.post('/__test/resources/run')
         def run_resource_fixture():
             return {'ran': app.state.services.resource_worker.run_next()}
-
-        @app.post('/__test/alignment/complete/{request_id}')
-        def complete_alignment_fixture(request_id: str, uncertain: bool = True):
-            from kanava.contracts import AlignmentResponse
-
-            services = app.state.services
-            r = services.workspace.repo
-            request = services.realignment.model_request(request_id)
-            with r.transaction() as db:
-                context = r.document(db, request.context_ref)
-                item = context['binding']
-                value = AlignmentResponse(
-                    request_id=request_id,
-                    translation_edition_id=item['translation_edition_id'],
-                    text_version_id=item['text_version_id'],
-                    segment_id=item['segment_id'],
-                    source_token_snapshot_id=item['base']['source_snapshot_id'],
-                    target_text_sha256=item['base']['text_sha256'],
-                    alignment=[
-                        {
-                            'source_token_ids': [
-                                t['token_id']
-                                for t in context['source_tokens']['tokens']
-                                if t['kind'] != 'whitespace'
-                            ],
-                            'target_token_ids': [
-                                t['token_id'] for t in context['target_tokens'] if t['kind'] != 'whitespace'
-                            ],
-                            'kind': 'lexical',
-                            'reason': None,
-                            'transliteration_tag': None,
-                            'transliteration_profile_ref': None,
-                        }
-                    ],
-                    reason='Browser fixture mapping; not live AI.',
-                    uncertainty=['Human semantic review remains required.'] if uncertain else [],
-                )
-                response_ref = r.artifact(db, value)
-                execution = ExecutionRecord(
-                    attempt_id=identity('fixture_'),
-                    request_id=request_id,
-                    operation='alignment',
-                    transport='fixture',
-                    execution_profile_ref=request.execution_profile_ref,
-                    prompt_ref=r.artifact(db, context),
-                    response_schema_ref=request.response_schema_ref,
-                    stdout_ref=response_ref,
-                    stderr_ref=r.artifact(db, b''),
-                    response_ref=response_ref,
-                    command=[],
-                    requested_model='fixture',
-                    requested_reasoning='fixture',
-                    effective_model=None,
-                    effective_reasoning=None,
-                    context_verified=True,
-                    context_evidence='Isolated browser fixture, not live AI.',
-                    exit_code=0,
-                    status='completed',
-                    started_at=now(),
-                    completed_at=now(),
-                )
-                r.record(db, execution.attempt_id, 'execution', execution)
-            result = services.realignment.commit(request_id, value, execution)
-            with r.transaction() as db:
-                db.execute("UPDATE jobs SET state='completed' WHERE id=?", (item['job_id'],))
-            return result
 
         @app.post('/__test/review/{edition_id}/{segment_id}')
         def complete_review_fixture(edition_id: str, segment_id: int, outcome: str = 'changes_requested'):

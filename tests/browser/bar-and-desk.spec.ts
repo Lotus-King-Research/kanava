@@ -18,8 +18,8 @@ async function rhythm(page: Page) {
   await chooseProject(page, new RegExp(p.project.title));
   return p;
 }
-async function alignment(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+async function pairs(page: Page) {
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
@@ -179,7 +179,7 @@ test('Check the AI connection names the provider it checked and does not vouch f
 });
 
 test('processing is visible at all times, and blocked work shows a chip with Retry', async ({page}) => {
-  const p = await alignment(page);
+  const p = await pairs(page);
   const chip = bar(page).getByRole('button', {name: /^Processing/});
   // The fixture's translation run waits: processing is switched off in the test library.
   await expect(chip).toHaveText(/Processing off/);
@@ -216,7 +216,7 @@ test('one save state in the bar, edits save themselves, and no Save buttons rema
   page,
   context
 }) => {
-  const p = await alignment(page);
+  const p = await pairs(page);
   const save = bar(page).locator('.bar-save'),
     target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await expect(save).toHaveText('Saved');
@@ -428,7 +428,7 @@ test('the Reader shows text only, with review state on demand, stanzas grouped, 
 test('reworded guidelines leave Ready as it is; a glossary change withdraws it and Read says draft again', async ({
   page
 }) => {
-  const p = await alignment(page);
+  const p = await pairs(page);
   const eid = await bar(page).getByRole('combobox', {name: 'Translation edition', exact: true}).inputValue();
   for (const id of [1, 2, 3, 4]) {
     const ready = await page.request.post(`/api/editions/${eid}/segments/${id}/ready`, {
@@ -473,7 +473,7 @@ test('reworded guidelines leave Ready as it is; a glossary change withdraws it a
 });
 
 test('the surface speaks the translator’s language, and hashes wait behind Details', async ({page}) => {
-  await alignment(page);
+  await pairs(page);
   const words =
     /\b(immutable|checkpoint(ed|ing)?|retained|SHA-256|segmentation|policy|policies|pipeline|provenance)\b/i;
   expect(await page.locator('body').innerText()).not.toMatch(words);

@@ -165,7 +165,13 @@ class HistoryPages:
                     "SELECT json_extract(data,'$.segment_id') FROM entities WHERE id=?", (payload[key],)
                 ).fetchone()
                 segment = row[0] if row else None
-        return {'editions': names, **({'segment_id': segment} if isinstance(segment, int) else {})}
+        return {
+            'editions': names,
+            **({'segment_id': segment} if isinstance(segment, int) else {}),
+            # A run that accepts imported English is queued under the kind word linking had: its line says
+            # which.
+            **({'imported': True} if payload.get('imported_acceptance') else {}),
+        }
 
     def revisions(self, edition_id, segment_id, before=0, limit=30):
         self.bounds(before, limit)

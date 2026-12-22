@@ -48,10 +48,6 @@ HUMAN_CALLERS = {
     # The reading index lists the same passages.
     ('GET', '/api/editions/{edition_id}/segments'): 'workbench_text.ts:loadRows',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}'): 'workbench_text.ts:renderRow',
-    (
-        'GET',
-        '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals',
-    ): 'alignment_proposals.ts:refresh',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/external-reviews'): 'external_reviews.ts:load',
     ('GET', '/api/editions/{edition_id}/segments/{segment_id}/history'): 'workbench_inspector.ts:events',
     # The passage's History lists the same revisions.
@@ -187,7 +183,6 @@ HUMAN_CALLERS = {
     ('PATCH', '/api/projects/{project_id}/pipeline'): 'main.ts:setPipeline',
     ('PATCH', '/api/projects/{project_id}/threads/{note_id}'): 'note_threads.ts:changeNote',
     ('PATCH', '/api/source-editions/{source_id}'): 'management.ts:sources',
-    ('POST', '/api/alignment-proposals/{request_id}/decide'): 'workbench_inspector.ts:alignmentPanel',
     ('POST', '/api/appearance/presets'): 'appearance.ts:presetDialog',
     ('POST', '/api/appearance/presets/import'): 'appearance.ts:panel',
     ('POST', '/api/appearance/presets/{preset_id}/apply'): 'appearance.ts:panel',
@@ -214,14 +209,11 @@ HUMAN_CALLERS = {
     ('POST', '/api/editions/{edition_id}/imported-acceptance'): 'imported_acceptance.ts:importedPanel',
     ('POST', '/api/editions/{edition_id}/reading-window'): 'viewport.ts:readWindow',
     ('POST', '/api/editions/{edition_id}/review-again'): 'main.ts:reviewAgain',
-    (
-        'POST',
-        '/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals',
-    ): 'workbench_inspector.ts:footerReady',
+    # Accept draft, and Mark Ready on an older server that does not accept the draft itself.
     (
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/commit',
-    ): 'workbench_inspector.ts:alignmentPanel',
+    ): 'passage_ready.ts:acceptDraft',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'workbench_inspector.ts:requestFix',
     ('POST', '/api/editions/{edition_id}/segments/merge'): 'workbench_text.ts:mergeSelectedPassages',
     (
@@ -256,7 +248,7 @@ HUMAN_CALLERS = {
     (
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt',
-    ): 'workbench_inspector.ts:alignmentPanel',
+    ): 'workbench_inspector.ts:adoptionSection',
     # A person settles a translator's questions with Keep the wording on their point in Review (#416); an
     # agent's resolution also keeps its investigation as a source note.
     (
@@ -270,7 +262,7 @@ HUMAN_CALLERS = {
     ('POST', '/api/golden-editions/{preparation_id}/readings/change'): 'golden_edition.ts:submitEditing',
     ('POST', '/api/golden-editions/{preparation_id}/readings/remove'): 'golden_edition.ts:removeOwn',
     ('POST', '/api/guideline-presets/import'): 'policy_extras.ts:guidelinePresets',
-    ('POST', '/api/jobs/{job_id}/control'): 'alignment_proposals.ts:control',
+    ('POST', '/api/jobs/{job_id}/control'): 'workbench_inspector.ts:controlFix',
     ('POST', '/api/policies/{policy_id}/restore'): 'policies.ts:page',
     ('POST', '/api/policy-drafts/{draft_id}/apply'): 'policies.ts:show',
     ('POST', '/api/policy-drafts/{draft_id}/compare'): 'policy_drafts.ts:compare',

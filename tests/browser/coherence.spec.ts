@@ -308,7 +308,7 @@ test.describe('Stage 1 · one page kit', () => {
 test.describe('Stage 2 · one language', () => {
   test('V1–V2: what people read uses one name for each thing', async ({page}) => {
     test.setTimeout(150000);
-    // PRODUCT.md's naming table, executable: alignment (link for one pair), passage, note, glossary and guidelines.
+    // PRODUCT.md's naming table, executable: passage, note, glossary and guidelines.
     const retired =
       /\b(mappings?|relationships?|segments?|segmentation|threads?|polic(?:y|ies)|annotations?)\b|unresolved checks/i;
     const found: string[] = [];
@@ -333,9 +333,9 @@ test.describe('Stage 2 · one language', () => {
     }
     const second = page.locator('article[aria-label="Passage 2"]');
     await second.hover();
-    await second.getByRole('button', {name: 'Alignment', exact: true}).click();
+    await second.getByRole('button', {name: 'Words', exact: true}).click();
     await page.waitForTimeout(600);
-    await scan('Inspector · Alignment');
+    await scan('Inspector · Words, from the passage tool');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     for (const name of places.filter(name => name !== 'Settings')) {

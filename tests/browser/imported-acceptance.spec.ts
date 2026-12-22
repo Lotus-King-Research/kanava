@@ -4,7 +4,7 @@ import {chooseProject, goToPassage, menuCommand} from './navigation_helpers';
 
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 
-test('Processing aligns and accepts imported English unchanged, never offering to translate it', async ({
+test('Processing accepts imported English unchanged and without AI, never offering to translate it', async ({
   page
 }) => {
   test.setTimeout(90000);
@@ -34,6 +34,7 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   const panel = region.getByRole('region', {name: 'Imported English', exact: true});
   await expect(panel).toContainText('0 of 2 passages accepted · 2 waiting');
   await expect(panel).toContainText('source pinned-accep');
+  await expect(panel).toContainText('accepts the English exactly as imported, without AI');
   await expect(panel).toContainText(
     'never translates or edits the English, starts AI review, or marks a passage Ready'
   );
@@ -47,13 +48,14 @@ test('Processing aligns and accepts imported English unchanged, never offering t
       r.url().endsWith(`/api/editions/${imported.edition_id}/imported-acceptance`) &&
       r.request().method() === 'POST'
   );
-  await panel.getByRole('button', {name: 'Align and accept imported English', exact: true}).click();
+  await panel.getByRole('button', {name: 'Accept imported English', exact: true}).click();
   const job = await (await started).json();
   await expect(region.getByRole('region', {name: 'Imported English', exact: true})).toContainText('Waiting');
   const card = region.locator(`[data-job="${job.job_id}"]`);
-  await expect(card).toContainText('Alignment');
+  // The run is named for what it does.
+  await expect(card.locator('.run-kind')).toHaveText('Imported English');
 
-  // The structural alignment fixture stands in for the model; nothing here is live AI.
+  // The queued run asks no model; this hook only lets it run in the shared test server.
   expect(
     (await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed
   ).toBeGreaterThan(0);
@@ -87,10 +89,8 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   const inspector = page.locator('#passage-inspector');
   // Where the wording came from is part of the passage's story, in History (weak spots Q16).
   await page.getByRole('tab', {name: /^History/}).click();
-  await expect(inspector).toContainText(
-    'supplied this English unchanged (WORK-1); word links by fixture-aligner'
-  );
-  // Kanava's own Align and accept saved what it accepted, and History names it so: Kanava, never Agent (#413, #459).
+  await expect(inspector).toContainText('supplied this English unchanged (WORK-1)');
+  // Kanava's own acceptance saved what it accepted, and History names it so: Kanava, never Agent (#413, #459).
   await expect(inspector.locator('.version-entry').filter({hasText: 'Accepted revision 1'})).toContainText(
     'saved by Kanava'
   );
@@ -98,6 +98,18 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   const jobs = await (await page.request.get(`/api/projects/${imported.project_id}/jobs`)).json();
   expect(jobs.map((item: {kind: string}) => item.kind)).toEqual(['alignment']); // No AI review was started.
   await page.screenshot({path: 'test-results/imported-acceptance.png'});
+
+  // An edit reads as a plain draft, and Ready accepts it first.
+  const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await passage.fill(`${(await passage.textContent())?.trim()} Edited.`);
+  await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
+  await expect(row.locator('.passage-state')).toHaveAttribute('aria-label', 'Draft');
+  await passage.press('ControlOrMeta+Alt+Enter');
+  await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
+  const edited = await (await page.request.get(`/api/editions/${imported.edition_id}/segments/1`)).json();
+  expect(edited.head.revision).toBe(2);
+  expect(edited.head.target_text).toMatch(/ Edited\.$/);
+  expect(edited.ready).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -166,70 +178,6 @@ test('a newer Processing refresh that fails never keeps an older finished answer
   expect(failures).toBe(before + 1);
   await expect(panel).toContainText('2 of 2 passages accepted');
   await expect(panel.getByRole('button')).toHaveCount(0);
-});
-
-test('a passage whose alignment cannot validate stays a draft with its reason, and the owner retries it', async ({
-  page
-}) => {
-  test.setTimeout(90000);
-  const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
-  input.manifest.title = 'Imported retry fixture';
-  input.manifest.source_revision = 'pinned-retry-test';
-  const response = await page.request.post('/api/completed-packages/import', {
-    headers,
-    data: {operation_id: 'imported-retry-browser', package: input}
-  });
-  expect(response.ok(), await response.text()).toBeTruthy();
-  const imported = await response.json();
-  const draft = (await (await page.request.get(`/api/editions/${imported.edition_id}/segments/2`)).json())
-    .draft;
-  expect(
-    (
-      await page.request.post(`/api/editions/${imported.edition_id}/imported-acceptance`, {
-        headers,
-        data: {operation_id: 'imported-retry-first'}
-      })
-    ).ok()
-  ).toBeTruthy();
-  // The structural fixture leaves passage 2's alignment invalid on every attempt.
-  expect(
-    (
-      await (
-        await page.request.post(`/__test/imported-acceptance/run?broken=2&edition=${imported.edition_id}`, {
-          headers
-        })
-      ).json()
-    ).processed
-  ).toBe(1);
-
-  await page.goto('/');
-  await chooseProject(page, 'Imported retry fixture');
-  await menuCommand(page, 'Processing');
-  const panel = () =>
-    page
-      .getByRole('region', {name: 'Processing', exact: true})
-      .getByRole('region', {name: 'Imported English', exact: true});
-  await expect(panel()).toContainText('1 of 2 passages accepted · 1 needs attention');
-  await panel().getByText('Passages left as drafts', {exact: true}).click();
-  await expect(panel()).toContainText('Passage 2 (WORK-2): The candidate failed structural validation.');
-  const state = await (await page.request.get(`/api/editions/${imported.edition_id}/segments/2`)).json();
-  expect(state.head).toBeNull();
-  expect(state.draft.text).toBe(draft.text);
-
-  const retried = page.waitForResponse(
-    r =>
-      r.url().endsWith(`/api/editions/${imported.edition_id}/imported-acceptance`) &&
-      r.request().method() === 'POST'
-  );
-  await panel().getByRole('button', {name: 'Retry the passages that need attention', exact: true}).click();
-  expect((await retried).ok()).toBeTruthy();
-  expect(
-    (await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed
-  ).toBe(1);
-  await page.keyboard.press('Escape');
-  await menuCommand(page, 'Processing');
-  await expect(panel()).toContainText('2 of 2 passages accepted');
-  await expect(panel().getByRole('button')).toHaveCount(0);
 });
 
 // #412: the agent's completed-export, in the app.

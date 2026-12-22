@@ -224,18 +224,6 @@ _WRITES = {
     "suggestions-decide": _Write(
         "POST", "/api/proposals/decide", "ProposalDecision", "Accept or dismiss selected suggestions."
     ),
-    "alignment-prepare": _Write(
-        "POST",
-        "/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals",
-        "AlignmentRepairInput",
-        "Prepare an alignment for a passage draft.",
-    ),
-    "alignment-decide": _Write(
-        "POST",
-        "/api/alignment-proposals/{request_id}/decide",
-        "AlignmentDecision",
-        "Accept or dismiss a proposed alignment.",
-    ),
     "point-answer": _Write(
         "POST",
         "/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}",
@@ -817,25 +805,12 @@ def _parser():
     )
     imported_accept = commands.add_parser(
         "imported-accept",
-        help=(
-            "Align imported English with the alignment model and accept it unchanged; no translation, AI "
-            "review or Ready."
-        ),
+        help="Accept imported English unchanged; no translation, AI review or Ready.",
     )
     for command in (imported_status, imported_accept):
         command.add_argument("edition_id")
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     imported_accept.add_argument("--operation-id", required=True)
-    imported_accept.add_argument(
-        "--batch-size",
-        type=int,
-        metavar="PASSAGES",
-        choices=range(1, 41),
-        help="Passages per alignment model call (1–40, default 8).",
-    )
-    imported_accept.add_argument(
-        "--parallel", type=int, choices=range(1, 5), help="Concurrent alignment calls (1–4, default 2)."
-    )
     translate = commands.add_parser(
         "translate", help="Import Tibetan, install policy, and start native processing."
     )
@@ -854,11 +829,6 @@ def _parser():
             help="Concurrent passages (default: 4; retries retain the recorded value).",
         )
     for command in (translate, prepare):
-        command.add_argument(
-            "--word-matching",
-            action=argparse.BooleanOptionalAction,
-            help="Require word links (default: off).",
-        )
         command.add_argument(
             "--fully-automatic",
             action="store_true",
@@ -932,8 +902,7 @@ def _parser():
     wait.add_argument("project_id")
     wait.add_argument("--timeout", type=_timeout, default=60)
     passage = commands.add_parser("passage", help="Inspect exact passage text, findings and proposals.")
-    alignments = commands.add_parser("alignments", help="Inspect retained alignment proposals for a passage.")
-    commit = commands.add_parser("commit", help="Accept the current aligned draft and queue fresh AI review.")
+    commit = commands.add_parser("commit", help="Accept the current draft and queue fresh AI review.")
     reopen = commands.add_parser("reopen-passage", help="Reopen the inspected accepted passage revision.")
     reopen.add_argument("--revision", type=int, required=True)
     reopen.add_argument("--operation-id", required=True)
@@ -949,18 +918,14 @@ def _parser():
         "review-passage", help="Ask for an AI review of a passage's accepted translation."
     )
     review_passage.add_argument("--operation-id", required=True)
-    for command in (passage, alignments, commit, reopen, save_draft, fix, review_passage):
+    for command in (passage, commit, reopen, save_draft, fix, review_passage):
         command.add_argument("edition_id")
         command.add_argument("segment_id", type=int)
     proposals = commands.add_parser(
         "accept-proposals", help="Apply explicitly selected suggestions to their draft."
     )
     proposals.add_argument("proposal_ids", nargs="+")
-    alignment = commands.add_parser(
-        "accept-alignment", help="Apply an explicitly selected alignment to its draft."
-    )
-    alignment.add_argument("request_id")
-    for command in (proposals, alignment, commit, fix):
+    for command in (proposals, commit, fix):
         command.add_argument("--operation-id", required=True)
     commit.add_argument(
         "--expected-sequence", type=int, required=True, help="Exact draft sequence inspected by the caller."
@@ -1063,9 +1028,7 @@ def _parser():
         review_again,
         wait,
         passage,
-        alignments,
         proposals,
-        alignment,
         commit,
         reopen,
         save_draft,
@@ -1206,7 +1169,6 @@ def _prepare(client, args):
     rounds = args.auto_fix
     retained = prior["result"]["project"] if prior["found"] else {}
     auto_fix = {"enabled": True, "rounds": rounds} if rounds is not None else retained.get("auto_fix")
-    word_matching = args.word_matching if args.word_matching is not None else retained.get("word_matching")
     stages = {key: retained[key] for key in ("auto_translate", "auto_review") if key in retained}
     if retained.get("final_edit_cycle"):
         stages["final_edit"] = True
@@ -1219,7 +1181,6 @@ def _prepare(client, args):
         "max_parallel_segments": _parallel(args, previous_job),
         **stages,
         **({"auto_fix": auto_fix} if auto_fix else {}),
-        **({"word_matching": word_matching} if word_matching is not None else {}),
         **_processing(args, prior),
     }
     result = api_request(
@@ -1320,7 +1281,11 @@ def _save_draft(client, args):
         "PUT",
         f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/draft",
         operation_id=draft.operation_id,
-        json=draft.model_dump(mode="json"),
+        # Word links are no longer part of a draft: the field is sent only when the file still carries it,
+        # so a save recorded with them retries as the same operation.
+        json=draft.model_dump(
+            mode="json", exclude=set() if "alignment" in draft.model_fields_set else {"alignment"}
+        ),
     )
 
 
@@ -1537,12 +1502,11 @@ def _execute(client, args):
     if args.command == "imported-status":
         return api_request(client, "GET", f"/api/editions/{_id(args.edition_id)}/imported-acceptance")
     if args.command == "imported-accept":
-        body = {"operation_id": args.operation_id}
-        for name in ("batch_size", "parallel"):
-            if getattr(args, name) is not None:
-                body[name] = getattr(args, name)
         return api_request(
-            client, "POST", f"/api/editions/{_id(args.edition_id)}/imported-acceptance", json=body
+            client,
+            "POST",
+            f"/api/editions/{_id(args.edition_id)}/imported-acceptance",
+            json={"operation_id": args.operation_id},
         )
     if args.command in {"prepare", "translate"}:
         return _prepare(client, args)
@@ -1570,7 +1534,6 @@ def _execute(client, args):
                 "auto_fix",
                 "final_edit",
                 "prepare_signoff",
-                "word_matching",
             }
             or value not in {"on", "off"}
             or not args.operation_id
@@ -1685,12 +1648,6 @@ def _execute(client, args):
             f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/review",
             operation_id=args.operation_id,
         )
-    if args.command == "alignments":
-        return api_request(
-            client,
-            "GET",
-            f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals",
-        )
     if args.command == "accept-proposals":
         return api_request(
             client,
@@ -1703,14 +1660,6 @@ def _execute(client, args):
                 "decision": "accept",
                 "client_id": "agent-cli",
             },
-        )
-    if args.command == "accept-alignment":
-        return api_request(
-            client,
-            "POST",
-            f"/api/alignment-proposals/{_id(args.request_id)}/decide",
-            operation_id=args.operation_id,
-            json={"operation_id": args.operation_id, "decision": "accept", "client_id": "agent-cli"},
         )
     if args.command == "save-draft":
         return _save_draft(client, args)

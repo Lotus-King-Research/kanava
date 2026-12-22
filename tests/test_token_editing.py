@@ -34,15 +34,15 @@ def correction(state, **kw):
     return SourceTokenCorrection(**values)
 
 
-def test_human_word_boundaries_preserve_source_and_historical_alignment(tokens, person_actor):
+def test_human_word_boundaries_preserve_source_and_earlier_revisions(tokens, person_actor):
     e, w, ids, state = tokens
     e.ready(ids[0], 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready')
     before_other = e.state(ids[1], 1)
     request = correction(state)
     result = e.correct_source_tokens(ids[0], 1, request)
     assert e.correct_source_tokens(ids[0], 1, request) == result
-    assert result['draft']['text'] == state['head']['target_text'] and not result['draft']['alignment_valid']
-    assert result['draft']['alignment'] is None and not e.state(ids[0], 1)['ready']
+    assert result['draft']['text'] == state['head']['target_text'] and result['draft']['alignment'] == []
+    assert not e.state(ids[0], 1)['ready']
     assert result['source_tokens']['provider'] == 'human'
     assert ''.join(t['text'] for t in result['source_tokens']['tokens']) == state['segment']['source_text']
     assert result['source_tokens']['token_snapshot_id'] != state['source_tokens']['token_snapshot_id']
@@ -62,18 +62,20 @@ def test_human_word_boundaries_preserve_source_and_historical_alignment(tokens, 
             w.segment(db, state['segment']['text_version_id'], 1).source_text
             == state['segment']['source_text']
         )
-    with pytest.raises(KanavaError) as invalid:
-        e.commit(
-            ids[0],
-            1,
-            DraftCommit(
-                operation_id='bad-commit',
-                expected_sequence=1,
-                expected_parent_revision=1,
-                reason='No mapping',
-            ),
-        )
-    assert invalid.value.code == 'ALIGNMENT_INCOMPLETE'
+    # The same text under the new grouping is a change to accept, and it is accepted as it stands.
+    assert e.state(ids[0], 1)['accept_on_ready']
+    accepted = e.commit(
+        ids[0],
+        1,
+        DraftCommit(
+            operation_id='regrouped',
+            expected_sequence=1,
+            expected_parent_revision=1,
+            reason='Accept the new grouping',
+        ),
+    )['revision']
+    assert accepted['source_token_snapshot_id'] == result['source_tokens']['token_snapshot_id']
+    assert (accepted['revision'], accepted['target_text']) == (2, state['head']['target_text'])
 
 
 def test_word_correction_checks_draft_and_shared_preference_concurrency(tokens):
@@ -121,33 +123,10 @@ def test_invalid_boundaries_and_failed_draft_write_are_atomic(tokens, monkeypatc
         assert {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in before} == before
 
 
-def test_corrected_words_require_new_alignment_and_undo_retains_old_snapshot(tokens):
+def test_corrected_words_are_accepted_and_undo_retains_the_old_snapshot(tokens):
     e, w, ids, state = tokens
     result = e.correct_source_tokens(ids[0], 1, correction(state))
-    snapshot = result['source_tokens']
-    groups = [
-        dict(
-            source_token_ids=[t['token_id'] for t in snapshot['tokens'] if t['kind'] != 'whitespace'],
-            target_token_ids=[t['token_id'] for t in state['target_tokens'] if t['kind'] != 'whitespace'],
-            kind='lexical',
-            reason=None,
-            transliteration_tag=None,
-            transliteration_profile_ref=None,
-        )
-    ]
-    draft = e.save(
-        ids[0],
-        1,
-        DraftSave(
-            operation_id='map',
-            client_id='fixture',
-            expected_sequence=1,
-            expected_parent_revision=1,
-            text=result['draft']['text'],
-            source_token_snapshot_id=snapshot['token_snapshot_id'],
-            alignment=groups,
-        ),
-    )
+    snapshot, draft = result['source_tokens'], result['draft']
     accepted = e.commit(
         ids[0],
         1,
@@ -267,7 +246,7 @@ def test_word_corrections_retain_scalar_offsets_and_exact_unicode(work):
     assert any(token['text'] == '\r\n' for token in tokens)
 
 
-def test_portable_restore_retains_human_word_snapshot_and_unaligned_draft(tokens, tmp_path):
+def test_portable_restore_retains_human_word_snapshot_and_its_draft(tokens, tmp_path):
     from test_backups import completed, upload
 
     from kanava.api import Services

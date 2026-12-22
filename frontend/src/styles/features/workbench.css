@@ -10,8 +10,6 @@
   .phonetics { font-family: var(--phonetic-family), serif; font-weight: var(--phonetic-weight); font-size: var(--phonetic-size); line-height: var(--phonetic-leading); margin-bottom: var(--phonetic-spacing); color: var(--phonetic-ink); }
   .project-title { font-family: var(--font-prose); line-height: var(--leading-prose); overflow-wrap: anywhere; }
   blockquote { margin: var(--space-2) 0; padding-left: var(--space-2); border-left: var(--indicator) solid var(--border); font-family: var(--font-prose); font-size: var(--note-size); }
-  /* A selection is filled; its aligned counterpart is only underlined, so the two never look alike. */
-  ::highlight(kanava-aligned) { background-color: transparent; text-decoration: underline var(--indicator) var(--accent-text); text-underline-offset: .3em; }
 
   /* Workspace. */
   /* The workspace width bounds the text area; the passage inspector may take the margin beyond it. */
@@ -187,24 +185,8 @@
   .control-group { padding: var(--space-4) 0; border-bottom: 1px solid var(--hairline); }
   .control-group > summary { margin-bottom: var(--space-2); font-weight: var(--weight-strong); }
 
-  /* Alignment. */
-  .token-banks { display: flex; flex-direction: column; gap: var(--entry-spacing); margin: var(--entry-spacing) 0; }
-  .token-bank { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-  .token-bank .token { padding: 0 var(--space-2); white-space: pre-wrap; }
-  .token-bank.tibetan .token { font: inherit; }
-  .token.selected { border-color: var(--accent-text); background: var(--selection); }
-  .relationships { margin: var(--entry-spacing) 0; }
-  .relationship { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); font-family: var(--font-prose); font-size: var(--note-size); }
-  .relationship .tibetan { font-size: var(--display-sm); }
-  .relationship button { margin-left: auto; }
+  /* Words. */
   .mapping-arrow { color: var(--muted); }
-  .mapping-proposals { margin-block: var(--entry-spacing); padding-block: var(--entry-spacing); border-block: 1px solid var(--hairline); }
-  .mapping-suggestion { margin-block: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-container); }
-  .proposed-relationship { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); padding-block: var(--space-2); border-bottom: 1px solid var(--hairline); }
-  .proposed-relationship > p, .proposed-relationship > small, .proposed-relationship > .tibetan { grid-column: 1 / -1; }
-  .proposed-relationship > .mapping-arrow { align-self: center; }
-  .proposed-relationship .translation-preview { font-size: var(--target-size); }
-  .word-adoption { padding-block: var(--space-4); border-top: 1px solid var(--hairline); }
   .word-grouping { white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* Suggestions, findings and notes. */

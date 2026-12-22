@@ -28,7 +28,6 @@ def correction(fixture, pass_round=None):
         if operation == 'translation':
             output = candidate.outputs[0]
             output.target_text = f'Corrected reading {len(fixture.calls)}.'
-            output.alignment[0].target_spans[0].end = len(output.target_text)
         elif pass_round is not None and sum(kind == 'review' for kind, _ in fixture.calls) > pass_round:
             candidate.outcome = 'pass'
             candidate.findings = []
@@ -144,7 +143,6 @@ def test_fix_leaves_a_concurrent_draft_untouched(library):
                 expected_sequence=old['sequence'],
                 expected_parent_revision=old['base_revision'],
                 text=old['text'],
-                alignment=old['alignment'],
                 marks=[{'start': 0, 'end': 6, 'kind': 'italic'}],
             ),
         )
@@ -283,7 +281,6 @@ def notes_only_correction(fixture):
             output = candidate.outputs[0]
             base = fixture.calls[-1][1]['context']['edition_bases'][output.translation_edition_id]
             output.target_text = base['text']
-            output.alignment[0].target_spans[0].end = len(output.target_text)
             output.translation_issues = [
                 TranslationIssue(
                     code='ambiguous_reading',
@@ -405,7 +402,6 @@ def batched_corrections(tmp_path, monkeypatch):
         if operation == 'translation':
             (output,) = result.outputs
             output.target_text = f"Corrected reading {context['repair']['round']}."
-            output.alignment[0].target_spans[0].end = len(output.target_text)
         elif context['pair']['segment_id'] not in {2, 3} or context['pair']['revision'] == 3:
             result.outcome, result.findings = 'pass', []
         return result
@@ -587,7 +583,6 @@ def test_batched_fix_members_keep_independent_guards_and_retries(batched_correct
                     expected_sequence=0,
                     expected_parent_revision=head['revision'],
                     text=head['target_text'],
-                    alignment=head['alignment'],
                     marks=[{'start': 0, 'end': 7, 'kind': 'italic'}],
                 ),
             )

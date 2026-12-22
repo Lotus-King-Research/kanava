@@ -152,7 +152,7 @@ def test_native_nontext_notes_policy_windows_and_restore(client, mapped, tmp_pat
     ):
         assert row['segment']['source_text'] == pair['source']
         assert row['segment']['source_content'] == unit['source_content'] == pair['source_content']
-        assert row['draft']['alignment'] is None and row['head'] is None and not unit['ready']
+        assert row['draft']['alignment'] == [] and row['head'] is None and not unit['ready']
     notes = s.annotations.list(result['project_id'])
     assert len(notes) == 2
     assert {n['anchor_status'] for n in notes} == {'project', 'attached'}

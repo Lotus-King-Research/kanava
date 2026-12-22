@@ -1,13 +1,14 @@
 import {button} from './client';
 import {drawIcon, type NavigationIcon} from './navigation_icons';
 
-type Tool = 'boundaries' | 'alignment' | 'ready' | 'annotations' | 'versions' | 'style';
-// The passage tools draw from the one icon set (navigation_icons.ts): versions are its history, annotations its notes.
+type Tool = 'boundaries' | 'words' | 'ready' | 'annotations' | 'versions' | 'style';
+// The passage tools draw from the one icon set (navigation_icons.ts): versions are its history, annotations its notes
+// and Words its research, a page under a lens.
 const icons: Record<Tool, NavigationIcon> = {
   versions: 'history',
   annotations: 'notes',
   boundaries: 'boundaries',
-  alignment: 'alignment',
+  words: 'research',
   ready: 'ready',
   style: 'style'
 };
@@ -16,7 +17,7 @@ const classes: Record<Tool, string> = {
   boundaries: 'source-word-action',
   annotations: 'annotation-action',
   versions: 'version-action',
-  alignment: 'alignment-action',
+  words: 'words-action',
   style: 'style-action'
 };
 export function pairTool(tool: Tool, label: string, action: () => void | Promise<void>) {

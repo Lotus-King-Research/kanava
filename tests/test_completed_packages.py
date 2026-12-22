@@ -308,7 +308,7 @@ def test_actual_pinned_blazing_package(client):
         assert row["segment"]["source_text"].encode() == pair["source"].encode()
         assert row["draft"]["text"].encode() == pair["target"]["text"].encode()
         assert row["draft"]["marks"] == [{**m, "href": m.get("href")} for m in pair["target"]["marks"]]
-        assert row["head"] is None and not row["draft"]["alignment_valid"]
+        assert row["head"] is None and not row["draft"]["alignment"]
     notes = s.annotations.list(result["project_id"])
     assert len(notes) == 73 and sum(1 + len(n.get("additional_segments", [])) for n in notes) == 112
     with s.workspace.repo.connection() as db:

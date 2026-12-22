@@ -31,7 +31,6 @@ _ENTITY_KINDS = {
     'editions': 'translation_edition',
     'source-editions': 'source_edition',
     'source-drafts': 'source_draft',
-    'alignment-proposals': 'alignment_request',
     'phonetic-drafts': 'phonetic_draft',
     'publication-tasks': 'publication_task',
     'review-runs': 'review_run',

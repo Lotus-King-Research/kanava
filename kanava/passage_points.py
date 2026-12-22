@@ -53,11 +53,13 @@ def _suggestion(finding, revision, proposals, matched):
     return None
 
 
-def _alignment_words(head, path, tokens):
+def _linked_words(head, path, tokens):
     (
-        """The words an alignment check is about (weak spots T9): its group's Tibetan tokens and English """
+        """The words a word-link note was about (weak spots T9): its group's Tibetan tokens and English """
         "spans, one span per\n"
-        "run of words with only spaces between them. Nothing for any other check."
+        "run of words with only spaces between them. Read only to find the answers recorded while such "
+        "notes were points\n"
+        "(_from_linked)."
     )
     match = re.fullmatch(r"alignment\[(\d+)\]", path or "")
     groups = head.get("alignment") or []
@@ -75,14 +77,17 @@ def _alignment_words(head, path, tokens):
     return sorted(group["source_token_ids"]), spans
 
 
-def voices(head, reviews, diagnostics, terminology, conflicts, proposals=(), target_tokens=None):
+def voices(head, reviews, terminology, conflicts, proposals=(), *, link_notes=(), target_tokens=None):
     (
         """Everything said about the accepted wording that is still owed an answer, in the order the """
         "Review tab tells it:\n"
-        "the current reviews' findings, the translator's own doubts, then Kanava's checks. A check about "
-        "aligned words names\n"
-        "them, so it joins any finding about the same words (T5); a glossary check names its term and "
-        "rendering (T9)."
+        "the current reviews' findings, the translator's own doubts, then Kanava's checks. A glossary "
+        "check names its term\n"
+        "and rendering (T9).\n"
+        "\n"
+        "`link_notes` gives the voices as they were while every word was linked: the notes on a revision's "
+        "word links were\n"
+        "checks then, and one about the same words as a finding made one point with it (T5)."
     )
     found, matched = [], set()
     for review in reviews:
@@ -130,8 +135,8 @@ def voices(head, reviews, diagnostics, terminology, conflicts, proposals=(), tar
             }
         )
     checks = [
-        (d["code"], d["message"], None, {}, _alignment_words(head, d.get("path"), target_tokens))
-        for d in diagnostics
+        (d["code"], d["message"], None, {}, _linked_words(head, d.get("path"), target_tokens))
+        for d in link_notes
     ]
     checks += [
         (
@@ -178,10 +183,9 @@ def _overlaps(a, b):
 
 def merge(found, *, checks_join=True):
     (
-        """Voices that name overlapping words are one point, a check about aligned words too (T5). Voices """
-        "about no words in\n"
-        "particular, the whole passage, stay apart. Without `checks_join`, as points were made before #393, "
-        "every check stays\n"
+        """Voices that name overlapping words are one point (T5). Voices about no words in particular, """
+        "the whole\n"
+        "passage, stay apart. Without `checks_join`, as points were made before #393, every check stays "
         "apart."
     )
     groups = []
@@ -256,21 +260,47 @@ def _legacy(decisions, orphans, pair_ref, group, places):
     return None
 
 
+def _from_linked(decisions, orphans, pair_ref, groups, linked):
+    (
+        """The answers recorded while word-link notes were points, by the place of the point that now """
+        "holds them. A note\n"
+        "about the same words as a finding made one point with it, so that point's id named the note too; "
+        "its answer stays\n"
+        "with what the finding makes now. An answer to a point that was only link notes answers nothing "
+        "any more."
+    )
+    place = {json_bytes(_identity(voice)): index for index, group in enumerate(groups) for voice in group}
+    carried = {}
+    for group in merge(linked):
+        before = _point_id(pair_ref, group)
+        if before in orphans:
+            for voice in group:
+                if (index := place.get(json_bytes(_identity(voice)))) is not None:
+                    carried.setdefault(index, decisions[before])
+    return carried
+
+
 def _record(repo, db, edition_id, segment_id, pair_ref):
     data, version = repo.setting(db, edition_id, KEY.format(segment_id), {})
     decisions = data.get("decisions", {}) if data.get("pair_revision_ref") == pair_ref else {}
     return decisions, version
 
 
-def points(repo, db, edition_id, segment_id, pair_ref, found):
-    """The passage's points, each with its stable id and the decision recorded on it, if any."""
+def points(repo, db, edition_id, segment_id, pair_ref, found, linked=None):
+    (
+        """The passage's points, each with its stable id and the decision recorded on it, if any. """
+        "`linked` gives the\n"
+        "voices of a revision that carries word-link notes as they were while those were points."
+    )
     decisions, _ = _record(repo, db, edition_id, segment_id, pair_ref)
     groups = merge(found)
     ids = [_point_id(pair_ref, group) for group in groups]
     # Answers no current point claims: recorded under an id from before #393, or about evidence that is gone.
     orphans = set(decisions) - set(ids)
+    before = linked() if orphans and linked else None
+    carried = _from_linked(decisions, orphans, pair_ref, groups, before) if before else {}
     result = []
-    for group, point_id in zip(groups, ids, strict=True):
+    for place, (group, point_id) in enumerate(zip(groups, ids, strict=True)):
         spans = sorted({(s["start"], s["end"]) for voice in group for s in voice["target_spans"]})
         result.append(
             {
@@ -280,7 +310,7 @@ def points(repo, db, edition_id, segment_id, pair_ref, found):
                 "target_spans": [{"start": start, "end": end} for start, end in spans],
                 "decision": decisions[point_id]
                 if point_id in decisions
-                else _legacy(decisions, orphans, pair_ref, group, len(found)),
+                else carried.get(place) or _legacy(decisions, orphans, pair_ref, group, len(before or found)),
             }
         )
     return result
@@ -291,6 +321,11 @@ def _open(decision):
     return not decision or decision["outcome"] == "ask"
 
 
+def open_count(current):
+    """How many of the passage's points are still open."""
+    return sum(1 for point in current if _open(point["decision"]))
+
+
 def _save(repo, workspace, db, edition_id, segment_id, pair_ref, current, changes, basis):
     (
         """Apply decisions and withdrawals to the current points' record, in the caller's transaction, and """
@@ -299,7 +334,8 @@ def _save(repo, workspace, db, edition_id, segment_id, pair_ref, current, change
         "many passages."
     )
     decisions, version = _record(repo, db, edition_id, segment_id, pair_ref)
-    # A decision recorded under the id its point had before #393 moves to the point's id.
+    # A decision recorded under an id its point had earlier (before #393, or with a word-link note) moves to
+    # the point's id.
     decisions = {
         **decisions,
         **{

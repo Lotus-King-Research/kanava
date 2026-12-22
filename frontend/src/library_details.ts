@@ -5,7 +5,7 @@ import {pipelineStages} from './project_pipeline';
 import type {ProjectDetail} from './types';
 
 export type Counts = Record<
-  'untranslated' | 'draft' | 'alignment' | 'ai_findings' | 'policy_updates' | 'not_ready' | 'ready',
+  'untranslated' | 'draft' | 'ai_findings' | 'policy_updates' | 'not_ready' | 'ready',
   number
 >;
 export interface Overview extends Counts {
@@ -36,7 +36,6 @@ export const editionCounts = (counts: Counts) =>
   (
     [
       [counts.draft, 'draft', 'drafts'],
-      [counts.alignment, 'passage needs alignment', 'passages need alignment'],
       [counts.ai_findings, 'passage with findings', 'passages with findings'],
       [counts.policy_updates, 'passage whose instructions changed', 'passages whose instructions changed']
     ] as const

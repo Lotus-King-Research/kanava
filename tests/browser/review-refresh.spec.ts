@@ -2,12 +2,12 @@ import {chooseProject, menuCommand, newProject, openProjectSettings} from './nav
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'review-refresh-fixture'};
 async function open(page: Page) {
-  const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(project.project.title));
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.locator('[data-segment="1"]').hover();
-  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
+  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Words', exact: true}).click();
   return {
     eid,
     other: project.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id
@@ -17,12 +17,12 @@ async function review(page: Page, eid: string) {
   expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
 }
 
-test('review completion refreshes suggestions without disturbing mapping controls or the editor caret', async ({
+test('review completion refreshes suggestions without disturbing Words or the editor caret', async ({
   page
 }) => {
   const {eid} = await open(page);
-  await page.locator('.token-bank .token').first().click();
-  await page.getByLabel('Explanation', {exact: true}).fill('My relationship explanation');
+  const query = page.getByRole('searchbox', {name: 'Dictionary query', exact: true});
+  await query.fill('བོད་');
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.focus();
   await target.press('End');
@@ -30,11 +30,10 @@ test('review completion refreshes suggestions without disturbing mapping control
     text: node.textContent,
     offset: getSelection()?.anchorOffset
   }));
-  // A review arriving while Words is open leaves the mapping controls and the caret alone.
+  // A review arriving while Words is open leaves what was typed there and the caret alone.
   await review(page, eid);
   await page.waitForTimeout(2500);
-  await expect(page.getByLabel('Explanation', {exact: true})).toHaveValue('My relationship explanation');
-  await expect(page.locator('.token-bank .token').first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(query).toHaveValue('བོད་');
   await expect(target).toBeFocused();
   expect(
     await target.evaluate(node => ({text: node.textContent, offset: getSelection()?.anchorOffset}))
@@ -118,7 +117,6 @@ test('asking the translator to revise queues one correction for the displayed ac
       expected_parent_revision: before.head.revision,
       text: before.head.target_text,
       source_token_snapshot_id: before.head.source_token_snapshot_id,
-      alignment: before.head.alignment,
       marks: before.marks
     }
   });
@@ -172,14 +170,11 @@ test('the foot follows the passage after a manual save, and its correction contr
 test('A new project can opt into a bounded automatically repeated correction', async ({page}) => {
   await page.goto('/');
   const dialog = await newProject(page);
-  // Word matching keeps its own switch after the pipeline's; Fully automatic never touches it.
   const form = dialog.getByRole('region', {name: 'Pipeline', exact: true});
   const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Prepare for sign-off'];
   await expect(form.getByRole('switch')).toHaveText(names);
-  await expect(dialog.getByRole('switch', {name: 'Word matching', exact: true})).toHaveAttribute(
-    'aria-checked',
-    'false'
-  );
+  // The pipeline's switches are the dialog's only ones.
+  await expect(dialog.getByRole('switch')).toHaveCount(names.length);
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
   const limit = form.getByLabel('Auto-fix rounds', {exact: true});
   await expect(automatic).not.toBeChecked();
@@ -201,10 +196,6 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await finalEdit.click();
   await expect(limit).toHaveValue('3');
   await limit.selectOption('5');
-  await expect(dialog.getByRole('switch', {name: 'Word matching', exact: true})).toHaveAttribute(
-    'aria-checked',
-    'false'
-  );
   await dialog.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
   const created = page.waitForResponse(
     response => response.url().endsWith('/api/projects') && response.request().method() === 'POST'
@@ -226,8 +217,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const settings = page.getByRole('region', {name: 'Settings', exact: true});
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
   await expect(processing.getByRole('heading', {name: 'Processing', exact: true})).toBeVisible();
-  // Word matching is the project's own switch, after the pipeline stages.
-  await expect(processing.getByRole('switch')).toHaveText([...names, 'Word matching']);
+  await expect(processing.getByRole('switch')).toHaveText(names);
   // Auto-fix is one control, with its rounds beside it.
   await expect(settings.getByText(/Auto-fix AI review findings|Maximum correction repeats/)).toHaveCount(0);
   const rounds = processing.getByLabel('Auto-fix rounds', {exact: true});

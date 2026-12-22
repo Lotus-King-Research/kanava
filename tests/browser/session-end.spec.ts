@@ -11,7 +11,7 @@ const login =
 test('an ended sign-in asks to sign in again and returns to the same place with unsaved work offered back', async ({
   page
 }) => {
-  const p: Fixture = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p: Fixture = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.route(
     url => url.pathname === '/',
     async route => {

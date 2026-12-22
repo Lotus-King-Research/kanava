@@ -12,7 +12,6 @@ const summary = {
   valid: true,
   pairs: [{pair_id: 'p1'}, {pair_id: 'p2'}],
   notes: 3,
-  fine_alignment: 'absent',
   native_state: 'unaccepted_draft',
   jobs_created: 0
 };
@@ -70,7 +69,7 @@ function latch() {
   return {promise, release};
 }
 async function fixture(page: Page) {
-  const response = await page.request.post('/__test/alignment/project');
+  const response = await page.request.post('/__test/pairs/project');
   expect(response.ok()).toBeTruthy();
   return response.json();
 }
@@ -117,7 +116,6 @@ test('inspection is read-only; explicit Import opens the returned project and cl
   await checked(page);
   await expect(modal(page)).toContainText('Completed fixture');
   await expect(modal(page)).toContainText('2 pairs · 3 notes · One English edition');
-  await expect(modal(page)).toContainText('Fine alignment: missing');
   await expect(modal(page)).toContainText('Imports as a draft. External reviews are kept as evidence.');
   await expect(modal(page)).toContainText('No translation or review queued.');
   expect(inspections).toBe(1);

@@ -45,14 +45,11 @@
   .inspector-resize::after { content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(50% - 1px); inline-size: var(--indicator); background: transparent; transition: background-color var(--motion-fast) var(--motion-curve); }
   .inspector-resize:is(:hover, :focus-visible, [data-dragging])::after { background: var(--accent-text); }
 
-  /* Words (weak spots E3): the selection, the passage's glossary terms, earlier translations and the word links lead;
-   * the dictionaries, research and phonetics follow. One heading voice: every section is a pane-section label. */
+  /* Words (weak spots E3): the selection, the passage's glossary terms and earlier translations lead; the dictionaries,
+   * research and phonetics follow. One heading voice: every section is a pane-section label. */
   .words-hint { margin: 0; }
   .words-selection .pane-section-header .words-add-term { min-height: var(--control-sm); font-size: var(--text-sm); }
   .words-selection .selection-preview { margin: 0 0 var(--space-2); }
-  .words-counterpart { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; }
-  .words-counterpart-text { min-width: 0; overflow-wrap: anywhere; }
-  .words-counterpart-text:not(.tibetan) { font-family: var(--font-prose); font-size: var(--note-size); }
   .words-term { padding-block: var(--space-2); border-bottom: 1px solid var(--hairline); }
   .words-term:last-child { border-bottom: 0; }
   .words-term[data-match=true] { padding-inline-start: var(--space-2); box-shadow: inset var(--indicator) 0 0 var(--accent-text); }

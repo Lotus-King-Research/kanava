@@ -24,7 +24,6 @@ def main():
     s = Services(args.library)
     p = seed_scale(s)
     pid, eid = p['project']['project_id'], p['editions'][0]['translation_edition_id']
-    s.editor.on_saved = None
     with s.workspace.repo.transaction() as db:
         for segment in range(1, 20001):
             s.editor.save_in(

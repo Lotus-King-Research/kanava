@@ -4,7 +4,7 @@ import type {SegmentState, Token} from './types';
 export function wordAdoption(state: SegmentState, adopt: () => Promise<void>) {
   const preferred = state.preferred_source_tokens;
   if (!preferred) return null;
-  const root = el('section', 'word-adoption');
+  const root = el('section', 'pane-section word-adoption');
   const comparison = el('details');
   comparison.append(el('summary', '', 'Compare word groupings'));
   const words = (tokens: Token[]) => {
@@ -35,12 +35,12 @@ export function wordAdoption(state: SegmentState, adopt: () => Promise<void>) {
     'quiet'
   );
   root.append(
-    el('h3', '', 'Newer word grouping'),
+    el('h3', 'pane-section-label', 'Newer word grouping'),
     comparison,
     el(
       'p',
       'muted',
-      'Adoption clears the draft’s word links and queues a new suggestion. Review the suggestion before accepting the revision.'
+      'Adopting it leaves the translation and its marks as they are. The passage is then a draft to accept.'
     ),
     apply
   );

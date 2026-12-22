@@ -1,7 +1,6 @@
 import type {Workbench} from './main';
 import {recoveryStorage} from './account';
 import {threadComposing} from './thread_composer';
-import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {FindBar, type Find} from './find_bar';
 import {segmentationStatus} from './processing_status';
 import {boundaryRecovery, wordBoundaries} from './token_boundaries';
@@ -184,7 +183,6 @@ export class WorkbenchText {
     const good: Record<string, [string, string]> = {
       untranslated: ['Every passage has a translation.', `None of the ${total} passages is waiting for one.`],
       draft: ['No drafts.', 'Every translation is an accepted revision.'],
-      alignment: ['No passages need alignment.', `All ${total} are aligned.`],
       ai_findings: ['No findings.', ''],
       policy_updates: [
         'No changed instructions.',
@@ -391,7 +389,6 @@ export class WorkbenchText {
     query = this.searchQuery,
     opening?: ReturnType<typeof readIndexForOpening>
   ) {
-    clearAlignmentHighlight();
     if (!this.edition) return;
     await this.flush();
     // A fresh index includes the rail counts. A prefetched opening can predate the change.
@@ -786,12 +783,7 @@ export class WorkbenchText {
     target.dataset.placeholder = 'No translation yet.';
     target.setAttribute('aria-label', `Translation passage ${row.segment.segment_id}`);
     const status = el('span', 'save-status'); // A draft that only repeats the accepted revision is not a Draft stage (the Reader's rule: unit.draft_ref).
-    const passage = new PassageStatus(
-      state,
-      status,
-      stageOf(unit.ready, !!unit.draft_ref, !!row.head),
-      row.draft?.alignment_valid ?? true
-    );
+    const passage = new PassageStatus(state, status, stageOf(unit.ready, !!unit.draft_ref, !!row.head));
     {
       target.contentEditable = 'true';
       target.role = 'textbox';
@@ -812,32 +804,11 @@ export class WorkbenchText {
       target.addEventListener('input', () => {
         article.dataset.ready = 'false';
         readyState(article.querySelector('.ready-action'), false);
-        clearAlignmentHighlight();
         if (this.active === row.segment.segment_id && this.inspectorMotion.open) {
-          const text = readText(target);
-          this.inspectorContext.textContent = text || 'Not translated yet';
           if (this.tab === 'options') this.optionsPanel?.sync();
-          // Update the first draft's button when the text becomes nonempty or is cleared.
-          if (
-            !session.head &&
-            this.project?.pipeline.word_matching === false &&
-            this.readyButton.disabled !== (text.trim() === '')
-          )
-            this.syncInspector();
-        }
-        const editor =
-          this.active === row.segment.segment_id && this.tab === 'words' && this.inspectorMotion.open
-            ? this.inspectorBody.querySelector<HTMLElement>('.alignment-editor')
-            : null;
-        if (
-          editor &&
-          !editor.querySelector('.alignment-stale') &&
-          readText(target) !== (this.activeState?.draft?.text ?? this.activeState?.head?.target_text ?? '')
-        ) {
-          editor.replaceChildren(
-            el('p', 'finding alignment-stale', 'The translation changed since its words were linked.'),
-            button('Update alignment', () => this.refreshMapping(row.segment.segment_id), 'primary')
-          );
+          // The translation line and the foot follow the text as it is typed: Mark Ready and Accept draft appear with
+          // the first wording there is to accept, and go when it is cleared.
+          this.syncInspector();
         }
       });
       target.addEventListener(
@@ -864,14 +835,12 @@ export class WorkbenchText {
         this.openTab('options', row.segment.segment_id, eid, '', false)
       );
       readyState(ready, unit.ready);
-      const map = pairTool('alignment', 'Alignment', () =>
-        this.toggleTab('words', row.segment.segment_id, eid, 'alignment')
-      );
+      const words = pairTool('words', 'Words', () => this.toggleTab('words', row.segment.segment_id, eid));
       // The tooltips teach the chords that do the same for the active passage.
       ready.dataset.shortcut = this.commands.shortcut('tab.options');
-      map.dataset.shortcut = this.commands.shortcut('alignment');
-      map.setAttribute('aria-expanded', 'false');
-      map.setAttribute('aria-controls', 'passage-inspector');
+      words.dataset.shortcut = this.commands.shortcut('tab.words');
+      words.setAttribute('aria-expanded', 'false');
+      words.setAttribute('aria-controls', 'passage-inspector');
       const boundaries = pairTool('boundaries', 'Word boundaries', () =>
         this.editWordBoundaries(row.segment.segment_id, eid)
       );
@@ -891,7 +860,7 @@ export class WorkbenchText {
       );
       versions.setAttribute('aria-expanded', 'false');
       versions.setAttribute('aria-controls', 'passage-inspector');
-      tools.append(boundaries, map, annotations, versions, ready, style);
+      tools.append(boundaries, words, annotations, versions, ready, style);
       tools.addEventListener('keydown', event => toolbarKey(event, tools, target));
       actions.append(status, tools);
       const conflict = button(
@@ -947,9 +916,7 @@ export class WorkbenchText {
         const differs =
           pending.attempt ||
           pending.text !== (row.draft?.text ?? row.head?.target_text ?? '') ||
-          JSON.stringify(pending.marks ?? []) !== JSON.stringify(row.draft?.marks ?? row.marks ?? []) ||
-          JSON.stringify(pending.alignment ?? null) !==
-            JSON.stringify(row.draft ? row.draft.alignment : (row.head?.alignment ?? null));
+          JSON.stringify(pending.marks ?? []) !== JSON.stringify(row.draft?.marks ?? row.marks ?? []);
         if (!differs) continue;
         const label =
           'Review recovered local draft' +
@@ -1262,31 +1229,6 @@ export class WorkbenchText {
       }
     }
   }
-  showAlignedSelection(this: Workbench) {
-    clearAlignmentHighlight();
-    if (this.sourceEditor || !this.activeState || !this.active) return;
-    const selection = getSelection(),
-      parent =
-        selection?.anchorNode instanceof HTMLElement
-          ? selection.anchorNode
-          : selection?.anchorNode?.parentElement;
-    const selected = parent?.closest<HTMLElement>('[data-side]'),
-      row = selected?.closest<HTMLElement>('[data-segment]');
-    if (!selected || !row || !this.scroll.contains(row) || Number(row.dataset.segment) !== this.active)
-      return;
-    const session = this.sessions.get(this.active);
-    if (
-      session &&
-      (session.dirty ||
-        session.composing ||
-        session.conflicted ||
-        session.sequence !== (this.activeState.draft?.sequence ?? 0))
-    )
-      return;
-    const source = row.querySelector<HTMLElement>('[data-side="source"]'),
-      target = row.querySelector<HTMLElement>('[data-side="target"]');
-    if (source && target) highlightAlignment(this.activeState, source, target, selected);
-  }
   async activate(this: Workbench, id: number, render = true, prepared?: SegmentState): Promise<void> {
     const ticket = ++this.activationIntent;
     if (!this.edition) return;
@@ -1330,7 +1272,6 @@ export class WorkbenchText {
     this.inspected = state;
     this.syncToolbar();
     this.scheduleRemember();
-    this.showAlignedSelection();
     this.syncPairControls();
     this.syncToolbar();
     // A new passage, or a changed revision, draft or word grouping, renders the tab again; Review and Notes refresh themselves.
@@ -1517,7 +1458,7 @@ export class WorkbenchText {
       await this.activate(id, false);
       if (this.boundary !== slot || !slot.wanted || this.edition?.translation_edition_id !== eid) return;
       // Boundary editing owns its snapshot independently of the currently
-      // focused inspector. A simultaneous Alignment load may supersede activation.
+      // focused inspector. A simultaneous load there may supersede activation.
       // An editor cancelled meanwhile takes up no recovery copy, which stays for the window that opens it.
       const wanted = () =>
         this.boundary === slot && slot.wanted && this.edition?.translation_edition_id === eid;
@@ -1551,11 +1492,14 @@ export class WorkbenchText {
             reason
           });
           session.replace(result.draft);
-          if (this.boundary === slot && this.edition?.translation_edition_id === eid && this.active === id) {
-            await this.activate(id, false);
-            await this.openInspector('words', 'alignment');
-          }
-          notify('Word grouping saved. Check the word links before accepting the revision.');
+          if (this.boundary === slot && this.edition?.translation_edition_id === eid && this.active === id)
+            await this.activate(id);
+          // An accepted translation now stands on the earlier grouping: its wording waits to be accepted on this one.
+          notify(
+            state.head && !state.accept_on_ready
+              ? 'Word grouping saved. The passage is a draft again.'
+              : 'Word grouping saved.'
+          );
         },
         () => {
           void this.closeWordBoundaries(slot, false);

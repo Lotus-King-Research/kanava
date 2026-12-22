@@ -3,7 +3,6 @@ import json
 import pytest
 from conftest import response_for, retain_execution
 from test_pipeline import FixtureCli
-from test_realignment import candidate, complete, decide
 from test_research_memory import grouped_library as grouped_library
 from test_research_memory import library as library
 
@@ -23,7 +22,6 @@ def checkpoint(s, eid, text='Edited words.', segment_id=1):
             text=text,
             expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
             expected_parent_revision=state['head']['revision'],
-            alignment=state['head']['alignment'],
         ),
     )
     return s.editor.commit(
@@ -49,8 +47,6 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(gr
     s.projects.ensure_words(project['source_edition']['active_text_version_id'], 2)
     request = s.translations.prepare([eid], 2, identity())
     response = response_for(request)
-    response.outputs[0].alignment[0].source_token_ids = [1]
-    response.outputs[0].alignment[1].source_token_ids = [2]
     s.translations.commit(request.request_id, retain_execution(s.workspace, request, response), response)
     first, second = checkpoint(s, eid), checkpoint(s, eid, 'Second words.', segment_id=2)
     first_job, second_job = [job['id'] for job in review_jobs(s)]
@@ -144,7 +140,6 @@ def test_intervening_same_text_draft_cannot_rebase_review_suggestions(library):
                 text=accepted['draft']['text'],
                 expected_sequence=accepted['draft']['sequence'],
                 expected_parent_revision=2,
-                alignment=accepted['draft']['alignment'],
                 marks=[{'start': 0, 'end': 6, 'kind': 'italic'}],
             ),
         )
@@ -208,7 +203,7 @@ def test_manual_review_block_resume_does_not_duplicate_revision_or_findings(libr
     assert not s.editor.state(eid, 1)['ready']
 
 
-def test_initial_tokens_schedule_repair_for_previously_unbound_draft(library):
+def test_initial_tokens_leave_a_previously_unbound_draft_for_its_acceptance(library):
     s, project, eid, _ = library
     version = project['source_edition']['active_text_version_id']
     draft = s.editor.save(
@@ -222,23 +217,26 @@ def test_initial_tokens_schedule_repair_for_previously_unbound_draft(library):
             expected_parent_revision=0,
         ),
     )
-    assert draft['source_token_snapshot_id'] is None and s.realignment.list(eid, 2) == []
+    assert draft['source_token_snapshot_id'] is None
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'initial token fixture'})
     snapshot = s.projects.tokenize(version, 2, ['ཆོས', '།'], ref, operation_id='initial-tokens')
-    item = s.realignment.list(eid, 2)[0]
-    assert item['automatic'] and item['base']['source_snapshot_id'] == snapshot.token_snapshot_id
+    # Nothing is queued for the draft, and it stays as typed until it is accepted under the words now grouped.
     assert s.editor.state(eid, 2)['draft'] == draft
-    req, _ = candidate(s, item['request_id'])
     with s.workspace.repo.connection() as db:
-        context = s.workspace.repo.document(db, req.context_ref)
-        assert context['target_text'] == draft['text']
-    complete(s, item)
-    accepted = decide(s, item['request_id'])['draft']
-    assert accepted['source_token_snapshot_id'] == snapshot.token_snapshot_id and accepted['alignment_valid']
-    assert accepted['text'] == draft['text']
-    s.projects.tokenize(version, 2, ['ཆོས', '།'], ref, operation_id='initial-tokens')
-    assert len(s.realignment.list(eid, 2)) == 1
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='alignment'").fetchone()[0] == 0
+    accepted = s.editor.commit(
+        eid,
+        2,
+        DraftCommit(
+            operation_id=identity(),
+            expected_sequence=draft['sequence'],
+            expected_parent_revision=0,
+            reason='Human checkpoint',
+        ),
+    )['revision']
+    assert accepted['source_token_snapshot_id'] == snapshot.token_snapshot_id
+    assert (accepted['target_text'], accepted['alignment']) == (draft['text'], [])
 
 
 def test_processing_same_pair_again_retains_existing_review(library):

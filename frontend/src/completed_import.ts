@@ -76,13 +76,6 @@ export function completedImportForm(modal: HTMLDialogElement, root: HTMLElement,
         el(
           'p',
           '',
-          result.fine_alignment === 'absent'
-            ? 'Fine alignment: missing.'
-            : `Fine alignment: ${result.fine_alignment}.`
-        ),
-        el(
-          'p',
-          '',
           result.native_state === 'unaccepted_draft'
             ? 'Imports as a draft. External reviews are kept as evidence.'
             : `Import state: ${result.native_state}.`

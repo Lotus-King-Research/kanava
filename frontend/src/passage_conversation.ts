@@ -121,7 +121,7 @@ const MEMORY_REASONS: Record<string, string> = {
   // Reports kept from before every edition became one translation.
   purpose_changed: 'This edition has another name or purpose.',
   mapping_unverified:
-    'Its alignment could not be checked against the corrected source, so it is translated again.',
+    'Its notes or marks could not be checked against the corrected source, so it is translated again.',
   destination_edited: 'This passage already had its own wording here, which was kept.',
   no_translation: 'The earlier edition had no English for this passage.',
   no_lineage: 'Kanava could not match this passage to the earlier source.'
@@ -164,7 +164,6 @@ export const conversationSignature = (state: SegmentState) =>
     state.head?.revision,
     state.draft?.sequence,
     state.head?.translation_issues,
-    state.validation_findings,
     state.reviews,
     state.proposals,
     state.terminology_findings,
@@ -173,7 +172,7 @@ export const conversationSignature = (state: SegmentState) =>
     state.ready,
     state.needs_policy_review,
     state.memory,
-    state.ready_draft,
+    state.accept_on_ready,
     state.points
   ]);
 
@@ -867,10 +866,7 @@ export class PassageConversation implements ThreadOwner {
       };
     if (voice.kind === 'check') {
       // A check says what is wrong and what to do; its own name goes in the detail line (T9).
-      const check = plainCheck(voice, {
-        en: spanText(head.target_text, voice.target_spans) || undefined,
-        bo: this.tibetan(voice.source_token_ids) || undefined
-      });
+      const check = plainCheck(voice);
       return {
         key: `${key}:${hash(JSON.stringify([voice.note, check.problem]))}`,
         who: 'checks',
@@ -932,13 +928,7 @@ export class PassageConversation implements ThreadOwner {
             ? 'My review'
             : 'The reviewer';
     // A check is asked in the words the Review tab shows it in (T9).
-    const words = (voice: PointVoice) =>
-      voice.kind === 'check'
-        ? plainCheck(voice, {
-            en: spanText(this.state?.head?.target_text ?? '', voice.target_spans) || undefined,
-            bo: this.tibetan(voice.source_token_ids) || undefined
-          }).problem
-        : voice.note;
+    const words = (voice: PointVoice) => (voice.kind === 'check' ? plainCheck(voice).problem : voice.note);
     return [
       'Please look at this point again.',
       ...point.voices.map(
@@ -1109,7 +1099,7 @@ export class PassageConversation implements ThreadOwner {
     if (!head) {
       const carried = state.memory?.carried.draft;
       if (carried?.current)
-        return `Working draft carried from ${carried.origin.edition_name} · ${carried.carried.alignment_groups && state.draft?.alignment_valid ? 'waiting to be accepted' : 'waiting to be aligned and accepted'}`;
+        return `Working draft carried from ${carried.origin.edition_name} · waiting to be accepted`;
       return state.draft?.text
         ? 'Working draft · not accepted yet'
         : state.memory?.suggestions.some(s => !s.current)

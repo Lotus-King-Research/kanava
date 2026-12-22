@@ -23,7 +23,6 @@ import {
   workspacePending
 } from './workspace_preferences';
 import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
-import {clearAlignmentHighlight} from './alignment_selection';
 import {Commands, groups, mac, type Command, type Group} from './commands';
 import {QuickOpen, score, settled, type Entry, type Source} from './quick_open';
 import {type FindBar, scopes, type Find} from './find_bar';
@@ -48,7 +47,7 @@ import type {LibraryBrowser} from './library_browser';
 import {projectURL, readProjectLink, type ProjectLink} from './project_links';
 import {FloatingPanel} from './floating_panel';
 import {iconButton} from './navigation_icons';
-import {passageFilters, passageStyles, styleAliases, wordLinks} from './passage_state';
+import {passageFilters, passageStyles, styleAliases} from './passage_state';
 import {type PairDisclosure, InspectorMotion} from './surface_motion';
 import {PaneLayout} from './pane_layout';
 import type {selectionAnswers} from './words';
@@ -344,6 +343,7 @@ export class Workbench {
   readonly readyButton = button('Mark Ready', () => this.footerReady(), 'primary inspector-ready');
   readonly footStanding = el('p', 'inspector-standing');
   readonly footSentence = el('p', 'inspector-sentence');
+  readonly acceptButton = button('Accept draft', () => this.acceptDraft(), 'inspector-link');
   readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link');
   readonly reviewButton = button('Ask for a review', () => this.requestReview(), 'inspector-link');
   readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link');
@@ -460,7 +460,7 @@ export class Workbench {
       } else control?.removeAttribute('aria-busy');
       this.syncInspector();
     },
-    settled: (id, eid, state, ready, advance) => this.readySettled(id, eid, state, ready, advance)
+    settled: (id, eid, ready, advance) => this.readySettled(id, eid, ready, advance)
   });
   inspectorBody = el('div', 'inspector-body pane-body');
   readonly inspectorTitle = el('h2', 'pane-title');
@@ -489,7 +489,6 @@ export class Workbench {
     opening: ReturnType<typeof Workbench.readProject> | undefined,
     initialAppearance: Promise<Awaited<ReturnType<typeof Appearance.readInitial>>>
   ) {
-    wordLinks.required = () => this.project?.pipeline.word_matching !== false;
     installTooltips();
     watchTibetan();
     measureScrollbar();
@@ -567,13 +566,18 @@ export class Workbench {
       footRow = el('div', 'inspector-foot-actions');
     this.commands.bind(this.readyButton, 'ready');
     delete this.readyButton.dataset.shortcut;
-    this.reviseButton.hidden = this.reviewButton.hidden = this.fixControl.hidden = true;
+    this.acceptButton.hidden =
+      this.reviseButton.hidden =
+      this.reviewButton.hidden =
+      this.fixControl.hidden =
+        true;
     this.footStanding.id = 'inspector-standing';
     this.footSentence.id = 'inspector-sentence';
     this.readyButton.setAttribute('aria-describedby', 'inspector-standing inspector-sentence');
     this.footSentence.setAttribute('aria-live', 'polite');
     footRow.append(
       this.readyButton,
+      this.acceptButton,
       this.reviseButton,
       this.reviewButton,
       this.fixControl,
@@ -770,7 +774,6 @@ export class Workbench {
       }
     });
     document.addEventListener('selectionchange', () => {
-      this.showAlignedSelection();
       cancelAnimationFrame(this.bubbleFrame);
       this.bubbleFrame = requestAnimationFrame(() => this.updateBubble());
       const selection = window.getSelection();
@@ -1115,15 +1118,8 @@ export class Workbench {
         keys: 'R',
         aliases: ['Ready'],
         when: passage,
-        run: ({keyboard}) => {
-          const advance = !keyboard || !document.activeElement?.matches('.thread-input');
-          const state = this.shownState();
-          return this.inspectorMotion.open &&
-            (this.tab === 'options' || this.tab === 'review') &&
-            (state?.ready_draft || (state && this.linksFirst(state)))
-            ? this.footerReady(advance)
-            : this.readyFlow.mark(this.active!, advance);
-        }
+        run: ({keyboard}) =>
+          this.readyFlow.mark(this.active!, !keyboard || !document.activeElement?.matches('.thread-input'))
       },
       {
         id: 'tab.options',
@@ -1148,7 +1144,7 @@ export class Workbench {
         title: 'Words tab',
         group: 'Passage',
         keys: 'W',
-        aliases: ['Dictionaries', 'Glossary terms', 'Counterpart', 'Translation memory'],
+        aliases: ['Dictionaries', 'Glossary terms', 'Translation memory'],
         when: passage,
         run: tab('words')
       },
@@ -1178,31 +1174,6 @@ export class Workbench {
         aliases: ['Ask AI', 'AI commands', 'Lookup word', 'Find examples'],
         when: text,
         run: ({keyboard}) => this.keyboardResearch(keyboard)
-      },
-      {
-        id: 'alignment',
-        title: 'Alignment',
-        group: 'Passage',
-        chords: [{key: 'm', mod: true, alt: true}],
-        aliases: ['Relationships', 'Mapping', 'Word links'],
-        when: passage,
-        run: ({keyboard}) => this.toggleTab('words', this.active!, eid(), 'alignment', keyboard)
-      },
-      {
-        id: 'relationship.next',
-        title: 'Next link',
-        group: 'Passage',
-        chords: [{key: 'ArrowRight', mod: true, alt: true}],
-        when: () => this.inspectorMotion.open && this.tab === 'words',
-        run: () => this.mappingStep(1)
-      },
-      {
-        id: 'relationship.previous',
-        title: 'Previous link',
-        group: 'Passage',
-        chords: [{key: 'ArrowLeft', mod: true, alt: true}],
-        when: () => this.inspectorMotion.open && this.tab === 'words',
-        run: () => this.mappingStep(-1)
       },
       // Named like the buttons they press (#424); Accept and Decline stay search words.
       {
@@ -2741,7 +2712,6 @@ export class Workbench {
     if (link?.edition && !linkedEdition)
       throw new Error('This linked project or edition is unavailable in the current library.');
     await this.closeGlossaryTable(false);
-    clearAlignmentHighlight();
     if (sequence !== this.loadSequence) return;
     if (this.project?.project.project_id !== id) {
       await this.closeFullscreen(false);
@@ -3491,7 +3461,7 @@ export class Workbench {
     }
     return this.openInspector(
       name === 'history' ? 'history' : name === 'annotations' || name === 'review' ? 'review' : 'words',
-      name === 'alignment' || name === 'phonetics' || name === 'research' ? name : ''
+      name === 'phonetics' || name === 'research' ? name : ''
     );
   }
 

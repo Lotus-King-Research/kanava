@@ -5,7 +5,6 @@ export interface CompletedInspection {
   valid: boolean;
   pairs: {pair_id: string}[];
   notes: number;
-  fine_alignment: string;
   native_state: string;
   jobs_created: number;
 }

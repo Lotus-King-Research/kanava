@@ -93,9 +93,7 @@ def work(tmp_path):
 def segmented(work):
     w, projects, policies, translations = work
     with two_translations():
-        result = projects.create(
-            ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།", word_matching=True), "import1"
-        )
+        result = projects.create(ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།"), "import1")
     version = result["source_edition"]["active_text_version_id"]
     with w.repo.transaction() as db:
         provenance = w.repo.artifact(db, {"schema_version": 1, "actor": "test fixture"})
@@ -128,27 +126,6 @@ def response_for(request, text="Tibetan text."):
                     "translation_edition_id": t.translation_edition_id,
                     "target_language": t.target_language,
                     "target_text": text,
-                    "alignment": [
-                        {
-                            "source_token_ids": [1, 3],
-                            "target_spans": [{"start": 0, "end": len(text)}],
-                            "kind": "lexical",
-                            "reason": None,
-                            "transliteration_tag": None,
-                            "transliteration_profile_ref": None,
-                        },
-                        {
-                            "source_token_ids": [4],
-                            "target_spans": [],
-                            "kind": "punctuation",
-                            "reason": (
-                                "Tibetan terminal shad represented by target punctuation attached to the "
-                                "lexical group."
-                            ),
-                            "transliteration_tag": None,
-                            "transliteration_profile_ref": None,
-                        },
-                    ],
                     "translation_issues": [],
                 }
                 for t in request.edition_targets

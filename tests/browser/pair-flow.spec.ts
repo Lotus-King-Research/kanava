@@ -3,7 +3,7 @@ import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 const headers = {'X-Kanava-Client': 'pair-flow-fixture'};
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
@@ -68,7 +68,7 @@ test('pair row is text-first with four accessible icon toggles, a Ready state, a
   );
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
-  for (const label of ['Word boundaries', 'Alignment', 'Review', 'History'])
+  for (const label of ['Word boundaries', 'Words', 'Review', 'History'])
     await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute(
       'aria-pressed',
       'false'
@@ -81,7 +81,7 @@ test('pair row is text-first with four accessible icon toggles, a Ready state, a
   await expect(pair.locator('.save-status')).toHaveText('');
   await pair.locator('.target-text').fill('An exception to show.');
   await expect(pair.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
-  await expect(pair.locator('.save-status')).toHaveText('Draft · alignment needs review');
+  await expect(pair.locator('.save-status')).toHaveText('Draft');
   const boxes = await pair.evaluate(node => {
     const status = node.querySelector('.save-status')!.getBoundingClientRect(),
       tools = node.querySelector('.pair-tools')!.getBoundingClientRect();
@@ -124,13 +124,13 @@ test('word boundaries close on the same icon, retain unsaved edits and remain in
   await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
 });
 
-test('alignment toggles symmetrically, follows the selected pair and leaves the exact editing selection intact', async ({
+test('Words toggles symmetrically, follows the selected pair and leaves the exact editing selection intact', async ({
   page
 }) => {
   await open(page);
   const pair = row(page),
     target = pair.locator('.target-text'),
-    toggle = pair.getByRole('button', {name: 'Alignment', exact: true});
+    toggle = pair.getByRole('button', {name: 'Words', exact: true});
   await target.focus();
   await target.evaluate(node => {
     getSelection()!.setBaseAndExtent(node.firstChild!, 2, node.firstChild!, 7);
@@ -150,7 +150,7 @@ test('alignment toggles symmetrically, follows the selected pair and leaves the 
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('betan');
   const nextPair = row(page, 2);
   await nextPair.getByRole('button', {name: 'Select passage 2', exact: true}).hover();
-  const nextToggle = nextPair.getByRole('button', {name: 'Alignment', exact: true});
+  const nextToggle = nextPair.getByRole('button', {name: 'Words', exact: true});
   await nextToggle.click();
   await expect(nextToggle).toHaveAttribute('aria-pressed', 'true');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -331,10 +331,10 @@ test('Enter and boundary arrows flow between already-visible pairs without reset
   await expect(second).toHaveText('Tibetan text.');
 });
 
-test('alignment loading can be cancelled without a delayed drawer reopening', async ({page}) => {
+test('Words loading can be cancelled without a delayed drawer reopening', async ({page}) => {
   await open(page);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
-  const toggle = row(page).getByRole('button', {name: 'Alignment', exact: true});
+  const toggle = row(page).getByRole('button', {name: 'Words', exact: true});
   let entered!: () => void, release!: () => void;
   const sent = new Promise<void>(resolve => (entered = resolve)),
     held = new Promise<void>(resolve => (release = resolve));
@@ -415,11 +415,11 @@ test('stacked narrow editor retains the quiet tool rail and exact toggle state',
   const rect = await pair.evaluate(node => ({scroll: node.scrollWidth, width: node.clientWidth}));
   expect(rect.scroll).toBeLessThanOrEqual(rect.width + 1);
   await pair.hover();
-  await pair.getByRole('button', {name: 'Alignment', exact: true}).click();
+  await pair.getByRole('button', {name: 'Words', exact: true}).click();
   await settle(page);
   await expect(page.locator('.inspector')).toBeVisible();
   await page.locator('.inspector-header').getByRole('button', {name: 'Close inspector', exact: true}).click();
-  await expect(pair.locator('.alignment-action')).toHaveAttribute('aria-pressed', 'false');
+  await expect(pair.locator('.words-action')).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('boundary changes made while saving remain available for explicit recovery', async ({page}) => {
@@ -465,7 +465,7 @@ test('boundary changes made while saving remain available for explicit recovery'
   await expect(pair.locator('.source-text')).toHaveText('བོད་ ཡིག།');
 });
 
-test('opening Alignment during an inline expansion settles to the exact natural content height', async ({
+test('opening Words during an inline expansion settles to the exact natural content height', async ({
   page
 }) => {
   await open(page);
@@ -473,7 +473,7 @@ test('opening Alignment during an inline expansion settles to the exact natural 
   await pair.hover();
   await pair.locator('.source-word-action').click();
   await pair.hover();
-  await pair.locator('.alignment-action').click();
+  await pair.locator('.words-action').click();
   await expect(page.locator('.inspector')).toBeVisible();
   await expect
     .poll(() =>
@@ -487,7 +487,7 @@ test('opening Alignment during an inline expansion settles to the exact natural 
     )
     .toBeLessThan(1);
   await expect(pair.locator('.source-word-action')).toHaveAttribute('aria-expanded', 'true');
-  await expect(pair.locator('.alignment-action')).toHaveAttribute('aria-expanded', 'true');
+  await expect(pair.locator('.words-action')).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('a completed disclosure never leaves an old scroll anchor behind after navigation', async ({page}) => {

@@ -1,26 +1,12 @@
 {
   "additionalProperties": false,
-  "description": "Align and accept an imported English edition without changing its text.",
+  "description": "Accept an imported English edition without changing its text.",
   "properties": {
     "operation_id": {
       "maxLength": 160,
       "minLength": 1,
       "title": "Operation Id",
       "type": "string"
-    },
-    "batch_size": {
-      "default": 8,
-      "maximum": 40,
-      "minimum": 1,
-      "title": "Batch Size",
-      "type": "integer"
-    },
-    "parallel": {
-      "default": 2,
-      "maximum": 4,
-      "minimum": 1,
-      "title": "Parallel",
-      "type": "integer"
     }
   },
   "required": [

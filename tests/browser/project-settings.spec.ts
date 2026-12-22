@@ -30,8 +30,7 @@ test('Project settings holds the project, its processing, sources, editions and 
     'Auto-review',
     'Auto-fix',
     'Final edit',
-    'Prepare for sign-off',
-    'Word matching'
+    'Prepare for sign-off'
   ]);
   await expect(processing.getByText('Reference dictionaries for agents', {exact: true})).toBeVisible();
   await settingsSection(settings, 'Sources');

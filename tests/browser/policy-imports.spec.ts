@@ -9,7 +9,7 @@ import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-import-fixture'};
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await menuCommand(page, 'Glossary');
@@ -129,7 +129,7 @@ test('reworded guidelines leave reviews as they are and start a review only when
   await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
   await expect(page.locator('.outline-rail .rail-earlier-text')).toHaveCount(0);
   await page.locator('[data-segment="1"]').hover();
-  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
+  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Words', exact: true}).click();
   await page.getByRole('tab', {name: /^Review/}).click();
   const conversation = page.locator('#passage-inspector .conversation');
   await expect(conversation).toContainText('Review the proposed wording in this retained fixture.');

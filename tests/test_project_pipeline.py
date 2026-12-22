@@ -296,7 +296,7 @@ def test_legacy_paused_initial_job_and_explicit_manual_pause(app):
 def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
     client, pipeline = app
     with two_translations('fr'):
-        project = create(client, fully_automatic=True, auto_fix={'rounds': 5}, word_matching=True)
+        project = create(client, fully_automatic=True, auto_fix={'rounds': 5})
     pid = project['project']['project_id']
     assert client.get(f'/api/projects/{pid}/pipeline').json() == {
         'auto_translate': True,
@@ -304,7 +304,7 @@ def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
         'auto_fix': True,
         'final_edit': True,
         'prepare_signoff': False,
-        'word_matching': True,
+        'word_matching': False,
     }
     assert project['project']['auto_fix'] == {'enabled': True, 'rounds': 5}
     french, edition = project['editions']
@@ -383,7 +383,6 @@ def test_final_edit_uses_review_and_policy_evidence_without_freezing_passages(ap
         if operation == 'translation':
             for output in value.outputs:
                 output.target_text = 'Tibetan texts.'
-                output.alignment[0].target_spans[0].end = len(output.target_text)
         elif operation == 'review' and review_state == 'uncertain':
             value = type(value).model_validate(
                 {
@@ -479,7 +478,7 @@ def test_a_paused_review_batch_does_not_hold_final_edit(app):
 def test_a_queued_final_edit_yields_to_corrections_on_the_same_source(app):
     client, pipeline = app
     with two_translations('fr'):
-        project = create(client, final_edit=True, word_matching=True)
+        project = create(client, final_edit=True)
     pid = project['project']['project_id']
     # Final edit takes the English translation; the French one on the same source has a correction to make.
     french = project['editions'][0]
@@ -577,7 +576,6 @@ def test_final_edit_resumes_after_a_correction_restarts_during_inference(app, ch
         if operation == 'translation':
             (output,) = result.outputs
             output.target_text = english
-            output.alignment[0].target_spans[0].end = len(english)
         return result
 
     pipeline.cli.transform_result = correct
@@ -620,7 +618,6 @@ def test_final_edit_revises_a_marked_title_in_the_saved_draft(app):
             'expected_sequence': 0,
             'expected_parent_revision': head['revision'],
             'text': 'Tibetan prose.',
-            'alignment': head['alignment'],
             'marks': [{'kind': 'italic', 'start': 0, 'end': len('Tibetan prose')}],
         },
     )

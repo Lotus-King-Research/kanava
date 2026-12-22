@@ -93,9 +93,8 @@ test('choosing a wording makes it the working draft, undo steps back, and the ke
     'accepted_suggestion',
     'Tibetan text.'
   ]);
-  // Its words are linked at once, as for any edit, and Mark Ready accepts it once they are, saying what it waits for.
-  await expect(foot(page).getByRole('button', {name: 'Accept and mark Ready', exact: true})).toBeDisabled();
-  await expect(foot(page).locator('.inspector-sentence')).toHaveText('Checking word links…');
+  // A chosen wording is a draft like any other edit: Mark Ready accepts it as it stands.
+  await expect(foot(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeEnabled();
   // A card the pointer chose shows nothing more once the pointer leaves the cards.
   await page.locator('#passage-inspector .option-card').nth(1).hover();
   await expect(row(page).locator('.option-preview')).toHaveText('Tibetan script.');

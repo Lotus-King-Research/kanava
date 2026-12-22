@@ -9,15 +9,15 @@ These are different facts and are never merged.
 | | Ready for review | Ready |
 | --- | --- | --- |
 | Who | The machine workflow (`ready_for_review` in `kanava agent status`) | A person via **Mark Ready** on a passage or **Mark project Ready** in the Library |
-| Means | Every passage of every active edition on the selected source version is translated, accepted (with valid word links, unless word matching is off), structurally valid, has current phonetics and a current AI review, and no work is pending | The person has approved the passage directly or as part of project sign-off |
+| Means | Every passage of every active edition on the selected source version is translated, accepted, structurally valid, has current phonetics and a current AI review, and no work is pending | The person has approved the passage directly or as part of project sign-off |
 | What an agent can do | Report Ready for review | Reopen a passage, with the change credited to Agent in History. Only a person grants Ready. An agent's grant request fails with `HUMAN_REVIEW_REQUIRED` (403). |
 | Counts for | Handing the text to a human | Final publication, the bar's "n / N Ready", the Library's Ready column |
 
 Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
 
-In the passage Review panel, **Accept and mark Ready** accepts the exact working draft and its current word links. Like Mark Ready, it keeps the wording on the points still open in the passage's Review and records each as kept by that decision, attributed to you; its notice offers Undo, which withdraws only those records, and nothing asks first.
+In the passage inspector, **Mark Ready** on a passage with a draft accepts the exact working draft as the next revision and records Ready in the same step. It keeps the wording on the points still open in the passage's Review and records each as kept by that decision, attributed to you; its notice offers Undo, which withdraws only those records, and nothing asks first.
 
-The passage state supplies `ready_draft`. Send its alignment request ID and the shown draft sequence in `accept_draft` with the current accepted revision (0 for a first draft) to `POST /api/editions/{id}/segments/{n}/ready`.
+The passage state says a draft is waiting with `accept_on_ready`. Send the shown draft sequence in `accept_draft` (`{sequence}`) with the current accepted revision (0 for a first draft) to `POST /api/editions/{id}/segments/{n}/ready`. See [Accepting a draft](#accepting-a-draft).
 
 To reopen a passage, send `ready: false` with its current accepted revision to the same Ready route. Both `history` and `history-page` return the revision's `ready_events`, with `by: "agent"` for an agent's decision and a credential ID for a named hosted grant.
 
@@ -59,7 +59,7 @@ One persistent queue per project, run by the pipeline worker:
 | --- | --- | --- |
 | Dividing into passages | The model proposes passages and marks their translation groups; Kanava checks exact source coverage. | `segmentation` |
 | Word tokenization | Botok, offline. Word boundaries can be corrected by hand later. | none |
-| Translation and word alignment | Every edition of a passage at once, each English word linked to its Tibetan (unless [word matching](#word-matching) is off). | `translation` |
+| Translation | Every edition of a passage at once. | `translation` |
 | Phonetics | BoPhono's Lotus King Translation (LKT) scheme, deterministic, from the current word snapshot, with project exceptions. Revisions keep their scheme and provenance; generating over a human-corrected passage makes a comparison candidate. | none |
 | Glossary checks | Flag a rendering the glossary discourages, and glossary entries that conflict, in the accepted English. | none |
 | AI review | Each accepted revision is reviewed under its current inputs. | `review` |
@@ -99,7 +99,7 @@ The rule changes no existing English and starts no reviews: earlier passages cha
 | Final edit | off | One whole-edition edit of each English edition once everything else has settled. |
 | Prepare for sign-off | off | An editorial pass on flagged passages after the other enabled processing stages. Offers one human approval in the Library. |
 
-Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The automation keys are `auto_translate`, `auto_review`, `auto_fix`, `final_edit` and `prepare_signoff`. The same endpoint also sets [word matching](#word-matching). **Fully automatic** in the project form enables all five stages. At CLI setup, use `--prepare-signoff` to opt in alongside the `--fully-automatic` translation preset.
+Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The automation keys are `auto_translate`, `auto_review`, `auto_fix`, `final_edit` and `prepare_signoff`. **Fully automatic** in the project form enables all five stages. At CLI setup, use `--prepare-signoff` to opt in alongside the `--fully-automatic` translation preset.
 
 Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages it takes up runs afterwards as a `backfill` job (stage `auto_review` or `auto_fix`), a few passages per transaction, so saves never wait behind it. The job is listed with the project's jobs, holds the workflow report (for the editions it has not passed yet) and Final edit until it finishes, and continues after a restart. Switching off stops it; switching on again checks every passage again without queuing the same work twice.
 
@@ -125,7 +125,7 @@ A change that no save starts a check for, such as a new built-in default, leaves
 
 - **Ask the translator to revise** (the passage inspector's foot; `POST /api/editions/{id}/segments/{n}/fix`, CLI `fix-passage`) queues one correction and a fresh review of the result.
 - **Auto-fix** repeats that cycle. The limit is the project's `auto_fix.rounds`: 1–5 per passage and edition, default 3, set at creation (`--auto-fix [ROUNDS]`) or in Settings. A round ends the cycle early when the review passes, or when the correction left the text unchanged and the review is still uncertain. Reaching the limit keeps the current English and its findings and lets the workflow continue; it never turns findings into a pass or into Ready. Restarts and repeated review events keep the rounds spent. After the limit, the passage's foot offers **Allow another round** in place of *Ask the translator to revise*, which runs one more correction by hand.
-- **Explicit corrections by an agent** use selected proposals (`accept-proposals`), a guarded native draft (`save-draft`), alignment acceptance and a guarded `commit`, which queues a fresh review ([AGENT-ACCESS.md](AGENT-ACCESS.md#change-work-with-guarded-operations)).
+- **Explicit corrections by an agent** use selected proposals (`accept-proposals`), a guarded native draft (`save-draft`) and a guarded `commit`, which queues a fresh review ([AGENT-ACCESS.md](AGENT-ACCESS.md#change-work-with-guarded-operations)).
 
 Technical retries of a failed model call are separate from the round limit.
 
@@ -136,36 +136,24 @@ The translator and the reviewer offer other complete wordings of a passage; the 
 - **The translator** returns `options` with every translation: the whole passage as it would read had one of its own `translation_issues` doubts gone another way, with the indexes of the doubts it answers, at most four. A wording that repeats the translation or another option, or answers no doubt, is dropped. They belong to the revision they were offered for: a commit of the same wording keeps them (renumbered when doubts were resolved), a new wording leaves none.
 - **The reviewer** sees the translator's options (`translator_options` in its rows) and offers a replacement only where one span carries its finding. Each such suggestion of a current review becomes a wording, the replacement set into the accepted text; one that would repeat a wording already offered, or the accepted wording itself, is not added. A newer review of the same kind replaces them.
 - `GET /api/editions/{id}/segments/{n}` lists them under `options` (`option_id`, `text`, `by`: `translator`, `reviewer` or `you`, and the doubts or findings each answers).
-- **Choosing one** (`POST /api/editions/{id}/segments/{n}/options` with `option_id`, `operation_id`, `client_id` and the exact `expected_sequence` and `expected_parent_revision`; CLI `take-option`) saves it as the passage's draft, with the option, who offered it and the revision it was offered for as provenance: History names the translator or the suggestion as the wording's source, and the choice stays with whoever made it. `option_id: null` takes the accepted wording back with its alignment and marks. A stale sequence or revision is refused (`DRAFT_CONFLICT`), as is an option no longer offered (`OPTION_UNAVAILABLE`). Choosing never accepts the wording or grants Ready: accepting it matches its words again, as for any edited wording, and Ready stays the person's decision.
+- **Choosing one** (`POST /api/editions/{id}/segments/{n}/options` with `option_id`, `operation_id`, `client_id` and the exact `expected_sequence` and `expected_parent_revision`; CLI `take-option`) saves it as the passage's draft, with the option, who offered it and the revision it was offered for as provenance: History names the translator or the suggestion as the wording's source, and the choice stays with whoever made it. `option_id: null` takes the accepted wording back with its marks. A stale sequence or revision is refused (`DRAFT_CONFLICT`), as is an option no longer offered (`OPTION_UNAVAILABLE`). Choosing never accepts the wording or grants Ready: it is accepted like any edited wording, and Ready stays the person's decision.
 
 Translations and reviews made before options existed offer none until the passage is translated or reviewed again.
 
-## Word matching
+## Accepting a draft
 
-Word matching links each English word to the Tibetan words it translates. New projects start with it off. Existing projects keep their setting.
+A draft becomes the passage's accepted wording as it stands. Nothing links its words to the Tibetan.
 
-| | App | API | CLI |
-| --- | --- | --- | --- |
-| At setup | New project → **Word matching** | `POST /api/projects` with `word_matching` set to `true` or `false` | `kanava agent translate` or `prepare` with `--word-matching` or `--no-word-matching` |
-| Later | Settings › Project › Processing → **Word matching** | `PATCH /api/projects/{id}/pipeline` `{operation_id, stage: "word_matching", enabled}` | `kanava agent pipeline PROJECT --set word_matching off --operation-id ID` (`on` to switch back) |
-
-It is not an automation stage: **Fully automatic** leaves it alone. `GET /api/projects/{id}/pipeline` reports it with the stages. The project record stores it only when off, so existing project records are unchanged.
-
-When it is off:
-
-- **Accepting.** A passage is accepted without word links. Links that validate are kept; any others are dropped, and none are required. A passage without its word grouping gets it locally when accepted. The accepted change records `word_matching: off`.
-- **Drafts.** A saved draft is complete without links, so no passage shows *alignment needs review*. Saved manual links remain available while you work on the mapping.
-- **Ready.** Only a person grants Ready. An agent may reopen a passage and History credits Agent. **Mark Ready** accepts an edited draft and records Ready together, provided the draft and revision still match.
-- **Translation.** The model is told to return no word links. Its response can still be accepted without links if the setting changes during the call.
-- **Word linking.** Nothing is queued automatically. Waiting automatic requests finish without a model call. An editor can still ask for links on one passage.
-- **Imported English.** Accepted as it stands, without any model call. An active run uses the current setting for the remaining passages ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).
-- **Publishing, backups and new source versions.** A revision accepted without links publishes, restores and carries across a source checkpoint like any other.
-
-Ready for review still requires glossary and guideline checks, AI review and every other applicable requirement. Switching it back on requires links again from the next edit. Passages already accepted without links keep none, and nothing is queued to add them; a passage gets links when it is next edited, or when an editor asks for them.
+- **Mark Ready** accepts the draft and records Ready in one step (`accept_draft`, above). **Accept draft**, in the inspector's foot, accepts it and leaves Ready alone (`POST /api/editions/{id}/segments/{n}/commit`, CLI `commit`).
+- `accept_on_ready` in the passage state says a draft is waiting: wording, marks or word grouping that differ from the accepted revision, or a first draft.
+- Saving word boundaries, or adopting the preferred word grouping, leaves the accepted wording as a draft on the new grouping, to be accepted again. Ready is cleared.
+- A passage without its word grouping gets it locally when accepted.
+- Imported English is accepted as it stands, without any model call ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).
+- Word links stored with earlier revisions stay in the library and its backups. Nothing shows, checks or requires them, and their notes are not points. `alignment` in a draft save and `alignment_request_id` in `accept_draft` are accepted and ignored. For a window that still expects word links, the pipeline settings answer `word_matching: false` and an imported edition's status answers `word_matching: false`, `failed: 0` and `failures: []`.
 
 ## Final edit
 
-Final edit arms one whole-edition edit for each English edition on the selected source. It waits until the English is complete, aligned and accepted and translation, review and correction work on that source version has finished, including scheduled automatic retries. Paused work and stopped runs awaiting a person leave it eligible once the English is complete.
+Final edit arms one whole-edition edit for each English edition on the selected source. It waits until the English is complete and accepted and translation, review and correction work on that source version has finished, including scheduled automatic retries. Paused work and stopped runs awaiting a person leave it eligible once the English is complete.
 
 The editor works from the current saved English of every passage, with review findings, conflicts with the glossary or guidelines and open notes as evidence. A question becomes a note; a suggested wording applies to its exact saved text through the normal proposal operations, and formatting on surviving words carries through. If earlier processing resumes during a final edit, the worker waits and rechecks the edition before publishing suggestions; note changes invalidate an edit in flight. Switching it off and on again arms a new pass.
 
@@ -175,7 +163,7 @@ A passage's notes are its conversation ([PRODUCT.md](PRODUCT.md#the-passage-insp
 
 **Keep the wording** settles the translator questions in that point for the accepted revision and its current evidence. Reopening the point also reopens its questions.
 
-When an investigation settles a translator question without changing the English, `POST /api/editions/{id}/segments/{n}/translation-issues/resolve` (`TranslationIssueResolution`) records the questions and evidence in a completed source note, accepts a revision with the remaining questions and queues a fresh review. English, source, alignment, formatting and Ready are unchanged.
+When an investigation settles a translator question without changing the English, `POST /api/editions/{id}/segments/{n}/translation-issues/resolve` (`TranslationIssueResolution`) records the questions and evidence in a completed source note, accepts a revision with the remaining questions and queues a fresh review. English, source, formatting and Ready are unchanged.
 
 ## Source corrections keep unchanged English
 
@@ -191,10 +179,10 @@ Edit source → **Finish and translate** creates a new source version and one ne
 | Instructions | The child's passage fingerprint matches the instructions used for the English or the parent edition's current instructions. |
 | Language and name | Same target language and edition name. |
 | Evidence | Same Golden Edition witness variants. |
-| Mapping | Alignment, translation issues and marks revalidate against the corrected passage. |
+| Notes and marks | Translation issues and marks revalidate against the corrected passage. |
 | Destination | The new passage is empty. Existing work there is never overwritten (`kept`). |
 
-Accepted revisions carry as revision 1 with origin `memory_reuse`; differing working drafts (imported English included) carry as drafts, with their mapping only if it revalidates. Every carried record names its origin, instruction snapshot, lineage and the checks that passed. Ready never carries. English that was already outdated in the parent stays outdated, and its review stale, until the normal workflow brings it current. When content, tokens, notes and the instruction fingerprint match exactly, the carried revision references the origin's AI review and that review counts. Auto-fix skips that reused review.
+Accepted revisions carry as revision 1 with origin `memory_reuse`; differing working drafts (imported English included) carry as drafts when their marks still fit the text. Every carried record names its origin, instruction snapshot, lineage and the checks that passed. Ready never carries. English that was already outdated in the parent stays outdated, and its review stale, until the normal workflow brings it current. When content, tokens, notes and the instruction fingerprint match exactly, the carried revision references the origin's AI review and that review counts. Auto-fix skips that reused review.
 
 The job then translates only passages with no accepted revision that were not carried. A carried draft protects its passage only while it holds text. Each passage's outcome is `carried`, `translate` or `kept`, with a reason such as `source_edited`, `context_changed`, `policy_changed`, `mapping_unverified` or `destination_edited`.
 
@@ -221,6 +209,6 @@ Settings › Library › Models (`GET/PUT /api/settings/models`, `POST /api/sett
 | Secondary | Gemini `gemini-4-hydrogen`, xhigh |
 | Tertiary | Claude `claude-opus-5-5`, max |
 
-**Refresh** discovers the models the installed providers offer; **Add model** adds a name and reasoning level by hand. Roles: segmentation, translation, corrections and Auto-fix, review, final edit, thread replies, word alignment and research. Review uses Secondary by default; every other role uses Primary. Only review accepts Gemini. Codex accepts the Sol family and `gpt-6.3-astra` (older Astra releases stay excluded), Gemini the Hydrogen, Carbon and Neon families, and Claude any model except the Astra and Fable families. Kanava resolves the slot before each new attempt, including retries; completed attempts keep their original model evidence. A slot whose model is no longer allowed needs a replacement in Settings before work assigned to it runs.
+**Refresh** discovers the models the installed providers offer; **Add model** adds a name and reasoning level by hand. Roles: segmentation, translation, corrections and Auto-fix, review, final edit, thread replies and research. Review uses Secondary by default; every other role uses Primary. Only review accepts Gemini. Codex accepts the Sol family and `gpt-6.3-astra` (older Astra releases stay excluded), Gemini the Hydrogen, Carbon and Neon families, and Claude any model except the Astra and Fable families. Kanava resolves the slot before each new attempt, including retries; completed attempts keep their original model evidence. A slot whose model is no longer allowed needs a replacement in Settings before work assigned to it runs.
 
 Codex runs through Codex CLI 0.166.0 or later with its ChatGPT login and delegation disabled; Claude runs through Claude Code with its own subscription sign-in. Source text and the selected translation context go to the assigned provider. Prompts, schemas, outputs, logs, validation results and token usage are retained in the library (`kanava agent usage [PROJECT]`, `GET /api/projects/{id}/token-usage`).

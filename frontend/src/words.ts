@@ -1,14 +1,7 @@
 import {actionBar, api, button, el, input, report, select} from './client';
 import {dictionaryEntry, installLabel, missingBytes} from './dictionaries';
 import {count, passageLabel} from './labels';
-import type {
-  DictionaryMatches,
-  DictionaryOverview,
-  DictionaryTask,
-  MemoryEntry,
-  SegmentState,
-  Term
-} from './types';
+import type {DictionaryMatches, DictionaryOverview, DictionaryTask, MemoryEntry, Term} from './types';
 
 export interface WordsSelection {
   text: string;
@@ -20,14 +13,12 @@ export interface WordsContext {
   editionId: string;
   textVersionId: string;
   segmentId: number;
-  state: SegmentState;
   selection: WordsSelection | null;
   addTerm: (tibetan: string, english: string) => Promise<void>;
   catalogue: () => Promise<void>;
   open: (entry: MemoryEntry) => Promise<void>;
 }
 
-const characters = (text: string, start: number, end: number) => Array.from(text).slice(start, end).join('');
 const bare = (text: string) => text.trim().replace(/[་།༎\s]+$/u, '');
 /** A long passage cut to the words that matched and a little either side, at syllable boundaries, so a one-syllable
  * selection does not bring up a whole colophon (coherence review W7). */
@@ -46,37 +37,6 @@ export function excerpt(text: string, query: string, around = 48) {
     if (cut >= 0) to = at + query.length + cut + 1;
   }
   return `${from > 0 ? '…' : ''}${text.slice(from, to).trim()}${to < text.length ? '…' : ''}`;
-}
-
-/** What the saved alignment links a selection to on the other side, one run of adjacent words at a time. */
-export function counterpart(state: SegmentState, side: 'source' | 'target', start: number, end: number) {
-  const groups = state.draft
-    ? state.draft.alignment_valid
-      ? (state.draft.alignment ?? [])
-      : []
-    : (state.head?.alignment ?? []);
-  const own = side === 'source' ? (state.source_tokens?.tokens ?? []) : state.target_tokens,
-    other = side === 'source' ? state.target_tokens : (state.source_tokens?.tokens ?? []);
-  const chosen = new Set(
-      own.filter(t => t.kind !== 'whitespace' && t.start < end && t.end > start).map(t => t.token_id)
-    ),
-    linked = new Set<number>();
-  for (const group of groups)
-    if ((side === 'source' ? group.source_token_ids : group.target_token_ids).some(id => chosen.has(id)))
-      for (const id of side === 'source' ? group.target_token_ids : group.source_token_ids) linked.add(id);
-  const text =
-      side === 'source' ? (state.draft?.text ?? state.head?.target_text ?? '') : state.segment.source_text,
-    runs: string[] = [];
-  let run: [number, number] | null = null;
-  for (const token of other.filter(t => t.kind !== 'whitespace').sort((a, b) => a.start - b.start)) {
-    if (linked.has(token.token_id)) run = run ? [run[0], token.end] : [token.start, token.end];
-    else if (run) {
-      runs.push(characters(text, ...run));
-      run = null;
-    }
-  }
-  if (run) runs.push(characters(text, ...run));
-  return runs.join(' … ');
 }
 
 /** Terms whose Tibetan, or chosen English, meets the selection. */
@@ -128,11 +88,11 @@ function section(kind: string, label: string) {
   node.setAttribute('aria-label', label);
   return {node, heading};
 }
-/** What a selection answers, as three sections the Words tab places (weak spots E3): the selection with its counterpart,
- * its earlier translations (memory), and the offline dictionaries. The glossary terms it meets are marked in the
- * passage's terms. Without a selection, one line says what selecting does, and memory, with nothing to search, is
- * hidden. Dictionaries and memory are searched with the Tibetan side, so an English selection looks up the Tibetan it is
- * aligned with. The dictionary section also takes a typed query, in Tibetan or Wylie. */
+/** What a selection answers, as three sections the Words tab places (weak spots E3): the selection, its earlier
+ * translations (memory), and the offline dictionaries. The glossary terms it meets are marked in the passage's terms.
+ * Without a selection, one line says what selecting does, and memory, with nothing to search, is hidden. Dictionaries
+ * and memory are searched with Tibetan, so they answer a selection in the Tibetan. The dictionary section also takes a
+ * typed query, in Tibetan or Wylie. */
 export interface WordsAnswers {
   selection: HTMLElement;
   memory: HTMLElement;
@@ -142,11 +102,10 @@ export interface WordsAnswers {
   dispose: () => void;
 }
 export function selectionAnswers(context: WordsContext): WordsAnswers {
-  const {state, selection} = context;
+  const {selection} = context;
   let alive = true;
-  const other = selection ? counterpart(state, selection.side, selection.start, selection.end) : '';
-  const tibetan = selection ? (selection.side === 'source' ? selection.text : other).trim() : '',
-    english = selection ? (selection.side === 'target' ? selection.text : other).trim() : '';
+  const tibetan = selection?.side === 'source' ? selection.text.trim() : '',
+    english = selection?.side === 'target' ? selection.text.trim() : '';
 
   const chosen = section('selection', 'Selection');
   if (!selection)
@@ -154,7 +113,7 @@ export function selectionAnswers(context: WordsContext): WordsAnswers {
       el(
         'p',
         'muted words-hint',
-        'Select words in this passage, on either side, to see their counterpart, glossary terms, earlier translations and dictionary entries here.'
+        'Select words in this passage, on either side, to see their glossary terms, earlier translations and dictionary entries here.'
       )
     );
   else {
@@ -167,18 +126,7 @@ export function selectionAnswers(context: WordsContext): WordsAnswers {
       selection.text
     );
     if (selection.side === 'source') quote.lang = 'bo';
-    // The counterpart reads as a word link does in Alignment: the selection, ↔, the words it is linked to.
-    const pair = el('p', 'words-counterpart'),
-      text = el(
-        'span',
-        'words-counterpart-text' +
-          (other ? '' : ' muted') +
-          (selection.side === 'target' && other ? ' tibetan' : ''),
-        other || 'Not aligned yet'
-      );
-    if (selection.side === 'target' && other) text.lang = 'bo';
-    pair.append(el('span', 'mapping-arrow', '↔'), text);
-    chosen.node.append(quote, pair);
+    chosen.node.append(quote);
   }
 
   const dictionaries = section('dictionary', 'Dictionaries'),
@@ -303,7 +251,7 @@ export function selectionAnswers(context: WordsContext): WordsAnswers {
     }
   };
   if (tibetan) run();
-  else if (selection) status.textContent = 'Align this translation to look up its Tibetan, or type a query.';
+  else if (selection) status.textContent = 'Select the Tibetan to look it up, or type a query.';
 
   const memory = section('memory', 'Translation memory'),
     found = el('div', 'words-memory-results');

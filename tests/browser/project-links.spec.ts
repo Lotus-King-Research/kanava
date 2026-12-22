@@ -53,7 +53,7 @@ test('project link serialization preserves unrelated query and fragment state', 
   }
 });
 
-async function fixture(page: Page, kind = 'alignment') {
+async function fixture(page: Page, kind = 'pairs') {
   const result = await page.request.post(
     `/__test/${kind}/project${kind === 'appearance' ? '?unique=true' : ''}`
   );

@@ -2,7 +2,7 @@ import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
 const headers = {'X-Kanava-Client': 'versions-fixture'};
 async function setup(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   return p;
@@ -160,12 +160,13 @@ test('versions keep an exact edition context and share the one inspector with th
   await page.evaluate(async () => {
     await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));
   });
+  // The row still says what it is beside the open inspector, and its tools stay within the translation.
+  await expect(pair(page).locator('.save-status')).toHaveText('Draft');
+  await expect(pair(page).locator('.save-status')).toBeVisible();
   const rail = await pair(page).evaluate(node => ({
-    status: node.querySelector('.save-status')!.getBoundingClientRect().width,
     tools: node.querySelector('.pair-tools')!.getBoundingClientRect().right,
     target: node.querySelector('.target-wrap')!.getBoundingClientRect().right
   }));
-  expect(rail.status).toBeGreaterThan(120);
   expect(rail.tools).toBeLessThanOrEqual(rail.target + 1);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const other = p.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id;

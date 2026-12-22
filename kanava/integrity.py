@@ -11,11 +11,9 @@ import regex
 from pydantic import BaseModel
 
 from .contracts import (
-    AlignmentGroup,
     CharacterProfile,
     Diagnostic,
     Manifest,
-    ProposedAlignment,
     Segment,
     SegmentProposal,
     SourcePart,
@@ -312,110 +310,3 @@ def target_tokens(text: str, language: str, profile: CharacterProfile) -> list[T
     ]
     validate_tokens(text, tokens, profile)
     return tokens
-
-
-def canonical_alignment(proposals: list[ProposedAlignment], tokens: list[Token]) -> list[AlignmentGroup]:
-    groups = []
-    for i, group in enumerate(proposals):
-        ids = []
-        for span in group.target_spans:
-            inside = [
-                t for t in tokens if t.kind != "whitespace" and t.start < span.end and span.start < t.end
-            ]
-            if not inside or not (
-                0 <= span.start <= inside[0].start and inside[-1].end <= span.end <= tokens[-1].end
-            ):
-                fail(
-                    "ALIGNMENT_REFERENCE_INVALID",
-                    f"Alignment {i + 1} has an invalid or partial-token target span.",
-                )
-            ids.extend(t.token_id for t in inside)
-        groups.append(AlignmentGroup(**group.model_dump(exclude={"target_spans"}), target_token_ids=ids))
-    return groups
-
-
-def validate_alignment(
-    source: list[Token], target: list[Token], groups: list[AlignmentGroup], available_profiles: set[str]
-) -> list[Diagnostic]:
-    ds: list[Diagnostic] = []
-    source_map, target_map = {t.token_id: t for t in source}, {t.token_id: t for t in target}
-    used_source, used_target = [], []
-    for i, group in enumerate(groups):
-        path = f"alignment[{i}]"
-        left, right = group.source_token_ids, group.target_token_ids
-        used_source.extend(left)
-        used_target.extend(right)
-        if any(n not in source_map for n in left) or any(n not in target_map for n in right):
-            ds.append(
-                Diagnostic(
-                    code="ALIGNMENT_REFERENCE_INVALID",
-                    path=path,
-                    message="Referenced token is outside its snapshot.",
-                )
-            )
-            continue
-        sk, tk = [source_map[n].kind for n in left], [target_map[n].kind for n in right]
-        valid = bool(left or right) and "whitespace" not in sk + tk
-        reason = bool(group.reason and group.reason.strip())
-        if group.kind == "lexical":
-            valid &= "lexical" in sk and bool(tk)
-        elif group.kind == "transliteration":
-            valid &= "lexical" in sk and "lexical" in tk
-        elif group.kind == "target_grammar":
-            valid &= not left and bool(right) and all(k == "lexical" for k in tk) and reason
-        elif group.kind == "source_implicit":
-            valid &= not right and bool(left) and all(k == "lexical" for k in sk) and reason
-        else:
-            valid &= all(k == "punctuation" for k in sk + tk) and (bool(left and right) or reason)
-        if group.kind == "transliteration":
-            if group.transliteration_profile_ref not in available_profiles or not group.transliteration_tag:
-                ds.append(
-                    Diagnostic(
-                        code="TRANSLITERATION_PROFILE_MISSING",
-                        path=path,
-                        message="Transliteration requires a retained scheme and tag.",
-                    )
-                )
-        elif group.transliteration_profile_ref is not None or group.transliteration_tag is not None:
-            valid = False
-        if not valid:
-            message = "The link has invalid token kinds, sides, or metadata."
-            if group.kind == "target_grammar":
-                message = (
-                    "target_grammar requires target-only lexical ownership: empty source_token_ids, "
-                    "nonempty target tokens/spans, an explicit reason, and no transliteration metadata. "
-                    "Put punctuation in a separate punctuation group."
-                )
-            elif group.kind == "source_implicit":
-                message = (
-                    "source_implicit requires source-only lexical ownership: nonempty source_token_ids, "
-                    "empty target tokens/spans, an explicit reason, and no transliteration metadata. "
-                    "Put punctuation in a separate punctuation group."
-                )
-            elif group.kind == "punctuation":
-                message = (
-                    "punctuation requires only punctuation tokens, at least one nonempty side, "
-                    "an explicit reason for source-only or target-only punctuation, "
-                    "and no transliteration metadata."
-                )
-            ds.append(Diagnostic(code="ALIGNMENT_KIND_INVALID", path=path, message=message))
-        if group.kind in ("target_grammar", "source_implicit") and valid:
-            ds.append(
-                Diagnostic(
-                    code=group.kind.upper() + "_REVIEW",
-                    path=path,
-                    message=group.reason or "",
-                    severity="notice",
-                )
-            )
-    for side, used, token_map in (("source", used_source, source_map), ("target", used_target, target_map)):
-        expected = {n for n, t in token_map.items() if t.kind != "whitespace"}
-        if len(used) != len(set(used)) or set(used) != expected:
-            ds.append(
-                Diagnostic(
-                    code="ALIGNMENT_OWNERSHIP_INVALID",
-                    path=f"alignment.{side}",
-                    message="Every non-whitespace token occurrence must belong to exactly one group.",
-                )
-            )
-    return checked(ds)
