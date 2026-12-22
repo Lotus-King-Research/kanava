@@ -281,14 +281,35 @@ test('refresh keeps expanded rows, exposes failures, and narrow windows fold col
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   expect((await saved.json()).processing).toEqual({mode: 'group'});
   await expect(detail).toContainText('Processing: By translation group');
-  await page.route('**/api/library/desk?*overview=true*', route =>
-    route.fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}})
+  // The Library also reads its numbers on its own every 15 s, and a read that succeeds clears the alert with its Retry.
+  // So once the outage ends, reads wait until Retry is pressed: the Library's own read cannot take Retry away first.
+  const desk = (url: string) =>
+    new URL(url).pathname === '/api/library/desk' && new URL(url).searchParams.get('overview') === 'true';
+  let outage = true,
+    press!: () => void;
+  const pressed = new Promise<void>(resolve => (press = resolve));
+  await page.route(
+    url => desk(url.href),
+    async route => {
+      if (outage) {
+        await route
+          .fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}})
+          .catch(() => {});
+        return;
+      }
+      await pressed;
+      // A test that has ended may drop the read; let it go.
+      await route.continue().catch(() => {});
+    }
   );
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   await expect(view.getByRole('alert').filter({hasText: 'Could not refresh projects'})).toBeVisible();
   await expect(chevron).toBeVisible();
-  await page.unroute('**/api/library/desk?*overview=true*');
+  outage = false;
+  const reread = page.waitForResponse(response => desk(response.url()) && response.ok());
   await view.getByRole('button', {name: 'Retry', exact: true}).click();
+  press();
+  await reread;
   await expect(view.locator('.library-error')).toBeEmpty();
   // Down to a phone, neither the page nor the Library's own body scrolls sideways (cohesion C25).
   // The layout settles once the bar and panes have measured the new width.
