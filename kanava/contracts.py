@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 Positive = Annotated[int, Field(ge=1)]
 Offset = Annotated[int, Field(ge=0)]
@@ -684,6 +685,9 @@ class PassageFixInput(Model):
 
 
 class ProjectCreate(Model):
+    # A window or agent started while a Word translation could be included still says it wants none. That is
+    # ignored; asking for one is refused.
+    include_word_translation: SkipJsonSchema[Literal[False] | None] = Field(default=None, exclude=True)
     reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     fully_automatic: bool = Field(
         default=False,
@@ -724,6 +728,9 @@ class EditionCreate(Model):
     source_edition_id: Identity
     text_version_id: Identity
     parent_edition_id: Identity | None = None
+    # A window or agent started while editions had a purpose still sends one. It is ignored; the purpose that
+    # meant a Word translation is refused.
+    purpose: SkipJsonSchema[Literal["readable", "custom"] | None] = Field(default=None, exclude=True)
 
 
 # Bootstrap new libraries and decode older artifacts. Live assignments belong to Settings.

@@ -1,7 +1,10 @@
+import json
+
 import pytest
 
-from kanava.contracts import ProjectCreate, SourceEdition
+from kanava.contracts import EditionCreate, ProjectCreate, SourceEdition
 from kanava.errors import KanavaError
+from kanava.integrity import digest, json_bytes
 
 
 def test_create_exact_retry_and_defaults(work):
@@ -32,6 +35,70 @@ def test_legacy_readable_retry_keeps_matching_and_rejects_changed_input(work):
         with pytest.raises(KanavaError) as error:
             projects.create(changed, "legacy")
         assert error.value.code == "IDEMPOTENCY_CONFLICT"
+
+
+def test_setup_choices_sent_from_before_one_translation_per_language_are_ignored(work):
+    w, projects, *_ = work
+    # A window or agent started earlier still says that it wants no Word translation.
+    sent = ProjectCreate.model_validate_json(json.dumps({"text": "བོད་", "include_word_translation": False}))
+    plain = ProjectCreate(text="བོད་")
+    assert sent.model_dump() == plain.model_dump()
+    created = projects.create(sent, "earlier-window")
+    assert [e["name"] for e in created["editions"]] == ["Translation"]
+    assert "include_word_translation" not in created["project"]
+    assert projects.create(plain, "earlier-window") == created
+
+    # It also still gives a new edition a purpose.
+    first = created["editions"][0]
+    body = {
+        "name": "Second",
+        "source_edition_id": first["source_edition_id"],
+        "text_version_id": first["text_version_id"],
+    }
+    sent = EditionCreate.model_validate_json(json.dumps({**body, "purpose": "readable"}))
+    assert sent.model_dump() == EditionCreate(**body).model_dump()
+    added = projects.add_edition(created["project"]["project_id"], sent, "earlier-edition")
+    assert "purpose" not in added["edition"]
+    assert projects.add_edition(created["project"]["project_id"], sent, "earlier-edition") == added
+
+    # An edition made while editions had a purpose recorded it, "custom" unless its request named another:
+    # the same request again is the same edition, from a client that still sends the purpose or one that
+    # never did.
+    project_id = created["project"]["project_id"]
+    plain = EditionCreate(**body)
+
+    def record(purpose):
+        with w.repo.transaction() as db:
+            triggers = db.execute(
+                "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='operations'"
+            ).fetchall()
+            for name, _ in triggers:
+                db.execute(f"DROP TRIGGER {name}")
+            payload = {"project_id": project_id, "request": {**plain.model_dump(), "purpose": purpose}}
+            db.execute(
+                "UPDATE operations SET payload_hash=? WHERE idempotency_key='earlier-edition'",
+                (digest(json_bytes(payload)),),
+            )
+            for _, sql in triggers:
+                db.execute(sql)
+
+    def asked(purpose=None):
+        request = plain if purpose is None else plain.model_copy(update={"purpose": purpose})
+        return projects.add_edition(project_id, request, "earlier-edition")
+
+    record("readable")
+    assert asked("readable") == added
+    for different in (None, "custom"):
+        with pytest.raises(KanavaError) as error:
+            asked(different)
+        assert error.value.code == "IDEMPOTENCY_CONFLICT"
+    record("custom")
+    assert asked() == added and asked("custom") == added
+    with pytest.raises(KanavaError) as error:
+        asked("readable")
+    assert error.value.code == "IDEMPOTENCY_CONFLICT"
+    with w.repo.connection() as db:
+        assert len(w.repo.entities(db, "translation_edition")) == 2
 
 
 def test_source_edit_derives_without_changing_original_or_editions(work, segmented):

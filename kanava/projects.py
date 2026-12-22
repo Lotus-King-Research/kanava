@@ -356,7 +356,15 @@ class Projects:
     def add_edition(self, project_id: str, request: EditionCreate, operation_id: str):
         payload = {"project_id": project_id, "request": request.model_dump()}
         with self.r.transaction() as db:
-            previous = self.r.operation(db, operation_id, payload)
+            try:
+                previous = self.r.operation(db, operation_id, payload)
+            except KanavaError as exc:
+                # An edition made while editions had a purpose recorded it in its receipt: the one its
+                # request named, which a window or agent started then still sends, or "custom".
+                if exc.code != "IDEMPOTENCY_CONFLICT":
+                    raise
+                recorded = {**request.model_dump(), "purpose": request.purpose or "custom"}
+                previous = self.r.operation(db, operation_id, {"project_id": project_id, "request": recorded})
             if previous is not None:
                 return previous
             self.r.entity(db, project_id, Project, "project")

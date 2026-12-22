@@ -47,13 +47,22 @@ def test_a_project_and_each_added_language_start_with_one_translation(client):
     assert 'purpose' not in project['editions'][0]
     assert 'include_word_translation' not in http.get(path).json()['project']
 
-    # A second English text is no longer a setup choice, and an edition has no purpose to choose.
+    # A second English text is no longer a setup choice, and an edition has no purpose to choose. A window
+    # opened earlier still says it wants no Word translation and gives an edition a purpose: only asking
+    # for a Word translation is refused.
     refused = http.post(
         '/api/projects',
         headers={'X-Operation-Id': 'import2'},
         json={'title': 'Policy setup', 'text': 'བོད་ ཡིག།', 'include_word_translation': True},
     )
     assert refused.status_code == 422
+    earlier = http.post(
+        '/api/projects',
+        headers={'X-Operation-Id': 'import3'},
+        json={'title': 'Earlier window', 'text': 'བོད་ ཡིག།', 'include_word_translation': False},
+    )
+    assert earlier.status_code == 200, earlier.text
+    assert [edition['name'] for edition in earlier.json()['editions']] == ['Translation']
 
     language = http.post(
         path + '/languages',
@@ -79,6 +88,13 @@ def test_a_project_and_each_added_language_start_with_one_translation(client):
     added = http.post(path + '/editions', headers={'X-Operation-Id': 'add-second'}, json=body)
     assert added.status_code == 200, added.text
     assert 'purpose' not in added.json()['edition']
+    earlier = http.post(
+        path + '/editions',
+        headers={'X-Operation-Id': 'add-third'},
+        json={**body, 'name': 'Third rendering', 'purpose': 'custom'},
+    )
+    assert earlier.status_code == 200, earlier.text
+    assert 'purpose' not in earlier.json()['edition']
 
 
 def test_deferred_import_pins_installed_policy_when_resumed(client):
