@@ -24,7 +24,7 @@ def project(client, passages):
     response = client.post(
         '/api/projects',
         headers={'X-Operation-Id': str(uuid4())},
-        json={'title': 'Policy fixture', 'text': '\n\n'.join(passages), 'include_word_translation': False},
+        json={'title': 'Policy fixture', 'text': '\n\n'.join(passages)},
     )
     assert response.status_code == 200, response.text
     created = response.json()
@@ -524,7 +524,6 @@ def test_failed_policy_check_holds_reviews_until_retry_and_translation_continues
         json={
             'name': 'Second edition',
             'language': 'en',
-            'purpose': 'readable',
             'source_edition_id': source['source_edition_id'],
             'text_version_id': source['active_text_version_id'],
         },

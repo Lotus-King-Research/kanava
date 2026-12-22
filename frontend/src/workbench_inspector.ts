@@ -1523,9 +1523,9 @@ export class WorkbenchInspector {
     );
     renderGroups();
   }
-  /** On Options, a chosen wording that Mark Ready cannot accept as it stands (a Word edition's draft): its words are
-   * linked and its revision accepted in Words first, where Mark Ready leads instead (Link words). With word matching
-   * off there are no words to link: Mark Ready accepts the draft itself, or waits for text to accept (#512). */
+  /** On Options, a chosen wording that Mark Ready cannot accept as it stands: its words are linked and its revision
+   * accepted in Words first, where Mark Ready leads instead (Link words). With word matching off there are no words
+   * to link: Mark Ready accepts the draft itself, or waits for text to accept (#512). */
   linksFirst(this: Workbench, state: SegmentState) {
     return (
       this.tab === 'options' &&
@@ -1539,8 +1539,7 @@ export class WorkbenchInspector {
   acceptsOnReady(this: Workbench, state: SegmentState, liveText?: string) {
     if (state.ready || this.project?.pipeline.word_matching !== false) return false;
     // The inspector can offer Ready before autosave. The action still flushes and checks the saved draft.
-    if (!state.head && this.edition?.purpose === 'readable' && liveText !== undefined)
-      return !!liveText.trim();
+    if (!state.head && liveText !== undefined) return !!liveText.trim();
     return !!state.draft;
   }
   /** Ready was saved or removed (passage_ready.ts): the row, the counts and, when advancing, the next passage follow. */

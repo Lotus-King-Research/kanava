@@ -209,12 +209,6 @@ _WRITES = {
         "SourceTokenAdoption",
         "Adopt updated word boundaries for a passage.",
     ),
-    "word-draft-save": _Write(
-        "POST",
-        "/api/editions/{edition_id}/segments/{segment_id}/word-draft",
-        "WordDraftSave",
-        "Save a Word translation draft.",
-    ),
     "passage-restore": _Write(
         "POST",
         "/api/editions/{edition_id}/segments/{segment_id}/restore/{revision}",
@@ -861,15 +855,9 @@ def _parser():
         )
     for command in (translate, prepare):
         command.add_argument(
-            "--word-translation",
-            action="store_true",
-            default=None,
-            help="Include Word translation during project setup.",
-        )
-        command.add_argument(
             "--word-matching",
             action=argparse.BooleanOptionalAction,
-            help="Require word links (defaults to on with --word-translation, otherwise off).",
+            help="Require word links (default: off).",
         )
         command.add_argument(
             "--fully-automatic",
@@ -1218,9 +1206,6 @@ def _prepare(client, args):
     rounds = args.auto_fix
     retained = prior["result"]["project"] if prior["found"] else {}
     auto_fix = {"enabled": True, "rounds": rounds} if rounds is not None else retained.get("auto_fix")
-    include_word = args.word_translation
-    if include_word is None:
-        include_word = retained.get("include_word_translation")
     word_matching = args.word_matching if args.word_matching is not None else retained.get("word_matching")
     stages = {key: retained[key] for key in ("auto_translate", "auto_review") if key in retained}
     if retained.get("final_edit_cycle"):
@@ -1234,7 +1219,6 @@ def _prepare(client, args):
         "max_parallel_segments": _parallel(args, previous_job),
         **stages,
         **({"auto_fix": auto_fix} if auto_fix else {}),
-        **({"include_word_translation": include_word} if include_word is not None else {}),
         **({"word_matching": word_matching} if word_matching is not None else {}),
         **_processing(args, prior),
     }

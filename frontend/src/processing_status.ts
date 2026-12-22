@@ -27,7 +27,6 @@ export interface EditionProgress {
   translation_edition_id: string;
   name: string;
   target_language: string;
-  purpose: string;
   total: number | null;
   accepted: number;
   ready: number;

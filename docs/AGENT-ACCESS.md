@@ -153,7 +153,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Source editions | `source-edition-derive`, `source-edition-rename`, `source-draft-open`, `source-draft-save`, `source-draft-window`, `source-draft-position-save`, `source-draft-finish`, `source-draft-abandon` |
 | Read and Translate | `reading-window`, `reading-position-save`, `editing-window`, `editing-position-save` |
 | Change work | `fix-passage`, `accept-proposals`, `take-option`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
-| Passages and alignment | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `word-draft-save`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `alignment-prepare`, `alignment-decide`, `memory-reuse` |
+| Passages and alignment | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `alignment-prepare`, `alignment-decide`, `memory-reuse` |
 | Reopen a passage | `reopen-passage EDITION PASSAGE --revision N --operation-id ID` |
 | Review again under current instructions | `review-again EDITION --operation-id ID` |
 | Ask for a review of one passage | `review-passage EDITION PASSAGE --operation-id ID` |
@@ -193,7 +193,7 @@ A saved connection uses its fixed library. `library-select` uses the native libr
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
 - Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
-- `--word-translation` adds the Word translation. [Word matching](TRANSLATION-WORKFLOW.md#word-matching) defaults to off for Readable alone and on with Word. Override it with `--word-matching` or `--no-word-matching`. `--fully-automatic` switches every pipeline stage on. `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
+- [Word matching](TRANSLATION-WORKFLOW.md#word-matching) defaults to off. Switch it on with `--word-matching`. `--fully-automatic` switches every pipeline stage on. `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
 - `--parallel 1–16` (default 4) sets concurrency, and `--processing group|whole` sends one translation group or the whole text per model turn ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.

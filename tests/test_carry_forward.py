@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from conftest import retain_execution
+from conftest import retain_execution, two_translations
 from fastapi.testclient import TestClient
 
 from kanava import agent_cli
@@ -38,6 +38,7 @@ from kanava.contracts import (
 from kanava.errors import KanavaError
 from kanava.integrity import digest
 from kanava.storage import identity, now
+from scripts.fixture_editions import OTHER
 
 PASSAGES = [
     ('བོད་ ཡིག།', ['བོད་', 'ཡིག', '།']),
@@ -48,15 +49,15 @@ PASSAGES = [
 ]
 
 
-def english(purpose, segment_id):
-    return f"{'Close' if purpose == 'close' else 'Readable'} English {segment_id}."
+def english(name, segment_id):
+    return f"{'Other' if name == OTHER else 'Main'} English {segment_id}."
 
 
 def translate(s, editions, segment_id):
     request = s.translations.prepare(
         [e['translation_edition_id'] for e in editions], segment_id, identity('request_')
     )
-    texts = {e['translation_edition_id']: english(e['purpose'], segment_id) for e in editions}
+    texts = {e['translation_edition_id']: english(e['name'], segment_id) for e in editions}
     response = TranslationResponse.model_validate(
         {
             'request_id': request.request_id,
@@ -156,12 +157,13 @@ def ai_review(s, edition_id, segment_id):
 @pytest.fixture
 def book(tmp_path):
     s = Services(tmp_path)
-    project = s.projects.create(
-        ProjectCreate(
-            title='Carry forward', text='\n\n'.join(t for t, _ in PASSAGES), include_word_translation=True
-        ),
-        'import',
-    )
+    with two_translations():
+        project = s.projects.create(
+            ProjectCreate(
+                title='Carry forward', text='\n\n'.join(t for t, _ in PASSAGES), word_matching=True
+            ),
+            'import',
+        )
     version = project['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
@@ -184,7 +186,8 @@ def book(tmp_path):
     for segment_id, (_, chunks) in enumerate(PASSAGES, 1):
         s.projects.tokenize(version, segment_id, chunks, ref)
         translate(s, project['editions'], segment_id)
-    editions = {e['purpose']: e['translation_edition_id'] for e in project['editions']}
+    other, main = (e['translation_edition_id'] for e in project['editions'])
+    editions = {'other': other, 'main': main}
     return s, project, editions
 
 
@@ -226,12 +229,12 @@ def counts(s):
 
 def test_localized_correction_carries_unchanged_english_and_queues_only_changed_context(book, person_actor):
     s, project, editions = book
-    close, readable = editions['close'], editions['readable']
-    s.editor.ready(close, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-close-1')
+    other, main = editions['other'], editions['main']
+    s.editor.ready(other, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-other-1')
     with s.workspace.repo.connection() as db:
-        head = s.workspace.head(db, close, 5)
+        head = s.workspace.head(db, other, 5)
     s.editor.save(
-        close,
+        other,
         5,
         DraftSave(
             operation_id='marks',
@@ -245,7 +248,7 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
         ),
     )
     s.editor.commit(
-        close,
+        other,
         5,
         DraftCommit(
             operation_id='marks-commit', expected_sequence=1, expected_parent_revision=1, reason='Emphasis'
@@ -254,15 +257,15 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
 
     result, _, action = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
     summary = {item['parent_edition_id']: item for item in result['carry_forward']}
-    assert {k: summary[close][k] for k in ('carried', 'translate', 'kept', 'revisions')} == {
+    assert {k: summary[other][k] for k in ('carried', 'translate', 'kept', 'revisions')} == {
         'carried': 2,
         'translate': 3,
         'kept': 0,
         'revisions': 2,
     }
-    child_close, child_readable = child_of(result, close), child_of(result, readable)
+    child_other, child_main = child_of(result, other), child_of(result, main)
     reasons = {
-        e['segment_id']: (e['outcome'], e['reason']) for e in s.carry_forward.report(child_close)['entries']
+        e['segment_id']: (e['outcome'], e['reason']) for e in s.carry_forward.report(child_other)['entries']
     }
     assert reasons == {
         1: ('carried', 'unchanged'),
@@ -273,7 +276,7 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
     }
     with s.workspace.repo.connection() as db:
         assert db.execute('SELECT state FROM jobs WHERE id=?', (result['job_id'],)).fetchone()[0] == 'queued'
-        for child, parent in ((child_close, close), (child_readable, readable)):
+        for child, parent in ((child_other, other), (child_main, main)):
             for segment_id in (1, 5):
                 old, new = s.workspace.head(db, parent, segment_id), s.workspace.head(db, child, segment_id)
                 assert (
@@ -294,16 +297,16 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
                 s.workspace.head(db, child, sid) is None and s.pipeline.needs_translation(db, child, sid)
                 for sid in (2, 3, 4)
             )
-        # The readable child carries readable English only: identical Tibetan never crosses edition purposes.
-        assert s.workspace.head(db, child_readable, 1)['target_text'] == 'Readable English 1.'
+        # Each child carries its own parent's English only: identical Tibetan never crosses editions.
+        assert s.workspace.head(db, child_main, 1)['target_text'] == 'Main English 1.'
         # Human Ready never travels; the earlier approval is retained as history in the provenance only.
         assert (
             db.execute(
-                'SELECT count(*) FROM ready WHERE edition_id IN (?,?)', (child_close, child_readable)
+                'SELECT count(*) FROM ready WHERE edition_id IN (?,?)', (child_other, child_main)
             ).fetchone()[0]
             == 0
         )
-    state = s.editor.state(child_close, 1)
+    state = s.editor.state(child_other, 1)
     assert state['ready'] is False and state['memory']['outcome'] == 'carried'
     carried = state['memory']['carried']['revision']
     assert (
@@ -312,8 +315,8 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
         and carried['origin']['human_ready_revision'] == 1
     )
     assert (
-        carried['origin']['translation_edition_id'] == close
-        and carried['binding']['translation_edition_id'] == child_close
+        carried['origin']['translation_edition_id'] == other
+        and carried['binding']['translation_edition_id'] == child_other
     )
     assert (
         'adjoining_passages' in carried['checks']
@@ -321,13 +324,13 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
         and carried['policy_current']
     )
     assert 'mapping_revalidated' in carried['checks']
-    marked = s.editor.state(child_close, 5)
+    marked = s.editor.state(child_other, 5)
     assert marked['marks'] == [{'start': 0, 'end': 5, 'kind': 'italic', 'href': None}]
     assert marked['memory']['carried']['revision']['origin']['revision'] == 2
     # Changed and context passages offer the earlier English explicitly, never silently.
-    edited, neighbour = s.editor.state(child_close, 3)['memory'], s.editor.state(child_close, 2)['memory']
+    edited, neighbour = s.editor.state(child_other, 3)['memory'], s.editor.state(child_other, 2)['memory']
     assert (
-        edited['reason'] == 'source_edited' and edited['suggestions'][0]['target_text'] == 'Close English 3.'
+        edited['reason'] == 'source_edited' and edited['suggestions'][0]['target_text'] == 'Other English 3.'
     )
     assert not edited['suggestions'][0]['same_source'] and neighbour['suggestions'][0]['same_source']
     assert neighbour['suggestions'][0]['compatible_policy'] is True
@@ -335,7 +338,7 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
     # A retried finish and a resumed carry return the same work without duplicating revisions.
     before = counts(s)
     assert s.source_editing.finish(_draft_id(s, project), action) == result
-    resumed = s.carry_forward.run(child_close, MemoryCarryForward(operation_id='resume-carry'))
+    resumed = s.carry_forward.run(child_other, MemoryCarryForward(operation_id='resume-carry'))
     assert (resumed['carried'], resumed['revisions']) == (2, 2) and counts(s) == before
 
 
@@ -343,23 +346,23 @@ def _draft_id(s, project):
     return s.source_editing.list(project['project']['project_id'])[0]['source_draft_id']
 
 
-def test_identical_tibetan_under_changed_policy_or_purpose_is_offered_not_carried(book):
+def test_identical_tibetan_under_changed_policy_or_name_is_offered_not_carried(book):
     s, project, editions = book
-    readable = editions['readable']
+    main = editions['main']
     # The parent's instructions changed after passage 5 was translated: the checkpoint keeps it exactly as
     # outdated as it already was, never making it current under the new binding.
     s.policies.save(
-        'readable-glossary',
+        'main-glossary',
         PolicyInput(
-            name='Readable terms',
+            name='Main terms',
             scope='edition',
-            scope_id=readable,
+            scope_id=main,
             entries=[{'entry_id': 'wisdom', 'headword': 'ཤེས', 'preferred': 'gnosis', 'language': 'en'}],
         ),
-        'readable-glossary',
+        'main-glossary',
     )
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
-    child = child_of(result, readable)
+    child = child_of(result, main)
     summary = next(item for item in result['carry_forward'] if item['translation_edition_id'] == child)
     assert (summary['carried'], summary['policy_outdated']) == (2, 1)
     stale, current = s.editor.state(child, 5), s.editor.state(child, 1)
@@ -378,12 +381,11 @@ def test_identical_tibetan_under_changed_policy_or_purpose_is_offered_not_carrie
     other = s.projects.add_edition(
         project['project']['project_id'],
         EditionCreate(
-            name='Readable translation',
+            name='Translation',
             language='en',
-            purpose='readable',
             source_edition_id=source_id,
             text_version_id=version,
-            parent_edition_id=readable,
+            parent_edition_id=main,
         ),
         'other-policy',
     )['edition']
@@ -409,47 +411,45 @@ def test_identical_tibetan_under_changed_policy_or_purpose_is_offered_not_carrie
     with s.workspace.repo.connection() as db:
         assert s.workspace.head(db, other['translation_edition_id'], 1) is None
 
-    # Another edition purpose on the same corrected source never inherits this English.
-    purpose = s.projects.add_edition(
+    # An edition under another name on the same corrected source never inherits this English.
+    renamed = s.projects.add_edition(
         project['project']['project_id'],
         EditionCreate(
-            name='Readable translation',
+            name='Plain translation',
             language='en',
-            purpose='close',
             source_edition_id=source_id,
             text_version_id=version,
-            parent_edition_id=readable,
+            parent_edition_id=main,
         ),
-        'other-purpose',
+        'other-name',
     )['edition']
     assert (
         s.carry_forward.run(
-            purpose['translation_edition_id'], MemoryCarryForward(operation_id='other-purpose-carry')
+            renamed['translation_edition_id'], MemoryCarryForward(operation_id='other-name-carry')
         )['carried']
         == 0
     )
-    report = s.carry_forward.report(purpose['translation_edition_id'], outcome='translate')
+    report = s.carry_forward.report(renamed['translation_edition_id'], outcome='translate')
     assert {e['segment_id']: e['reason'] for e in report['entries'] if e['segment_id'] in (1, 5)} == {
-        1: 'purpose_changed',
-        5: 'purpose_changed',
+        1: 'name_changed',
+        5: 'name_changed',
     }
 
 
 def test_destination_work_is_protected_and_resume_never_duplicates(book):
     s, project, editions = book
-    close = editions['close']
+    other = editions['other']
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
     with s.workspace.repo.connection() as db:
-        version = s.workspace.edition(db, child_of(result, close)).text_version_id
+        version = s.workspace.edition(db, child_of(result, other)).text_version_id
     later = s.projects.add_edition(
         project['project']['project_id'],
         EditionCreate(
-            name='Word translation',
+            name=OTHER,
             language='en',
-            purpose='close',
             source_edition_id=result['source_edition']['source_edition_id'],
             text_version_id=version,
-            parent_edition_id=close,
+            parent_edition_id=other,
         ),
         'later-edition',
     )['edition']
@@ -479,7 +479,7 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
         assert s.workspace.head(db, eid, 5)['origin'] == 'memory_reuse'
     memory = s.editor.state(eid, 1)['memory']
     assert (memory['outcome'], memory['reason']) == ('kept', 'destination_edited')
-    assert memory['suggestions'][0]['target_text'] == 'Close English 1.'
+    assert memory['suggestions'][0]['target_text'] == 'Other English 1.'
     before = counts(s)
     assert s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later')) == first
     again = s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later-again'))
@@ -518,17 +518,17 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
         )
         assert s.pipeline.needs_translation(db, eid, 3) and s.pipeline.needs_translation(db, eid, 1)
     with pytest.raises(KanavaError) as error:
-        s.carry_forward.run(editions['readable'], MemoryCarryForward(operation_id='no-parent'))
+        s.carry_forward.run(editions['main'], MemoryCarryForward(operation_id='no-parent'))
     assert error.value.code == 'CARRY_UNAVAILABLE'
 
 
 def test_carried_review_is_current_only_under_an_equivalent_binding(book):
     s, project, editions = book
-    readable = editions['readable']
+    main = editions['main']
     for segment_id in (1, 5):
-        ai_review(s, readable, segment_id)
+        ai_review(s, main, segment_id)
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
-    child = child_of(result, readable)
+    child = child_of(result, main)
     with s.workspace.repo.transaction() as db:
         edition = s.workspace.edition(db, child)
         policy = s.policies.effective(db, edition)
@@ -596,7 +596,6 @@ def imported_drafts(s, project):
         EditionCreate(
             name='Imported English',
             language='en',
-            purpose='custom',
             source_edition_id=project['source_edition']['source_edition_id'],
             text_version_id=version,
         ),
@@ -726,7 +725,7 @@ def test_translation_workers_keep_carried_drafts_and_fill_a_cleared_one(book, pr
 def test_suggestions_offer_only_what_was_not_carried_and_a_retry_returns_its_answer(book):
     s, project, editions = book
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
-    child = child_of(result, editions['close'])
+    child = child_of(result, editions['other'])
     memory = s.editor.state(child, 1)['memory']
     origin = memory['carried']['revision']['origin']['record_id']
     assert origin not in [suggestion['record_id'] for suggestion in memory['suggestions']]
@@ -780,7 +779,7 @@ def test_suggestions_offer_only_what_was_not_carried_and_a_retry_returns_its_ans
 def test_carried_currentness_follows_the_editions_instructions_now(book):
     s, project, editions = book
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
-    child = child_of(result, editions['readable'])
+    child = child_of(result, editions['main'])
     assert s.editor.state(child, 1)['memory']['carried']['revision']['policy_current'] is True
     s.policies.save(
         'child-terms',
@@ -799,12 +798,11 @@ def test_carried_currentness_follows_the_editions_instructions_now(book):
 def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path, monkeypatch, capsys):
     app = create_app(tmp_path / 'library', enable_workers=False)
     s = app.state.services
-    project = s.projects.create(
-        ProjectCreate(
-            title='CLI carry', text='\n\n'.join(t for t, _ in PASSAGES), include_word_translation=True
-        ),
-        'cli-import',
-    )
+    with two_translations():
+        project = s.projects.create(
+            ProjectCreate(title='CLI carry', text='\n\n'.join(t for t, _ in PASSAGES), word_matching=True),
+            'cli-import',
+        )
     version = project['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
@@ -828,8 +826,8 @@ def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path
         s.projects.tokenize(version, segment_id, chunks, ref)
         translate(s, project['editions'], segment_id)
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
-    readable = next(e['translation_edition_id'] for e in project['editions'] if e['purpose'] == 'readable')
-    child = child_of(result, readable)
+    main = project['editions'][1]['translation_edition_id']
+    child = child_of(result, main)
     monkeypatch.setattr(
         agent_cli.httpx, 'Client', lambda **kwargs: TestClient(app, base_url=kwargs['base_url'])
     )
@@ -839,8 +837,8 @@ def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path
     cli_state = json.loads(capsys.readouterr().out)
     api_state = client.get(f'/api/editions/{child}/segments/1').json()
     assert cli_state['head'] == api_state['head'] and cli_state['memory'] == api_state['memory']
-    assert cli_state['head']['target_text'] == 'Readable English 1.' and cli_state['head']['alignment']
-    assert cli_state['memory']['carried']['revision']['origin']['translation_edition_id'] == readable
+    assert cli_state['head']['target_text'] == 'Main English 1.' and cli_state['head']['alignment']
+    assert cli_state['memory']['carried']['revision']['origin']['translation_edition_id'] == main
 
     assert agent_cli.main(['--no-profile', 'carry-forward', child, '--outcome', 'translate']) == 0
     report = json.loads(capsys.readouterr().out)
@@ -866,7 +864,7 @@ def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path
         == 0
     )
     draft = json.loads(capsys.readouterr().out)
-    assert (draft['text'], draft['origin']) == ('Readable English 3.', 'memory_reuse')
+    assert (draft['text'], draft['origin']) == ('Main English 3.', 'memory_reuse')
     refused = client.post(
         f'/api/editions/{child}/segments/2/memory-suggestions',
         headers={'X-Kanava-Client': 'test'},

@@ -210,7 +210,8 @@ def main():
             'extraction_diagnostics': extraction.diagnostics,
         }
         editions = r.entities(db, 'translation_edition', project_id)
-        edition = next(value for value in editions if value['purpose'] == 'readable')
+        # The reference library's editions keep the purpose they were made with; later ones have none.
+        edition = next((value for value in editions if value.get('purpose') == 'readable'), editions[0])
         reviews = [
             r.load(db, row['id'], kind='review')
             for row in db.execute("SELECT id FROM records WHERE kind='review'")

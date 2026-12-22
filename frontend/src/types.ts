@@ -23,7 +23,6 @@ export interface Project {
   golden_preparation_id?: string;
   auto_fix?: AutoFixSettings;
   processing?: ProcessingSettings | RetainedProcessing;
-  include_word_translation?: boolean;
   project_id: string;
   title: string;
   author: string;
@@ -50,7 +49,6 @@ export interface Edition {
   target_language: string;
   source_edition_id: string;
   text_version_id: string;
-  purpose: string;
   parent_edition_id: string | null;
 }
 export interface ProjectDetail {
@@ -256,7 +254,6 @@ export interface SegmentState extends Row {
   memory?: PassageMemory | null;
   ready_draft?: {status: 'ready' | 'checking' | 'needs_links'; alignment_request_id: string | null} | null;
   accept_on_ready?: boolean;
-  word_draft_available?: boolean;
   points?: Point[];
   /** The other wordings the translator and the reviewer offer for the accepted wording (Options). */
   options?: PassageOption[];

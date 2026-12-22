@@ -148,5 +148,10 @@ def test_adoption_clears_ready_and_portable_restore_retains_dependency_graph(lib
         backup.enqueue('restore', upload_id=upload(backup, archive['archive_path']), destination=str(target)),
     )
     restored = Services(target)
-    assert restored.editor.state(eid, 1) == current
+    # A restored library holds its jobs: the draft's word links are no longer being checked there.
+    assert current['ready_draft'] == {'status': 'checking', 'alignment_request_id': None}
+    assert restored.editor.state(eid, 1) == {
+        **current,
+        'ready_draft': {'status': 'needs_links', 'alignment_request_id': None},
+    }
     assert restored.realignment.list(eid, 1)[0]['state'] == 'paused'

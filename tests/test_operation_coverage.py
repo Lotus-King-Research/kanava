@@ -68,10 +68,6 @@ HUMAN_CALLERS = {
         'GET',
         '/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison',
     ): 'translation_versions.ts:card',
-    (
-        'GET',
-        '/api/editions/{edition_id}/segments/{segment_id}/word-draft',
-    ): 'passage_conversation.ts:wordDraftControl',
     ('GET', '/api/editions/{edition_id}/summary'): 'management.ts:duplicate',
     ('GET', '/api/editions/{edition_id}/unresolved'): 'workbench_text.ts:moveFinding',
     ('GET', '/api/execution/preflight'): 'main.ts:renderChipPanel',
@@ -267,10 +263,6 @@ HUMAN_CALLERS = {
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve',
     ): 'passage_conversation.ts:decidePoint',
-    (
-        'POST',
-        '/api/editions/{edition_id}/segments/{segment_id}/word-draft',
-    ): 'passage_conversation.ts:wordDraftControl',
     ('POST', '/api/golden-editions'): 'golden_edition.ts:start',
     ('POST', '/api/golden-editions/{preparation_id}/control'): 'golden_edition.ts:control',
     ('POST', '/api/golden-editions/{preparation_id}/reading/clear'): 'golden_deck.ts:undo',

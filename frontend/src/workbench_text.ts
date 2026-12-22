@@ -820,7 +820,6 @@ export class WorkbenchText {
           // Update the first draft's button when the text becomes nonempty or is cleared.
           if (
             !session.head &&
-            this.edition?.purpose === 'readable' &&
             this.project?.pipeline.word_matching === false &&
             this.readyButton.disabled !== (text.trim() === '')
           )

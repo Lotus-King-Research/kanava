@@ -48,13 +48,21 @@
       "type": "string"
     },
     "purpose": {
-      "enum": [
-        "close",
-        "readable",
-        "custom"
+      "anyOf": [
+        {
+          "enum": [
+            "close",
+            "readable",
+            "custom"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ],
-      "title": "Purpose",
-      "type": "string"
+      "default": null,
+      "title": "Purpose"
     },
     "parent_edition_id": {
       "anyOf": [
@@ -87,7 +95,6 @@
     "source_edition_id",
     "text_version_id",
     "name",
-    "purpose",
     "parent_edition_id",
     "created_at"
   ],

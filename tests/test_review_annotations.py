@@ -1,6 +1,7 @@
 """Native editorial disclosures are evidence in review, never approval authority."""
 
 import pytest
+from conftest import two_translations
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
@@ -18,15 +19,16 @@ def notes_workflow(tmp_path):
     with TestClient(
         app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'}
     ) as client:
-        response = client.post(
-            '/api/projects',
-            headers={'X-Operation-Id': 'import'},
-            json={
-                'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
-                'title': 'Editorial review fixture',
-                'include_word_translation': True,
-            },
-        )
+        with two_translations():
+            response = client.post(
+                '/api/projects',
+                headers={'X-Operation-Id': 'import'},
+                json={
+                    'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
+                    'title': 'Editorial review fixture',
+                    'word_matching': True,
+                },
+            )
         assert response.status_code == 200
         yield services, fixture, client, response.json()
 

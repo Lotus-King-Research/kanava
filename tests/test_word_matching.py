@@ -160,12 +160,9 @@ def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects
         default = create()
         assert default['word_matching'] is False
         assert client.get(f"/api/projects/{default['project_id']}/pipeline").json()['word_matching'] is False
-        for enabled in (create(include_word_translation=True), create(word_matching=True)):
-            assert 'word_matching' not in enabled
-            assert (
-                client.get(f"/api/projects/{enabled['project_id']}/pipeline").json()['word_matching'] is True
-            )
-        assert create(include_word_translation=True, word_matching=False)['word_matching'] is False
+        enabled = create(word_matching=True)
+        assert 'word_matching' not in enabled
+        assert client.get(f"/api/projects/{enabled['project_id']}/pipeline").json()['word_matching'] is True
         off = create(word_matching=False, fully_automatic=True)
         assert off['word_matching'] is False
         settings = client.get(f"/api/projects/{off['project_id']}/pipeline").json()

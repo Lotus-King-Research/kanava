@@ -282,7 +282,6 @@ class CompletedPackages:
                     project_id,
                     EditionCreate(
                         name="Imported English",
-                        purpose="custom",
                         language="en",
                         source_edition_id=source_id,
                         text_version_id=version.text_version_id,

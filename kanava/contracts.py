@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 Positive = Annotated[int, Field(ge=1)]
 Offset = Annotated[int, Field(ge=0)]
@@ -406,13 +407,6 @@ class ProjectSignoffDecisions(SignoffDecisions):
     operation_id: Identity
 
 
-class WordDraftSave(Model):
-    operation_id: Identity
-    client_id: Identity
-    preview_ref: Hash
-    note_id: Identity | None = None
-
-
 def validate_prose_marks(text: str, marks: list[Mark]) -> None:
     """Presentation ranges are scalar offsets into exact retained plain text."""
     from urllib.parse import urlsplit
@@ -691,6 +685,9 @@ class PassageFixInput(Model):
 
 
 class ProjectCreate(Model):
+    # A window or agent started while a Word translation could be included still says it wants none. That is
+    # ignored; asking for one is refused.
+    include_word_translation: SkipJsonSchema[Literal[False] | None] = Field(default=None, exclude=True)
     reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     fully_automatic: bool = Field(
         default=False,
@@ -709,12 +706,7 @@ class ProjectCreate(Model):
     author: str = ""
     target_language: Language = "en"
     preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
-    # Omit the default so existing operation IDs can replay their original import.
-    include_word_translation: bool = Field(default=False, exclude_if=lambda value: value is False)
-    word_matching: bool = Field(
-        default_factory=lambda data: data["include_word_translation"],
-        description="Defaults to on with a Word translation and off for Readable alone.",
-    )
+    word_matching: bool = False
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
@@ -733,10 +725,12 @@ class ProjectCreate(Model):
 class EditionCreate(Model):
     name: Annotated[str, Field(min_length=1)]
     language: Language = "en"
-    purpose: Literal["close", "readable", "custom"] = "custom"
     source_edition_id: Identity
     text_version_id: Identity
     parent_edition_id: Identity | None = None
+    # A window or agent started while editions had a purpose still sends one. It is ignored; the purpose that
+    # meant a Word translation is refused.
+    purpose: SkipJsonSchema[Literal["readable", "custom"] | None] = Field(default=None, exclude=True)
 
 
 # Bootstrap new libraries and decode older artifacts. Live assignments belong to Settings.
@@ -820,7 +814,7 @@ class Project(ArtifactModel):
     processing: RetainedProcessing | ProcessingSettings | None = Field(
         default=None, union_mode="left_to_right", exclude_if=lambda value: value is None
     )
-    # Older projects have no recorded setup choice and retain their existing edition options.
+    # Retained from projects set up while a Word translation could be included. Nothing reads it.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for
     # them.
@@ -865,7 +859,11 @@ class TranslationEdition(ArtifactModel):
     source_edition_id: Identity
     text_version_id: Identity
     name: str
-    purpose: Literal["close", "readable", "custom"]
+    # Retained from editions made while Word, Readable and other translations were told apart. Every
+    # edition is now one translation in its language: nothing reads this and new editions omit it.
+    purpose: Literal["close", "readable", "custom"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     parent_edition_id: Identity | None
     archived: bool = False
     created_at: str

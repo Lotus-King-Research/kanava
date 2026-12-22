@@ -42,8 +42,7 @@ export async function sourcePlace(
     project.editions.find(
       e =>
         e.source_edition_id === draft.parent_source_edition_id &&
-        e.text_version_id === draft.base_text_version_id &&
-        e.purpose === 'readable'
+        e.text_version_id === draft.base_text_version_id
     ) ?? this.edition!;
   this.sourceEditor?.dispose();
   const editor = new SourceEditor(

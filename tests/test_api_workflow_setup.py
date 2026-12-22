@@ -1,6 +1,9 @@
 """An API client can install policy before any machine stage, using the existing job controls."""
 
+from contextlib import nullcontext
+
 import pytest
+from conftest import two_translations
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
@@ -34,38 +37,32 @@ def test_default_import_still_queues_and_retries_reuse_the_original_job(client):
     assert len(jobs) == 1
 
 
-@pytest.mark.parametrize('include_word', [False, True])
-def test_word_edition_setup_choice_applies_to_later_editions_and_languages(client, include_word):
+def test_a_project_and_each_added_language_start_with_one_translation(client):
     http, _ = client
-    project = create(http, auto_process=False, include_word_translation=include_word)
+    project = create(http, auto_process=False)
     pid = project['project']['project_id']
     source = project['source_edition']
     path = f'/api/projects/{pid}'
-    expected = ['close', 'readable'] if include_word else ['readable']
-    assert [edition['purpose'] for edition in project['editions']] == expected
+    assert [edition['name'] for edition in project['editions']] == ['Translation']
+    assert 'purpose' not in project['editions'][0]
+    assert 'include_word_translation' not in http.get(path).json()['project']
 
-    conflict = http.post(
+    # A second English text is no longer a setup choice, and an edition has no purpose to choose. A window
+    # opened earlier still says it wants no Word translation and gives an edition a purpose: only asking
+    # for a Word translation is refused.
+    refused = http.post(
         '/api/projects',
-        headers={'X-Operation-Id': 'import1'},
-        json={
-            'title': 'Policy setup',
-            'text': 'བོད་ ཡིག།',
-            'auto_process': False,
-            'include_word_translation': not include_word,
-        },
+        headers={'X-Operation-Id': 'import2'},
+        json={'title': 'Policy setup', 'text': 'བོད་ ཡིག།', 'include_word_translation': True},
     )
-    assert conflict.status_code == 409 and conflict.json()['code'] == 'IDEMPOTENCY_CONFLICT'
-    edit = http.patch(
-        path + '/management',
-        json={
-            'operation_id': 'edit',
-            'expected_version': 1,
-            'title': 'Renamed project',
-            'include_word_translation': not include_word,
-        },
+    assert refused.status_code == 422
+    earlier = http.post(
+        '/api/projects',
+        headers={'X-Operation-Id': 'import3'},
+        json={'title': 'Earlier window', 'text': 'བོད་ ཡིག།', 'include_word_translation': False},
     )
-    assert edit.status_code == 422
-    assert http.get(path).json()['project']['include_word_translation'] is include_word
+    assert earlier.status_code == 200, earlier.text
+    assert [edition['name'] for edition in earlier.json()['editions']] == ['Translation']
 
     language = http.post(
         path + '/languages',
@@ -77,23 +74,27 @@ def test_word_edition_setup_choice_applies_to_later_editions_and_languages(clien
         },
     )
     assert language.status_code == 200, language.text
-    assert [edition['purpose'] for edition in language.json()['editions']] == expected
+    assert [(e['name'], e['target_language']) for e in language.json()['editions']] == [('Translation', 'fr')]
 
     body = {
-        'name': 'Close rendering',
-        'purpose': 'close',
+        'name': 'Second rendering',
         'source_edition_id': source['source_edition_id'],
         'text_version_id': source['active_text_version_id'],
     }
-    close = http.post(path + '/editions', headers={'X-Operation-Id': 'add-close'}, json=body)
-    if include_word:
-        assert close.status_code == 200, close.text
-    else:
-        assert close.status_code == 409 and close.json()['code'] == 'WORD_TRANSLATION_DISABLED'
-    custom = http.post(
-        path + '/editions', headers={'X-Operation-Id': 'add-custom'}, json={**body, 'purpose': 'custom'}
+    purposed = http.post(
+        path + '/editions', headers={'X-Operation-Id': 'add-close'}, json={**body, 'purpose': 'close'}
     )
-    assert custom.status_code == 200, custom.text
+    assert purposed.status_code == 422
+    added = http.post(path + '/editions', headers={'X-Operation-Id': 'add-second'}, json=body)
+    assert added.status_code == 200, added.text
+    assert 'purpose' not in added.json()['edition']
+    earlier = http.post(
+        path + '/editions',
+        headers={'X-Operation-Id': 'add-third'},
+        json={**body, 'name': 'Third rendering', 'purpose': 'custom'},
+    )
+    assert earlier.status_code == 200, earlier.text
+    assert 'purpose' not in earlier.json()['edition']
 
 
 def test_deferred_import_pins_installed_policy_when_resumed(client):
@@ -164,21 +165,22 @@ def test_import_retry_cannot_change_processing_choice(client):
 
 
 @pytest.mark.parametrize(('mode', 'expected_groups'), [('group', 2), ('whole', 1)])
-@pytest.mark.parametrize('include_word', [False, True])
+@pytest.mark.parametrize('second_translation', [False, True])
 def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
-    client, mode, expected_groups, include_word
+    client, mode, expected_groups, second_translation
 ):
     http, services = client
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
     fixture.group_size = 2
     services.pipeline.cli = fixture
-    project = create(
-        http,
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-        processing={'mode': mode},
-        include_word_translation=include_word,
-    )
+    with two_translations() if second_translation else nullcontext():
+        project = create(
+            http,
+            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+            processing={'mode': mode},
+            word_matching=second_translation,
+        )
     project_id, job_id = project['project']['project_id'], project['job_id']
     assert project['project']['processing'] == {'mode': mode}
     # A project edit changes later runs without rebinding a queued run.
@@ -203,7 +205,7 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
     assert [operation for operation, _ in fixture.calls].count('tokenization') == 0
     assert [operation for operation, _ in fixture.calls].count('translation') == expected_groups
     assert [operation for operation, _ in fixture.calls].count('review') == (
-        1 + include_word
+        1 + second_translation
     ) * expected_groups
     assert all(
         'policy_documents' in prompt['context']['shared']
@@ -231,9 +233,8 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
-    project = create(
-        http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'}, include_word_translation=True
-    )
+    with two_translations():
+        project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'}, word_matching=True)
     job_id = project['job_id']
 
     def break_alignment(operation, value):
@@ -281,7 +282,8 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
         (proposal,) = waiting['proposals']
         assert proposal['state'] == 'pending' and proposal['new_text'] == 'Tibetan text.'
         assert proposal['request_id'] and proposal['attempt_id']
-        if edition['purpose'] == 'readable':
+        if edition is project['editions'][-1]:
+            # The translation whose word links were broken keeps its text and loses only the links.
             assert proposal['proposed_alignment'] is None
 
     assert len([1 for operation, _ in fixture.calls if operation == 'translation']) == (
@@ -314,7 +316,7 @@ def test_single_unaligned_translation_can_be_taken_into_a_draft(client):
     http, services = client
     fixture = FixtureCli(services)
     services.pipeline.cli = fixture
-    project = create(http, processing={'mode': 'segment'}, include_word_translation=False, word_matching=True)
+    project = create(http, processing={'mode': 'segment'}, word_matching=True)
     eid = project['editions'][0]['translation_edition_id']
 
     def break_alignment(operation, value):

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
+from conftest import two_translations
 from fastapi.testclient import TestClient
 
 from kanava.api import Services, create_app
@@ -193,10 +194,10 @@ def queued(tmp_path):
     s = Services(tmp_path)
     fixture = FixtureCli(s)
     p = Pipeline(s, fixture)
-    result = s.projects.create(
-        ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True),
-        'import1',
-    )
+    with two_translations():
+        result = s.projects.create(
+            ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=True), 'import1'
+        )
     return s, p, fixture, result
 
 
@@ -694,14 +695,11 @@ def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monk
     fixture = FixtureCli(services)
     fixture.group_size = 2
     pipeline = Pipeline(services, fixture)
-    project = services.projects.create(
-        ProjectCreate(
-            title='Batch recovery',
-            text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
-            include_word_translation=True,
-        ),
-        'batch-import',
-    )
+    with two_translations():
+        project = services.projects.create(
+            ProjectCreate(title='Batch recovery', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=True),
+            'batch-import',
+        )
     job_id = project['job_id']
     execute = fixture.execute
     interrupted_attempt = None
@@ -905,15 +903,16 @@ def test_instructions_changed_during_first_translation_apply_to_its_review(queue
 
 def parallel_project(tmp_path, width, segments):
     services = Services(tmp_path)
-    project = services.projects.create(
-        ProjectCreate(
-            title='Bounded parallel fixture',
-            text='\n\n'.join(['བོད་ ཡིག།'] * segments),
-            max_parallel_segments=width,
-            include_word_translation=True,
-        ),
-        'parallel-import',
-    )
+    with two_translations():
+        project = services.projects.create(
+            ProjectCreate(
+                title='Bounded parallel fixture',
+                text='\n\n'.join(['བོད་ ཡིག།'] * segments),
+                max_parallel_segments=width,
+                word_matching=True,
+            ),
+            'parallel-import',
+        )
     return services, project
 
 
@@ -1058,15 +1057,16 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
     from kanava.integrity import digest
 
     services = Services(tmp_path)
-    project = services.projects.create(
-        ProjectCreate(
-            title='Failure isolation',
-            text='\n\n'.join(['བོད་ ཡིག།'] * 4),
-            max_parallel_segments=1,
-            include_word_translation=True,
-        ),
-        'review-failure',
-    )
+    with two_translations():
+        project = services.projects.create(
+            ProjectCreate(
+                title='Failure isolation',
+                text='\n\n'.join(['བོད་ ཡིག།'] * 4),
+                max_parallel_segments=1,
+                word_matching=True,
+            ),
+            'review-failure',
+        )
     failed_edition, other_edition = [e['translation_edition_id'] for e in project['editions']]
     fixture = FixtureCli(services)
     fixture.group_size = batch_size

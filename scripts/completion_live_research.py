@@ -44,9 +44,9 @@ def main():
         if db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running')").fetchone():
             raise SystemExit('The copy must have no unrelated queued/running jobs.')
         project = r.entities(db, 'project')[0]
-        edition = next(
-            e for e in r.entities(db, 'translation_edition', project['project_id']) if e['purpose'] == 'close'
-        )
+        editions = r.entities(db, 'translation_edition', project['project_id'])
+        # The reference library's editions keep the purpose they were made with; later ones have none.
+        edition = next((e for e in editions if e.get('purpose') == 'close'), editions[0])
         _, version = r.setting(db, 'global', 'execution', {})
         r.save_setting(db, 'global', 'execution', profile.model_dump(), version)
     preflight = s.pipeline.cli.preflight(profile)

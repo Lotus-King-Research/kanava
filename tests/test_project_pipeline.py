@@ -4,6 +4,7 @@ import time
 from uuid import uuid4
 
 import pytest
+from conftest import two_translations
 from fastapi.testclient import TestClient
 from test_backups import completed, upload
 
@@ -294,7 +295,8 @@ def test_legacy_paused_initial_job_and_explicit_manual_pause(app):
 
 def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
     client, pipeline = app
-    project = create(client, fully_automatic=True, auto_fix={'rounds': 5}, include_word_translation=True)
+    with two_translations('fr'):
+        project = create(client, fully_automatic=True, auto_fix={'rounds': 5}, word_matching=True)
     pid = project['project']['project_id']
     assert client.get(f'/api/projects/{pid}/pipeline').json() == {
         'auto_translate': True,
@@ -305,7 +307,7 @@ def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
         'word_matching': True,
     }
     assert project['project']['auto_fix'] == {'enabled': True, 'rounds': 5}
-    edition = next(e for e in project['editions'] if e['purpose'] == 'readable')
+    french, edition = project['editions']
     eid, version = edition['translation_edition_id'], edition['text_version_id']
     note_path = f'/api/projects/{pid}/annotations/note-final-edit'
     annotation = {
@@ -329,8 +331,8 @@ def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
     assert suggestion['reason'].startswith('Final edit')
     assert suggestion['new_text'] == 'A Tibetan text.'
     assert state['draft'] is None and not state['ready']
-    (word,) = [e['translation_edition_id'] for e in project['editions'] if e['purpose'] == 'close']
-    assert not client.get(f'/api/editions/{word}/segments/1').json()['proposals']
+    # Final edit is for English: the French translation of the same source gets no suggestion.
+    assert not client.get(f"/api/editions/{french['translation_edition_id']}/segments/1").json()['proposals']
     assert not pipeline.run_next()
 
 
@@ -476,15 +478,17 @@ def test_a_paused_review_batch_does_not_hold_final_edit(app):
 
 def test_a_queued_final_edit_yields_to_corrections_on_the_same_source(app):
     client, pipeline = app
-    project = create(client, final_edit=True, include_word_translation=True)
+    with two_translations('fr'):
+        project = create(client, final_edit=True, word_matching=True)
     pid = project['project']['project_id']
-    word = next(edition for edition in project['editions'] if edition['purpose'] == 'close')
+    # Final edit takes the English translation; the French one on the same source has a correction to make.
+    french = project['editions'][0]
     base = pipeline.cli.value
 
     def needs_fix(request_id, operation, prompt, model):
         if (
             operation == 'review'
-            and prompt['context']['pair']['translation_edition_id'] == word['translation_edition_id']
+            and prompt['context']['pair']['translation_edition_id'] == french['translation_edition_id']
         ):
             return model.model_validate(
                 {

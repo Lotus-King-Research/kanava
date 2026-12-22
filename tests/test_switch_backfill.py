@@ -40,7 +40,6 @@ def create(client, passages, **options):
         json={
             'title': 'Switch-on fixture',
             'text': '\n\n'.join([PASSAGE] * passages),
-            'include_word_translation': False,
             **options,
         },
     )
@@ -447,7 +446,6 @@ def add_edition(client, project):
         json={
             'name': 'Second edition',
             'language': 'en',
-            'purpose': 'readable',
             'source_edition_id': source['source_edition_id'],
             'text_version_id': source['active_text_version_id'],
         },

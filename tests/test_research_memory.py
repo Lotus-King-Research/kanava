@@ -1,5 +1,5 @@
 import pytest
-from conftest import response_for, retain_execution
+from conftest import response_for, retain_execution, two_translations
 from fastapi.testclient import TestClient
 
 from kanava.api import Services, create_app
@@ -26,9 +26,10 @@ from kanava.storage import identity, now
 
 def research_library(tmp_path, group_id=None):
     s = Services(tmp_path)
-    p = s.projects.create(
-        ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།', include_word_translation=True), 'import'
-    )
+    with two_translations():
+        p = s.projects.create(
+            ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།', word_matching=True), 'import'
+        )
     version = p['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})

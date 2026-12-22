@@ -29,7 +29,6 @@ from ..contracts import (
     ReadyInput,
     SourceTokenAdoption,
     SourceTokenCorrection,
-    WordDraftSave,
 )
 from ..passages import Passages
 from ..people import name_history, name_state
@@ -199,14 +198,6 @@ def register_passage_routes(app, services):
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}")
     def decide_point(edition_id: str, segment_id: int, point_id: str, body: PointDecision):
         return services.editor.decide_point(edition_id, segment_id, point_id, body)
-
-    @app.get('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
-    def preview_word_draft(edition_id: str, segment_id: int, note_id: str | None = None):
-        return services.word_drafts.preview(edition_id, segment_id, note_id)
-
-    @app.post('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
-    def save_word_draft(edition_id: str, segment_id: int, body: WordDraftSave):
-        return services.word_drafts.save(edition_id, segment_id, body)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}/history")
     def history(edition_id: str, segment_id: int):

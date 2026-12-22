@@ -13,11 +13,11 @@ import re
 from .errors import KanavaError, fail
 from .library import last_activity
 from .passages import Passages
+from .projects import listed
 from .storage import now
 
 ACTIVE = ('running', 'queued', 'paused', 'blocked', 'failed')
 # The job that best describes what is happening now: work under way, then work that needs you.
-PURPOSES = {'readable': 0, 'close': 1, 'custom': 2}
 FIRST = (
     "CASE state WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'failed' THEN 2 WHEN 'paused' THEN 3 ELSE 4 "
     "END"
@@ -130,52 +130,48 @@ def editions(services, db, project_id):
     """Each current translation edition's size, accepted and Ready counts, title, and last change."""
     passages = Passages(services)
     out = []
-    for row in db.execute(
-        "SELECT id,data FROM entities WHERE kind='translation_edition' AND project_id=? "
-        "ORDER BY json_extract(data,'$.created_at'),id",
-        (project_id,),
-    ):
-        edition = json.loads(row['data'])
+    rows = db.execute(
+        "SELECT data FROM entities WHERE kind='translation_edition' AND project_id=?", (project_id,)
+    )
+    for edition in listed([json.loads(row['data']) for row in rows]):
         if edition.get('archived'):
             continue
-        version = edition['text_version_id']
+        edition_id, version = edition['translation_edition_id'], edition['text_version_id']
         manifest = db.execute(
             'SELECT segment_count FROM manifests WHERE text_version_id=?', (version,)
         ).fetchone()
-        accepted = db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (row['id'],)).fetchone()[0]
-        ready = passages.ready_count(row['id'], db=db)
+        accepted = db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (edition_id,)).fetchone()[0]
+        ready = passages.ready_count(edition_id, db=db)
         last = db.execute(
-            'SELECT created_at FROM events WHERE entity_id=? ORDER BY sequence DESC LIMIT 1', (row['id'],)
+            'SELECT created_at FROM events WHERE entity_id=? ORDER BY sequence DESC LIMIT 1', (edition_id,)
         ).fetchone()
         out.append(
             {
-                'translation_edition_id': row['id'],
+                'translation_edition_id': edition_id,
                 'name': edition['name'],
                 'target_language': edition['target_language'],
-                'purpose': edition['purpose'],
                 'source_edition_id': edition['source_edition_id'],
                 'text_version_id': version,
                 'total': manifest[0] if manifest else None,
                 'accepted': accepted,
                 'ready': ready,
-                'title': _title(db, row['id'], version) if manifest else None,
+                'title': _title(db, edition_id, version) if manifest else None,
                 'last_edited_at': last[0] if last else None,
             }
         )
-    # Readable first, as the Library lists it.
-    return sorted(out, key=lambda item: (PURPOSES.get(item['purpose'], 3), item['name'].casefold()))
+    return out
 
 
 def _summary(services, db, project_id, project):
     current = editions(services, db, project_id)
-    # The Library's English title is the readable edition's, from the source edition in use.
+    # The Library's English title is an English edition's, from the source edition in use.
     selected = [
         edition
         for edition in current
         if edition['source_edition_id'] == project.get('selected_source_edition_id')
     ] or current
-    readable = next(
-        (edition for edition in selected if edition['purpose'] == 'readable'),
+    english = next(
+        (edition for edition in selected if edition['target_language'].lower().split('-')[0] == 'en'),
         selected[0] if selected else None,
     )
     edited = [edition['last_edited_at'] for edition in current if edition['last_edited_at']]
@@ -183,7 +179,7 @@ def _summary(services, db, project_id, project):
         'project_id': project_id,
         'title': project.get('title'),
         'author': project.get('author') or '',
-        'english_title': readable['title'] if readable else None,
+        'english_title': english['title'] if english else None,
         'last_edited_at': max(edited) if edited else None,
         'editions': current,
         'pipeline': services.projects.pipeline_settings(db, project),
@@ -247,18 +243,14 @@ def place(services, project_id):
             for edition in current
             if edition['source_edition_id'] == project.get('selected_source_edition_id')
         ] or current
-        chosen = (
-            next(
-                (
-                    edition
-                    for edition in current
-                    if edition['translation_edition_id'] == preferences.get('editionId')
-                ),
-                None,
-            )
-            or next((edition for edition in selected if edition['purpose'] == 'readable'), None)
-            or (selected[0] if selected else None)
-        )
+        chosen = next(
+            (
+                edition
+                for edition in current
+                if edition['translation_edition_id'] == preferences.get('editionId')
+            ),
+            None,
+        ) or (selected[0] if selected else None)
         segment = None
         if chosen:
             position = r.setting(

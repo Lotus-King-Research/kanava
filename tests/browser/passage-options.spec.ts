@@ -9,11 +9,7 @@ async function open(page: Page) {
   const p = await (await page.request.post('/__test/options/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
-  return {
-    eid: await page.getByLabel('Translation edition', {exact: true}).inputValue(),
-    word: p.editions.find((edition: {purpose: string}) => edition.purpose === 'close')
-      .translation_edition_id as string
-  };
+  return {eid: await page.getByLabel('Translation edition', {exact: true}).inputValue()};
 }
 const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
 const target = (page: Page, id = 1) =>
@@ -157,29 +153,4 @@ test('typing a wording of your own shows it as your draft, and a passage with no
     'No other wording is offered for this passage.'
   );
   await expect(page.getByRole('tab', {name: /^Options/}).locator('.tab-count')).toHaveText('');
-});
-
-test('in a Word edition a chosen wording has its words linked by hand first: Mark Ready leads to them', async ({
-  page
-}) => {
-  const {word} = await open(page);
-  await page.getByLabel('Translation edition', {exact: true}).selectOption(word);
-  await expect(target(page)).toHaveText('Tibetan text.');
-  await showOptions(page);
-  await expect(foot(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeEnabled();
-  await wordingNamed(page, 'Tibetan writing.').click();
-  await expect(target(page)).toHaveText('Tibetan writing.');
-  const link = foot(page).getByRole('button', {name: 'Link words', exact: true});
-  await expect(link).toBeEnabled();
-  await expect(foot(page).locator('.inspector-sentence')).toHaveText(
-    'Link its words and accept the revision in Words before marking Ready.'
-  );
-  await link.click();
-  await expect(page.getByRole('tab', {name: /^Words/})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', {name: 'Accept revision', exact: true})).toBeVisible();
-  // The accepted wording back, Mark Ready is Mark Ready again.
-  await page.getByRole('tab', {name: /^Options/}).click();
-  await wordingNamed(page, 'Tibetan text.').click();
-  await expect(target(page)).toHaveText('Tibetan text.');
-  await expect(foot(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeEnabled();
 });

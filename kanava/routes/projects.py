@@ -25,6 +25,7 @@ from ..contracts import (
 from ..errors import fail
 from ..project_policy import ProjectPolicyImport, ProjectPolicyStart
 from ..project_ready import approve, check
+from ..projects import listed
 from ..storage import SHARED_PROJECT, now
 
 
@@ -57,7 +58,7 @@ def register_project_routes(app, services, workflow_status):
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
             priority_project, priority_version = services.projects.processing_priority(db)
-            editions = r.entities(db, "translation_edition", project_id)
+            editions = listed(r.entities(db, "translation_edition", project_id))
             golden_versions = [
                 row[0]
                 for row in db.execute(
