@@ -18,6 +18,7 @@ from kanava.contracts import (
 )
 from kanava.errors import KanavaError
 from kanava.passages import Passages
+from scripts.fixture_editions import OTHER
 from scripts.serve_test import rhythm, seed
 
 
@@ -27,15 +28,15 @@ def library(tmp_path):
     return services, seed(services)
 
 
-def edition(summary, purpose):
-    return next(item for item in summary['editions'] if item['purpose'] == purpose)
+def edition(summary, name='Translation'):
+    return next(item for item in summary['editions'] if item['name'] == name)
 
 
 @pytest.mark.parametrize('view', ['editor', 'reader'])
 def test_opening_index_uses_the_same_position_and_passages(library, view):
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     source = project['source_edition']['active_text_version_id']
     s.reading.save_position(
         eid,
@@ -77,7 +78,7 @@ def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(
 ):
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     request = ReadingWindow(segment_ids=[1, 2])
     effective = s.policies.effective
     calls = []
@@ -118,10 +119,10 @@ def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
     s, project = library
     pid = project['project']['project_id']
     summary = desk.status(s, pid)
-    assert [item['purpose'] for item in summary['editions']] == ['readable', 'close']
-    readable = edition(summary, 'readable')
-    assert (readable['total'], readable['accepted'], readable['ready']) == (4, 4, 0)
-    assert readable['last_edited_at']
+    assert [item['name'] for item in summary['editions']] == ['Translation', OTHER]
+    main = edition(summary)
+    assert (main['total'], main['accepted'], main['ready']) == (4, 4, 0)
+    assert main['last_edited_at']
     # The seeded project's pipeline job waits for a worker, and no worker runs here.
     assert summary['processing']['state'] == 'queued'
     assert summary['processing']['counts']['queued'] == 1
@@ -132,10 +133,10 @@ def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
 def test_ready_counts_follow_the_current_accepted_version(library, person_actor):
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-1')
     s.editor.ready(eid, 2, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-2')
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 2
+    assert edition(desk.status(s, pid))['ready'] == 2
     # Changing the text withdraws Ready from that passage.
     s.editor.save(
         eid,
@@ -148,18 +149,18 @@ def test_ready_counts_follow_the_current_accepted_version(library, person_actor)
             text='A changed translation.',
         ),
     )
-    after = edition(desk.status(s, pid), 'readable')
+    after = edition(desk.status(s, pid))
     assert after['ready'] == 1
-    assert after['last_edited_at'] >= edition(desk.status(s, pid), 'close')['last_edited_at']
+    assert after['last_edited_at'] >= edition(desk.status(s, pid), OTHER)['last_edited_at']
 
 
 def test_every_progress_surface_withholds_ready_after_an_instruction_change(library, person_actor):
     """The bar, the Library and the Continue card count Ready as the editor does (#119)."""
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'policy-ready')
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    assert edition(desk.status(s, pid))['ready'] == 1
     house = PolicyInput(
         name='House style',
         scope='project',
@@ -171,8 +172,8 @@ def test_every_progress_surface_withholds_ready_after_an_instruction_change(libr
     # Reworded guidelines leave the Ready mark as it is, on every surface.
     assert s.editor.state(eid, 1)['ready'] and not s.editor.state(eid, 1)['needs_policy_review']
     assert s.reading.index(eid)['counts']['ready'] == 1
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
-    assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 1
+    assert edition(desk.status(s, pid))['ready'] == 1
+    assert edition(desk.desk(s, [pid])['projects'][pid])['ready'] == 1
     s.policies.save(
         'policy_house',
         house.model_copy(
@@ -186,22 +187,22 @@ def test_every_progress_surface_withholds_ready_after_an_instruction_change(libr
     # The editor withholds Ready from a passage whose own glossary terms changed after marking.
     assert s.editor.state(eid, 1)['needs_policy_review'] and not s.editor.state(eid, 1)['ready']
     assert s.reading.index(eid)['counts']['ready'] == 0
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 0
-    assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 0
-    assert edition(desk.place(s, pid), 'readable')['ready'] == 0
-    assert edition(desk.desk(s, [pid], overview=True)['projects'][pid], 'readable')['ready'] == 0
+    assert edition(desk.status(s, pid))['ready'] == 0
+    assert edition(desk.desk(s, [pid])['projects'][pid])['ready'] == 0
+    assert edition(desk.place(s, pid))['ready'] == 0
+    assert edition(desk.desk(s, [pid], overview=True)['projects'][pid])['ready'] == 0
 
 
 def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path, person_actor):
     s = Services(tmp_path / 'library')
     project = rhythm(s)
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     for segment_id in (2, 3):
         s.editor.ready(
             eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'term-ready-{segment_id}'
         )
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 2
+    assert edition(desk.status(s, pid))['ready'] == 2
     # A term that occurs only in passage 2 leaves passage 3's Ready standing.
     s.policies.save(
         'policy_terms',
@@ -216,14 +217,14 @@ def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path, 
     )
     assert [s.editor.state(eid, segment_id)['ready'] for segment_id in (2, 3)] == [False, True]
     assert s.reading.index(eid)['counts']['ready'] == 1
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
-    assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 1
+    assert edition(desk.status(s, pid))['ready'] == 1
+    assert edition(desk.desk(s, [pid])['projects'][pid])['ready'] == 1
 
 
 def test_ready_progress_follows_a_shared_collection_selection_both_ways(library, person_actor):
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     s.policies.save(
         'policy_shared',
         PolicyInput(
@@ -237,14 +238,14 @@ def test_ready_progress_follows_a_shared_collection_selection_both_ways(library,
         'policy-shared',
     )
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'shared-ready')
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    assert edition(desk.status(s, pid))['ready'] == 1
     selected = s.policies.select_shared(pid, ['policy_shared'], 0, 'select-shared')
-    assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid), 'readable')['ready']) == (
+    assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid))['ready']) == (
         0,
         0,
     )
     s.policies.select_shared(pid, [], selected['selection_version'], 'deselect-shared')
-    assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid), 'readable')['ready']) == (
+    assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid))['ready']) == (
         1,
         1,
     )
@@ -254,7 +255,7 @@ def test_policy_inputs_change_with_every_stored_input_of_the_effective_policy(li
     """Ready progress reuses a policy comparison only while nothing the effective policy reads has changed."""
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     r = s.workspace.repo
 
     def inputs():
@@ -318,7 +319,7 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     s = Services(tmp_path / 'library')
     project = rhythm(s)
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     terms = [
         GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(2000)
     ]
@@ -344,20 +345,20 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     monkeypatch.setattr(
         passages, 'changed_for', lambda delta, source: verdicts.append(1) or original_changed(delta, source)
     )
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert edition(desk.status(s, pid))['ready'] == 3
     assert (len(calls), len(verdicts)) == (1, 3)
     # A warm poll compares nothing again: each Ready passage's verdict is kept, not only the glossary change.
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert edition(desk.status(s, pid))['ready'] == 3
     assert (len(calls), len(verdicts)) == (1, 3)
     # A full cache evicts its oldest inputs without disturbing the answer. The other text has a Ready mark, so
     # its poll inserts an entry of its own, which evicts this text's: the next poll here compares its passages
     # again.
     monkeypatch.setattr(passages, 'CURRENT_POLICY_LIMIT', 1)
     other = seed(s, 'Another text', 'another-big')['project']['project_id']
-    other_edition = edition(desk.status(s, other), 'readable')['translation_edition_id']
+    other_edition = edition(desk.status(s, other))['translation_edition_id']
     s.editor.ready(other_edition, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
-    assert edition(desk.status(s, other), 'readable')['ready'] == 1
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert edition(desk.status(s, other))['ready'] == 1
+    assert edition(desk.status(s, pid))['ready'] == 3
     assert len(passages.CURRENT_POLICY) == 1 and len(verdicts) == 6
 
 
@@ -373,7 +374,7 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
     s = Services(tmp_path / 'library')
     project = rhythm(s)
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     with s.workspace.repo.connection() as db:
         accepted = [sid for sid in range(1, 23) if s.workspace.head(db, eid, sid)]
     terms = [
@@ -405,14 +406,14 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
         passages, 'changed_for', lambda delta, source: verdicts.append(1) or original_changed(delta, source)
     )
     for _ in range(2):
-        assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+        assert edition(desk.status(s, pid))['ready'] == 3
     assert (calls, verdicts) == ([], [])
     # With no room for any verdict, each poll compares the passages again, but against the change it already
     # knows.
     passages.CURRENT_POLICY.clear()
     monkeypatch.setattr(passages, 'VERDICT_LIMIT', 0)
     for _ in range(2):
-        assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+        assert edition(desk.status(s, pid))['ready'] == 3
     assert (len(calls), len(verdicts)) == (1, 6)
 
 
@@ -427,7 +428,7 @@ def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_pat
     s = Services(tmp_path / 'library')
     project = rhythm(s)
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     with s.workspace.repo.connection() as db:
         accepted = [sid for sid in range(1, 23) if s.workspace.head(db, eid, sid)]
     terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(20)]
@@ -466,11 +467,11 @@ def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_pat
     monkeypatch.setattr(
         passages, 'policy_delta', lambda before, after: calls.append(1) or original_delta(before, after)
     )
-    assert edition(desk.status(s, pid), 'readable')['ready'] == 4
+    assert edition(desk.status(s, pid))['ready'] == 4
     assert len(calls) == 2
 
 
-def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):
+def test_the_english_title_is_an_english_editions_first_heading(tmp_path):
     s = Services(tmp_path / 'library')
     project = rhythm(s)
     summary = desk.status(s, project['project']['project_id'])
@@ -510,7 +511,7 @@ def test_desk_summarises_a_page_of_texts_and_skips_unknown_ones(library):
     result = desk.desk(s, ids)['projects']
     assert set(result) == {ids[0], ids[2]}
     assert result[ids[2]]['english_title'] == 'A Bank of Clouds in the Sky'
-    assert edition(result[ids[2]], 'readable')['total'] == 22
+    assert edition(result[ids[2]])['total'] == 22
     with pytest.raises(KanavaError):
         desk.desk(s, [f'project_{i}' for i in range(101)])
 
@@ -518,21 +519,21 @@ def test_desk_summarises_a_page_of_texts_and_skips_unknown_ones(library):
 def test_place_is_the_edition_view_and_passage_last_used(library):
     s, project = library
     pid = project['project']['project_id']
-    # Nothing recorded yet: the readable edition, in the editor, with no passage.
+    # Nothing recorded yet: the first edition listed, in the editor, with no passage.
     place = desk.place(s, pid)['place']
-    readable = edition(desk.status(s, pid), 'readable')
+    main = edition(desk.status(s, pid))
     assert place == {
-        'translation_edition_id': readable['translation_edition_id'],
+        'translation_edition_id': main['translation_edition_id'],
         'view': 'editor',
         'segment_id': None,
     }
-    close = edition(desk.status(s, pid), 'close')
+    other = edition(desk.status(s, pid), OTHER)
     with s.workspace.repo.transaction() as db:
         s.workspace.repo.save_setting(
-            db, pid, 'workspace', {'view': 'reader', 'editionId': close['translation_edition_id']}, 0
+            db, pid, 'workspace', {'view': 'reader', 'editionId': other['translation_edition_id']}, 0
         )
     position = {
-        'text_version_id': close['text_version_id'],
+        'text_version_id': other['text_version_id'],
         'segment_id': 3,
         'side': 'target',
         'offset': 0,
@@ -540,17 +541,17 @@ def test_place_is_the_edition_view_and_passage_last_used(library):
         'layout': 'target_source',
     }
     s.reading.save_position(
-        close['translation_edition_id'], ReadingPositionSave(position=position, expected_version=0)
+        other['translation_edition_id'], ReadingPositionSave(position=position, expected_version=0)
     )
     assert desk.place(s, pid)['place'] == {
-        'translation_edition_id': close['translation_edition_id'],
+        'translation_edition_id': other['translation_edition_id'],
         'view': 'reader',
         'segment_id': 3,
     }
     # A position in the other view is not where the reader was.
     with s.workspace.repo.transaction() as db:
         s.workspace.repo.save_setting(
-            db, pid, 'workspace', {'view': 'editor', 'editionId': close['translation_edition_id']}, 1
+            db, pid, 'workspace', {'view': 'editor', 'editionId': other['translation_edition_id']}, 1
         )
     assert desk.place(s, pid)['place']['segment_id'] is None
     with pytest.raises(KanavaError):
@@ -604,7 +605,7 @@ def test_desk_routes(tmp_path):
 def test_overview_uses_editor_counts_for_blank_drafts_and_human_ready(library, person_actor):
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'overview-ready')
     s.editor.save(
         eid,
@@ -642,8 +643,8 @@ def test_overview_counts_review_obligations_once_including_archived_editions(lib
 
     s, project = library
     pid = project['project']['project_id']
-    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
-    other = edition(desk.status(s, pid), 'close')['translation_edition_id']
+    eid = edition(desk.status(s, pid))['translation_edition_id']
+    other = edition(desk.status(s, pid), OTHER)['translation_edition_id']
     root = s.note_threads.post(
         pid,
         ThreadPost(
@@ -731,7 +732,6 @@ def test_overview_reports_draft_text_without_claiming_acceptance(library):
         EditionCreate(
             name='Imported draft',
             language='en',
-            purpose='custom',
             source_edition_id=source['source_edition_id'],
             text_version_id=source['active_text_version_id'],
         ),
@@ -788,7 +788,7 @@ def test_unsegmented_status_tracks_the_requested_source(tmp_path):
         assert summary['source_status']['processing']['state'] == 'paused'
         assert summary['source_status']['processing']['active']['job_id'] == created['job_id']
         assert summary['source_status']['total'] is None
-        assert edition(summary, 'readable')['total'] is None
+        assert edition(summary)['total'] is None
         assert 'source_status' not in client.get(status_url, headers=headers).json()
 
 

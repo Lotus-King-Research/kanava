@@ -62,11 +62,10 @@ test('Project settings holds the project, its processing, sources, editions and 
   await expect(editions).toBeVisible();
   await expect(page.getByLabel('Translation edition', {exact: true})).toHaveValue(id!);
 
-  // Add edition adds one edition with its own name and purpose; Add language adds a language's standard editions.
+  // Add edition adds one edition under its own name; Add language adds a language's one translation.
   const count = await items.count();
   await editions.getByRole('button', {name: 'Add edition…', exact: true}).click();
   const edition = page.getByRole('dialog', {name: 'Add edition', exact: true});
-  await expect(edition.getByLabel('Editorial purpose', {exact: true})).toHaveValue('custom');
   await edition.getByLabel('Name', {exact: true}).fill('Study edition');
   const added = page.waitForResponse(
     r => r.url().endsWith(`/projects/${p.project.project_id}/editions`) && r.request().method() === 'POST'
@@ -83,8 +82,14 @@ test('Project settings holds the project, its processing, sources, editions and 
   );
   await language.getByRole('button', {name: 'Add language', exact: true}).click();
   const result = await (await languages).json();
-  await expect(items).toHaveCount(count + 1 + result.editions.length);
-  await expect(editions).toContainText('fr · readable translation');
+  expect(
+    result.editions.map((e: {name: string; target_language: string}) => [e.name, e.target_language])
+  ).toEqual([['Translation', 'fr']]);
+  await expect(items).toHaveCount(count + 2);
+  // The new language's translation is listed with its language.
+  await expect(
+    items.filter({has: page.getByRole('heading', {name: 'Translation', exact: true})}).locator('p.muted')
+  ).toHaveText(['en', 'fr']);
   expect(errors).toEqual([]);
 });
 

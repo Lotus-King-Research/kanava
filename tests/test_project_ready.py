@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from conftest import two_translations
 from fastapi.testclient import TestClient
 
 from kanava.api import create_app
@@ -45,19 +46,20 @@ def library(tmp_path):
         yield client, services, fixture
 
 
-def project(library, **options):
+def project(library, other_language=None, **options):
     client, services, _ = library
-    response = client.post(
-        '/api/projects',
-        headers={'X-Operation-Id': 'import'},
-        json={
-            'title': 'Project sign-off',
-            'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
-            'include_word_translation': True,
-            'prepare_signoff': True,
-            **options,
-        },
-    )
+    with two_translations(other_language):
+        response = client.post(
+            '/api/projects',
+            headers={'X-Operation-Id': 'import'},
+            json={
+                'title': 'Project sign-off',
+                'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
+                'word_matching': True,
+                'prepare_signoff': True,
+                **options,
+            },
+        )
     assert response.status_code == 200, response.text
     assert services.pipeline.run_next()
     return response.json()
@@ -334,15 +336,15 @@ def test_enabled_final_edit_blocks_approval_before_it_has_started(library):
 
 def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_finishes(library):
     client, services, _ = library
-    pid = project(library, final_edit=True)['project']['project_id']
+    pid = project(library, other_language='fr', final_edit=True)['project']['project_id']
     workflow = f'/api/projects/{pid}/translation-workflow'
     pending = client.get(workflow).json()
     assert not pending['ready_for_review'] and pending['state'] == 'processing'
     assert [item['code'] for item in pending['blockers']] == ['FINAL_EDIT_PENDING']
-    # Final edit applies to the readable English edition; the word-by-word edition is ready on its own.
-    assert {e['purpose']: e['ready_for_review'] for e in pending['editions']} == {
-        'readable': False,
-        'close': True,
+    # Final edit is for English: the French translation of the same source is ready on its own.
+    assert {e['target_language']: e['ready_for_review'] for e in pending['editions']} == {
+        'en': False,
+        'fr': True,
     }
     pipeline = services.pipeline
     with pipeline.r.transaction() as db:

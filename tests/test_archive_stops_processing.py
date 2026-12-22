@@ -1,7 +1,7 @@
 """Archiving stops translation work: nothing new is written to, or reviewed in, archived work (#118)."""
 
 import pytest
-from conftest import response_for, retain_execution
+from conftest import response_for, retain_execution, two_translations
 from test_pipeline import FixtureCli
 
 from kanava.api import Services
@@ -12,12 +12,11 @@ from kanava.storage import identity
 
 def make_library(path, **settings):
     s = Services(path / 'library')
-    created = s.projects.create(
-        ProjectCreate(
-            title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True, **settings
-        ),
-        'archive-import',
-    )
+    with two_translations():
+        created = s.projects.create(
+            ProjectCreate(title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=True, **settings),
+            'archive-import',
+        )
     fixture = FixtureCli(s)
     s.pipeline.cli = fixture
     return s, created, fixture

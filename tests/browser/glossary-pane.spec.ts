@@ -1203,7 +1203,6 @@ test('a word added from a French edition is saved in French and applies to it (#
       data: {
         name: 'French translation',
         language: 'fr',
-        purpose: 'custom',
         source_edition_id: edition.source_edition_id,
         text_version_id: edition.text_version_id
       }

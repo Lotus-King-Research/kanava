@@ -198,7 +198,7 @@ test('a reader opened before segmentation shows arriving passages automatically'
   await expect(page.locator('.segmentation-status')).toHaveText(
     'Dividing into passages · blocked · rate limited.'
   );
-  const edition = fixture.editions.find((item: {purpose: string}) => item.purpose === 'readable');
+  const [edition] = fixture.editions;
   const archive = await page.request.patch(`/api/editions/${edition.translation_edition_id}`, {
     headers: {'X-Kanava-Client': 'reader-fixture'},
     data: {operation_id: 'waiting-reader-archive', expected_version: 1, name: edition.name, archived: true}

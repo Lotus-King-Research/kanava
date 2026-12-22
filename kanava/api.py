@@ -82,7 +82,6 @@ from .storage import (
 )
 from .translation import Translations
 from .translation_workflow import StatusCache
-from .word_drafts import WordDrafts
 
 
 class Services:
@@ -108,8 +107,6 @@ class Services:
         self.imported_acceptance = ImportedAcceptance(self)
         self.editor.on_saved = self.realignment.on_saved
         self.editor.realignment = self.realignment
-        self.word_drafts = WordDrafts(self)
-        self.editor.word_draft_target = self.word_drafts.target
         self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(
             version_id, segment_id, db=db

@@ -29,6 +29,14 @@ from .storage import editor_actor, identity, now
 PROCESSING_PRIORITY = "processing_priority"
 
 
+def listed(editions: list[dict]) -> list[dict]:
+    """Editions in the one order they are listed in: by name, then the oldest first. A project opens on the
+    first one of its source."""
+    return sorted(
+        editions, key=lambda e: (e["name"].casefold(), e["created_at"], e["translation_edition_id"])
+    )
+
+
 class Projects:
     def __init__(self, workspace: Workspace):
         self.w = workspace
@@ -116,10 +124,6 @@ class Projects:
         return result
 
     def add_edition_in(self, db, project_id: str, request: EditionCreate) -> TranslationEdition:
-        if request.purpose == "close":
-            project, _ = self.r.entity(db, project_id, Project, "project")
-            if project.include_word_translation is False:
-                fail("WORD_TRANSLATION_DISABLED", "Include Word translation when creating the project.", 409)
         source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, "source_edition")
         if source.project_id != project_id or source.active_text_version_id != request.text_version_id:
             fail(
@@ -138,7 +142,6 @@ class Projects:
             source_edition_id=request.source_edition_id,
             text_version_id=request.text_version_id,
             name=request.name,
-            purpose=request.purpose,
             parent_edition_id=request.parent_edition_id,
             created_at=now(),
         )
@@ -148,22 +151,18 @@ class Projects:
     def default_editions(
         self, db, project: Project, source: SourceEdition, language: str
     ) -> list[TranslationEdition]:
-        defaults = [("Readable translation", "readable")]
-        if project.include_word_translation is not False:
-            defaults.insert(0, ("Word translation", "close"))
+        """A language starts with one translation."""
         return [
             self.add_edition_in(
                 db,
                 project.project_id,
                 EditionCreate(
-                    name=name,
-                    purpose=purpose,
+                    name="Translation",
                     language=language,
                     source_edition_id=source.source_edition_id,
                     text_version_id=source.active_text_version_id,
                 ),
             )
-            for name, purpose in defaults
         ]
 
     @staticmethod
@@ -327,7 +326,6 @@ class Projects:
                 auto_review=request.auto_review,
                 final_edit_cycle=identity("cycle_") if request.final_edit else None,
                 signoff_cycle=identity("cycle_") if request.prepare_signoff else None,
-                include_word_translation=request.include_word_translation,
                 word_matching=request.word_matching,
                 selected_source_edition_id=source_id,
                 golden_preparation_id=golden_preparation_id,
@@ -473,7 +471,6 @@ class Projects:
                         EditionCreate(
                             name=previous_edition["name"],
                             language=previous_edition["target_language"],
-                            purpose=previous_edition["purpose"],
                             source_edition_id=child.source_edition_id,
                             text_version_id=version.text_version_id,
                             parent_edition_id=previous_edition["translation_edition_id"],

@@ -1,4 +1,4 @@
-import {api, ApiError, button, clientId, el, operation, report} from './client';
+import {api, button, el, operation, report} from './client';
 import {count, openItems, termsChanged, type OpenKinds} from './labels';
 import {motion} from './motion';
 import {plainCheck} from './plain_checks';
@@ -60,12 +60,6 @@ interface Page {
   total: number;
   next_before: number | null;
 }
-interface WordDraftPreview {
-  edition_name: string;
-  before: string;
-  after: string;
-  preview_ref: string;
-}
 type Turn = 'you' | 'translator' | 'open';
 
 /** What the inspector's foot says about the open threads: whose turn they are, and what they are (`kinds`: points,
@@ -123,6 +117,8 @@ const MEMORY_REASONS: Record<string, string> = {
   policy_changed:
     'The glossary or guidelines for this passage changed since it was translated, so it is translated again.',
   language_changed: 'This edition translates into another language.',
+  name_changed: 'This edition has another name.',
+  // Reports kept from before every edition became one translation.
   purpose_changed: 'This edition has another name or purpose.',
   mapping_unverified:
     'Its alignment could not be checked against the corrected source, so it is translated again.',
@@ -178,7 +174,6 @@ export const conversationSignature = (state: SegmentState) =>
     state.needs_policy_review,
     state.memory,
     state.ready_draft,
-    state.word_draft_available,
     state.points
   ]);
 
@@ -198,7 +193,6 @@ export class PassageConversation implements ThreadOwner {
   private chips = el('div', 'conv-chips');
   private composer: ThreadComposer;
   private filter: Turn | null = null;
-  private wordDraftOffer = el('div');
   private openList = el('div', 'conv-threads');
   private doneGroup = el('p', 'conv-group', 'Resolved');
   private doneList = el('div', 'conv-threads');
@@ -257,7 +251,6 @@ export class PassageConversation implements ThreadOwner {
     this.problem.setAttribute('role', 'status');
     this.doneGroup.hidden = true;
     this.overflow.hidden = true;
-    this.wordDraftOffer.hidden = true;
     this.chips.setAttribute('role', 'group');
     this.chips.setAttribute('aria-label', 'Show what is open');
     this.status.append(this.standing, this.chips);
@@ -278,7 +271,7 @@ export class PassageConversation implements ThreadOwner {
         button('All project notes', () => host.allNotes(), 'conv-link'),
         references
       );
-      this.root.prepend(this.status, this.wordDraftOffer);
+      this.root.prepend(this.status);
       this.root.append(this.colophon, this.external.root, tools);
     } else
       this.overflow.replaceChildren(
@@ -589,9 +582,7 @@ export class PassageConversation implements ThreadOwner {
         comments: this.comments.get(note.annotation_id)?.entries ?? [],
         more: this.hasMoreComments(note.annotation_id),
         acknowledged: acknowledged(note),
-        sourceAnchor: this.sourceAnchor,
-        wordOffer: comment =>
-          this.canPreviewNoteInWord(comment) ? () => this.wordDraftControl(comment.annotation_id) : null
+        sourceAnchor: this.sourceAnchor
       });
     // The notes written about one of the passage's current points are that point's conversation; the rest stand alone.
     const points = this.state?.points ?? [],
@@ -980,103 +971,6 @@ export class PassageConversation implements ThreadOwner {
     await this.refresh();
     if ('answered' in this.host) this.host.answered?.();
   }
-  private canPreviewNoteInWord(note: ThreadNote): boolean {
-    const state = this.state,
-      result = note.translator_result;
-    return !!(
-      state?.word_draft_available &&
-      result?.applied &&
-      result.after === (state.draft?.text ?? state.head?.target_text) &&
-      (!note.translation_edition_id || note.translation_edition_id === this.host.editionId)
-    );
-  }
-  private wordDraftControl(noteId?: string) {
-    const details = el('details', 'conv-details conv-word-draft');
-    const summary = el('summary', '', 'Also apply to Word'),
-      preview = el('div', 'conv-word-preview');
-    const status = el('p', 'conv-aside');
-    status.setAttribute('role', 'status');
-    details.append(summary, status, preview);
-    const path = `/editions/${this.host.editionId}/segments/${this.host.segmentId}/word-draft`;
-    let active = 0,
-      saved = false;
-    details.addEventListener('toggle', async () => {
-      const ticket = ++active;
-      if (!details.open || saved) return;
-      preview.replaceChildren();
-      status.textContent = 'Preparing Word preview…';
-      try {
-        await this.host.prepare();
-        const proposed = await api<WordDraftPreview>(
-          path + (noteId ? `?note_id=${encodeURIComponent(noteId)}` : '')
-        );
-        if (ticket !== active || !details.isConnected || !details.open) return;
-        const op = operation(),
-          change = el('div', 'conv-body');
-        change.append(wordingChange(proposed.before, proposed.after));
-        const save = button(
-          'Save Word draft',
-          async () => {
-            save.disabled = true;
-            try {
-              await this.host.prepare();
-              if (!details.isConnected || !details.open || ticket !== active) return;
-              await api(path, 'POST', {
-                operation_id: op,
-                client_id: clientId,
-                preview_ref: proposed.preview_ref,
-                note_id: noteId ?? null
-              });
-              saved = true;
-              summary.textContent = 'Word draft saved';
-              preview.replaceChildren();
-              status.textContent = '';
-              details.open = false;
-              summary.focus();
-            } catch (error) {
-              if (error instanceof ApiError && error.status === 409) preview.replaceChildren();
-              status.textContent =
-                error instanceof Error ? error.message : 'The Word draft could not be saved.';
-            } finally {
-              save.disabled = false;
-            }
-          },
-          'quiet'
-        );
-        preview.replaceChildren(
-          el('p', 'conv-aside', `${proposed.edition_name} · draft preview`),
-          change,
-          save
-        );
-        status.textContent = '';
-      } catch (error) {
-        if (ticket === active)
-          status.textContent =
-            error instanceof Error ? error.message : 'The Word preview could not be loaded.';
-      }
-    });
-    return details;
-  }
-  private renderWordDraftOffer() {
-    const state = this.state;
-    // A direct text edit has no translator reply to host its Word preview.
-    const besideNote = [...this.comments.values()].some(page =>
-      page.entries.some(note => this.canPreviewNoteInWord(note))
-    );
-    const key =
-      this.notesKey &&
-      state?.word_draft_available &&
-      state.draft &&
-      state.head &&
-      !besideNote &&
-      state.draft.text !== state.head.target_text
-        ? `${state.head.revision}:${state.draft.sequence}`
-        : '';
-    if (this.wordDraftOffer.dataset.draft === key) return;
-    this.wordDraftOffer.dataset.draft = key;
-    this.wordDraftOffer.hidden = !key;
-    this.wordDraftOffer.replaceChildren(...(key ? [this.wordDraftControl()] : []));
-  }
   /** Earlier English the memory offers instead of carrying it, and why it was not carried. */
   private suggestionNodes(memory: PassageMemory, suggestion: MemorySuggestion, current: string) {
     const box = el('div', 'conv-proposal');
@@ -1348,7 +1242,6 @@ export class PassageConversation implements ThreadOwner {
         : 'Nothing has been said about this passage yet.';
     this.standing.textContent = this.standingText();
     this.status.hidden = !this.standing.textContent && this.chips.hidden;
-    this.renderWordDraftOffer();
     this.colophon.hidden = !this.state?.ready;
     if (this.state?.ready) this.colophon.replaceChildren(...this.colophonNodes());
     // Counted once its notes and review rounds have loaded, so a partial count never shows, and never after it is gone (#403).

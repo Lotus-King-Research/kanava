@@ -57,7 +57,7 @@ test('one 52 px bar names the text, its edition and progress, and always marks t
   await expect(bar(page).locator('.bar-subtitle')).toHaveText('A Bank of Clouds in the Sky');
   await expect(
     bar(page).getByRole('combobox', {name: 'Translation edition', exact: true}).locator('option:checked')
-  ).toHaveText('Readable · en');
+  ).toHaveText('Translation · en');
   await expect(bar(page).locator('.bar-progress-text')).toHaveText('0 / 22 Ready');
   // Progress follows a Ready decision, wherever it was made.
   const eid = await bar(page).getByRole('combobox', {name: 'Translation edition', exact: true}).inputValue();
@@ -343,7 +343,7 @@ test('the Library opens with Continue, and every project shows both titles, summ
   const card = library.locator('.continue-card');
   await expect(card).toContainText(p.project.title);
   await expect(card).toContainText('A Bank of Clouds in the Sky');
-  await expect(card.locator('.continue-place')).toContainText(/^Passage 1\d of 22 · Readable · en · /);
+  await expect(card.locator('.continue-place')).toContainText(/^Passage 1\d of 22 · Translation · en · /);
   const search = library.getByRole('searchbox', {name: 'Search projects', exact: true});
   await search.fill(p.project.title);
   await expect(library.locator('.library-continue')).toBeHidden();
@@ -356,7 +356,7 @@ test('the Library opens with Continue, and every project shows both titles, summ
   await row.getByRole('button', {name: `Editions of ${p.project.title}`, exact: true}).click();
   const editions = library.locator('tr.ledger-edition:visible');
   await expect(editions).toHaveCount(2);
-  await expect(editions.first()).toContainText('Readable translation · en');
+  await expect(editions.first()).toContainText('Translation · en');
   await expect(editions.first().locator('.col-text')).toContainText(' / 22');
   await expect(editions.first().locator('.col-ready .ledger-ready')).toHaveText('0');
   await expect(row.locator('.col-last')).not.toHaveText('—');

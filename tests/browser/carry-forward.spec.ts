@@ -206,7 +206,6 @@ test('a carried working draft whose word links travelled is only waiting to be a
     data: {
       name: 'Draft edition',
       language: 'en',
-      purpose: 'custom',
       source_edition_id: source.source_edition_id,
       text_version_id: source.active_text_version_id
     }

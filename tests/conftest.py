@@ -10,6 +10,7 @@ from kanava.policies import Policies
 from kanava.projects import Projects
 from kanava.storage import Repository, identity, now
 from kanava.translation import Translations
+from scripts.fixture_editions import two_translations as two_translations
 
 # KANAVA_TEST_SCHEMA=2 creates every new test library at schema 2, so shared artifacts are
 # exercised by the whole suite. Libraries created by subprocesses keep the default.
@@ -91,9 +92,10 @@ def work(tmp_path):
 @pytest.fixture
 def segmented(work):
     w, projects, policies, translations = work
-    result = projects.create(
-        ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།", include_word_translation=True), "import1"
-    )
+    with two_translations():
+        result = projects.create(
+            ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།", word_matching=True), "import1"
+        )
     version = result["source_edition"]["active_text_version_id"]
     with w.repo.transaction() as db:
         provenance = w.repo.artifact(db, {"schema_version": 1, "actor": "test fixture"})

@@ -10,7 +10,7 @@ translation prompt is unchanged for that passage:
 * the same governing glossary and guidelines for the passage: the child edition's effective policy must be
   equivalent, by the passage fingerprint, either to the policy the English was made under or to the parent
   edition's effective policy (effective snapshots are compared, never just the copied collection references);
-* the same target language, edition name and purpose, and the same Golden Edition witness evidence.
+* the same target language and edition name, and the same Golden Edition witness evidence.
 
 A checkpoint never launders policy currentness: a carried record keeps the policy snapshot it was made
 under, so English that was already outdated against the current instructions stays visibly outdated (and its
@@ -59,7 +59,7 @@ CHECKS = [
     'adjoining_passages',
     'governing_policy',
     'target_language',
-    'edition_purpose',
+    'edition_name',
     'source_evidence',
     'mapping_revalidated',
 ]
@@ -205,7 +205,7 @@ class CarryForward:
             if entry['relation'] == 'unchanged':
                 unchanged[entry['child_segment_ids'][0]] = entry['parent_segment_ids'][0]
         same_language = child.target_language == parent.target_language
-        same_purpose = (child.name, child.purpose) == (parent.name, parent.purpose)
+        same_name = child.name == parent.name
         destination = self.s.memory.compile_policy(self.s.policies.effective(db, child))
         parent_policy = self.s.memory.compile_policy(self.s.policies.effective(db, parent))
         old_evidence, new_evidence = self._evidence(db, old), self._evidence(db, new)
@@ -255,8 +255,8 @@ class CarryForward:
                     reason = 'no_translation'
                 elif not same_language:
                     reason = 'language_changed'
-                elif not same_purpose:
-                    reason = 'purpose_changed'
+                elif not same_name:
+                    reason = 'name_changed'
                 elif not self._adjoining(old, new, parents, children, unchanged, pid, cid):
                     reason = 'context_changed'
                 elif self._variants(old_evidence, old, previous) != self._variants(

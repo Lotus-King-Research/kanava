@@ -18,15 +18,7 @@ test('Word matching is chosen at project setup and switched in Settings', async 
     'Word matching'
   ]);
   await expect(words).toHaveAttribute('aria-checked', 'false');
-  const include = form.getByRole('checkbox', {name: 'Include Word translation'});
-  await include.check();
-  await expect(words).toHaveAttribute('aria-checked', 'true');
-  await include.uncheck();
-  await expect(words).toHaveAttribute('aria-checked', 'false');
   await words.click();
-  // An explicit choice survives changes in which editions to create.
-  await include.check();
-  await include.uncheck();
   await expect(words).toHaveAttribute('aria-checked', 'true');
   await expect(form.getByText(/^Links each English word to its Tibetan words\./)).toBeVisible();
   // Fully automatic switches the automation stages, never word matching.

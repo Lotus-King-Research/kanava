@@ -401,9 +401,7 @@ function projectSettingsHost(this: Workbench) {
       const project = this.project;
       if (project?.project.project_id !== id) return;
       const editions = project.editions.filter(e => e.source_edition_id === sourceId && !e.archived);
-      const chosen =
-        editions.find(e => e.text_version_id === version && e.purpose === 'readable') ??
-        editions.find(e => e.text_version_id === version);
+      const chosen = editions.find(e => e.text_version_id === version);
       // Never another version in its place: one with no unarchived edition says so.
       if (!chosen) {
         notify(

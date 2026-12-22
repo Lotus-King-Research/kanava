@@ -187,7 +187,8 @@ class Management:
             # A copy can bind an older source. Never relabel it as the current source.
             new_id = identity('edition_')
             edition = {
-                **parent,
+                # A copy is one more translation: it leaves behind a purpose retained on an older edition.
+                **{key: value for key, value in parent.items() if key != 'purpose'},
                 'translation_edition_id': new_id,
                 'name': request.name.strip(),
                 'parent_edition_id': edition_id,

@@ -19,7 +19,7 @@ test('relationship keys highlight exact source and target occurrences without sa
   page
 }) => {
   const p = await fixture(page),
-    eid = p.editions.find((e: any) => e.purpose === 'readable').translation_edition_id;
+    eid = p.editions.find((e: any) => e.name === 'Translation').translation_edition_id;
   const initial = await state(page, eid);
   const groups = [1, 3, 4].map(id => ({
     source_token_ids: [id],

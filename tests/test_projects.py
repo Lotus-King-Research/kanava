@@ -9,9 +9,10 @@ def test_create_exact_retry_and_defaults(work):
     request = ProjectCreate(text="\ufeffབོད་\r\n")
     first = p.create(request, "same")
     assert p.create(request, "same") == first
-    assert first["project"]["include_word_translation"] is False
+    assert "include_word_translation" not in first["project"]
     assert first["project"]["word_matching"] is False
-    assert [e["purpose"] for e in first["editions"]] == ["readable"]
+    assert [(e["name"], e["target_language"]) for e in first["editions"]] == [("Translation", "en")]
+    assert "purpose" not in first["editions"][0]
     with w.repo.connection() as db:
         version = w.version(db, first["source_edition"]["active_text_version_id"])
         assert version.source_text.encode() == request.text.encode()

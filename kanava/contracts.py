@@ -406,13 +406,6 @@ class ProjectSignoffDecisions(SignoffDecisions):
     operation_id: Identity
 
 
-class WordDraftSave(Model):
-    operation_id: Identity
-    client_id: Identity
-    preview_ref: Hash
-    note_id: Identity | None = None
-
-
 def validate_prose_marks(text: str, marks: list[Mark]) -> None:
     """Presentation ranges are scalar offsets into exact retained plain text."""
     from urllib.parse import urlsplit
@@ -709,12 +702,7 @@ class ProjectCreate(Model):
     author: str = ""
     target_language: Language = "en"
     preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
-    # Omit the default so existing operation IDs can replay their original import.
-    include_word_translation: bool = Field(default=False, exclude_if=lambda value: value is False)
-    word_matching: bool = Field(
-        default_factory=lambda data: data["include_word_translation"],
-        description="Defaults to on with a Word translation and off for Readable alone.",
-    )
+    word_matching: bool = False
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
@@ -733,7 +721,6 @@ class ProjectCreate(Model):
 class EditionCreate(Model):
     name: Annotated[str, Field(min_length=1)]
     language: Language = "en"
-    purpose: Literal["close", "readable", "custom"] = "custom"
     source_edition_id: Identity
     text_version_id: Identity
     parent_edition_id: Identity | None = None
@@ -820,7 +807,7 @@ class Project(ArtifactModel):
     processing: RetainedProcessing | ProcessingSettings | None = Field(
         default=None, union_mode="left_to_right", exclude_if=lambda value: value is None
     )
-    # Older projects have no recorded setup choice and retain their existing edition options.
+    # Retained from projects set up while a Word translation could be included. Nothing reads it.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for
     # them.
@@ -865,7 +852,11 @@ class TranslationEdition(ArtifactModel):
     source_edition_id: Identity
     text_version_id: Identity
     name: str
-    purpose: Literal["close", "readable", "custom"]
+    # Retained from editions made while Word, Readable and other translations were told apart. Every
+    # edition is now one translation in its language: nothing reads this and new editions omit it.
+    purpose: Literal["close", "readable", "custom"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     parent_edition_id: Identity | None
     archived: bool = False
     created_at: str

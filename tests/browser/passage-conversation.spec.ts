@@ -18,7 +18,7 @@ async function open(page: Page) {
   return {
     pid: p.project.project_id as string,
     eid: await page.getByLabel('Translation edition', {exact: true}).inputValue(),
-    word: p.editions.find((edition: {purpose: string}) => edition.purpose === 'close')
+    other: p.editions.find((edition: {name: string}) => edition.name === 'Translation B')
       .translation_edition_id as string
   };
 }
@@ -46,22 +46,16 @@ async function note(page: Page, pid: string, eid: string, body: string, assigned
   return response.json();
 }
 
-test('Readable Notes can preview Word and approve a draft with current word links', async ({page}) => {
-  const {eid, word} = await open(page);
-  const path = `/api/editions/${eid}/segments/1`,
-    wordPath = `/api/editions/${word}/segments/1`;
+test('a draft is approved with current word links, and the other edition is left as it was', async ({
+  page
+}) => {
+  const {eid, other} = await open(page);
+  const path = `/api/editions/${eid}/segments/1`;
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).fill('Tibetan writing.');
   await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   await show(page);
   const ready = foot(page).getByRole('button', {name: 'Accept and mark Ready', exact: true});
   await expect(ready).toBeDisabled();
-  await conversation(page).getByText('Also apply to Word', {exact: true}).click();
-  const preview = conversation(page).locator('.conv-word-preview');
-  await expect(preview.locator('del')).toHaveText('text.');
-  await expect(preview.locator('ins')).toHaveText('writing.');
-  expect((await (await page.request.get(wordPath)).json()).draft).toBeNull();
-  await preview.getByRole('button', {name: 'Save Word draft', exact: true}).click();
-  await expect(conversation(page).getByText('Word draft saved', {exact: true})).toBeVisible();
   const items = await (await page.request.get(`${path}/alignment-proposals`)).json();
   expect(
     (
@@ -74,10 +68,10 @@ test('Readable Notes can preview Word and approve a draft with current word link
   const state = await (await page.request.get(path)).json();
   expect(state.head.target_text).toBe('Tibetan writing.');
   expect(state.draft.alignment_valid).toBe(true);
-  const wordState = await (await page.request.get(wordPath)).json();
-  expect(wordState.draft.text).toBe('Tibetan writing.');
-  expect(wordState.head.target_text).toBe('Tibetan text.');
-  expect(wordState.ready).toBe(false);
+  const otherState = await (await page.request.get(`/api/editions/${other}/segments/1`)).json();
+  expect(otherState.draft).toBeNull();
+  expect(otherState.head.target_text).toBe('Tibetan text.');
+  expect(otherState.ready).toBe(false);
 });
 
 test('review rounds are told in History among the saved versions, and Review keeps only what is open', async ({
@@ -464,8 +458,6 @@ test('what arrived since you last looked is marked, and your own words never are
   await card.locator('.conv-thread-line').click();
   await expect(card.locator('.conv-new')).toHaveCount(1);
   await expect(card.locator('.conv-new + .conv-message')).toContainText('Translator');
-  await expect(card.getByText('Also apply to Word', {exact: true})).toBeVisible();
-  await expect(conversation(page).getByText('Also apply to Word', {exact: true})).toHaveCount(1);
 });
 
 test('a refresh of another thread does not discard replies loaded concurrently', async ({page}) => {

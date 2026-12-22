@@ -574,7 +574,7 @@ test('one project approval signs off retained agent findings from the Library', 
   await expect(signoff.getByText(reason, {exact: true}).first()).toBeHidden();
   await signoff.getByText('Editorial decisions · 2', {exact: true}).click();
   await expect(signoff.getByText(reason, {exact: true}).first()).toBeVisible();
-  await expect(signoff.getByRole('link', {name: 'Readable translation · Passage 1'})).toHaveAttribute(
+  await expect(signoff.getByRole('link', {name: 'Translation · Passage 1'})).toHaveAttribute(
     'href',
     /passage=1/
   );

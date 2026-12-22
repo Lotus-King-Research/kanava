@@ -43,7 +43,7 @@ export class PassageReady {
   busy(eid: string | undefined, id: number | null) {
     return this.flights.has(`${eid}:${id}`);
   }
-  /** Marks the passage Ready, or reopens its review when it is Ready. With an approval, the Readable draft is accepted
+  /** Marks the passage Ready, or reopens its review when it is Ready. With an approval, the working draft is accepted
    * and marked Ready in one step. */
   async mark(id: number, advance = true, approval?: DraftApproval) {
     const eid = this.host.edition();
@@ -76,7 +76,7 @@ export class PassageReady {
     const seen = host.active() === id ? host.state() : null;
     await host.flush();
     if (host.edition() !== eid) return;
-    // The server compares both versions in the write. A saved Readable draft already on screen
+    // The server compares both versions in the write. A saved draft already on screen
     // needs no extra round trip and cannot be replaced by a newer draft from another window.
     const useSeen =
       seen?.segment.segment_id === id &&
@@ -88,18 +88,18 @@ export class PassageReady {
     const state = useSeen ? seen : host.state();
     if (!state || state.segment.segment_id !== id) return;
     if (!approval && !accepted && state.accept_on_ready && state.draft) {
-      // Accept the exact locally saved Readable draft in the same transaction as Ready. An edit
+      // Accept the exact locally saved draft in the same transaction as Ready. An edit
       // from another window between flush and activate must never become our approval.
       const session = host.session(id);
       if (!session || session.conflicted || session.dirty || session.composing)
-        throw new Error('The Readable draft changed. Review the current draft before marking Ready.');
+        throw new Error('The draft changed. Review the current draft before marking Ready.');
       approval = {sequence: session.sequence, revision: session.revision, alignment_request_id: null};
     }
     if (
       approval &&
       (approval.sequence !== state.draft?.sequence || approval.revision !== (state.head?.revision ?? 0))
     ) {
-      throw new Error('The Readable draft changed. Review the current draft before marking Ready.');
+      throw new Error('The draft changed. Review the current draft before marking Ready.');
     }
     const unlinked = !approval && !accepted && host.acceptsOnReady(state);
     const accept = async (): Promise<void> => {
@@ -199,7 +199,7 @@ export interface FootWords {
   working: boolean;
 }
 export interface FootContext {
-  /** The Readable draft the Review tab offers, if any. */
+  /** The working draft the Review tab offers, if any. */
   draft: ReadyDraft | null;
   acceptsOnReady: boolean;
   /** Open notes on the passage, while the conversation has not counted its threads. */

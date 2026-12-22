@@ -541,7 +541,6 @@ class SourceEditing:
                     EditionCreate(
                         name=parent['name'],
                         language=parent['target_language'],
-                        purpose=parent['purpose'],
                         source_edition_id=source.source_edition_id,
                         text_version_id=version.text_version_id,
                         parent_edition_id=parent['translation_edition_id'],
