@@ -152,6 +152,7 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
           preserve_source_lines: mode.value === 'paste' && keepLines.checked,
           target_language: 'en',
           processing: processing.value(),
+          approach: processing.approach(),
           ...stages,
           prepare_signoff: pipeline.prepare_signoff,
           auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},

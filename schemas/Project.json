@@ -157,6 +157,16 @@
       "default": null,
       "title": "Processing"
     },
+    "approach": {
+      "default": "balanced",
+      "enum": [
+        "word",
+        "balanced",
+        "expressive"
+      ],
+      "title": "Approach",
+      "type": "string"
+    },
     "include_word_translation": {
       "anyOf": [
         {

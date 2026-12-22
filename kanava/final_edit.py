@@ -9,6 +9,7 @@ from typing import Annotated
 import regex
 from pydantic import Field
 
+from . import approach
 from .batch_processing import REVIEW_JOB_AVAILABLE
 from .contracts import (
     AnnotationInput,
@@ -37,9 +38,10 @@ INSTRUCTIONS = (
     "Never consult, recall for comparison, imitate, or measure against another English rendering. Do not use "
     "tools.\n"
     "\n"
-    "Edit for readability throughout the edition, including titles, marked text, and passages with "
-    "unresolved findings. Read existing findings, translation issues, policy conflicts, and editorial notes "
-    "as evidence. Carry explicit uncertainty forward and improve the prose around it. If a wording change "
+    "Edit for readability throughout the edition, as far as the translation approach set out below allows, "
+    "including titles, marked text, and passages with unresolved findings. Read existing findings, "
+    "translation issues, policy conflicts, and editorial notes as evidence. Carry explicit uncertainty "
+    "forward and improve the prose around it. If a wording change "
     "requires a new translation decision, keep the affected wording verbatim and return a short query for "
     "review. You can edit other wording in the same passage.\n"
     "Keep every settled distinction, condition, negation, agent, step, image, degree of certainty, and "
@@ -54,9 +56,10 @@ INSTRUCTIONS = (
     "and scope of the argument, with clear connections between reason and conclusion. Where the author lands "
     "on a verdict, a negation, a command or a name, let the English land there naturally. Make dialogue "
     "sayable and keep the speaker and addressee clear. In verse and lists keep the movement, parallel lines "
-    "and meaningful echoes. Use ordinary syntax and concrete verbs around specialist terms. You may recast "
-    "ordinary wording, punctuation, and sentence boundaries within a passage. Preserve the ordered "
-    "correspondence to the supplied passage IDs. Do not move content between passages.\n"
+    "and meaningful echoes. Use ordinary syntax and concrete verbs around specialist terms. Where the "
+    "translation approach allows it, you may recast ordinary wording, punctuation, and sentence boundaries "
+    "within a passage. Preserve the ordered correspondence to the supplied passage IDs. Do not move content "
+    "between passages.\n"
     "\n"
     "Before editing, trace changes of speaker, register, recurring formulas, and the structure of the "
     "teaching. Read at speaking pace. Keep an effective line as it is. At the end read across section joins "
@@ -471,11 +474,15 @@ class FinalEdits:
                     self._current(db, run, payload)
             total = len(context['passages'])
             run = self.p.update_run(run, current_stage='final_edit', total_segments=total)
+            with self.r.connection() as db:
+                instructions = INSTRUCTIONS + approach.instructions(
+                    approach.of(self.r.document(db, context['policy_ref']))
+                )
             result = self.p.run_step(
                 run,
                 key,
                 lambda: self.p.model_request(
-                    run, 'final_edit', None, INSTRUCTIONS, context, FinalEditResponse
+                    run, 'final_edit', None, instructions, context, FinalEditResponse
                 ),
                 FinalEditResponse,
                 profile,

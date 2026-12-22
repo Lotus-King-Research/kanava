@@ -4,6 +4,7 @@ import json
 import logging
 import sqlite3
 
+from . import approach
 from .contracts import Project, SignoffDecisions
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, strict_text
@@ -26,8 +27,11 @@ EDITOR_INSTRUCTIONS = (
     "Prepare these current passages for a human project sign-off. For each supplied input_ref,\n"
     "decide whether the existing English can stand after investigating all of its findings. Use the Tibetan, "
     "the\n"
-    "applicable glossary and guidelines, the current review and the attached evidence. A literal glossary "
-    "match\n"
+    "applicable glossary and guidelines, the current review and the attached evidence. Judge the findings "
+    "by the\n"
+    "translation approach set out below: English it allows can stand, and wording that departs from it is a "
+    "material\n"
+    "question. A literal glossary match\n"
     "inside a compound, an explicitly allowed sense or a supported ambiguity may be kept with a specific "
     "explanation.\n"
     "A passing review alone is not an explanation. If any material question remains, a correction is needed, "
@@ -297,8 +301,14 @@ class SignoffPreparation:
             with self.r.connection() as db:
                 db.execute("BEGIN")
                 context = self._context(db, run, payload)
+                chosen = approach.of_project(db, run.project_id)
             return self.p.model_request(
-                run, "final_edit", None, EDITOR_INSTRUCTIONS, context, SignoffDecisions
+                run,
+                "final_edit",
+                None,
+                EDITOR_INSTRUCTIONS + approach.instructions(chosen),
+                context,
+                SignoffDecisions,
             )
 
         def apply(value, execution):

@@ -110,7 +110,7 @@ export class ProjectSettings {
     const title = input(project.title),
       author = input(project.author),
       description = input(project.description);
-    const processing = processingControls(project.processing);
+    const processing = processingControls(project.processing, project.approach);
     const state = {...detail.pipeline};
     let saving: Autosave | null = null;
     const pipeline = pipelineControls(
@@ -125,6 +125,7 @@ export class ProjectSettings {
         author: author.value,
         description: description.value,
         processing: processing.value(),
+        approach: processing.approach(),
         rounds: Number(pipeline.rounds.value)
       }),
       version: () => project.entity_version,
@@ -136,6 +137,7 @@ export class ProjectSettings {
         description: values.description,
         archived: project.archived,
         processing: values.processing,
+        approach: values.approach,
         auto_fix: {enabled: detail.pipeline.auto_fix, rounds: values.rounds}
       }),
       send: (request, operation_id) =>
@@ -148,6 +150,7 @@ export class ProjectSettings {
             author: saved.author,
             description: saved.description,
             processing: saved.processing,
+            approach: saved.approach,
             auto_fix: saved.auto_fix,
             entity_version: saved.entity_version
           });
@@ -157,6 +160,7 @@ export class ProjectSettings {
         author: 'Author',
         description: 'Description',
         processing: 'Processing mode',
+        approach: 'Translation approach',
         rounds: 'Auto-fix rounds'
       },
       valid: titled
@@ -166,7 +170,8 @@ export class ProjectSettings {
       title.value = recovered.title;
       author.value = recovered.author;
       description.value = recovered.description;
-      processing.set(recovered.processing);
+      // A draft kept before projects chose an approach has none: the saved one stays.
+      processing.set(recovered.processing, recovered.approach);
       pipeline.rounds.value = String(recovered.rounds);
     }
     saving = this.save(

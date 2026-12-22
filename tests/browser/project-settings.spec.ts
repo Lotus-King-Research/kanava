@@ -25,6 +25,14 @@ test('Project settings holds the project, its processing, sources, editions and 
   await settingsSection(settings, 'Processing');
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
   await expect(processing.getByLabel('Processing mode', {exact: true})).toBeVisible();
+  // How closely every automatic step keeps the English to the Tibetan's words, saved with the project.
+  const approach = processing.getByLabel('Translation approach', {exact: true});
+  await expect(approach).toHaveValue('balanced');
+  const chosen = page.waitForResponse(
+    response => response.url().endsWith('/management') && response.request().method() === 'PATCH'
+  );
+  await approach.selectOption('word');
+  expect((await (await chosen).json()).approach).toBe('word');
   await expect(processing.getByRole('switch')).toHaveText([
     'Auto-translate',
     'Auto-review',

@@ -318,6 +318,7 @@ class Projects:
                 author=request.author or imported.author,
                 original_import_id=import_record.import_id,
                 processing=request.processing,
+                approach=request.approach,
                 auto_fix=request.auto_fix,
                 auto_translate=request.auto_translate,
                 auto_review=request.auto_review,

@@ -1,5 +1,6 @@
 import {api, button, el} from './client';
 import {assignmentLabel, count} from './labels';
+import {approachLabels} from './processing_controls';
 import type {EditionProgress, TextStatus} from './processing_status';
 import {pipelineStages} from './project_pipeline';
 import type {ProjectDetail} from './types';
@@ -155,7 +156,8 @@ export class LibraryDetails {
           'p',
           '',
           `Processing: ${project.processing?.mode === 'whole' ? 'Whole text' : 'By translation group'}`
-        )
+        ),
+        el('p', '', `Translation approach: ${approachLabels[project.approach ?? 'balanced']}`)
       );
       settings.append(
         el(

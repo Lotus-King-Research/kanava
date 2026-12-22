@@ -6,6 +6,8 @@ export interface RetainedProcessing {
   mode: 'segment' | 'batch' | 'whole';
   batch_size: number;
 }
+/** How closely every automatic step keeps the English to the Tibetan's words. A project that does not say has Balanced. */
+export type TranslationApproach = 'word' | 'balanced' | 'expressive';
 export interface AutoFixSettings {
   enabled: boolean;
   rounds: number;
@@ -23,6 +25,7 @@ export interface Project {
   golden_preparation_id?: string;
   auto_fix?: AutoFixSettings;
   processing?: ProcessingSettings | RetainedProcessing;
+  approach?: TranslationApproach;
   project_id: string;
   title: string;
   author: string;

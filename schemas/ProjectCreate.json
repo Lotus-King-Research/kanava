@@ -101,6 +101,16 @@
       ],
       "default": null
     },
+    "approach": {
+      "default": "balanced",
+      "enum": [
+        "word",
+        "balanced",
+        "expressive"
+      ],
+      "title": "Approach",
+      "type": "string"
+    },
     "title": {
       "default": "",
       "title": "Title",

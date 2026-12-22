@@ -62,7 +62,7 @@ _WRITES = {
         "PATCH",
         "/api/projects/{project_id}/management",
         "ProjectManage",
-        "Change a project's name or archive state.",
+        "Change a project's name, archive state, processing or translation approach.",
     ),
     "project-process": _Write(
         "POST",
@@ -859,6 +859,15 @@ def _parser():
         choices=range(1, 17),
         help="Concurrent passages (default: 4; retries retain the recorded value).",
     )
+    for command in (translate, prepare):
+        command.add_argument(
+            "--approach",
+            choices=("word", "balanced", "expressive"),
+            help=(
+                "How closely every automatic step keeps the English to the Tibetan's words: word, balanced "
+                "(default) or expressive. Change it later with project-manage."
+            ),
+        )
     for command in (prepare, translate, start):
         command.add_argument(
             "--processing",
@@ -1182,6 +1191,7 @@ def _prepare(client, args):
         **stages,
         **({"auto_fix": auto_fix} if auto_fix else {}),
         **_processing(args, prior),
+        **_approach(args, prior),
     }
     result = api_request(
         client,
@@ -1205,6 +1215,14 @@ def _processing(args, prior):
         recorded = result.get("project", {}).get("processing", {})
         mode = result.get("requested_processing") or recorded.get("mode")
     return {"processing": {"mode": mode}} if mode is not None else {}
+
+
+def _approach(args, prior):
+    chosen = args.approach
+    if chosen is None and prior["found"]:
+        # A retry keeps the approach its first attempt recorded (Balanced is not recorded).
+        chosen = prior["result"].get("project", {}).get("approach")
+    return {"approach": chosen} if chosen is not None else {}
 
 
 def _guideline_collections(client, edition_ids):
