@@ -1,6 +1,7 @@
 """Evidence selection and immutable draft context; synthetic software fixtures only."""
 
 import pytest
+from conftest import two_translations
 
 from kanava.api import Services
 from kanava.completion_contracts import AnnotationReattach, BibliographySave, WitnessSave
@@ -29,12 +30,11 @@ from kanava.review_context import ReviewContext
 def context_work(tmp_path):
     services = Services(tmp_path)
     sources = ['བོད་ ཡིག།', 'ཆོས།', 'དགེ་བ།', 'བཀྲ་ཤིས།']
-    project = services.projects.create(
-        ProjectCreate(
-            title='External context fixture', text='\n\n'.join(sources), include_word_translation=True
-        ),
-        'source',
-    )
+    with two_translations():
+        project = services.projects.create(
+            ProjectCreate(title='External context fixture', text='\n\n'.join(sources), word_matching=True),
+            'source',
+        )
     with services.workspace.repo.transaction() as db:
         provenance = services.workspace.repo.artifact(db, {'actor': 'deterministic software fixture'})
         db.execute("UPDATE jobs SET state='cancelled'")

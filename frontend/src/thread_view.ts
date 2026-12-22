@@ -874,8 +874,6 @@ export interface NoteThreadOptions {
   /** Ready was marked after this note arrived, so it was acknowledged then. */
   acknowledged?: boolean;
   sourceAnchor?: SourceNoteAnchor;
-  /** A translator's reply whose change can also be saved to the Word draft. */
-  wordOffer?: (comment: ThreadNote) => (() => Node) | null;
   places?: Place[];
 }
 
@@ -993,14 +991,13 @@ export function noteThread(note: ThreadNote, options: NoteThreadOptions): Thread
     rootMessage,
     ...comments.map((comment): Message => {
       const by = noteWho(comment),
-        result = comment.translator_result,
-        offer = options.wordOffer?.(comment) ?? null;
+        result = comment.translator_result;
       const parent =
         comment.parent_annotation_id && comment.parent_annotation_id !== note.annotation_id
           ? comments.find(c => c.annotation_id === comment.parent_annotation_id)
           : undefined;
       return {
-        key: `note:${comment.annotation_id}:${comment.entity_version}${offer ? ':word' : ''}`,
+        key: `note:${comment.annotation_id}:${comment.entity_version}`,
         who: by,
         time: comment.created_at ?? comment.updated_at,
         replyTo: comment,
@@ -1034,7 +1031,6 @@ export function noteThread(note: ThreadNote, options: NoteThreadOptions): Thread
                   : 'Not applied: the passage changed first.'
               )
             );
-            if (offer) nodes.push(offer());
           }
           return nodes;
         }

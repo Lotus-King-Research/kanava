@@ -94,7 +94,6 @@ class Editor:
         self.fix_status = None
         self.memory_status = None
         self.realignment = None
-        self.word_draft_target = None
         self.settle_notes = (
             None  # (db, project_id, point_id, state, note_ids=None) -> the notes about a point it settled.
         )
@@ -1285,8 +1284,8 @@ class Editor:
         )
 
     def _accept_ready_draft(self, db, edition, segment_id, head, draft, request, operation_id):
-        if edition.purpose != 'readable' or edition.archived:
-            fail('TARGET_MISMATCH', 'Open the active Readable edition to approve a draft.')
+        if edition.archived:
+            fail('TARGET_MISMATCH', 'Restore this edition to approve a draft.')
         acceptance = request.accept_draft
         if (
             not self._unaccepted_draft(db, head, draft)
@@ -1296,7 +1295,7 @@ class Editor:
         ):
             fail(
                 'DRAFT_CONFLICT',
-                'The Readable draft changed. Review the current draft before marking Ready.',
+                'The draft changed. Review the current draft before marking Ready.',
                 409,
             )
         linked = Draft.model_validate(draft)
@@ -1684,7 +1683,6 @@ class Editor:
             accept_on_ready = False
             if (
                 self.realignment
-                and edition.purpose == 'readable'
                 and not edition.archived
                 and not ready
                 and self._unaccepted_draft(db, head, draft)
@@ -1755,9 +1753,6 @@ class Editor:
                 "ready_at": ready_at[0] if ready_at else None,
                 "ready_draft": ready_draft,
                 "accept_on_ready": accept_on_ready,
-                "word_draft_available": bool(
-                    self.word_draft_target and (draft or head) and self.word_draft_target(db, edition)
-                ),
                 "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy)
                 if self.fix_status
                 else None,

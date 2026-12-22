@@ -14,8 +14,8 @@ INSTRUCTIONS = (
     "constructions before declaring a reading unresolved. If source_context reports nearby context only and "
     "a decision requires an omitted passage, identify the missing context in the finding. Check source "
     "meaning, unsupported additions, omissions, boundary-crossing readings, negation, qualifications, names, "
-    "mantras, ambiguity, transliteration, terminology, and edition purpose. Structural alignment supports "
-    "review but is not proof of fidelity.\n"
+    "mantras, ambiguity, transliteration and terminology. The translation may rephrase naturally. Structural "
+    "alignment supports review but is not proof of fidelity.\n"
     "Check every name against this rule. " + NAME_RULE + "\n"
     "Follow each policy's reference_dictionaries permissions. Organization glossary names the governing "
     "terminology; Reference dictionaries are separate author dictionaries.\n"
@@ -265,15 +265,12 @@ def compact_review_prompt(workspace, prompt):
         if is_batch
         else [(prompt['request']['request_id'], context)]
     )
-    policies, edition_purposes, passages = {}, {}, []
+    policies, passages = {}, []
     rendered, notes = [], {}
     with workspace.repo.connection() as db:
         for request_id, member in members:
             pair, segment = member['pair'], member['target_segment']
             version, passage = pair['text_version_id'], pair['segment_id']
-            edition = pair['translation_edition_id']
-            if edition not in edition_purposes:
-                edition_purposes[edition] = workspace.edition(db, edition).purpose
             policy = member['policy']
             policy_key = policy.get('policy_snapshot_ref') or digest(json_bytes(policy))
             policy_index, _, sources, targets = policies.setdefault(
@@ -288,7 +285,6 @@ def compact_review_prompt(workspace, prompt):
             row = {
                 'passage': passage,
                 'type': segment['type'],
-                'edition_purpose': edition_purposes[edition],
                 'policy': policy_index,
                 'source': segment['source_text'],
                 'target': pair['target_text'],

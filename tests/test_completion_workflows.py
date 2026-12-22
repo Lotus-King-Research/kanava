@@ -188,7 +188,7 @@ def test_archive_restore_is_versioned_and_preserves_history(project):
     assert s.management.edition_summary(eid)['accepted'] == 4
 
 
-def test_language_has_two_independent_editions_and_workspace_is_portable(project):
+def test_language_starts_with_one_translation_and_workspace_is_portable(project):
     s, p, pid, eid = project
     source = p['source_edition']
     result = s.management.language(
@@ -200,7 +200,7 @@ def test_language_has_two_independent_editions_and_workspace_is_portable(project
             expected_text_version_id=source['active_text_version_id'],
         ),
     )
-    assert {e['purpose'] for e in result['editions']} == {'close', 'readable'}
+    assert [(e['name'], e['target_language']) for e in result['editions']] == [('Translation', 'fr')]
     with pytest.raises(KanavaError):
         s.management.language(
             pid,

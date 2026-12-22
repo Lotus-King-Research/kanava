@@ -22,12 +22,6 @@ import {processingControls} from './processing_controls';
 import {pipelineControls, type PipelineSetting, wordMatchingControl} from './project_pipeline';
 import type {SourceDraftState} from './source_editor';
 import type {Edition, Project, ProjectDetail, SourceEdition} from './types';
-/** An edition's purpose, as the translator says it. */
-const purposes: Record<string, string> = {
-  readable: 'readable translation',
-  close: 'word-for-word translation',
-  custom: 'own purpose'
-};
 interface ManagedEdition extends Edition {
   archived: boolean;
   entity_version: number;
@@ -678,7 +672,6 @@ export class ProjectSettings {
       if (recovered) saver.changed(true);
       const meta = [
         edition.target_language,
-        purposes[edition.purpose] ?? edition.purpose,
         sourceName(edition.source_edition_id),
         edition.archived ? 'archived' : ''
       ]
@@ -749,7 +742,7 @@ export class ProjectSettings {
       el(
         'p',
         'muted',
-        'Add edition adds one more translation in a language the project has, with its own name and purpose. Add language starts a new target language with its standard editions. Both queue translation.'
+        'Add edition adds one more translation in a language the project has, under its own name. Add language starts a new target language with one translation. Both queue translation.'
       )
     );
   }
@@ -838,7 +831,7 @@ export class ProjectSettings {
       )
     };
   }
-  /** One more edition of a source, in a language of the translator's choosing, with its own name and purpose. */
+  /** One more edition of a source, in a language of the translator's choosing, under its own name. */
   addEdition() {
     const project = this.detail.project;
     if (project.archived) return;
@@ -846,17 +839,10 @@ export class ProjectSettings {
       modal = dialog('Add edition');
     const name = input('', 'Edition name'),
       language = input(current?.target_language ?? 'en');
-    const choices =
-      project.include_word_translation === false ? ['readable', 'custom'] : ['close', 'readable', 'custom'];
-    const purpose = select(
-      choices.map(value => ({value, label: purposes[value][0].toUpperCase() + purposes[value].slice(1)})),
-      'custom'
-    );
     name.autofocus = true;
     modal.append(
       field('Name', name),
       field('Language tag', language, 'For example en, fr, de or zh.'),
-      field('Editorial purpose', purpose),
       field('Source edition', control),
       el('p', 'muted', 'Adds one edition and queues its translation.'),
       dialogActions(
@@ -872,7 +858,6 @@ export class ProjectSettings {
             await api(`/projects/${project.project_id}/editions`, 'POST', {
               name: name.value,
               language: language.value,
-              purpose: purpose.value,
               source_edition_id: source.source_edition_id,
               text_version_id: version,
               parent_edition_id: null
@@ -885,23 +870,17 @@ export class ProjectSettings {
       )
     );
   }
-  /** A new target language: its standard editions, translated from the chosen source. */
+  /** A new target language: one translation, made from the chosen source. */
   addLanguage() {
     const project = this.detail.project;
     if (project.archived) return;
     const {sources, control} = this.sourceChoice(),
       modal = dialog('Add language'),
       language = input('', 'fr, de, zh…');
-    const editions =
-      project.include_word_translation === false ? 'a Readable edition' : 'Word and Readable editions';
     modal.append(
       field('Language tag', language),
       field('Source edition', control),
-      el(
-        'p',
-        'muted',
-        `Creates ${editions} in this language and queues their translation from the selected source.`
-      ),
+      el('p', 'muted', 'Creates a translation in this language and queues it from the selected source.'),
       dialogActions(
         button(
           'Add language',

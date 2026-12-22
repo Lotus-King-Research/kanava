@@ -71,14 +71,12 @@ test('raw paste imports exact Unicode and blank style stays blank', async ({page
   await page.getByLabel('Title', {exact: true}).fill('Exact Unicode import');
   const text = 'བོད་ e\u0301 😃\nཆོས།';
   await page.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill(text);
-  await expect(page.getByRole('checkbox', {name: 'Include Word translation'})).not.toBeChecked();
   const created = page.waitForResponse(
     r => r.url().endsWith('/api/projects') && r.request().method() === 'POST'
   );
   await page.getByRole('button', {name: 'Create project', exact: true}).click();
-  expect((await (await created).json()).editions.map((e: {purpose: string}) => e.purpose)).toEqual([
-    'readable'
-  ]);
+  // A project starts with one translation.
+  expect((await (await created).json()).editions.map((e: {name: string}) => e.name)).toEqual(['Translation']);
   await expect(page.locator('.source-preview .tibetan')).toHaveText(text);
   await menuCommand(page, 'Guidelines');
   const style = page.getByRole('textbox', {name: 'Style and voice', exact: true});
@@ -120,7 +118,6 @@ test('processing mode is selectable at import and editable in project settings',
   await page.goto('/');
   const modal = await newProject(page);
   const mode = modal.getByLabel('Processing mode', {exact: true});
-  await modal.getByRole('checkbox', {name: 'Include Word translation'}).check();
   await expect(mode).toHaveValue('group');
   await expect(mode.locator('option')).toHaveText(['By translation group', 'Whole text']);
   await expect(modal.getByRole('slider', {name: 'Batch size', exact: true})).toHaveCount(0);
@@ -131,7 +128,7 @@ test('processing mode is selectable at import and editable in project settings',
   );
   await modal.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project, editions} = await (await created).json();
-  expect(editions.map((e: {purpose: string}) => e.purpose)).toEqual(['close', 'readable']);
+  expect(editions.map((e: {name: string}) => e.name)).toEqual(['Translation']);
   expect(project.processing).toEqual({mode: 'group'});
   await expect(modal).toBeHidden();
   await expect(page.locator('.bar-title-text')).toHaveText('Processing settings fixture');

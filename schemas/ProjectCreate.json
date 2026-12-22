@@ -147,13 +147,8 @@
       "title": "Preserve Source Lines",
       "type": "boolean"
     },
-    "include_word_translation": {
-      "default": false,
-      "title": "Include Word Translation",
-      "type": "boolean"
-    },
     "word_matching": {
-      "description": "Defaults to on with a Word translation and off for Readable alone.",
+      "default": false,
       "title": "Word Matching",
       "type": "boolean"
     },

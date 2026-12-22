@@ -92,7 +92,7 @@ def test_saved_connection_runs_native_editorial_writes(hosted, saved_agent):
             'X-Kanava-Client': 'browser',
             'X-Operation-Id': 'import-editorial',
         },
-        json={'text': 'བོད་ ཡིག།', 'include_word_translation': False},
+        json={'text': 'བོད་ ཡིག།'},
     )
     assert created.status_code == 200, created.text
     project = created.json()

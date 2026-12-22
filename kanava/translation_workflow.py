@@ -370,7 +370,6 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     'translation_edition_id': eid,
                     'name': edition.name,
                     'target_language': edition.target_language,
-                    'purpose': edition.purpose,
                     'policy_snapshot_ref': current_policy_ref,
                     **counts,
                     'review_outcomes': dict(outcomes),
@@ -483,8 +482,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
         if project.final_edit_cycle:
             for edition in editions:
                 if (
-                    edition.purpose == 'readable'
-                    and edition.target_language.lower().split('-')[0] == 'en'
+                    edition.target_language.lower().split('-')[0] == 'en'
                     and edition.translation_edition_id not in final_edit_editions
                 ):
                     block(

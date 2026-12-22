@@ -537,15 +537,15 @@ test.describe('Stage 4 · completeness', () => {
         ])
         .sort()
     ).toEqual([
-      ['Readable translation', 1, 9],
-      ['Word translation', 1, 9]
+      ['Translation B', 1, 9],
+      ['Translation', 1, 9]
     ]);
     await page.goto('/');
     // The Library's strip says how much waits; its list names each text and edition.
     const band = page.getByRole('region', {name: 'Waiting for you', exact: true});
     await band.getByRole('button', {name: /^Waiting for you: \d+ translations? in \d+ projects?/}).click();
     const text = band.getByRole('button', {
-      name: `${p.project.title}, Readable: 1 passage waits for you`,
+      name: `${p.project.title}, Translation: 1 passage waits for you`,
       exact: true
     });
     await expect(text).toBeVisible();
@@ -571,7 +571,7 @@ test.describe('Stage 4 · completeness', () => {
     });
     const region = await place(page, 'Processing'),
       line = region.locator('.run-line').first();
-    await expect(line.locator('.run-edition')).toHaveText('Word translation · Readable translation');
+    await expect(line.locator('.run-edition')).toHaveText('Translation B · Translation');
     await expect(line.locator('.run-duration')).toHaveText('12 min');
     // One passage is untranslated, so the place's main action has work to do.
     await expect(

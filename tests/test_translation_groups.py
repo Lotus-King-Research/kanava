@@ -79,9 +79,7 @@ def test_projects_and_runs_saved_before_groups_still_open_and_work_by_group(tmp_
     groups must load exactly as saved; the work it starts runs by the current mode."""
     app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
     services = app.state.services
-    created = services.projects.create(
-        ProjectCreate(title='Saved before groups', text='བོད་ ཡིག།', include_word_translation=False), 'former'
-    )
+    created = services.projects.create(ProjectCreate(title='Saved before groups', text='བོད་ ཡིག།'), 'former')
     project_id = created['project']['project_id']
     worker = Pipeline(services, FixtureCli(services))
     while worker.run_next():
@@ -182,7 +180,6 @@ def test_translation_and_review_send_one_group_per_turn(tmp_path, mode):
             title='Groups',
             text='\n\n'.join(['བོད་ ཡིག།'] * 5),
             processing={'mode': mode},
-            include_word_translation=False,
         ),
         'groups',
     )

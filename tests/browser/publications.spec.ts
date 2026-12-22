@@ -124,8 +124,8 @@ test('all five HTML, DOCX and PDF layouts render from frozen text with offline T
   const detail = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
   const source = detail.source_editions.find((s: {is_original: boolean}) => s.is_original);
   const edition = detail.editions.find(
-    (e: {source_edition_id: string; purpose: string}) =>
-      e.source_edition_id === source.source_edition_id && e.purpose === 'close'
+    (e: {source_edition_id: string; name: string}) =>
+      e.source_edition_id === source.source_edition_id && e.name === 'Translation B'
   );
   for (let segment = 1; segment <= 4; segment++) {
     const response = await page.request.post(

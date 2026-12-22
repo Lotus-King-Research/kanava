@@ -248,7 +248,6 @@ class FinalEdits:
             not project.final_edit_cycle
             or project.archived
             or edition.archived
-            or edition.purpose != 'readable'
             or edition.target_language.lower().split('-')[0] != 'en'
             or edition.source_edition_id != project.selected_source_edition_id
         ):
@@ -387,7 +386,7 @@ class FinalEdits:
                 "                AND NOT EXISTS (SELECT 1 FROM settings h WHERE h.scope=p.id AND h.key=?\n"
                 "                    AND json_extract(h.data,'$.cycle')=json_extract(p.data,"
                 "'$.final_edit_cycle'))\n"
-                "                AND json_extract(e.data,'$.purpose')='readable' AND NOT EXISTS (\n"
+                "                AND NOT EXISTS (\n"
                 "                    SELECT 1 FROM jobs j LEFT JOIN entities run ON run.id=j.run_id\n"
                 "                    WHERE j.project_id=p.id AND j.kind='final_edit'\n"
                 "                    AND json_extract(j.payload,'$.cycle')=json_extract(p.data,"

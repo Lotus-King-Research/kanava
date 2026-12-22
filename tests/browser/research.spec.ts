@@ -9,8 +9,8 @@ async function openOriginal(page: Page) {
   const detail = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
   const original = detail.source_editions.find((s: {is_original: boolean}) => s.is_original);
   const edition = detail.editions.find(
-    (e: {source_edition_id: string; purpose: string}) =>
-      e.source_edition_id === original.source_edition_id && e.purpose === 'close'
+    (e: {source_edition_id: string; name: string}) =>
+      e.source_edition_id === original.source_edition_id && e.name === 'Translation B'
   );
   await page
     .getByRole('combobox', {name: 'Translation edition'})

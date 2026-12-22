@@ -299,7 +299,7 @@ test('undoing accepted alignment retains its immutable revision and clears Ready
   await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
   const undone = await (await page.request.get(`/api/editions/${edition}/segments/3`)).json();
   expect(undone.head).toEqual(accepted.head);
-  // Readable alone saves the unlinked draft as valid, with no links.
+  // With word matching off, the unlinked draft is saved as valid, with no links.
   expect(undone.draft.alignment).toEqual([]);
   expect(undone.draft.alignment_valid).toBe(true);
   expect(undone.ready).toBe(false);

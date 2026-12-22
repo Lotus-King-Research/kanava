@@ -164,7 +164,7 @@ export function carriedNodes(carried: CarriedRecord) {
       : `the working draft in ${origin.edition_name}`;
   const nodes: Node[] = [
     prose(
-      `From ${from}, passage ${origin.segment_id} of the earlier source. The correction left the Tibetan, its neighbouring passages, the glossary and guidelines, the language and the edition’s purpose unchanged.`
+      `From ${from}, passage ${origin.segment_id} of the earlier source. The correction left the Tibetan, its neighbouring passages, the glossary and guidelines, the language and the edition’s name unchanged.`
     )
   ];
   if (carried.policy_current === false)

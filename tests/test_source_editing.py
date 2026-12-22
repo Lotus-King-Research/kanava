@@ -191,7 +191,7 @@ def test_translate_merge_keeps_source_bytes_and_working_wording(tmp_path):
         ProjectCreate(text=text, word_matching=False, auto_process=False), 'import'
     )
     version_id = original['source_edition']['active_text_version_id']
-    parent = next(edition for edition in original['editions'] if edition['purpose'] == 'readable')
+    (parent,) = original['editions']
     parent_path = f"/api/editions/{parent['translation_edition_id']}/segments"
     with services.workspace.repo.transaction() as db:
         provenance = services.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'fixture'})
@@ -345,7 +345,7 @@ def test_derived_branch_advances_without_rebinding_historical_translations(edits
 
 def test_derivation_after_finish_queues_only_the_current_target(tmp_path):
     s = Services(tmp_path)
-    original = s.projects.create(ProjectCreate(text='བོད།', include_word_translation=False), 'import')
+    original = s.projects.create(ProjectCreate(text='བོད།'), 'import')
     branch = s.projects.derive_source(
         original['source_edition']['source_edition_id'],
         'བོད་ ཡིག།',

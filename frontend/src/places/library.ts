@@ -132,22 +132,13 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
   const processing = processingControls(),
     pipeline = pipelineDefaults(),
     controls = pipelineControls(pipeline);
-  const includeWord = el('input');
-  includeWord.type = 'checkbox';
   // Word matching as Settings has it (cohesion C22): its own switch, after the pipeline's.
-  let choseMatching = false;
   const wordMatching = wordMatchingControl(
-    includeWord.checked,
-    enabled => {
-      choseMatching = true;
-      return enabled;
-    },
+    false,
+    enabled => enabled,
     false,
     wordMatchingHint + ' You can change this later in Settings.'
   );
-  includeWord.onchange = () => {
-    if (!choseMatching) wordMatching.setDefault(includeWord.checked);
-  };
   const create = button(
     'Create project',
     async () => {
@@ -167,7 +158,6 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
           url: mode.value === 'url' ? url.value : null,
           preserve_source_lines: mode.value === 'paste' && keepLines.checked,
           target_language: 'en',
-          include_word_translation: includeWord.checked,
           word_matching: wordMatching.enabled,
           processing: processing.value(),
           ...stages,
@@ -191,7 +181,6 @@ export async function newProject(this: Workbench, way: NewWay = 'text') {
     text,
     url,
     lineBreaks,
-    field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
     processing.container,
     controls.section,
     wordMatching.section,

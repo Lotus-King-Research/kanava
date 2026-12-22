@@ -89,7 +89,8 @@ import {inspectorTabs, WorkbenchInspector, type InspectorTab, type WordsFocus} f
 import {isSettingsSection, projectParts, type SettingsSection} from './settings_sections';
 import type {NewWay} from './places/library';
 
-/** An edition in the bar: the two default editions need only their first word beside the title, Readable · en and Word · en. */
+/** An edition in the bar. The two former default editions keep only their first word beside the title: Readable · en
+ * and Word · en. */
 const editionLabel = (edition: Edition) =>
   `${/^(readable|word) translation$/i.test(edition.name) ? edition.name.split(' ')[0] : edition.name} · ${edition.target_language}`;
 /** The modes in the bar: Translate and Read show the text; Publish has a view of its own over it. */
@@ -2815,8 +2816,7 @@ export class Workbench {
           e.text_version_id ===
             project.source_editions.find(
               s => s.source_edition_id === project.project.selected_source_edition_id
-            )?.active_text_version_id &&
-          e.purpose === 'readable'
+            )?.active_text_version_id
       ) ??
       project.editions.find(e => !e.archived) ??
       null;

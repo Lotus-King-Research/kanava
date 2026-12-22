@@ -74,7 +74,7 @@ test('policy editing recovers across panel switches and reload, with terms, refe
   expect(copy.guidelines.style).toBe('Use plain, precise English.');
   await page.getByRole('button', {name: 'Used by', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'Collection usage', exact: true})).toContainText(
-    'Readable translation'
+    'Translation'
   );
 });
 

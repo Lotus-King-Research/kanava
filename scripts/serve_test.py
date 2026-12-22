@@ -16,6 +16,7 @@ from kanava.contracts import (
     TranslationResponse,
 )
 from kanava.storage import identity, now
+from scripts.fixture_editions import two_translations
 
 
 def translate(
@@ -247,15 +248,16 @@ def seed(
 ):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
-    project = services.projects.create(
-        ProjectCreate(
-            title=title,
-            author="Browser acceptance fixture",
-            text='\n\n'.join([source] * 4),
-            include_word_translation=True,
-        ),
-        operation_id,
-    )
+    with two_translations():
+        project = services.projects.create(
+            ProjectCreate(
+                title=title,
+                author="Browser acceptance fixture",
+                text='\n\n'.join([source] * 4),
+                word_matching=True,
+            ),
+            operation_id,
+        )
     version_id = project["source_edition"]["active_text_version_id"]
     with r.transaction() as db:
         provenance = r.artifact(db, {"schema_version": 1, "actor": "browser-test fixture"})
@@ -369,15 +371,16 @@ def rhythm(services):
 
     r = services.workspace.repo
     operation_id = identity('rhythm-fixture_')
-    project = services.projects.create(
-        ProjectCreate(
-            title=identity('Rhythm fixture '),
-            author='Synthetic pair-row rhythm fixture',
-            text='\n\n'.join(bo for bo, *_ in RHYTHM),
-            include_word_translation=True,
-        ),
-        operation_id,
-    )
+    with two_translations():
+        project = services.projects.create(
+            ProjectCreate(
+                title=identity('Rhythm fixture '),
+                author='Synthetic pair-row rhythm fixture',
+                text='\n\n'.join(bo for bo, *_ in RHYTHM),
+                word_matching=True,
+            ),
+            operation_id,
+        )
     version_id = project["source_edition"]["active_text_version_id"]
     with r.transaction() as db:
         provenance = r.artifact(
@@ -611,12 +614,13 @@ if __name__ == '__main__':
         def create_source_fixture():
             s = app.state.services
             source = ['བོད་ ཡིག།', 'ཆོས་ཀྱི་དབྱིངས།']
-            p = s.projects.create(
-                ProjectCreate(
-                    title=identity('Source fixture '), text='\n\n'.join(source), include_word_translation=True
-                ),
-                identity('source-fixture_'),
-            )
+            with two_translations():
+                p = s.projects.create(
+                    ProjectCreate(
+                        title=identity('Source fixture '), text='\n\n'.join(source), word_matching=True
+                    ),
+                    identity('source-fixture_'),
+                )
             with s.workspace.repo.transaction() as db:
                 ref = s.workspace.repo.artifact(
                     db, {'schema_version': 1, 'actor': 'source browser fixture; no model output'}
@@ -651,14 +655,15 @@ if __name__ == '__main__':
                 ('ཡེ་ ཤེས།', ['ཡེ་', 'ཤེས', '།'], 'Primordial wisdom.'),
             ]
             operation_id = identity('carry-fixture_')
-            p = s.projects.create(
-                ProjectCreate(
-                    title=identity('Carry fixture '),
-                    text='\n\n'.join(bo for bo, _, _ in lines),
-                    include_word_translation=True,
-                ),
-                operation_id,
-            )
+            with two_translations():
+                p = s.projects.create(
+                    ProjectCreate(
+                        title=identity('Carry fixture '),
+                        text='\n\n'.join(bo for bo, _, _ in lines),
+                        word_matching=True,
+                    ),
+                    operation_id,
+                )
             version_id = p['source_edition']['active_text_version_id']
             with s.workspace.repo.transaction() as db:
                 provenance = s.workspace.repo.artifact(

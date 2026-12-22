@@ -145,16 +145,12 @@ def test_prepare_and_export_run_without_model(native_cli, capsys, tmp_path, monk
     assert output.read_text() == "existing"
 
 
-@pytest.mark.parametrize('include_word', [False, True])
-def test_translate_installs_exact_policy_before_processing_and_retry_does_not_restart(
-    native_cli, capsys, include_word
-):
+def test_translate_installs_exact_policy_before_processing_and_retry_does_not_restart(native_cli, capsys):
     services, path = native_cli
-    args = translate(path)
-    assert agent_cli.main([*args, '--word-translation'] if include_word else args) == 0
+    assert agent_cli.main(translate(path)) == 0
     first = json.loads(capsys.readouterr().out)
     assert first["job_state"] == "queued"
-    assert len(first["edition_ids"]) == 1 + include_word
+    assert len(first["edition_ids"]) == 1
     assert (
         json.loads(services.pipeline.detail(first["job_id"])["job"]["payload"])["max_parallel_segments"] == 4
     )
