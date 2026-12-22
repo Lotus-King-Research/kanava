@@ -94,7 +94,7 @@ def prove(input_path, destination):
         for pair, row in zip(checked["pairs"], rows["rows"], strict=True):
             assert row["segment"]["source_text"].encode() == pair["source"].encode()
             assert row["draft"]["text"].encode() == pair["target"]["text"].encode()
-            assert row["head"] is None and not row["draft"]["alignment_valid"]
+            assert row["head"] is None and not row["draft"]["alignment"]
         baseline = rows["rows"][0]["draft"]
         draft_path = f"/api/editions/{eid}/segments/1/draft"
         guards = {"client_id": "local-proof", "expected_parent_revision": 0, "origin": "agent"}

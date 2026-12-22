@@ -40,7 +40,6 @@ from .integrity import (
     json_bytes,
     strict_text,
     target_tokens,
-    validate_alignment,
     validate_tokens,
 )
 from .passages import AI_REVIEW, policy_change
@@ -84,7 +83,6 @@ TERM_FIELDS = (
 class Editor:
     def __init__(self, workspace: Workspace, policies: Policies, translations: Translations):
         self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
-        self.on_saved = None
         self.ensure_words = (
             None  # (db, version_id, segment_id) -> the source word grouping, made locally if missing.
         )
@@ -93,7 +91,6 @@ class Editor:
         self.on_reviewed = None
         self.fix_status = None
         self.memory_status = None
-        self.realignment = None
         self.settle_notes = (
             None  # (db, project_id, point_id, state, note_ids=None) -> the notes about a point it settled.
         )
@@ -112,7 +109,7 @@ class Editor:
     def save_in(self, db, edition_id: str, segment_id: int, request: DraftSave) -> Draft:
         """Validate and save a draft within the caller's transaction."""
         edition = self.w.edition(db, edition_id)
-        segment = self.w.segment(db, edition.text_version_id, segment_id)
+        self.w.segment(db, edition.text_version_id, segment_id)  # The passage must exist.
         current, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
         sequence, revision = current["sequence"] if current else 0, head["revision"] if head else 0
         if (sequence, revision) != (request.expected_sequence, request.expected_parent_revision):
@@ -133,32 +130,6 @@ class Editor:
         if snapshot_id is None:
             snapshot = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
             snapshot_id = snapshot.token_snapshot_id if snapshot else None
-        diagnostics, valid, alignment = [], False, request.alignment
-        if snapshot_id and request.alignment is not None:
-            source = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, "source")
-            validate_tokens(
-                segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref)
-            )
-            tokens = target_tokens(text, edition.target_language, self.w.character(db))
-            try:
-                diagnostics = validate_alignment(
-                    source.tokens, tokens, request.alignment, self.w.phonetic_profiles
-                )
-                valid = True
-            except KanavaError as exc:
-                diagnostics = exc.diagnostics or [
-                    Diagnostic(code=exc.code, path="alignment", message=str(exc))
-                ]
-        else:
-            diagnostics = [
-                Diagnostic(
-                    code="ALIGNMENT_INCOMPLETE",
-                    path="alignment",
-                    message="Text is saved; alignment needs review.",
-                )
-            ]
-        if not valid and not self.w.word_matching(db, edition.project_id):
-            alignment, valid, diagnostics = alignment or [], True, []
         actor = editor_actor()
         origin = "agent" if actor == "agent" and request.origin == "human" else request.origin
         if origin not in {"human", "agent"} and request.provenance_ref is None:
@@ -198,9 +169,9 @@ class Editor:
             text=text,
             text_sha256=digest(text),
             source_token_snapshot_id=snapshot_id,
-            alignment=alignment,
-            alignment_valid=valid,
-            diagnostics=diagnostics,
+            alignment=[],
+            alignment_valid=True,
+            diagnostics=[],
             marks=request.marks,
             origin=origin,
             provenance_ref=provenance_ref,
@@ -210,7 +181,6 @@ class Editor:
         changed = (
             not head
             or text != head["target_text"]
-            or alignment != self._head_alignment(head)
             or snapshot_id != head["source_token_snapshot_id"]
             or [m.model_dump() for m in request.marks] != self.retained_marks(db, head)
         )
@@ -235,15 +205,7 @@ class Editor:
                 "action": request.action,
             },
         )
-        if self.on_saved:
-            self.on_saved(db, edition, draft, current, head)
         return draft
-
-    @staticmethod
-    def _head_alignment(head):
-        from .contracts import AlignmentGroup
-
-        return [AlignmentGroup.model_validate(g) for g in head["alignment"]]
 
     def write_draft_in(self, db, draft: Draft):
         """Persist a prepared draft in the caller's transaction."""
@@ -409,7 +371,6 @@ class Editor:
                     expected_parent_revision=revision,
                     text=text,
                     source_token_snapshot_id=snapshot.token_snapshot_id,
-                    alignment=None,
                     marks=marks,
                     origin='human',
                     provenance_ref=provenance,
@@ -470,7 +431,7 @@ class Editor:
             ):
                 fail(
                     'TOKEN_SNAPSHOT_CONFLICT',
-                    'The preferred word grouping changed. Reopen Alignment to compare it again.',
+                    'The preferred word grouping changed. Open Words to compare it again.',
                     409,
                 )
             if snapshot_id == preferred.token_snapshot_id:
@@ -505,7 +466,6 @@ class Editor:
                     text=draft['text'] if draft else head['target_text'] if head else '',
                     marks=draft['marks'] if draft else self.retained_marks(db, head),
                     source_token_snapshot_id=preferred.token_snapshot_id,
-                    alignment=None,
                     origin='human',
                     provenance_ref=provenance,
                 ),
@@ -537,7 +497,6 @@ class Editor:
         *,
         translation_issues: list[TranslationIssue] | None = None,
         queue_review: bool = True,
-        linked_draft: Draft | None = None,
     ) -> PairRevision:
         """Validate and commit the draft within the caller's transaction."""
         edition = self.w.edition(db, edition_id)
@@ -548,14 +507,15 @@ class Editor:
             request.expected_parent_revision,
         ):
             fail("DRAFT_CONFLICT", "The draft or accepted revision changed before this save completed.", 409)
-        draft = linked_draft or Draft.model_validate(draft_data)
-        word_matching = self.w.word_matching(db, edition.project_id)
-        if not word_matching and not draft.source_token_snapshot_id and self.ensure_words:
+        draft = Draft.model_validate(draft_data)
+        if not draft.source_token_snapshot_id and self.ensure_words:
             draft.source_token_snapshot_id = self.ensure_words(
                 db, edition.text_version_id, segment_id
             ).token_snapshot_id
-        if not draft.source_token_snapshot_id or draft.alignment is None and word_matching:
-            fail("ALIGNMENT_INCOMPLETE", "Draft saved. Complete alignment before accepting the revision.")
+        if not draft.source_token_snapshot_id:
+            fail("TOKEN_SNAPSHOT_INVALID", "Draft saved. This passage's Tibetan words are not ready yet.")
+        # A draft saved while each word was linked may still carry links; an accepted revision carries none.
+        draft.alignment, draft.alignment_valid, draft.diagnostics = [], True, []
         source = self.w.load_snapshot(
             db, draft.source_token_snapshot_id, edition.text_version_id, segment_id, "source"
         )
@@ -563,23 +523,8 @@ class Editor:
             segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref)
         )
         tokens = target_tokens(draft.text, edition.target_language, self.w.character(db))
-        if word_matching:
-            notices = validate_alignment(source.tokens, tokens, draft.alignment, self.w.phonetic_profiles)
-            if linked_draft:
-                draft.diagnostics = notices
-        else:
-            # Word matching is off for this project: links that validate are kept, and none are required.
-            try:
-                notices = validate_alignment(
-                    source.tokens, tokens, draft.alignment or [], self.w.phonetic_profiles
-                )
-            except KanavaError:
-                draft.alignment, notices = [], []
-            draft.alignment, draft.alignment_valid, draft.diagnostics = draft.alignment or [], True, []
         _, manifest_ref = self.w.manifest(db, edition.text_version_id)
         candidate = {"schema_version": 1, "draft": draft.model_dump(), "operation": request.model_dump()}
-        if not word_matching:
-            candidate["word_matching"] = "off"
         if translation_issues is not None:
             source_ids = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
             if any(not set(issue.source_token_ids) <= source_ids for issue in translation_issues):
@@ -663,7 +608,7 @@ class Editor:
                 policy_ref,
             ],
             result="pass",
-            diagnostics=notices,
+            diagnostics=[],
             created_at=now(),
         )
         self.r.record(db, validation.validation_record_id, "validation", validation)
@@ -693,7 +638,7 @@ class Editor:
             source_token_snapshot_id=source.token_snapshot_id,
             target_token_snapshot_id=target.token_snapshot_id,
             target_text=draft.text,
-            alignment=draft.alignment,
+            alignment=[],
             translation_issues=issues,
             policy_snapshot_ref=policy_ref,
             validation_record_id=validation.validation_record_id,
@@ -922,9 +867,7 @@ class Editor:
                     "after": new_text,
                 },
             )
-            # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
             full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
-            alignment = first.proposed_alignment if full else None
             marks = [
                 Mark.model_validate(m)
                 for m in (current["marks"] if current else self.retained_marks(db, head))
@@ -957,7 +900,6 @@ class Editor:
                     expected_parent_revision=revision,
                     text=new_text,
                     source_token_snapshot_id=first.source_token_snapshot_id,
-                    alignment=alignment,
                     marks=adjusted,
                     origin="accepted_suggestion",
                     provenance_ref=provenance,
@@ -1029,7 +971,7 @@ class Editor:
                 )
             before = current["text"] if current else head["target_text"]
             if request.option_id is None:
-                chosen, text, alignment = None, head["target_text"], self._head_alignment(head)
+                chosen, text = None, head["target_text"]
                 marks = [Mark.model_validate(m) for m in self.retained_marks(db, head)]
             else:
                 chosen = next(
@@ -1037,7 +979,7 @@ class Editor:
                 )
                 if chosen is None:
                     fail("OPTION_UNAVAILABLE", "This wording is no longer offered for the passage.", 409)
-                text, alignment = chosen["text"], None
+                text = chosen["text"]
                 marks = self.carry_marks(
                     db,
                     edition_id,
@@ -1070,7 +1012,6 @@ class Editor:
                     expected_sequence=request.expected_sequence,
                     expected_parent_revision=request.expected_parent_revision,
                     text=text,
-                    alignment=alignment,
                     source_token_snapshot_id=head["source_token_snapshot_id"],
                     marks=marks,
                     origin="accepted_suggestion" if chosen else "human",
@@ -1276,9 +1217,7 @@ class Editor:
             and (
                 not head
                 or draft["text"] != head["target_text"]
-                or draft["alignment"] != head["alignment"]
                 or draft["source_token_snapshot_id"] != head["source_token_snapshot_id"]
-                or not draft["alignment_valid"]
                 or draft["marks"] != self.retained_marks(db, head)
             )
         )
@@ -1298,16 +1237,6 @@ class Editor:
                 'The draft changed. Review the current draft before marking Ready.',
                 409,
             )
-        linked = Draft.model_validate(draft)
-        uncertainties = []
-        if acceptance.alignment_request_id:
-            uncertainties = self.realignment.accept_for_ready(
-                db, linked, acceptance.alignment_request_id, operation_id
-            )
-        if self.w.word_matching(db, edition.project_id) and not (
-            linked.alignment_valid and linked.alignment and linked.source_token_snapshot_id
-        ):
-            fail('ALIGNMENT_INCOMPLETE', 'Wait for word links for this draft before marking Ready.')
         pair = self.commit_in(
             db,
             edition.translation_edition_id,
@@ -1318,9 +1247,8 @@ class Editor:
                 expected_parent_revision=request.revision,
                 reason='Accepted when marked Ready',
             ),
-            linked_draft=linked,
         )
-        return pair.model_dump(), uncertainties
+        return pair.model_dump()
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
         # Ready is an explicit human review contract, including direct service callers.
@@ -1333,19 +1261,17 @@ class Editor:
                 return previous
             edition = self.w.edition(db, edition_id)
             head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
-            uncertainties = []
             if request.accept_draft:
-                head, uncertainties = self._accept_ready_draft(
-                    db, edition, segment_id, head, draft, request, operation_id
-                )
+                head = self._accept_ready_draft(db, edition, segment_id, head, draft, request, operation_id)
             elif head is None or head["revision"] != request.revision:
                 fail(
                     "REVISION_CONFLICT", "Ready must refer to the current accepted translation revision.", 409
                 )
             elif self._unaccepted_draft(db, head, draft):
+                # The code is the one windows opened before word links were removed already know.
                 fail(
                     "ALIGNMENT_INCOMPLETE",
-                    "The unaccepted draft must be resolved before marking this passage Ready.",
+                    "Accept or discard the draft before marking this passage Ready.",
                 )
             source = self.w.segment(db, edition.text_version_id, segment_id).source_text
             status = self.p.status(db, edition, source, head["policy_snapshot_ref"])
@@ -1361,15 +1287,12 @@ class Editor:
                 or status["conflicts"]
                 or any(r["outcome"] != "pass" or r["findings"] for r in latest.values())
             )
-            validation = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation")
-            findings |= bool(validation.diagnostics)
             terminology = self.p.checks(self.p.effective(db, edition), source, head["target_text"])
-            findings |= bool(terminology or uncertainties)
+            findings |= bool(terminology)
             if request.ready and findings and not request.acknowledge_findings:
                 if request.accept_draft:
-                    diagnostics = list(validation.diagnostics)
+                    diagnostics = []
                     for code, path, messages in (
-                        ('ALIGNMENT_UNCERTAIN', 'alignment', uncertainties),
                         ('TRANSLATION_ISSUE', 'translation', [issue['note'] for issue in issues]),
                         (
                             'POLICY_REVIEW',
@@ -1495,20 +1418,29 @@ class Editor:
             status if status is not None else self.p.status(db, edition, source, head["policy_snapshot_ref"])
         )
         policy = policy if policy is not None else self.p.effective(db, edition)
-        validation = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation")
-        tokens = [
-            t.model_dump()
-            for t in target_tokens(head["target_text"], edition.target_language, self.w.character(db))
-        ]
-        found = passage_points.voices(
-            head,
-            reviews,
-            [d.model_dump() for d in validation.diagnostics],
-            self.p.checks(policy, source, head["target_text"], forms=True),
-            status["conflicts"],
-            proposals,
-            target_tokens=tokens,
-        )
+        checks = self.p.checks(policy, source, head["target_text"], forms=True)
+        found = passage_points.voices(head, reviews, checks, status["conflicts"], proposals)
+
+        def linked():
+            # A revision accepted while every word was linked carries notes on its links, which were points
+            # then. They are read only to keep the answers recorded on a point one of them shared.
+            notes = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics
+            if not notes:
+                return None
+            tokens = [
+                t.model_dump()
+                for t in target_tokens(head["target_text"], edition.target_language, self.w.character(db))
+            ]
+            return passage_points.voices(
+                head,
+                reviews,
+                checks,
+                status["conflicts"],
+                proposals,
+                link_notes=[d.model_dump() for d in notes],
+                target_tokens=tokens,
+            )
+
         return passage_points.points(
             self.r,
             db,
@@ -1516,6 +1448,7 @@ class Editor:
             segment_id,
             self.r.reference(db, head["pair_revision_id"]),
             found,
+            linked,
         )
 
     def _basis(self, db, head):
@@ -1679,21 +1612,13 @@ class Editor:
                 else None
             )
             current_policy = self.p.effective(db, edition)
-            ready_draft = None
-            accept_on_ready = False
-            if (
-                self.realignment
-                and not edition.archived
+            # Mark Ready accepts an edited draft as it stands.
+            accept_on_ready = bool(
+                not edition.archived
                 and not ready
                 and self._unaccepted_draft(db, head, draft)
                 and draft['text'].strip()
-            ):
-                if not self.w.word_matching(db, edition.project_id):
-                    accept_on_ready = True
-                elif draft['alignment_valid'] and draft['alignment'] and draft['source_token_snapshot_id']:
-                    ready_draft = {'status': 'ready', 'alignment_request_id': None}
-                else:
-                    ready_draft = self.realignment.ready_option(db, edition, segment_id, current_policy)
+            )
             proposals = []
             for p in db.execute(
                 (
@@ -1751,7 +1676,6 @@ class Editor:
                 "ready": ready and not ready_outdated,
                 "needs_policy_review": ready_outdated,
                 "ready_at": ready_at[0] if ready_at else None,
-                "ready_draft": ready_draft,
                 "accept_on_ready": accept_on_ready,
                 "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy)
                 if self.fix_status
@@ -1782,14 +1706,9 @@ class Editor:
                     policy=current_policy,
                     proposals=proposals,
                 ),
-                "validation_findings": [
-                    d.model_dump()
-                    for d in self.r.load(
-                        db, head["validation_record_id"], ValidationRecord, "validation"
-                    ).diagnostics
-                ]
-                if head
-                else [],
+                # A window opened before word links were removed still reads these two.
+                "ready_draft": None,
+                "validation_findings": [],
                 "marks": draft["marks"] if draft else self.retained_marks(db, head),
                 "terminology_findings": self.p.checks(current_policy, segment.source_text, target_text),
                 # Glossary terms that occur in this passage, for the inspector's Words tab.
@@ -1910,7 +1829,6 @@ class Editor:
         restored = request.model_copy(
             update={
                 "text": head["target_text"],
-                "alignment": self._head_alignment(head),
                 "source_token_snapshot_id": head["source_token_snapshot_id"],
                 "marks": [Mark.model_validate(m) for m in marks],
                 "origin": "human",

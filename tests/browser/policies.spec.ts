@@ -12,7 +12,7 @@ import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-management-fixture'};
 async function open(page: Page) {
-  const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();

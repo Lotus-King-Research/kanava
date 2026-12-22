@@ -63,7 +63,7 @@ class Memory:
         ).fetchall():
             value = self.r.document(db, row['artifact_ref'])
             if row['kind'] == 'proposal' and value.get('proposed_alignment') is None:
-                continue  # Partial suggestions and invalid raw responses are not translations.
+                continue  # A partial suggestion is not a translation (Proposal.proposed_alignment).
             text = value.get('text', value.get('target_text', value.get('new_text', '')))
             if not text.strip():
                 continue
@@ -563,7 +563,6 @@ class Memory:
                     expected_sequence=request.expected_sequence,
                     expected_parent_revision=request.expected_parent_revision,
                     text=entry['target_text'],
-                    alignment=None,
                     source_token_snapshot_id=None,
                     marks=[],
                     origin='memory_reuse',

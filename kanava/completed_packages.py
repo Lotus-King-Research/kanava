@@ -11,7 +11,6 @@ from .completed_validation import validate
 from .contracts import (
     AnnotationInput,
     AnnotationSave,
-    Diagnostic,
     Draft,
     EditionCreate,
     Guidelines,
@@ -164,7 +163,6 @@ class CompletedPackages:
                         "actor": "completed-package-import",
                         "author": "not asserted",
                         "external_review": "delivered evidence only",
-                        "alignment": "not supplied",
                         "input_refs": refs,
                         "manifest": m.model_dump(),
                     },
@@ -214,9 +212,7 @@ class CompletedPackages:
                     title=m.title,
                     original_import_id=original.import_id,
                     selected_source_edition_id=source_id,
-                    description=(
-                        "Imported reviewed working text; fine alignment and native review not performed."
-                    ),
+                    description="Imported reviewed working text; native review not performed.",
                     created_at=now(),
                     updated_at=now(),
                 )
@@ -294,7 +290,6 @@ class CompletedPackages:
                         "schema_version": 1,
                         "profile_id": "completed-pair-boundaries-1",
                         "authority": "imported explicit pair plan",
-                        "fine_alignment": "absent",
                     },
                 )
                 self.w.freeze(
@@ -339,15 +334,9 @@ class CompletedPackages:
                         text=target["text"],
                         text_sha256=digest(target["text"]),
                         source_token_snapshot_id=None,
-                        alignment=None,
-                        alignment_valid=False,
-                        diagnostics=[
-                            Diagnostic(
-                                code="ALIGNMENT_INCOMPLETE",
-                                path="alignment",
-                                message="Imported working baseline; fine alignment was not supplied.",
-                            )
-                        ],
+                        alignment=[],
+                        alignment_valid=True,
+                        diagnostics=[],
                         marks=target["marks"],
                         origin="agent",
                         provenance_ref=baseline_ref,

@@ -32,7 +32,7 @@ def context_work(tmp_path):
     sources = ['བོད་ ཡིག།', 'ཆོས།', 'དགེ་བ།', 'བཀྲ་ཤིས།']
     with two_translations():
         project = services.projects.create(
-            ProjectCreate(title='External context fixture', text='\n\n'.join(sources), word_matching=True),
+            ProjectCreate(title='External context fixture', text='\n\n'.join(sources)),
             'source',
         )
     with services.workspace.repo.transaction() as db:

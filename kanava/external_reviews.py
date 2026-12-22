@@ -162,6 +162,8 @@ class ExternalReviews:
             "draft_sequence": draft["sequence"] if draft else 0,
             "revision": head["revision"] if head else 0,
             "text_sha256": digest(text),
+            # Kept as it was while each word was linked: a review is bound to its passage by this value's
+            # hash, so a passage reviewed then still matches. Every passage accepted since reads "missing".
             "alignment_state": "present_unverified" if (draft or head or {}).get("alignment") else "missing",
         }
         return value, self.r.artifact(db, value)
@@ -806,8 +808,8 @@ class ExternalReviews:
             fail(
                 "REVIEW_STALE",
                 (
-                    "The text, source, alignment, relevant evidence, or instructions changed after this "
-                    "context was captured."
+                    "The text, source, relevant evidence, or instructions changed after this context was "
+                    "captured."
                 ),
                 409,
             )
@@ -1166,7 +1168,7 @@ class ExternalReviews:
                 db, edition, record["segment_id"], expected_context
             )
             if binding != expected_binding:
-                reasons.append("source_text_alignment_or_policy_changed")
+                reasons.append("source_text_or_policy_changed")
             if evidence_changed:
                 reasons.append("context_evidence_changed")
             for ident in record["shared_analysis_ids"]:

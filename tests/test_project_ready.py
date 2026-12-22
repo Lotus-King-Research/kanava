@@ -55,7 +55,6 @@ def project(library, other_language=None, **options):
             json={
                 'title': 'Project sign-off',
                 'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
-                'word_matching': True,
                 'prepare_signoff': True,
                 **options,
             },
@@ -73,7 +72,7 @@ def approval(client, path, snapshot, operation='approve', **headers):
 
 def test_project_approval_is_attributed_once_and_updates_publication_and_library(library):
     client, services, _ = library
-    result = project(library, word_matching=False)
+    result = project(library)
     pid = result['project']['project_id']
     eid = result['editions'][0]['translation_edition_id']
     source = result['source_edition']['source_edition_id']

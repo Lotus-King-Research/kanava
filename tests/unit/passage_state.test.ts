@@ -6,8 +6,7 @@ import {
   stageLabels,
   stageOf,
   styleTags,
-  type Stage,
-  wordLinks
+  type Stage
 } from '../../frontend/src/passage_state';
 
 /** As much of an element as a passage status writes: its data, attributes, children and text. */
@@ -27,10 +26,10 @@ class PlainElement {
     this.attributes.set(name, value);
   }
 }
-const status = (stage: Stage, aligned = true) => {
+const status = (stage: Stage) => {
   const glyph = new PlainElement(),
     line = new PlainElement();
-  return {glyph, line, status: new PassageStatus(glyph as never, line as never, stage, aligned)};
+  return {glyph, line, status: new PassageStatus(glyph as never, line as never, stage)};
 };
 
 describe('stages', () => {
@@ -56,7 +55,6 @@ describe('PassageStatus', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    wordLinks.required = () => true;
   });
 
   it('shows a translated passage by its glyph alone', () => {
@@ -64,21 +62,13 @@ describe('PassageStatus', () => {
     expect(glyph.dataset.shape).toBe('translated');
     expect(glyph.attributes.get('aria-label')).toBe('Translated');
     expect(glyph.dataset.tooltip).toBe('Translated');
-    expect(line.dataset).toEqual({stage: 'translated', activity: '', aligned: 'true'});
+    expect(line.dataset).toEqual({stage: 'translated', activity: ''});
     expect(line.textContent).toBe('');
   });
   it('says Draft on a draft’s line', () => {
     const {glyph, line} = status('draft');
     expect(glyph.dataset.shape).toBe('draft');
     expect(line.textContent).toBe('Draft');
-  });
-  it('marks a draft whose words are not linked, unless word matching is off', () => {
-    const {glyph, line} = status('draft', false);
-    expect(glyph.dataset.shape).toBe('alignment');
-    expect(glyph.attributes.get('aria-label')).toBe('Draft · alignment needs review');
-    expect(line.textContent).toBe('Draft · alignment needs review');
-    wordLinks.required = () => false;
-    expect(status('draft', false).glyph.dataset.shape).toBe('draft');
   });
   it('says what is happening to the passage while it lasts', () => {
     const {status: passage, line} = status('translated');

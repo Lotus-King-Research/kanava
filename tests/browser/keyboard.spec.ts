@@ -2,7 +2,7 @@ import {chooseProject, menuCommand} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 async function fixture(page: Page) {
-  return (await page.request.post('/__test/alignment/project', {headers})).json();
+  return (await page.request.post('/__test/pairs/project', {headers})).json();
 }
 async function open(page: Page, p: any) {
   await page.goto('/');
@@ -14,60 +14,13 @@ async function open(page: Page, p: any) {
 }
 const state = async (page: Page, edition: string) =>
   await (await page.request.get(`/api/editions/${edition}/segments/1`)).json();
-
-test('relationship keys highlight exact source and target occurrences without saving a mapping', async ({
-  page
-}) => {
-  const p = await fixture(page),
-    eid = p.editions.find((e: any) => e.name === 'Translation').translation_edition_id;
-  const initial = await state(page, eid);
-  const groups = [1, 3, 4].map(id => ({
-    source_token_ids: [id],
-    target_token_ids: [id],
-    kind: id === 4 ? 'punctuation' : 'lexical',
-    reason: null,
-    transliteration_tag: null,
-    transliteration_profile_ref: null
-  }));
-  const response = await page.request.put(`/api/editions/${eid}/segments/1/draft`, {
-    headers,
-    data: {
-      client_id: 'navigation-fixture',
-      operation_id: crypto.randomUUID(),
-      expected_sequence: 0,
-      expected_parent_revision: 1,
-      text: initial.head.target_text,
-      source_token_snapshot_id: initial.source_tokens.token_snapshot_id,
-      alignment: groups,
-      marks: []
-    }
-  });
-  expect(response.ok()).toBeTruthy();
-  const before = await state(page, eid);
-  await open(page, p);
-  await page.keyboard.press('ControlOrMeta+Alt+m');
-  const navigation = page.locator('.mapping-navigation');
-  await expect(navigation).toContainText('3 links');
-  await navigation.getByRole('button', {name: 'Next link', exact: true}).click();
-  await expect(navigation).toContainText('Link 1 of 3');
-  expect(
-    await page.evaluate(() => [...(CSS.highlights.get('kanava-group') ?? [])].map(range => range.toString()))
-  ).toEqual(['བོད་', 'Tibetan']);
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowRight');
-  await expect(navigation).toContainText('Link 2 of 3');
-  expect(
-    await page.evaluate(() => [...(CSS.highlights.get('kanava-group') ?? [])].map(range => range.toString()))
-  ).toEqual(['ཡིག', 'text']);
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowRight');
-  await expect(navigation).toContainText('Link 3 of 3');
-  expect(
-    await page.evaluate(() => [...(CSS.highlights.get('kanava-group') ?? [])].map(range => range.toString()))
-  ).toEqual(['།', '.']);
-  const after = await state(page, eid);
-  expect(after.draft.sequence).toBe(before.draft.sequence);
-  expect(after.head.pair_revision_id).toBe(before.head.pair_revision_id);
-  expect(after.ready).toBe(false);
-});
+/** Opens the inspector's Review tab on passage 1 from its row. */
+async function showReview(page: Page) {
+  const row = page.locator('.pair-row[data-segment="1"]');
+  await row.hover();
+  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
+}
 
 test('Ready shortcuts are suppressed in dialogs and composition and execute only once per keypress', async ({
   page
@@ -145,8 +98,7 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   const created = await page.request.post(`/__test/review/${eid}/1`, {headers});
   expect(created.ok()).toBeTruthy();
   // Suggestions are in the inspector's Review tab.
-  await page.keyboard.press('ControlOrMeta+Alt+m');
-  await page.getByRole('tab', {name: /^Review/}).click();
+  await showReview(page);
   const card = page.locator('#passage-inspector .conv-proposal');
   await expect(card.getByRole('button', {name: 'Use this wording', exact: true})).toBeVisible();
   await target.focus();
@@ -160,8 +112,7 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   expect(after.ready).toBe(false);
   await page.reload();
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
-  await page.keyboard.press('ControlOrMeta+Alt+m');
-  await page.getByRole('tab', {name: /^Review/}).click();
+  await showReview(page);
   // Declining a suggestion inside a point keeps the wording on the point: it folds to a line, and opens to show the decision.
   const kept = page.locator('#passage-inspector .conv-thread[data-point][data-state=done]');
   await expect(kept.locator('.conv-state')).toHaveText('Kept');
@@ -185,8 +136,7 @@ test('the suggestion commands are named like their buttons and find them whateve
   await expect(help).not.toContainText('focused suggestion');
   await page.keyboard.press('Escape');
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
-  await page.keyboard.press('ControlOrMeta+Alt+m');
-  await page.getByRole('tab', {name: /^Review/}).click();
+  await showReview(page);
   const card = page.locator('#passage-inspector .conv-proposal'),
     use = card.getByRole('button', {name: 'Use this wording', exact: true});
   await expect(use).toBeVisible();

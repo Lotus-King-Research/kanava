@@ -1,4 +1,4 @@
-"""Native passage reading, editing, word matching and history."""
+"""Native passage reading, editing and history."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ from ..case_folding import fold, matcher
 from ..case_folding import install as install_folding
 from ..completion_contracts import TranslationIssueResolution
 from ..contracts import (
-    AlignmentDecision,
-    AlignmentRepairInput,
     DraftCommit,
     DraftSave,
     EditionCreate,
@@ -214,18 +212,6 @@ def register_passage_routes(app, services):
     @app.put("/api/sources/{version_id}/segments/{segment_id}/formatting")
     def formatting(version_id: str, segment_id: int, body: FormattingInput):
         return services.editor.formatting(version_id, segment_id, body)
-
-    @app.get('/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals')
-    def alignment_proposals(edition_id: str, segment_id: int):
-        return services.realignment.list(edition_id, segment_id)
-
-    @app.post('/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals')
-    def alignment_prepare(edition_id: str, segment_id: int, body: AlignmentRepairInput):
-        return services.realignment.prepare(edition_id, segment_id, body)
-
-    @app.post('/api/alignment-proposals/{request_id}/decide')
-    def alignment_decide(request_id: str, body: AlignmentDecision):
-        return services.realignment.decide(request_id, body)
 
 
 def register_translation_issue_route(app, services):

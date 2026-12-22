@@ -240,30 +240,6 @@ def main():
                     'findings': review['findings'],
                 }
             )
-        pending = [
-            value for value in r.entities(db, 'alignment_request', project_id) if value['state'] == 'pending'
-        ]
-        report['mapping_proposals'] = []
-        for value in pending:
-            base = value['base']
-            head = s.workspace.head(db, value['translation_edition_id'], value['segment_id'])
-            draft = s.workspace.draft(db, value['translation_edition_id'], value['segment_id'])
-            current = draft if draft else head
-            text = current.get('text', current.get('target_text', ''))
-            report['mapping_proposals'].append(
-                {
-                    'request_id': value['request_id'],
-                    'segment_id': value['segment_id'],
-                    'edition_id': value['translation_edition_id'],
-                    'state': value['state'],
-                    'result_ref': value['result_ref'],
-                    'base_matches_current': base['revision'] == head['revision']
-                    and base['sequence'] == (draft['sequence'] if draft else 0)
-                    and base['text_sha256'] == digest(text)
-                    and base['source_snapshot_id'] == current['source_token_snapshot_id'],
-                    'human_decision_required': True,
-                }
-            )
     report['initial_retained_data_audit'] = audit_database(r.path)
     report['publications'] = []
     for layout in LAYOUTS:

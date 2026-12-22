@@ -17,7 +17,7 @@ under, so English that was already outdated against the current instructions sta
 review stale) in the new edition, exactly as in the parent, while English is never carried into a binding
 whose instructions differ from both.
 
-An accepted revision is carried with its marks, translation issues and a rebound, revalidated alignment;
+An accepted revision is carried with its marks and translation issues;
 a differing working draft (for example a completed work's imported English) is carried as a draft. Every
 carried record keeps explicit memory provenance: the origin record and revision and the new binding. Human
 Ready is never carried. Changed or unproven passages follow the normal workflow, and the earlier English is
@@ -30,9 +30,7 @@ from collections import Counter, OrderedDict
 from threading import RLock
 
 from .contracts import (
-    AlignmentGroup,
     ChangeRecord,
-    Diagnostic,
     Draft,
     DraftSave,
     Mark,
@@ -44,9 +42,8 @@ from .contracts import (
 )
 from .errors import KanavaError, fail
 from .golden_collation import passage_variants
-from .integrity import digest, target_tokens, validate_alignment
+from .integrity import digest, target_tokens
 from .storage import editor_actor, identity, now
-from .word_matching import validate_accepted_alignment
 
 SETTING = 'carry_forward'
 # Segment fields the translation prompt reads besides the Tibetan itself.
@@ -61,7 +58,6 @@ CHECKS = [
     'target_language',
     'edition_name',
     'source_evidence',
-    'mapping_revalidated',
 ]
 
 
@@ -133,9 +129,7 @@ class CarryForward:
             and (
                 not head
                 or draft['text'] != head['target_text']
-                or not draft['alignment_valid']
                 or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
-                or draft['alignment'] != head['alignment']
                 or draft['marks'] != self.s.editor.retained_marks(db, head)
             )
         )
@@ -375,13 +369,12 @@ class CarryForward:
         }
 
     def _check_revision(self, db, ctx, head):
-        """Revalidate an accepted revision's mapping, issues and marks before anything is written."""
+        """Revalidate an accepted revision's issues and marks before anything is written."""
         origin = PairRevision.model_validate(head)
         source = self.w.load_snapshot(
             db, origin.source_token_snapshot_id, origin.text_version_id, origin.segment_id, 'source'
         )
         tokens = target_tokens(origin.target_text, ctx['child'].target_language, self.w.character(db))
-        notices = validate_accepted_alignment(db, origin, source.tokens, tokens, self.w.phonetic_profiles)
         owned = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
         if any(not set(issue.source_token_ids) <= owned for issue in origin.translation_issues):
             fail(
@@ -390,10 +383,10 @@ class CarryForward:
             )
         marks = [Mark.model_validate(mark) for mark in self.s.editor.retained_marks(db, head)]
         self.s.editor.validate_marks(origin.target_text, marks)
-        return origin, tokens, notices, marks
+        return origin, tokens, marks
 
     def _carry_revision(self, db, ctx, segment, checked):
-        origin, tokens, notices, marks = checked
+        origin, tokens, marks = checked
         child = ctx['child']
         snapshot = self._source_tokens(
             db, ctx, segment, origin.source_token_snapshot_id, origin.text_version_id, origin.segment_id
@@ -433,7 +426,6 @@ class CarryForward:
         )
         provenance['policy_current'] = ctx['head_current']
         provenance['carried'] = {
-            'alignment_groups': len(origin.alignment),
             'marks': len(marks),
             'translation_issues': len(origin.translation_issues),
         }
@@ -481,7 +473,7 @@ class CarryForward:
                 provenance['memory_record_ref'],
             ],
             result='pass',
-            diagnostics=notices,
+            diagnostics=[],
             created_at=now(),
         )
         self.r.record(db, validation.validation_record_id, 'validation', validation)
@@ -504,7 +496,7 @@ class CarryForward:
             source_token_snapshot_id=snapshot.token_snapshot_id,
             target_token_snapshot_id=target.token_snapshot_id,
             target_text=origin.target_text,
-            alignment=origin.alignment,
+            alignment=[],
             translation_issues=origin.translation_issues,
             translation_options=origin.translation_options,
             policy_snapshot_ref=origin.policy_snapshot_ref,
@@ -526,14 +518,10 @@ class CarryForward:
         return pair
 
     def _check_draft(self, db, ctx, draft):
-        """A working draft keeps its words and marks; its mapping travels only when it revalidates."""
+        """A working draft keeps its words and marks, and its Tibetan word grouping when that still loads."""
         marks = [Mark.model_validate(mark) for mark in draft['marks']]
         self.s.editor.validate_marks(draft['text'], marks)
-        source, alignment, diagnostics = (
-            None,
-            None,
-            [Diagnostic.model_validate(d) for d in draft['diagnostics']],
-        )
+        source = None
         if draft['source_token_snapshot_id']:
             try:
                 source = self.w.load_snapshot(
@@ -543,39 +531,19 @@ class CarryForward:
                     draft['segment_id'],
                     'source',
                 )
-                if draft['alignment'] is not None and draft['alignment_valid']:
-                    groups = [AlignmentGroup.model_validate(group) for group in draft['alignment']]
-                    tokens = target_tokens(draft['text'], ctx['child'].target_language, self.w.character(db))
-                    if groups:
-                        diagnostics, alignment = (
-                            validate_alignment(source.tokens, tokens, groups, self.w.phonetic_profiles),
-                            groups,
-                        )
-                    else:
-                        alignment = []  # Saved while word matching was off: no links to rebind.
             except KanavaError:
-                source, alignment = None, None
-                diagnostics = [
-                    Diagnostic(
-                        code='ALIGNMENT_INCOMPLETE',
-                        path='alignment',
-                        message=(
-                            'The earlier alignment could not be carried forward. Align this passage again.'
-                        ),
-                    )
-                ]
-        return marks, source, alignment, diagnostics
+                source = None
+        return marks, source
 
     def _carry_draft(self, db, ctx, segment, draft_id, draft, checked, base):
         child = ctx['child']
         text = draft['text']
-        marks, source, alignment, diagnostics = checked
+        marks, source = checked
         snapshot_id = None
         if source is not None:
             snapshot_id = self._source_tokens(
                 db, ctx, segment, source.token_snapshot_id, draft['text_version_id'], draft['segment_id']
             ).token_snapshot_id
-        valid = alignment is not None
         provenance = self._provenance(
             ctx,
             draft_id,
@@ -604,9 +572,7 @@ class CarryForward:
             },
         )
         provenance['policy_current'] = ctx['draft_current']
-        if alignment is None:  # its mapping was not carried, so no mapping was checked again
-            provenance['checks'] = [check for check in CHECKS if check != 'mapping_revalidated']
-        provenance['carried'] = {'alignment_groups': len(alignment or []), 'marks': len(marks)}
+        provenance['carried'] = {'marks': len(marks)}
         record = Draft(
             project_id=child.project_id,
             translation_edition_id=child.translation_edition_id,
@@ -618,16 +584,16 @@ class CarryForward:
             text=text,
             text_sha256=digest(text),
             source_token_snapshot_id=snapshot_id,
-            alignment=alignment,
-            alignment_valid=valid,
-            diagnostics=diagnostics,
+            alignment=[],
+            alignment_valid=True,
+            diagnostics=[],
             marks=marks,
             origin='memory_reuse',
             provenance_ref=self.r.artifact(db, provenance),
             updated_at=now(),
             policy_snapshot_ref=draft['policy_snapshot_ref'],
         )
-        # Native persistence without draft callbacks: a carried draft queues no alignment or review work.
+        # Native persistence without draft callbacks: a carried draft queues no review work.
         record_id = self.s.editor.write_draft_in(db, record)
         self.w.audit(
             db,

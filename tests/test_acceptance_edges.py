@@ -18,7 +18,6 @@ def test_oversized_context_stays_exact_blocked_and_editable_across_restart(tmp_p
             expected_parent_revision=0,
             text='Draft remains editable during a context failure.',
             source_token_snapshot_id=None,
-            alignment=None,
         ),
     )
     assert draft['text'] == 'Draft remains editable during a context failure.'

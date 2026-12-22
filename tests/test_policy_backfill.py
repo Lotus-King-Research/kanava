@@ -579,7 +579,6 @@ def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwh
     assert not pipeline.run_next()
 
     # Passage 5 is accepted again before the check reaches it. The review queued with it covers the change.
-    head = services.editor.state(eid, 5)['head']
     draft = services.editor.save(
         eid,
         5,
@@ -587,7 +586,6 @@ def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwh
             operation_id=identity(),
             client_id='editor',
             text='Tibetan words.',
-            alignment=services.editor._head_alignment(head),
             expected_sequence=0,
             expected_parent_revision=1,
         ),

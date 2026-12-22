@@ -187,8 +187,6 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(grou
     services.projects.ensure_words(project['source_edition']['active_text_version_id'], 2)
     request = services.translations.prepare([edition], 2, identity())
     response = response_for(request)
-    response.outputs[0].alignment[0].source_token_ids = [1]
-    response.outputs[0].alignment[1].source_token_ids = [2]
     services.translations.commit(
         request.request_id, retain_execution(services.workspace, request, response), response
     )

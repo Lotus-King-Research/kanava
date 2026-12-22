@@ -12,7 +12,7 @@ import {
 } from './navigation_helpers';
 const headers = {'X-Kanava-Client': 'glossary-pane-test'};
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const id = 'glossary-' + crypto.randomUUID();
   await page.request.put(`/api/policies/${id}`, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
@@ -1163,7 +1163,7 @@ test("words imported into a collection are counted when a change of use drops th
 
 test('Go to opens another project’s term to browse and copy, never in its table (#334)', async ({page}) => {
   await open(page);
-  const other = await (await page.request.post('/__test/alignment/project', {headers})).json(),
+  const other = await (await page.request.post('/__test/pairs/project', {headers})).json(),
     marker = 'Elsewhere ' + crypto.randomUUID().slice(0, 8);
   const created = await page.request.put(`/api/policies/glossary-${crypto.randomUUID()}`, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},

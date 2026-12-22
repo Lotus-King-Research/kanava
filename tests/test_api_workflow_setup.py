@@ -5,7 +5,7 @@ from contextlib import nullcontext
 import pytest
 from conftest import two_translations
 from fastapi.testclient import TestClient
-from test_pipeline import FixtureCli
+from test_pipeline import FixtureCli, doubt_nothing
 
 from kanava.api import create_app
 
@@ -179,7 +179,6 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
             http,
             text='\n\n'.join(['བོད་ ཡིག།'] * 4),
             processing={'mode': mode},
-            word_matching=second_translation,
         )
     project_id, job_id = project['project']['project_id'], project['job_id']
     assert project['project']['processing'] == {'mode': mode}
@@ -225,7 +224,7 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
 
 
 @pytest.mark.parametrize('scenario', ['exhaustion', 'restart', 'rate_limit'])
-def test_batch_saves_translation_and_suggestions_before_retries_finish(client, monkeypatch, scenario):
+def test_batch_saves_finished_passages_before_retries_finish(client, monkeypatch, scenario):
     from kanava.batch_processing import BatchProcessing
     from kanava.errors import KanavaError
 
@@ -234,15 +233,15 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
     fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
     with two_translations():
-        project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'}, word_matching=True)
+        project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'})
     job_id = project['job_id']
 
-    def break_alignment(operation, value):
+    def break_last(operation, value):
         if operation == 'translation':
-            value.items[-1].outputs[-1].alignment[0].target_spans[0].end = 1
+            doubt_nothing(value.items[-1].outputs[-1])
         return value
 
-    fixture.transform_result = break_alignment
+    fixture.transform_result = break_last
     if scenario == 'restart':
         apply = BatchProcessing.apply
 
@@ -260,7 +259,7 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
         for edition in project['editions']:
             eid = edition['translation_edition_id']
             assert http.get(f'/api/editions/{eid}/segments/1').json()['head']
-            assert http.get(f'/api/editions/{eid}/segments/2').json()['proposals']
+            assert not http.get(f'/api/editions/{eid}/segments/2').json()['head']
         services.pipeline.stopping.clear()
     elif scenario == 'rate_limit':
         fixture.fail_request = lambda operation, _: (
@@ -277,14 +276,9 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
         saved = http.get(f'/api/editions/{eid}/segments/1').json()
         assert saved['head']['target_text'] == 'Tibetan text.' and saved['reviews'][0]['outcome'] == 'pass'
         translated_revisions[eid] = saved['head']['pair_revision_id']
+        # A passage whose translation failed its checks keeps nothing of it: no edition is filled in part.
         waiting = http.get(f'/api/editions/{eid}/segments/2').json()
-        assert waiting['head'] is None and not waiting['ready']
-        (proposal,) = waiting['proposals']
-        assert proposal['state'] == 'pending' and proposal['new_text'] == 'Tibetan text.'
-        assert proposal['request_id'] and proposal['attempt_id']
-        if edition is project['editions'][-1]:
-            # The translation whose word links were broken keeps its text and loses only the links.
-            assert proposal['proposed_alignment'] is None
+        assert waiting['head'] is None and not waiting['ready'] and waiting['proposals'] == []
 
     assert len([1 for operation, _ in fixture.calls if operation == 'translation']) == (
         2 if scenario == 'rate_limit' else 3
@@ -301,7 +295,7 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
         for prompt in calls
     )
     repair = calls[-1]['previous_attempt_diagnostics']
-    assert repair['error']['code'] in {'ALIGNMENT_REFERENCE_INVALID', 'VALIDATION_FAILED'}
+    assert repair['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
     assert 'passage 2' in repair['error']['message']
     assert len(repair['candidate']['items']) == 2
     assert [item['target_segment_id'] for item in calls[0]['context']['items']] == [1, 2]
@@ -309,38 +303,11 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
         assert http.get(f'/api/editions/{eid}/segments/1').json()['head']['pair_revision_id'] == retained
         recovered = http.get(f'/api/editions/{eid}/segments/2').json()
         assert recovered['head']['target_text'] == 'Tibetan text.'
-        assert recovered['proposals'][0]['state'] == 'conflicted'
-
-
-def test_single_unaligned_translation_can_be_taken_into_a_draft(client):
-    http, services = client
-    fixture = FixtureCli(services)
-    services.pipeline.cli = fixture
-    project = create(http, processing={'mode': 'segment'}, word_matching=True)
-    eid = project['editions'][0]['translation_edition_id']
-
-    def break_alignment(operation, value):
-        if operation == 'translation':
-            value.outputs[0].alignment[0].target_spans[0].end = 1
-        return value
-
-    fixture.transform_result = break_alignment
-    assert services.pipeline.run_next()
-    state = http.get(f'/api/editions/{eid}/segments/1').json()
-    (proposal,) = state['proposals']
-    assert state['head'] is None and not state['ready']
-    accepted = http.post(
-        '/api/proposals/decide',
-        json={
-            'decision': 'accept',
-            'client_id': 'operator',
-            'operation_id': 'take-generated-text',
-            'proposal_ids': [proposal['proposal_id']],
-        },
-    )
-    assert accepted.status_code == 200, accepted.text
-    assert accepted.json()['draft']['text'] == 'Tibetan text.'
-    assert not accepted.json()['draft']['alignment_valid']
+        # Its one suggestion is the translator's own, made with the accepted wording: the failed attempts
+        # left none.
+        assert [(p['old_text'], p['new_text'], p['state']) for p in recovered['proposals']] == [
+            ('Tibetan', 'Written Tibetan', 'pending')
+        ]
 
 
 @pytest.mark.parametrize('stage', ['translation', 'review'])

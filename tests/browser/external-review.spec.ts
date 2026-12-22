@@ -62,13 +62,13 @@ const retained = {
 };
 
 async function open(page: Page) {
-  const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(project.project.title));
   await page.locator('.text-scroll [data-segment="1"]').hover();
   await page
     .locator('.text-scroll [data-segment="1"]')
-    .getByRole('button', {name: 'Alignment', exact: true})
+    .getByRole('button', {name: 'Words', exact: true})
     .click();
   await page.getByRole('tab', {name: /^Review/}).click();
 }

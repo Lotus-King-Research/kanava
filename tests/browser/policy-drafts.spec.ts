@@ -3,7 +3,7 @@ import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-draft-fixture', 'X-Operation-Id': 'unused'};
 async function open(page: Page, project?: any) {
-  const p = project ?? (await (await page.request.post('/__test/alignment/project', {headers})).json());
+  const p = project ?? (await (await page.request.post('/__test/pairs/project', {headers})).json());
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await openGuidelines(page);

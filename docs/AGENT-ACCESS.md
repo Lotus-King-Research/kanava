@@ -144,16 +144,16 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Group | Commands |
 | --- | --- |
 | Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
-| Read | `api-get PATH [--output FILE]`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION PASSAGE`, `alignments EDITION PASSAGE`, `usage [PROJECT]` |
-| Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
+| Read | `api-get PATH [--output FILE]`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION PASSAGE`, `usage [PROJECT]` |
+| Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, `prepare_signoff`), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Resume stopped project processing | `processing-resume PROJECT` |
 | Projects and editions | `project-create`, `project-update`, `project-manage`, `project-process`, `project-priority`, `edition-create`, `edition-update`, `edition-duplicate`, `language-add`, `workspace-save` |
 | Hosted project access | `project-collaborator-list PROJECT`, `project-collaborator-add PROJECT --input FILE` (`{"username":"COLLABORATOR"}`), `project-collaborator-remove PROJECT MEMBER` |
 | Hosted account | `library-select --input FILE` (`{"name":"RESTORED_LIBRARY"}`), `agent-credential-list`, `agent-credential-revoke CREDENTIAL`, `agent-token-revoke` |
 | Source editions | `source-edition-derive`, `source-edition-rename`, `source-draft-open`, `source-draft-save`, `source-draft-window`, `source-draft-position-save`, `source-draft-finish`, `source-draft-abandon` |
 | Read and Translate | `reading-window`, `reading-position-save`, `editing-window`, `editing-position-save` |
-| Change work | `fix-passage`, `accept-proposals`, `take-option`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
-| Passages and alignment | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `alignment-prepare`, `alignment-decide`, `memory-reuse` |
+| Change work | `fix-passage`, `accept-proposals`, `take-option`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
+| Passages and words | `passage-tokenize`, `word-boundaries-correct`, `word-boundaries-adopt`, `passage-restore`, `passage-style-save`, `suggestions-decide`, `memory-reuse` |
 | Reopen a passage | `reopen-passage EDITION PASSAGE --revision N --operation-id ID` |
 | Review again under current instructions | `review-again EDITION --operation-id ID` |
 | Ask for a review of one passage | `review-passage EDITION PASSAGE --operation-id ID` |
@@ -193,7 +193,7 @@ A saved connection uses its fixed library. `library-select` uses the native libr
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
 - Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
-- [Word matching](TRANSLATION-WORKFLOW.md#word-matching) defaults to off. Switch it on with `--word-matching`. `--fully-automatic` switches every pipeline stage on. `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
+- `--fully-automatic` switches every pipeline stage on. `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
 - `--parallel 1–16` (default 4) sets concurrency, and `--processing group|whole` sends one translation group or the whole text per model turn ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.
@@ -217,9 +217,8 @@ Reuse the operation ID if the request times out. The same saved publication uses
 To act on a review finding:
 
 1. `passage EDITION SEGMENT` shows the accepted revision, the draft, the current review and its proposals.
-2. `accept-proposals PROPOSAL_ID … --operation-id ID` applies only the chosen suggestions to the draft and queues word alignment when needed. `take-option EDITION SEGMENT OPTION_ID --operation-id ID --expected-sequence N --expected-parent-revision N` makes one of the passage's offered wordings (`passage` lists them under `options`) the draft, and `accepted` in place of the option ID takes the accepted wording back ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#options)). When no proposal or option fits, `save-draft EDITION SEGMENT --input draft.json` writes a native `DraftSave` (`client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended alignment, marks, source snapshot and provenance). Stale writes fail instead of refreshing the base.
-3. `alignments EDITION SEGMENT` lists the mapping proposals; `accept-alignment REQUEST_ID --operation-id ID` accepts a suitable one.
-4. `commit EDITION SEGMENT --operation-id ID --expected-sequence N --expected-parent-revision N --reason TEXT` accepts the draft and queues a fresh AI review.
+2. `accept-proposals PROPOSAL_ID … --operation-id ID` applies only the chosen suggestions to the draft. `take-option EDITION SEGMENT OPTION_ID --operation-id ID --expected-sequence N --expected-parent-revision N` makes one of the passage's offered wordings (`passage` lists them under `options`) the draft, and `accepted` in place of the option ID takes the accepted wording back ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#options)). When no proposal or option fits, `save-draft EDITION SEGMENT --input draft.json` writes a native `DraftSave` (`client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended marks, source snapshot and provenance). Stale writes fail instead of refreshing the base.
+3. `commit EDITION SEGMENT --operation-id ID --expected-sequence N --expected-parent-revision N --reason TEXT` accepts the draft and queues a fresh AI review.
 
 Each step takes its own operation ID for a safe retry. None of them chooses suggestions or grants Ready. `fix-passage` asks the AI translator for one correction instead.
 

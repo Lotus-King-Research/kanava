@@ -18,7 +18,7 @@ async function person(browser: Browser, baseURL: string, account: string) {
   return context.newPage();
 }
 async function fixture(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   const pid = p.project.project_id as string,
     eid = p.editions[0].translation_edition_id as string;
   // Earlier specs can install library-wide glossaries in the shared test server.

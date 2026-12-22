@@ -31,7 +31,6 @@ def edit(client, services, edition_id, text, *, headers=None, segment=1):
             'expected_sequence': before['draft']['sequence'] if before['draft'] else 0,
             'expected_parent_revision': before['head']['revision'],
             'text': text,
-            'alignment': before['head']['alignment'],
         },
     )
     assert saved.status_code == 200, saved.text

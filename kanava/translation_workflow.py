@@ -183,7 +183,6 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 uncommitted_drafts=0,
                 review_findings=0,
                 translation_issues=0,
-                validation_findings=0,
                 terminology_findings=0,
                 unresolved_phonetic_tokens=unresolved,
             )
@@ -224,9 +223,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     draft
                     and (
                         draft['text'] != head['target_text']
-                        or not draft['alignment_valid']
                         or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
-                        or draft['alignment'] != head['alignment']
                         or draft['marks'] != services.editor.retained_marks(db, head)
                     )
                 )
@@ -239,7 +236,6 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     db, edition, segment, head, point_answers, policy
                 )
                 counts['translation_issues'] += len(issues)
-                counts['validation_findings'] += len(validation.diagnostics)
                 terminology = policies.checks(policy, segment.source_text, head['target_text'])
                 counts['terminology_findings'] += len(terminology)
                 conflicts = [c for c in policy['conflicts'] if c['headword'] in segment.source_text]

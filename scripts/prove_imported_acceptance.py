@@ -3,8 +3,8 @@
     "\n"
     "    snapshot  BASE_URL EDITION_ID OUTPUT.json   exact English, marks, source objects and mappings, "
     "before a run\n"
-    "    report    BASE_URL EDITION_ID BEFORE.json OUTPUT.json   compare after a run; model calls and token "
-    "usage\n"
+    "    report    BASE_URL EDITION_ID BEFORE.json OUTPUT.json   compare after a run; the model calls it "
+    "made (none)\n"
     "\n"
     "Run it against an isolated local library (``kanava --library NEW_DIR``). It never writes to the library."
 )
@@ -55,19 +55,14 @@ def passages(client, edition_id, total):
                     'request_id': head['request_id'],
                     'attempt_id': head['attempt_id'],
                     'target_text': head['target_text'],
-                    'alignment_groups': len(head['alignment']),
-                    'kinds': sorted({group['kind'] for group in head['alignment']}),
                     'draft_matches_head': bool(
                         draft
                         and draft['text'] == head['target_text']
-                        and draft['alignment_valid']
-                        and draft['alignment'] == head['alignment']
                         and draft['source_token_snapshot_id'] == head['source_token_snapshot_id']
                     ),
                 },
                 'marks_now': state['marks'],
                 'ready': state['ready'],
-                'validation_findings': len(state.get('validation_findings') or []),
                 'terminology_findings': len(state.get('terminology_findings') or []),
             }
         )
@@ -162,13 +157,13 @@ def report(base_url, edition_id, before_path, output):
     kinds = {}
     for row in after:
         kinds[row['source_kind']] = kinds.get(row['source_kind'], 0) + 1
+    # The runs ask no model, so they have no steps: any that appear are reported.
     steps = [step for detail in details for step in detail['steps']]
     calls = [
         {'key': step['key'], 'state': step['state'], 'attempts': len(step['attempt_ids'])} for step in steps
     ]
-    # A per-passage alignment an editor asked for is not part of these runs.
     requests = {step['request_id'] for step in steps}
-    items = [item for item in items if item['operation'] == 'alignment' and item['request_id'] in requests]
+    items = [item for item in items if item['request_id'] in requests]
     fields = (
         'input_tokens',
         'cached_input_tokens',
@@ -190,7 +185,6 @@ def report(base_url, edition_id, before_path, output):
         'accepted_unchanged': status['accepted_unchanged'],
         'left_as_drafts': status['total'] - status['accepted'],
         'drafts': {
-            'failed': status['failures'],
             'changed_after_import': status['changed_passages'],
             'empty': status['empty'],
             'pending': status['pending'],
@@ -217,8 +211,6 @@ def report(base_url, edition_id, before_path, output):
                 1 for r in accepted if r['head']['request_id'] or r['head']['attempt_id']
             ),
             'draft_matches_head': sum(1 for r in accepted if r['head']['draft_matches_head']),
-            'alignment_kinds': sorted({k for r in accepted for k in r['head']['kinds']}),
-            'validation_findings': sum(r['validation_findings'] for r in accepted),
             'terminology_findings': sum(r['terminology_findings'] for r in accepted),
         },
         'ready': {
@@ -237,8 +229,6 @@ def report(base_url, edition_id, before_path, output):
         'jobs': [{'kind': job['kind'], 'state': job['state']} for job in jobs],
         'model_calls': {
             'executions': len(items),
-            'batch_steps': sum(1 for c in calls if ':batch:' in c['key']),
-            'single_passage_steps': sum(1 for c in calls if ':batch:' not in c['key']),
             'attempts': sum(c['attempts'] for c in calls),
             'models': sorted({i['model'] for i in items}),
             'reasoning': sorted({i['reasoning'] for i in items}),
@@ -252,10 +242,6 @@ def report(base_url, edition_id, before_path, output):
                 'created_at': d['job']['created_at'],
                 'updated_at': d['job']['updated_at'],
                 'stage': (d['run'] or {}).get('current_stage'),
-                # Alignment time: first model step to the last step's settlement (a queued run waits its
-                # turn).
-                'first_step_at': min((s['created_at'] for s in d['steps']), default=None),
-                'last_step_at': max((s['updated_at'] for s in d['steps']), default=None),
             }
             for d in details
         ],

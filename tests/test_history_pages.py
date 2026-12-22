@@ -54,7 +54,6 @@ def test_job_pages_are_complete_disjoint_and_summary_has_no_steps(fixture):
 def test_revision_pages_retain_original_and_explicit_restoration(fixture):
     app, p, history = fixture
     s, eid = app.state.services, p['editions'][0]['translation_edition_id']
-    s.editor.on_saved = s.editor.on_accepted = None
     for number in range(34):
         state = s.editor.state(eid, 1)
         draft = s.editor.save(
@@ -66,7 +65,6 @@ def test_revision_pages_retain_original_and_explicit_restoration(fixture):
                 expected_sequence=state['draft']['sequence'] if state['draft'] else 0,
                 expected_parent_revision=state['head']['revision'],
                 text='Changed words.' if number % 2 == 0 else 'Tibetan text.',
-                alignment=s.editor._head_alignment(state['head']),
             ),
         )
         s.editor.commit(

@@ -164,6 +164,8 @@ class TokenizationResponse(Model):
     tokens: Annotated[list[str], Field(min_length=1)]
 
 
+# Word links. A translation once linked each of its words to the Tibetan words it renders; none are made
+# now. These shapes stay so that revisions, drafts and responses retained from then still load as saved.
 class AlignmentFields(Model):
     source_token_ids: list[Positive]
     kind: Literal["lexical", "transliteration", "target_grammar", "source_implicit", "punctuation"]
@@ -234,7 +236,11 @@ class TranslationOutput(Model):
     translation_edition_id: Identity
     target_language: Language
     target_text: Annotated[str, Field(min_length=1)]
-    alignment: list[ProposedAlignment]
+    # Retained from responses made while translations carried word links. No model is asked for it (its
+    # response schema leaves it out) and nothing reads it.
+    alignment: SkipJsonSchema[list[ProposedAlignment] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     translation_issues: list[TranslationIssue]
     # Required of the model, so its strict response schema lists it; a response retained before options
     # existed has none.
@@ -286,6 +292,7 @@ class PairRevision(ArtifactModel):
     source_token_snapshot_id: Identity
     target_token_snapshot_id: Identity
     target_text: str
+    # Retained: the word links of a revision accepted while they were made. Empty on every revision since.
     alignment: list[AlignmentGroup]
     translation_issues: list[TranslationIssue]
     policy_snapshot_ref: Hash
@@ -313,6 +320,7 @@ class DraftSave(Model):
     expected_parent_revision: Offset
     text: str
     source_token_snapshot_id: Identity | None = None
+    # Ignored. A window opened before word links were removed still sends it with every save.
     alignment: list[AlignmentGroup] | None = None
     marks: list[Mark] = Field(default_factory=list)
     origin: Literal["human", "agent", "accepted_suggestion", "memory_reuse", "ai_annotation"] = "human"
@@ -338,6 +346,8 @@ class Proposal(ArtifactModel):
     reason: str
     policy_snapshot_ref: Hash
     source_token_snapshot_id: Identity | None = None
+    # The word links a suggestion once carried. A whole generated translation still holds an empty list,
+    # which tells it from a partial suggestion (None) where translation memory is indexed.
     proposed_alignment: list[AlignmentGroup] | None = None
     created_at: str
 
@@ -373,6 +383,7 @@ class ReviewEvent(ArtifactModel):
 
 class ReadyDraftAcceptance(Model):
     sequence: Positive
+    # Ignored. A window opened before word links were removed may still send it.
     alignment_request_id: Identity | None = None
 
 
@@ -661,9 +672,7 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
-PipelineStage = Literal[
-    "auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"
-]
+PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff"]
 
 
 class ProjectPipelineUpdate(Model):
@@ -706,10 +715,11 @@ class ProjectCreate(Model):
     author: str = ""
     target_language: Language = "en"
     preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
-    word_matching: bool = False
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
+    # Ignored. A window or agent started before word links were removed may still send its choice.
+    word_matching: SkipJsonSchema[bool | None] = Field(default=None, exclude=True)
 
     @model_validator(mode="after")
     def apply_pipeline_preset(self):
@@ -816,8 +826,9 @@ class Project(ArtifactModel):
     )
     # Retained from projects set up while a Word translation could be included. Nothing reads it.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for
-    # them.
+    # Retained from projects that chose whether every translation word was linked to its source words.
+    # No project links words now and nothing reads it. A new project still records False, the value that
+    # meant no links, so an earlier revision of Kanava would treat it the same way.
     word_matching: bool = Field(default=True, exclude_if=lambda value: value is True)
     project_id: Identity
     title: str
@@ -880,6 +891,8 @@ class Draft(ArtifactModel):
     text: str
     text_sha256: Hash
     source_token_snapshot_id: Identity | None
+    # Retained from drafts saved while word links were made. Every draft since is saved with no links and
+    # as valid, and nothing reads either field.
     alignment: list[AlignmentGroup] | None
     alignment_valid: bool
     diagnostics: list[Diagnostic]
@@ -1629,28 +1642,3 @@ class SourceTokenAdoption(Model):
     expected_source_snapshot_id: Identity | None
     expected_preference_version: Offset
     preferred_snapshot_id: Identity
-
-
-class AlignmentRepairInput(Model):
-    operation_id: Identity
-    expected_sequence: Offset
-    expected_parent_revision: Offset
-    expected_source_snapshot_id: Identity
-
-
-class AlignmentResponse(Model):
-    request_id: Identity
-    translation_edition_id: Identity
-    text_version_id: Identity
-    segment_id: Positive
-    source_token_snapshot_id: Identity
-    target_text_sha256: Hash
-    alignment: list[AlignmentGroup]
-    reason: Annotated[str, Field(min_length=1)]
-    uncertainty: list[str]
-
-
-class AlignmentDecision(Model):
-    operation_id: Identity
-    client_id: Identity
-    decision: Literal['accept', 'decline']

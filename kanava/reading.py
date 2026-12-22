@@ -6,7 +6,6 @@ from contextlib import nullcontext
 
 from .contracts import PublicationRequest, PublicationUnit, ReadingPositionSave, ReadingWindow, SourceEdition
 from .errors import KanavaError, fail
-from .passage_points import answered as answered_points
 from .passages import Passages, ai_findings
 
 
@@ -53,7 +52,7 @@ class Reading:
             )
             phonetic = self.s.publications.phonetic_reader(db, source)
             inline_joins = self.s.source_editing.inline_joins(db, edition.text_version_id) if editable else {}
-            units, rows, answered = [], [], answered_points(db, edition_id) if editable else {}
+            units, rows, answered = [], [], Passages(self.s).answered(db, edition) if editable else {}
             for segment_id in request.segment_ids:
                 segment = self.w.segment(db, edition.text_version_id, segment_id)
                 head, draft = (

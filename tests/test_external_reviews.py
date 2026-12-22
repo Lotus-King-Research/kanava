@@ -50,7 +50,6 @@ def review_work(tmp_path):
     project = services.projects.create(
         ProjectCreate(
             title="Synthetic external review",
-            word_matching=True,
             text="\n\n".join(sources),
             auto_process=False,
         ),
@@ -519,7 +518,6 @@ def test_exact_correction_independent_check_and_native_acceptance_guards(review_
     result = services.external_reviews.correct(run, 2, request)
     assert services.external_reviews.correct(run, 2, request) == result
     assert result["draft"]["text"] == "Draft correction." and result["draft"]["sequence"] == 2
-    assert not result["draft"]["alignment_valid"]
     assert (
         result["record"]["currentness"]["input_stale"] and not result["record"]["currentness"]["output_stale"]
     )
@@ -530,16 +528,23 @@ def test_exact_correction_independent_check_and_native_acceptance_guards(review_
     )
     checked = verify(review_work, 2)
     assert checked["record"]["independently_verified"]
+    # Native acceptance takes the corrected draft as it stands, under the usual guards.
     with pytest.raises(KanavaError) as error:
         services.editor.commit(
             eid,
             2,
             DraftCommit(
-                operation_id=key(), expected_sequence=2, expected_parent_revision=0, reason="Fixture"
+                operation_id=key(), expected_sequence=1, expected_parent_revision=0, reason="Fixture"
             ),
         )
-    assert error.value.code == "ALIGNMENT_INCOMPLETE"
+    assert error.value.code == "DRAFT_CONFLICT"
     assert services.editor.state(eid, 2)["head"] is None
+    accepted = services.editor.commit(
+        eid,
+        2,
+        DraftCommit(operation_id=key(), expected_sequence=2, expected_parent_revision=0, reason="Fixture"),
+    )["revision"]
+    assert (accepted["target_text"], accepted["alignment"]) == ("Draft correction.", [])
 
 
 def test_stale_draft_and_notes_preserve_history_without_refreshing_guards(review_work):
@@ -595,8 +600,8 @@ def test_stale_draft_and_notes_preserve_history_without_refreshing_guards(review
     assert services.external_reviews.status(run)["counts"]["stale"] == 1
 
 
-@pytest.mark.parametrize("changed_input", ["policy", "alignment"])
-def test_policy_or_alignment_change_stales_decision_and_checker_without_changing_english(
+@pytest.mark.parametrize("changed_input", ["policy", "marks"])
+def test_policy_or_marks_change_stales_decision_and_checker_without_changing_english(
     review_work, changed_input
 ):
     services, project, eid, _, _ = review_work
@@ -616,18 +621,18 @@ def test_policy_or_alignment_change_stales_decision_and_checker_without_changing
             key(),
         )
     else:
-        # Saving a still-incomplete mapping must invalidate exact review input,
-        # even though the English bytes and absence of accepted heads are unchanged.
+        # A draft saved again is another draft, which must invalidate exact review input even though the
+        # English bytes and the absence of accepted heads are unchanged.
         services.editor.save(
             eid,
             1,
             DraftSave(
                 operation_id=key(),
-                client_id="alignment-fixture",
+                client_id="marks-fixture",
                 expected_sequence=original["sequence"],
                 expected_parent_revision=0,
                 text=original["text"],
-                alignment=[],
+                marks=[{"start": 0, "end": 5, "kind": "bold"}],
             ),
         )
     assert services.editor.state(eid, 1)["draft"]["text"] == original["text"]
@@ -763,7 +768,6 @@ def test_large_assignment_returns_receipt_and_resumes_frozen_bindings_between_no
             title="Large review assignment",
             text="\n\n".join([source] * count),
             auto_process=False,
-            word_matching=False,
         ),
         key(),
     )
@@ -929,8 +933,8 @@ def test_api_ui_coverage_and_frozen_draft_qc_inventory(review_work):
         assert first["next_offset"] == 2 and second["next_offset"] is None
         qc = client.get(f"/api/review-runs/{run}/terminology").json()
         assert qc["input_kinds"] == {"draft": 4, "accepted_revision": 0, "untranslated": 0}
-        assert qc["total"] == 4 and not qc["alignment_aware_qc_complete"]
-        assert all(item["findings"][0]["code"] == "ALIGNMENT_INCOMPLETE" for item in qc["items"])
+        assert qc["total"] == 4 and not qc["lexical_qc_complete"]
+        assert all(item["findings"][0]["code"] == "LEXICAL_VERDICT_NOT_CHECKED" for item in qc["items"])
 
 
 def test_review_status_uses_native_current_human_ready_not_historical_row(accepted_work, person_actor):

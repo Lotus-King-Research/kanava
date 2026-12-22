@@ -3,7 +3,7 @@ import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'passage-search-fixture'};
 const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
 async function open(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
@@ -127,7 +127,7 @@ test('unresolved shortcuts flush typing, respect composition and leave drafts re
   await third.dispatchEvent('compositionend', {data: ''});
   await third.press(`${ctrl}+Alt+ArrowUp`);
   await expect(first).toBeFocused();
-  await filter(page, 'alignment');
+  await filter(page, 'draft');
   await expect.poll(() => rows(page)).toEqual([1]);
   await expect(first).toHaveText('A draft before moving.');
 });

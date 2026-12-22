@@ -16,19 +16,7 @@ async function acceptTranslation(page: Page, edition: string, segment: number, t
       expected_sequence: state.draft?.sequence ?? 0,
       expected_parent_revision: state.head?.revision ?? 0,
       text,
-      source_token_snapshot_id: state.source_tokens.token_snapshot_id,
-      alignment: [
-        {
-          source_token_ids: state.source_tokens.tokens
-            .filter((token: {kind: string}) => token.kind !== 'whitespace')
-            .map((token: {token_id: number}) => token.token_id),
-          target_token_ids: [1, 3, 4],
-          kind: 'lexical',
-          reason: null,
-          transliteration_tag: null,
-          transliteration_profile_ref: null
-        }
-      ]
+      source_token_snapshot_id: state.source_tokens.token_snapshot_id
     }
   });
   expect(saved.ok(), await saved.text()).toBeTruthy();

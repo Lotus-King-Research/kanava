@@ -156,7 +156,7 @@ def prove(inputs: list[Path], destination: Path):
                 ):
                     assert row["segment"]["source_text"] == source, pair_id
                     assert row["draft"]["text"] == extracted["target"]["text"], pair_id
-                    assert row["head"] is None and not row["draft"]["alignment_valid"]
+                    assert row["head"] is None and not row["draft"]["alignment"]
                     assert row["segment"]["type"] == ("verse" if format_ == "verse" else "prose")
             notes = request(client, "get", f"/api/projects/{pid}/annotations")
             assert len(notes) == len(checked["notes"])

@@ -39,7 +39,7 @@ def copy_synthetic(source, target):
 
 
 def seed_reviewed(s, revisions):
-    s.editor.on_saved = s.editor.on_committed = s.policies.on_changed = None
+    s.editor.on_committed = s.policies.on_changed = None
     s.projects.on_tokenized = None
     p = seed(s, title='Reviewed history acceptance fixture', operation_id='reviewed-scale-fixture')
     eid = p['editions'][0]['translation_edition_id']
@@ -63,14 +63,6 @@ def seed_reviewed(s, revisions):
     with s.workspace.repo.connection() as db:
         pair = s.workspace.head(db, eid, 1)
     sequence, revision = 0, 1
-    group = {
-        'source_token_ids': [1, 3, 4],
-        'target_token_ids': [1, 3, 5, 6],
-        'kind': 'lexical',
-        'reason': None,
-        'transliteration_tag': None,
-        'transliteration_profile_ref': None,
-    }
     person = copy_context()
     person.run(AUDIT_ACTOR.set, 'local-user')
     for number in range(1, revisions + 1):
@@ -85,7 +77,6 @@ def seed_reviewed(s, revisions):
                 expected_parent_revision=revision,
                 text=f'Reviewed scale {number:05d}.',
                 source_token_snapshot_id=pair['source_token_snapshot_id'],
-                alignment=[group],
             ),
         )
         accepted = person.run(

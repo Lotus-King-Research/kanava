@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from conftest import response_for, retain_execution
 
+from kanava.contracts import TranslationIssue
 from kanava.domain import TARGET_TOKENIZER
 from kanava.errors import KanavaError
 
@@ -34,10 +35,14 @@ def test_invalid_second_output_rolls_back_first_and_retains_failure(work, segmen
     w, _, _, t = work
     request = prepare(work, segmented)
     response = response_for(request)
-    response.outputs[1].alignment[0].source_token_ids = [1]
+    # The second edition's translation doubts a Tibetan word the passage does not have.
+    response.outputs[1].translation_issues = [
+        TranslationIssue(code='other_uncertainty', source_token_ids=[999], note='A doubt about no word.')
+    ]
     attempt = retain_execution(w, request, response)
-    with pytest.raises(KanavaError):
+    with pytest.raises(KanavaError) as refused:
         t.commit(request.request_id, attempt, response)
+    assert refused.value.code == 'ALIGNMENT_REFERENCE_INVALID'
     with w.repo.connection() as db:
         assert db.execute("SELECT count(*) FROM revisions").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM token_index WHERE side='target'").fetchone()[0] == 0

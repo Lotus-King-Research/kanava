@@ -187,9 +187,7 @@ def test_translate_merge_keeps_source_bytes_and_working_wording(tmp_path):
     services = app.state.services
     lines = ['བོད།', 'ཡིག།\nགསར།', 'ཆོས།', 'སྐད།']
     text = f'{lines[0]}\r\n{lines[1]}\r\n\n{lines[2]}\n\n{lines[3]}'
-    original = services.projects.create(
-        ProjectCreate(text=text, word_matching=False, auto_process=False), 'import'
-    )
+    original = services.projects.create(ProjectCreate(text=text, auto_process=False), 'import')
     version_id = original['source_edition']['active_text_version_id']
     (parent,) = original['editions']
     parent_path = f"/api/editions/{parent['translation_edition_id']}/segments"

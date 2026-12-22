@@ -11,8 +11,8 @@ const badge = (page: Page) => tab(page, 'Review').locator('.tab-count');
 const openThreads = (page: Page) =>
   page.locator('#passage-inspector .conversation .conv-threads').first().locator('.conv-thread');
 
-async function aligned(page: Page) {
-  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+async function pairs(page: Page) {
+  const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
   // Earlier specs can install library-wide glossaries in the shared test server.
   const selection = await page.request.put(`/api/projects/${p.project.project_id}/shared-policies`, {
     headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
@@ -34,7 +34,7 @@ async function rhythm(page: Page) {
 }
 
 test('#403: the Review count is the same open threads on Review, Words and History', async ({page}) => {
-  const {pid, eid} = await aligned(page);
+  const {pid, eid} = await pairs(page);
   // The review's point carries its own suggestion, which is one thread, not a point and a suggestion; an open note is another.
   expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
   const noteId = crypto.randomUUID();

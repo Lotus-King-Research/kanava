@@ -147,11 +147,6 @@
       "title": "Preserve Source Lines",
       "type": "boolean"
     },
-    "word_matching": {
-      "default": false,
-      "title": "Word Matching",
-      "type": "boolean"
-    },
     "auto_process": {
       "default": true,
       "title": "Auto Process",

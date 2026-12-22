@@ -120,7 +120,7 @@ test('each passage is one tab stop, and the toolbar is reached with Ctrl/⌘ + A
   const tools = row(page, 3).getByRole('toolbar', {name: 'Passage 3 tools'});
   await expect(tools.getByRole('button', {name: 'Word boundaries', exact: true})).toBeFocused();
   await page.keyboard.press('ArrowRight');
-  await expect(tools.getByRole('button', {name: 'Alignment', exact: true})).toBeFocused();
+  await expect(tools.getByRole('button', {name: 'Words', exact: true})).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await expect(tools.getByRole('button', {name: 'Passage style', exact: true})).toBeFocused();
@@ -154,8 +154,8 @@ test('the gutter shows state by shape: findings are marked, and each stage has i
   await page.keyboard.type(' Again.');
   const status = row(page, 20).locator('.save-status');
   await expect(status).toHaveAttribute('data-activity', 'saved');
-  await expect(status).toHaveText('Draft · alignment needs review');
-  await expect(row(page, 20).locator('.passage-state')).toHaveAttribute('data-shape', 'alignment');
+  await expect(status).toHaveText('Draft');
+  await expect(row(page, 20).locator('.passage-state')).toHaveAttribute('data-shape', 'draft');
   await row(page, 19).locator('.target-text').click();
   await page.keyboard.press('ControlOrMeta+Alt+Enter');
   await expect(row(page, 19).locator('.passage-state')).toHaveAttribute('data-shape', 'ready');
@@ -169,7 +169,7 @@ test('the gutter shows state by shape: findings are marked, and each stage has i
       ])
     )
   );
-  expect(Object.keys(shapes).sort()).toEqual(['alignment', 'ready', 'translated', 'untranslated']);
+  expect(Object.keys(shapes).sort()).toEqual(['draft', 'ready', 'translated', 'untranslated']);
   expect(new Set(Object.values(shapes)).size).toBe(4);
 });
 
@@ -308,54 +308,6 @@ for (const format of ['body', 'h4'] as const) {
   });
 }
 
-test('the counterpart of a selection is underlined, not filled, so the two never look alike', async ({
-  page
-}) => {
-  await open(page);
-  const rules = await page.evaluate(() => {
-    const found: Record<string, {background: string; decoration: string}> = {};
-    const walk = (list: CSSRuleList) => {
-      for (const rule of [...list]) {
-        if ('cssRules' in rule) walk((rule as CSSGroupingRule).cssRules);
-        if (
-          rule instanceof CSSStyleRule &&
-          /^::(selection|highlight\(kanava-aligned\))$/.test(rule.selectorText)
-        )
-          found[rule.selectorText] = {
-            background: rule.style.backgroundColor,
-            decoration: rule.style.textDecorationLine || rule.style.textDecoration
-          };
-      }
-    };
-    for (const sheet of [...document.styleSheets]) walk(sheet.cssRules);
-    return found;
-  });
-  expect(rules['::highlight(kanava-aligned)'].background).toBe('transparent');
-  expect(rules['::highlight(kanava-aligned)'].decoration).toContain('underline');
-  expect(rules['::selection'].background).not.toBe('transparent');
-  const target = row(page, 7).locator('.target-text');
-  await target.click();
-  await target.evaluate(node => {
-    const text = node.firstChild!,
-      range = document.createRange();
-    range.setStart(text, 0);
-    range.setEnd(text, 7);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const ranges = [...(CSS.highlights.get('kanava-aligned') ?? [])] as Range[];
-        return (
-          ranges.length > 0 &&
-          ranges.every(r => r.startContainer.parentElement?.closest('[data-side="source"]') !== null)
-        );
-      })
-    )
-    .toBe(true);
-});
-
 test('word boundaries are edited on the Tibetan line itself, and saved when you finish', async ({page}) => {
   await open(page);
   const pair = row(page, 9),
@@ -390,7 +342,7 @@ test('word boundaries are edited on the Tibetan line itself, and saved when you 
   await expect.poll(words).toBe(count);
   await page.keyboard.press('Space');
   await expect.poll(words).toBe(count + 1);
-  // Esc finishes: the new grouping is saved once, and the translation's word links then need a look.
+  // Esc finishes: the new grouping is saved once, and the wording then waits to be accepted on it.
   const saved = page.waitForResponse(
     response => response.url().endsWith('/segments/9/source-tokens') && response.request().method() === 'POST'
   );
@@ -400,12 +352,9 @@ test('word boundaries are edited on the Tibetan line itself, and saved when you 
   await expect(source).not.toHaveAttribute('contenteditable', 'true');
   await expect(source.locator('.source-word')).toHaveCount(0);
   await expect(source).toHaveText(original!);
-  await expect(pair.locator('.passage-state')).toHaveAttribute('data-shape', 'alignment');
-  // Saving opens the word links to look at; close them to reach the row again.
-  const inspector = page.locator('#passage-inspector');
-  await expect(inspector).toBeVisible();
-  await inspector.getByRole('button', {name: 'Close inspector', exact: true}).click();
-  await expect(inspector).toBeHidden();
+  await expect(pair.locator('.passage-state')).toHaveAttribute('data-shape', 'draft');
+  // Saving opens nothing: the row is where it was.
+  await expect(page.locator('#passage-inspector')).toBeHidden();
   // Reopened, it starts from the saved grouping with nothing to recover, and Done without a change just closes.
   await pair.locator('.target-text').click();
   await pair.getByRole('button', {name: 'Word boundaries', exact: true}).click();

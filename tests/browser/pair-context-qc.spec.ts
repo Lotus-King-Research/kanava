@@ -2,7 +2,7 @@ import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
 const headers = {'X-Kanava-Client': 'pair-context-qc'};
 async function setup(page: Page) {
-  const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(project.project.title));
   return project;
@@ -52,7 +52,7 @@ test('QC an uncertain pair autosave replays exactly once and preserves later typ
 
 test('QC switching projects dismisses the old context panes without losing note drafts', async ({page}) => {
   const first = await setup(page),
-    second = await (await page.request.post('/__test/alignment/project', {headers})).json();
+    second = await (await page.request.post('/__test/pairs/project', {headers})).json();
   // Project notes are a dialog, closed before moving on; its unfinished note is kept per project.
   await menuCommand(page, 'Notes');
   const composer = page
@@ -209,7 +209,7 @@ test('QC a new comment does not destroy the original post selection', async ({pa
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('Selected words stay readable.');
 });
 
-test('QC an older same-pair response cannot replace a newer alignment context', async ({page}) => {
+test('QC an older same-pair response cannot replace a newer passage context', async ({page}) => {
   await setup(page);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   let first = true,
@@ -242,17 +242,19 @@ test('QC an older same-pair response cannot replace a newer alignment context', 
   await page.getByRole('button', {name: 'Read', exact: true}).click();
   await page.getByRole('button', {name: 'Translate', exact: true}).click();
   await row(page).hover();
-  await row(page).getByRole('button', {name: 'Alignment', exact: true}).click();
-  await expect(page.locator('.token-banks')).toContainText('Current');
+  await row(page).getByRole('button', {name: 'Words', exact: true}).click();
+  const context = page.locator('#passage-inspector .inspector-context'),
+    wording = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await expect(context).toHaveText('Current wording.');
   const delayed = page.waitForResponse(r => r.url().endsWith(`/segments/1`));
   release();
   await delayed;
   await page.waitForTimeout(250);
-  await expect(page.locator('.token-banks')).toContainText('Current');
-  await expect(page.locator('.inspector-body')).not.toContainText('Local edits need a refreshed mapping.');
+  await expect(context).toHaveText('Current wording.');
+  await expect(wording).toHaveText('Current wording.');
 });
 
-test('QC simultaneous boundary and alignment loads retain both exact pair contexts', async ({page}) => {
+test('QC simultaneous boundary and Words loads retain both exact pair contexts', async ({page}) => {
   await setup(page);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   let firstArrived!: () => void,
@@ -282,7 +284,7 @@ test('QC simultaneous boundary and alignment loads retain both exact pair contex
     await row(page).getByRole('button', {name: 'Word boundaries', exact: true}).click();
     await first;
     await row(page).hover();
-    await row(page).getByRole('button', {name: 'Alignment', exact: true}).click();
+    await row(page).getByRole('button', {name: 'Words', exact: true}).click();
     await second;
     const old = page.waitForResponse(r => r.url().endsWith(`/editions/${eid}/segments/1`));
     releaseFirst();
@@ -290,7 +292,7 @@ test('QC simultaneous boundary and alignment loads retain both exact pair contex
     await page.waitForTimeout(120);
     releaseSecond();
     await expect(row(page).locator('.word-boundary-editor')).toBeVisible();
-    await expect(page.locator('.token-banks')).toContainText('Tibetan');
+    await expect(page.locator('#passage-inspector .inspector-context')).toHaveText('Tibetan text.');
     await expect
       .poll(() =>
         row(page)
@@ -304,7 +306,7 @@ test('QC simultaneous boundary and alignment loads retain both exact pair contex
       'aria-expanded',
       'true'
     );
-    await expect(row(page).getByRole('button', {name: 'Alignment', exact: true})).toHaveAttribute(
+    await expect(row(page).getByRole('button', {name: 'Words', exact: true})).toHaveAttribute(
       'aria-expanded',
       'true'
     );

@@ -7,9 +7,6 @@ import {flushThreadInput, type NoteAnchor} from './thread_composer';
 import type {AnchorSpan} from './thread_view';
 import {phoneticEditor} from './phonetic_editing';
 import {flushPolicies} from './policy_drafts';
-import {clearAlignmentHighlight} from './alignment_selection';
-import {alignmentProposals} from './alignment_proposals';
-import {mappingNavigation} from './mapping_navigation';
 import {
   PassageConversation,
   conversationSignature,
@@ -20,35 +17,27 @@ import {footWords} from './passage_ready';
 import {markedWording, OptionsPanel, optionsKey, takeOption} from './passage_options';
 import {wordAdoption} from './word_adoption';
 import {toolState, readyState} from './pair_controls';
-import {glyph, stageOf} from './passage_state';
+import {glyph} from './passage_state';
 import {passageTerms, selectionAnswers, type WordsSelection} from './words';
-import {api, button, clientId, el, field, input, notify, operation, report, select} from './client';
+import {api, button, clientId, el, notify, operation, report} from './client';
 import {count, openItems, passageLabel} from './labels';
 import {motion} from './motion';
 import type {DraftSession} from './drafts';
 import {readText, textPoint} from './text';
-import type {Alignment, CorpusEntry, Draft, MemoryEntry, Pair, SegmentState, Token} from './types';
+import type {CorpusEntry, Draft, MemoryEntry, SegmentState} from './types';
 import {stateKey, termsKey} from './workbench_text';
 
 /** The passage inspector shows only the selected passage, in four tabs; it opens on Options. Notes are threads in
  * Review. */
 export type InspectorTab = 'options' | 'review' | 'words' | 'history';
-/** The part of Words a command opened: the AI commands, the alignment editor or Phonetics. */
-export type WordsFocus = '' | 'research' | 'alignment' | 'phonetics';
+/** The part of Words a command opened: the AI commands or Phonetics. */
+export type WordsFocus = '' | 'research' | 'phonetics';
 export const inspectorTabs: [InspectorTab, string][] = [
   ['options', 'Options'],
   ['review', 'Review'],
   ['words', 'Words'],
   ['history', 'History']
 ];
-
-/** Where Mark Ready accepts the passage's draft first (Accept and mark Ready): Options, where a wording is chosen, and
- * Review, where suggestions are taken. */
-const acceptsDraft = (tab: InspectorTab) => tab === 'options' || tab === 'review';
-/** A saved draft other than the accepted revision as it stands, which Ready refuses until it is accepted. */
-const unacceptedDraft = (state: SegmentState) =>
-  !!state.draft &&
-  (!state.head || state.draft.text !== state.head.target_text || !state.draft.alignment_valid);
 
 /** The passage inspector: its tabs, Options, Review's conversation, Words, History and Ready in its foot. Its methods
  * join the Workbench class (main.ts), which holds the state they share; it is never made on its own. */
@@ -119,18 +108,14 @@ export class WorkbenchInspector {
             this.tab === tab &&
             this.active === id &&
             (focus === undefined || this.wordsFocus === focus);
-      const alignment = open('words', 'alignment'),
+      const words = open('words'),
         versions = open('history');
       toolState(
         row.querySelector('.source-word-action'),
         !!boundaries,
         boundaries ? 'Close word boundaries' : 'Word boundaries'
       );
-      toolState(
-        row.querySelector('.alignment-action'),
-        alignment,
-        alignment ? 'Close alignment' : 'Alignment'
-      );
+      toolState(row.querySelector('.words-action'), words, words ? 'Close words' : 'Words');
       toolState(row.querySelector('.version-action'), versions, versions ? 'Close history' : 'History');
       const notes = open('review');
       const control = row.querySelector<HTMLElement>('.annotation-action'),
@@ -265,7 +250,6 @@ export class WorkbenchInspector {
     const moving = this.inspectorMotion.set(false);
     this.syncPairControls();
     this.syncToolbar();
-    clearAlignmentHighlight();
     if (restoreFocus && focused) this.returnFocus?.focus({preventScroll: true});
     return moving;
   }
@@ -392,29 +376,21 @@ export class WorkbenchInspector {
           : control.querySelector('.tab-label')!.textContent!
       );
     }
-    const draft = acceptsDraft(this.tab) ? state?.ready_draft : null;
-    const acceptsOnReady = !!state && this.acceptsOnReady(state, liveText),
-      linksFirst = !!state && this.linksFirst(state);
-    this.readyButton.textContent = draft
-      ? draft.status === 'needs_links'
-        ? 'Check word links'
-        : 'Accept and mark Ready'
-      : linksFirst
-        ? 'Link words'
-        : state?.ready
-          ? 'Reopen review'
-          : 'Mark Ready';
+    const acceptsOnReady = !!state && this.acceptsOnReady(state, liveText);
+    // A draft waits to be accepted: the one the passage was read with, or wording typed since.
+    const unaccepted =
+      !!state &&
+      !state.ready &&
+      (liveText === undefined
+        ? !!state.accept_on_ready
+        : !!liveText.trim() && (!!state.accept_on_ready || liveText !== (state.head?.target_text ?? '')));
+    this.readyButton.textContent = state?.ready ? 'Reopen review' : 'Mark Ready';
     this.readyButton.classList.toggle('primary', !state?.ready);
     this.readyButton.classList.toggle('quiet', !!state?.ready);
-    this.syncFoot(state, summary, notes?.open ?? 0, acceptsOnReady, linksFirst);
-    const enabled = draft
-      ? draft.status === 'ready' || (draft.status === 'needs_links' && !!state?.source_tokens)
-      : linksFirst || !!state?.head || acceptsOnReady;
-    this.readyButton.disabled = !enabled || this.readyFlow.busy(eid, id);
+    this.syncFoot(state, summary, notes?.open ?? 0, acceptsOnReady, unaccepted);
+    this.readyButton.disabled = !(state?.head || acceptsOnReady) || this.readyFlow.busy(eid, id);
     this.readyButton.title =
-      state && !draft && !state.head && !acceptsOnReady
-        ? 'Accept an aligned translation revision before marking Ready.'
-        : '';
+      state && !state.head && !acceptsOnReady ? 'Translate this passage before marking Ready.' : '';
     this.pin.hidden = !this.layout.crowded;
     this.pin.setAttribute('aria-pressed', String(this.layout.pinned));
     this.previous.disabled = !id || !this.viewport?.neighbour(id, -1);
@@ -432,37 +408,31 @@ export class WorkbenchInspector {
     summary: PassageSummary | null,
     notes: number,
     acceptsOnReady: boolean,
-    linksFirst: boolean
+    waiting: boolean
   ) {
     const fix = state?.fix,
       active = !!fix && ['queued', 'running', 'paused', 'blocked', 'failed'].includes(fix.state ?? '');
-    const draft = acceptsDraft(this.tab) ? (state?.ready_draft ?? null) : null;
-    const words = footWords(state, summary, {
-      draft,
+    const {head, sentence, working} = footWords(state, summary, {
       acceptsOnReady,
       notes,
       complete: !!this.viewport && this.readyViewComplete === this.viewport
     });
-    const {head, working} = words,
-      sentence = linksFirst
-        ? 'Link its words and accept the revision in Words before marking Ready.'
-        : words.sentence;
     this.footStanding.textContent = head;
     this.footStanding.dataset.working = String(working);
     if (this.footSentence.textContent !== sentence) this.footSentence.textContent = sentence;
-    // Options holds only the wordings and Mark Ready, with a line on what Mark Ready waits for when a chosen wording
-    // still needs its words linked.
+    // Options holds only the wordings and Mark Ready.
     const options = this.tab === 'options';
     this.footStanding.hidden = options || !head;
-    this.footSentence.hidden = (options && !draft && !linksFirst) || !sentence;
-    this.reviseButton.hidden =
-      options || !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
+    this.footSentence.hidden = options || !sentence;
+    this.reviseButton.hidden = options || !state?.head || state.ready || active || !fix?.review_event_id;
     this.reviseButton.textContent =
       fix?.stage === 'fix_limit' ? 'Allow another round' : 'Ask the translator to revise';
+    // A draft can become the accepted wording without Ready, which is what a review is then asked of.
+    this.acceptButton.hidden = options || active || !waiting;
+    this.acceptButton.disabled = this.readyFlow.busy(this.edition?.translation_edition_id, this.active);
     // A person's own edit starts no review, so the passage offers one: of the accepted wording, never of a draft.
     this.reviewButton.hidden =
       options ||
-      !!draft ||
       !state?.head ||
       state.ready ||
       active ||
@@ -480,43 +450,14 @@ export class WorkbenchInspector {
     const id = this.active,
       state = this.shownState(id);
     if (!id || !state) return;
-    const option = acceptsDraft(this.tab) ? state.ready_draft : null;
-    if (!option && this.linksFirst(state)) {
-      await this.openTab('words', id, this.edition!.translation_edition_id, 'alignment', false);
-      return;
-    }
-    if (option && state.draft) {
-      if (option.status === 'ready') {
-        await this.readyFlow.mark(id, advance, {
-          revision: state.head?.revision ?? 0,
-          sequence: state.draft.sequence,
-          alignment_request_id: option.alignment_request_id
-        });
-      } else if (option.status === 'needs_links' && state.source_tokens && !this.readyButton.disabled) {
-        const eid = this.edition?.translation_edition_id;
-        this.readyButton.disabled = true;
-        try {
-          await this.flush();
-          if (!eid || this.edition?.translation_edition_id !== eid || this.active !== id) return;
-          // A flush that saved pending edits moved the draft on: ask for links on the draft as it now stands (#374).
-          const session = this.sessions.get(id);
-          const sequence = Math.max(session?.sequence ?? 0, state.draft.sequence),
-            revision = Math.max(session?.revision ?? 0, state.head?.revision ?? 0);
-          await api(`/editions/${eid}/segments/${id}/alignment-proposals`, 'POST', {
-            operation_id: operation(),
-            expected_sequence: sequence,
-            expected_parent_revision: revision,
-            expected_source_snapshot_id: state.source_tokens.token_snapshot_id
-          });
-          if (this.edition?.translation_edition_id === eid && this.active === id) await this.activate(id);
-        } finally {
-          this.syncInspector();
-        }
-      }
-      return;
-    }
     // The foot already says what Ready keeps.
     await this.readyFlow.mark(id, advance);
+  }
+  /** Accept draft, in the foot: the passage's draft becomes its accepted wording, and Ready stays the person's own
+   * later decision. A review can then be asked of that wording. */
+  async acceptDraft(this: Workbench) {
+    const id = this.active;
+    if (id) await this.readyFlow.accept(id);
   }
   togglePin(this: Workbench) {
     this.layout.pinned = !this.layout.pinned;
@@ -944,7 +885,7 @@ export class WorkbenchInspector {
     if (ranges.length) CSS.highlights.set('kanava-note', new Highlight(...ranges));
     else CSS.highlights.delete('kanava-note');
   }
-  /** The selection in the active passage. A selection made before the passage's text changed has no counterpart. */
+  /** The selection in the active passage. A selection made before the passage's text changed has no place in it. */
   wordsSelection(this: Workbench, state: SegmentState): WordsSelection | null {
     const selected = this.selected;
     if (
@@ -967,7 +908,6 @@ export class WorkbenchInspector {
         editionId: this.edition!.translation_edition_id,
         textVersionId: this.edition!.text_version_id,
         segmentId: this.active!,
-        state,
         selection,
         addTerm: (tibetan, english) => this.addTerm(tibetan, english),
         catalogue: () => this.openSettings('dictionaries').then(() => {}),
@@ -978,24 +918,20 @@ export class WorkbenchInspector {
       : '';
     return answers;
   }
-  /** Words leads with what applies to the passage (weak spots E3): the selection, the glossary terms, earlier
-   * translations and the word links; the dictionaries, research and phonetics follow. A section with nothing to show is
-   * hidden, and every section is named the same way: a noun, with its count. */
+  /** Words leads with what applies to the passage (weak spots E3): the selection, the glossary terms and earlier
+   * translations; the dictionaries, research and phonetics follow. A section with nothing to show is hidden, and every
+   * section is named the same way: a noun, with its count. */
   wordsTab(this: Workbench) {
     const state = this.activeState!,
       answers = this.words(state);
     this.answers = answers;
     this.renderedTerms = termsKey(state);
-    const groups = state.draft ? (state.draft.alignment ?? []) : (state.head?.alignment ?? []);
+    const adoption = this.adoptionSection(state);
     this.inspectorBody.append(
       answers.selection,
       passageTerms(state.terms ?? [], answers.tibetan, answers.english),
       answers.memory,
-      this.wordsSection('alignment', `Alignment · ${count(groups.length, 'link')}`, body => {
-        const editor = el('div', 'alignment-editor');
-        body.append(editor);
-        this.alignmentPanel(editor);
-      }),
+      ...(adoption ? [adoption] : []),
       answers.lookup,
       this.wordsSection('research', 'Research', body => this.researchPanel(body)),
       this.phoneticsSection()
@@ -1012,7 +948,7 @@ export class WorkbenchInspector {
   /** A Words section that builds its contents the first time it opens. */
   wordsSection(
     this: Workbench,
-    kind: 'research' | 'alignment' | 'phonetics',
+    kind: 'research' | 'phonetics',
     label: string,
     mount: (body: HTMLElement) => void
   ) {
@@ -1029,15 +965,14 @@ export class WorkbenchInspector {
     details.addEventListener('toggle', () => {
       build();
       if (details.open) this.wordsFocus = kind;
-      else if (this.wordsFocus === kind)
-        this.wordsFocus = this.inspectorBody.querySelector('.words-alignment[open]') ? 'alignment' : '';
+      else if (this.wordsFocus === kind) this.wordsFocus = '';
       this.syncPairControls();
     });
     details.open = this.wordsFocus === kind;
     build();
     return details;
   }
-  /** Phonetics opens as Alignment and Research do: a section that builds its editor the first time it opens (cohesion C7). */
+  /** Phonetics opens as Research does: a section that builds its editor the first time it opens (cohesion C7). */
   phoneticsSection(this: Workbench) {
     const edition = this.edition!,
       segment = this.active!;
@@ -1060,18 +995,6 @@ export class WorkbenchInspector {
         }
       ).catch(report);
     });
-  }
-  mappingStep(this: Workbench, direction: number) {
-    if (this.tab !== 'words' || !this.inspectorMotion.open) return;
-    const section = this.inspectorBody.querySelector<HTMLDetailsElement>('.words-alignment');
-    if (!section) return;
-    if (!section.open) {
-      section.open = true;
-      section.dispatchEvent(new Event('toggle'));
-    }
-    this.inspectorBody
-      .querySelector('.mapping-navigation')
-      ?.dispatchEvent(new CustomEvent('kanava-mapping-step', {detail: direction}));
   }
   scheduleWords(this: Workbench) {
     clearTimeout(this.wordsTimer);
@@ -1104,19 +1027,6 @@ export class WorkbenchInspector {
     this.inspectorBody
       .querySelector('.words-terms')
       ?.replaceWith(passageTerms(state.terms ?? [], answers.tibetan, answers.english));
-    // Words for a link are chosen on the passage text itself: an open alignment editor takes the new selection (E3).
-    if (selection && moved)
-      this.inspectorBody
-        .querySelector('.alignment-editor')
-        ?.dispatchEvent(new Event('kanava-text-selection'));
-  }
-  async refreshMapping(this: Workbench, id: number) {
-    await this.sessions.get(id)?.flush();
-    await this.activate(id, false);
-    if (this.active === id && this.inspectorMotion.open) {
-      this.wordsFocus = 'alignment';
-      await this.renderPanel();
-    }
   }
   /** Adds a selection as a glossary term: the Glossary view opens with both words in its quick entry. */
   async addTerm(this: Workbench, tibetan: string, english: string) {
@@ -1170,86 +1080,26 @@ export class WorkbenchInspector {
     };
     await Promise.all([pane.mount(), events().catch(report)]);
   }
-  alignmentPanel(this: Workbench, container: HTMLElement) {
-    const state = this.activeState;
-    if (!this.edition || !this.active) return;
+  /** Words offers a newer grouping of the passage's Tibetan words when another translation of the same text made one:
+   * adopting it leaves the translation and its marks as they are. */
+  adoptionSection(this: Workbench, state: SegmentState) {
+    if (!this.edition || !this.active) return null;
     const eid = this.edition.translation_edition_id,
       id = this.active;
-    const live = this.sessions.get(id);
-    if (
-      !state ||
-      (live &&
-        (live.dirty ||
-          live.composing ||
-          live.conflicted ||
-          readText(live.node) !== (state.draft?.text ?? state.head?.target_text ?? '')))
-    ) {
-      container.append(
-        el('p', 'finding alignment-stale', 'The translation changed since its words were linked.'),
-        button('Update alignment', () => this.refreshMapping(id), 'primary')
-      );
-      return;
-    }
-    const sourceIds = new Set<number>(),
-      targetIds = new Set<number>();
-    let groups: Alignment[] = structuredClone(
-      state.draft ? (state.draft.alignment ?? []) : (state.head?.alignment ?? [])
-    );
-    const saveDraft = async () => {
-      const session = await this.editableSession(id, eid);
-      await session.flush();
-      if (session.conflicted) throw new Error('Resolve the draft conflict before changing its alignment.');
-      if (
-        readText(session.node) !== (state.draft?.text ?? state.head?.target_text ?? '') ||
-        (session.sourceSnapshot !== (state.source_tokens?.token_snapshot_id ?? null) &&
-          session.sourceSnapshot !== null)
-      )
-        throw new Error('The text or word grouping changed. Reopen Alignment before saving.');
-      if (!state.source_tokens) throw new Error('Set the Tibetan word boundaries before linking words.');
-      session.setAlignment(groups, state.source_tokens.token_snapshot_id);
-      await session.flush();
-      clearAlignmentHighlight();
-    };
-    if (
-      this.selected &&
-      this.selectionSegment === id &&
-      this.selectionEdition === eid &&
-      this.selectionBase ===
-        (this.selectedSide === 'source'
-          ? state.segment.source_text
-          : (state.draft?.text ?? state.head?.target_text ?? ''))
-    ) {
-      const tokens =
-          this.selectedSide === 'source' ? (state.source_tokens?.tokens ?? []) : state.target_tokens,
-        chosen = this.selectedSide === 'source' ? sourceIds : targetIds;
-      for (const token of tokens)
-        if (token.kind !== 'whitespace' && token.start < this.selected.end && token.end > this.selected.start)
-          chosen.add(token.token_id);
-      for (const group of groups)
-        if (
-          (this.selectedSide === 'source' ? group.source_token_ids : group.target_token_ids).some(t =>
-            chosen.has(t)
-          )
-        )
-          for (const token of this.selectedSide === 'source'
-            ? group.target_token_ids
-            : group.source_token_ids)
-            (this.selectedSide === 'source' ? targetIds : sourceIds).add(token);
-    }
-    const adoption = wordAdoption(state, async () => {
+    return wordAdoption(state, async () => {
       const session = await this.editableSession(id, eid);
       await session.flush();
       if (session.conflicted) throw new Error('Resolve the draft conflict before adopting word groupings.');
       if (this.edition?.translation_edition_id !== eid || this.sessions.get(id) !== session)
-        throw new Error('The edition changed. Reopen Alignment to adopt its word grouping.');
+        throw new Error('The edition changed. Reopen Words to adopt its word grouping.');
       const result = await api<{draft: Draft}>(
         `/editions/${eid}/segments/${id}/source-tokens/adopt`,
         'POST',
         {
           operation_id: operation(),
           client_id: clientId,
-          expected_sequence: state.draft?.sequence ?? 0,
-          expected_parent_revision: state.head?.revision ?? 0,
+          expected_sequence: session.sequence,
+          expected_parent_revision: session.revision,
           expected_source_snapshot_id: state.source_tokens?.token_snapshot_id ?? null,
           expected_preference_version: state.source_token_preference_version,
           preferred_snapshot_id: state.preferred_source_snapshot_id
@@ -1259,304 +1109,26 @@ export class WorkbenchInspector {
         session.replace(result.draft);
         if (this.active === id) await this.activate(id);
       }
-      notify('Word grouping adopted. Review the proposed alignment before saving a revision.');
+      notify('Word grouping adopted.');
     });
-    if (adoption) container.append(adoption);
-    container.append(
-      el(
-        'p',
-        'muted',
-        'Select Tibetan and translation words, in the passage or below, then link them. Every word needs one link.'
-      )
-    );
-    const banks = el('div', 'token-banks');
-    const relationships = el('div', 'relationships');
-    const renderTokens = (tokens: Token[], chosen: Set<number>, label: string, tibetan: boolean) => {
-      const section = el('section');
-      section.append(el('h3', 'eyebrow', label));
-      const bank = el('div', 'token-bank' + (tibetan ? ' tibetan' : ''));
-      for (const token of tokens.filter(t => t.kind !== 'whitespace')) {
-        const b = button(
-          token.text,
-          () => {
-            if (chosen.has(token.token_id)) chosen.delete(token.token_id);
-            else chosen.add(token.token_id);
-            b.classList.toggle('selected', chosen.has(token.token_id));
-            b.setAttribute('aria-pressed', String(chosen.has(token.token_id)));
-          },
-          'token'
-        );
-        b.dataset.tokenId = String(token.token_id);
-        b.classList.toggle('selected', chosen.has(token.token_id));
-        b.setAttribute('aria-pressed', String(chosen.has(token.token_id)));
-        bank.append(b);
-      }
-      section.append(bank);
-      return section;
-    };
-    banks.append(
-      renderTokens(state.source_tokens?.tokens ?? [], sourceIds, 'Source', true),
-      renderTokens(state.target_tokens, targetIds, 'Translation', false)
-    );
-    // Weak spots E3: words are chosen on the passage text as well as here. A selection in the passage takes the place of
-    // the words chosen on its side and leaves the other side's, so: select the Tibetan, then the English, then link.
-    container.addEventListener('kanava-text-selection', () => {
-      const source = this.selectedSide === 'source',
-        selected = this.selected,
-        base = source ? state.segment.source_text : (state.draft?.text ?? state.head?.target_text ?? '');
-      if (
-        !selected ||
-        this.selectionSegment !== id ||
-        this.selectionEdition !== eid ||
-        this.selectionBase !== base
-      )
-        return;
-      const chosen = source ? sourceIds : targetIds;
-      chosen.clear();
-      for (const token of source ? (state.source_tokens?.tokens ?? []) : state.target_tokens)
-        if (token.kind !== 'whitespace' && token.start < selected.end && token.end > selected.start)
-          chosen.add(token.token_id);
-      for (const chip of banks.querySelectorAll<HTMLElement>('.token')) {
-        const on = (chip.closest('.token-bank.tibetan') ? sourceIds : targetIds).has(
-          Number(chip.dataset.tokenId)
-        );
-        chip.classList.toggle('selected', on);
-        chip.setAttribute('aria-pressed', String(on));
-      }
-    });
-    const kind = select(
-      ['lexical', 'punctuation', 'target_grammar', 'source_implicit', 'transliteration'].map(x => ({
-        label: x.replaceAll('_', ' '),
-        value: x
-      })),
-      'lexical'
-    );
-    const reason = input('', 'Reason for grammar or implicit meaning');
-    const tag = select(
-      ['name', 'mantra', 'unknown', 'untranslatable'].map(value => ({label: value, value})),
-      'name'
-    );
-    const tagField = field('Transliteration use', tag);
-    tagField.hidden = true;
-    kind.onchange = () => (tagField.hidden = kind.value !== 'transliteration');
-    const selectGroup = (group: Alignment) => {
-      sourceIds.clear();
-      targetIds.clear();
-      group.source_token_ids.forEach(id => sourceIds.add(id));
-      group.target_token_ids.forEach(id => targetIds.add(id));
-      kind.value = group.kind;
-      reason.value = group.reason ?? '';
-      tag.value = group.transliteration_tag ?? 'name';
-      tagField.hidden = group.kind !== 'transliteration';
-      banks.replaceChildren(
-        renderTokens(state.source_tokens?.tokens ?? [], sourceIds, 'Source', true),
-        renderTokens(state.target_tokens, targetIds, 'Translation', false)
-      );
-    };
-    const renderGroups = () => {
-      relationships.replaceChildren();
-      groups.forEach((group, index) => {
-        const left = (state.source_tokens?.tokens ?? [])
-          .filter(t => group.source_token_ids.includes(t.token_id))
-          .map(t => t.text)
-          .join(' ');
-        const right = state.target_tokens
-          .filter(t => group.target_token_ids.includes(t.token_id))
-          .map(t => t.text)
-          .join(' ');
-        const item = el('div', 'relationship');
-        item.append(
-          el('span', 'tibetan', left || '∅'),
-          el('span', 'mapping-arrow', '↔'),
-          el('span', '', right || '∅'),
-          button('Edit link', () => navigation.show(index), 'quiet'),
-          button(
-            'Remove',
-            async () => {
-              groups.splice(index, 1);
-              await saveDraft();
-              renderGroups();
-            },
-            'quiet'
-          )
-        );
-        if (group.reason) item.title = group.reason;
-        relationships.append(item);
-      });
-      navigation.refresh();
-    };
-    const navigation = mappingNavigation(
-      state,
-      () => groups,
-      () => {
-        const row = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`);
-        const source = row?.querySelector<HTMLElement>('.source-text'),
-          target = row?.querySelector<HTMLElement>('.target-text');
-        return source && target ? {source, target} : null;
-      },
-      () =>
-        this.edition?.translation_edition_id === eid &&
-        this.active === id &&
-        !this.sessions.get(id)?.composing &&
-        !this.sessions.get(id)?.dirty,
-      selectGroup
-    );
-    const link = button(
-      'Link selected words',
-      async () => {
-        if (!sourceIds.size && !targetIds.size) return;
-        groups = groups.filter(
-          g =>
-            !g.source_token_ids.some(t => sourceIds.has(t)) && !g.target_token_ids.some(t => targetIds.has(t))
-        );
-        groups.push({
-          source_token_ids: [...sourceIds].sort((a, b) => a - b),
-          target_token_ids: [...targetIds].sort((a, b) => a - b),
-          kind: kind.value as Alignment['kind'],
-          reason: reason.value || null,
-          transliteration_tag: kind.value === 'transliteration' ? tag.value : null,
-          transliteration_profile_ref:
-            kind.value === 'transliteration' ? state.transliteration_profile_ref : null
-        });
-        await saveDraft();
-        sourceIds.clear();
-        targetIds.clear();
-        banks.querySelectorAll('.selected').forEach(x => {
-          x.classList.remove('selected');
-          x.setAttribute('aria-pressed', 'false');
-        });
-        renderGroups();
-      },
-      'primary'
-    );
-    const save = button(
-      'Accept revision',
-      async () => {
-        const session = await this.editableSession(id, eid);
-        await session.flush();
-        if (session.conflicted) return;
-        if (
-          readText(session.node) !== (state.draft?.text ?? state.head?.target_text ?? '') ||
-          (session.sourceSnapshot !== (state.source_tokens?.token_snapshot_id ?? null) &&
-            session.sourceSnapshot !== null)
-        ) {
-          await this.activate(id);
-          throw new Error(
-            'The translation changed. Check its updated word links before accepting the revision.'
-          );
-        }
-        const draft = await api<Draft>(`/editions/${eid}/segments/${id}/draft`, 'PUT', {
-          client_id: clientId,
-          operation_id: operation(),
-          expected_sequence: session.sequence,
-          expected_parent_revision: session.revision,
-          text: readText(session.node),
-          source_token_snapshot_id: state.source_tokens?.token_snapshot_id,
-          alignment: groups,
-          marks: session.draft?.marks ?? [],
-          origin: 'human',
-          provenance_ref: null
-        });
-        session.replace(draft);
-        if (draft.alignment_valid) {
-          const result = await api<{revision: Pair; draft: Draft}>(
-            `/editions/${eid}/segments/${id}/commit`,
-            'POST',
-            {
-              operation_id: operation(),
-              expected_sequence: draft.sequence,
-              expected_parent_revision: session.revision,
-              reason: 'Manual alignment review'
-            }
-          );
-          session.replace(result.draft, result.revision);
-          notify('Revision accepted.');
-        } else notify(draft.diagnostics.map(d => d.message).join(' '), true);
-        await this.activate(id);
-      },
-      'primary'
-    );
-    const proposals = alignmentProposals(eid, id, {
-      prepare: async () => {
-        const session = await this.editableSession(id, eid);
-        await session.flush();
-        if (session.conflicted) throw new Error('Resolve the draft conflict before requesting an alignment.');
-        const fresh = await api<SegmentState>(`/editions/${eid}/segments/${id}`);
-        if (!fresh.source_tokens) throw new Error('Define the source word grouping first.');
-        await api(`/editions/${eid}/segments/${id}/alignment-proposals`, 'POST', {
-          operation_id: operation(),
-          expected_sequence: fresh.draft?.sequence ?? 0,
-          expected_parent_revision: fresh.head?.revision ?? 0,
-          expected_source_snapshot_id: fresh.source_tokens.token_snapshot_id
-        });
-      },
-      decide: async (requestId, decision) => {
-        const session = await this.editableSession(id, eid);
-        await session.flush();
-        if (session.conflicted) throw new Error('Resolve the draft conflict first.');
-        const result = await api<{draft: Draft | null}>(`/alignment-proposals/${requestId}/decide`, 'POST', {
-          operation_id: operation(),
-          client_id: clientId,
-          decision
-        });
-        if (
-          result.draft &&
-          this.edition?.translation_edition_id === eid &&
-          this.sessions.get(id) === session
-        ) {
-          session.replace(result.draft);
-          if (this.active === id) await this.activate(id);
-        }
-        notify(decision === 'accept' ? 'Suggested links saved to the draft.' : 'Suggested links declined.');
-      }
-    });
-    container.append(proposals);
-    container.append(
-      navigation.root,
-      banks,
-      field('Kind of link', kind),
-      field('Explanation', reason),
-      tagField,
-      link,
-      relationships,
-      save
-    );
-    renderGroups();
   }
-  /** On Options, a chosen wording that Mark Ready cannot accept as it stands: its words are linked and its revision
-   * accepted in Words first, where Mark Ready leads instead (Link words). With word matching off there are no words
-   * to link: Mark Ready accepts the draft itself, or waits for text to accept (#512). */
-  linksFirst(this: Workbench, state: SegmentState) {
-    return (
-      this.tab === 'options' &&
-      this.project?.pipeline.word_matching !== false &&
-      !state.ready &&
-      !state.ready_draft &&
-      unacceptedDraft(state)
-    );
-  }
-  /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
+  /** Mark Ready on an edited passage first accepts the edit. */
   acceptsOnReady(this: Workbench, state: SegmentState, liveText?: string) {
-    if (state.ready || this.project?.pipeline.word_matching !== false) return false;
+    if (state.ready) return false;
     // The inspector can offer Ready before autosave. The action still flushes and checks the saved draft.
     if (!state.head && liveText !== undefined) return !!liveText.trim();
     return !!state.draft;
   }
   /** Ready was saved or removed (passage_ready.ts): the row, the counts and, when advancing, the next passage follow. */
-  async readySettled(
-    this: Workbench,
-    id: number,
-    eid: string,
-    state: SegmentState,
-    ready: boolean,
-    advance: boolean
-  ) {
+  async readySettled(this: Workbench, id: number, eid: string, ready: boolean, advance: boolean) {
     if (this.edition?.translation_edition_id !== eid) return;
     this.readyChanges++;
     const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`);
     if (article) article.dataset.ready = String(ready);
     readyState(article?.querySelector('.ready-action') ?? null, ready);
-    this.sessions.get(id)?.status.set({stage: stageOf(ready, !!state.draft, !!state.head)});
+    // Ready is only ever given to an accepted revision, and giving it accepts a waiting draft: once it is given or
+    // taken back, no draft waits.
+    this.sessions.get(id)?.status.set({stage: ready ? 'ready' : 'translated'});
     // The Ready is saved. What follows only moves on and refreshes, so a failure there is a plain notice that never
     // rejects the completed Ready, and the passage filter still drops the readied passage (#360, #362).
     const settled = <T>(step: () => Promise<T>) =>
@@ -1603,7 +1175,6 @@ export class WorkbenchInspector {
       expected_sequence: session.sequence,
       expected_parent_revision: session.revision,
       text: '',
-      alignment: null,
       marks: [],
       origin: 'human',
       provenance_ref: null
@@ -1700,7 +1271,7 @@ export class WorkbenchInspector {
           this.sessions.get(segmentId) === session
         )
           session?.replace(draft);
-        notify('Memory text saved as a draft. Review its alignment before accepting a revision.');
+        notify('Memory text saved as a draft.');
       },
       navigate: entry => this.openOrigin(entry)
     });

@@ -14,7 +14,7 @@ def make_library(path, **settings):
     s = Services(path / 'library')
     with two_translations():
         created = s.projects.create(
-            ProjectCreate(title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', word_matching=True, **settings),
+            ProjectCreate(title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', **settings),
             'archive-import',
         )
     fixture = FixtureCli(s)

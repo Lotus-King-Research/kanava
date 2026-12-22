@@ -13,8 +13,7 @@
         "auto_review",
         "auto_fix",
         "final_edit",
-        "prepare_signoff",
-        "word_matching"
+        "prepare_signoff"
       ],
       "title": "Stage",
       "type": "string"

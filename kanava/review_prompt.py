@@ -14,8 +14,7 @@ INSTRUCTIONS = (
     "constructions before declaring a reading unresolved. If source_context reports nearby context only and "
     "a decision requires an omitted passage, identify the missing context in the finding. Check source "
     "meaning, unsupported additions, omissions, boundary-crossing readings, negation, qualifications, names, "
-    "mantras, ambiguity, transliteration and terminology. The translation may rephrase naturally. Structural "
-    "alignment supports review but is not proof of fidelity.\n"
+    "mantras, ambiguity, transliteration and terminology. The translation may rephrase naturally.\n"
     "Check every name against this rule. " + NAME_RULE + "\n"
     "Follow each policy's reference_dictionaries permissions. Organization glossary names the governing "
     "terminology; Reference dictionaries are separate author dictionaries.\n"
@@ -47,7 +46,6 @@ INSTRUCTIONS = (
     "Ready."
 )
 
-ALIGNMENT_FIELDS = ('kind', 'source_token_ids', 'target_token_ids', 'reason', 'transliteration_tag')
 NOTE_FIELDS = (
     'annotation_id',
     'parent_annotation_id',
@@ -295,7 +293,6 @@ def compact_review_prompt(workspace, prompt):
                 'target_tokens': [
                     [token.token_id, token.start, token.end] for token in tokens if token.kind != 'whitespace'
                 ],
-                'alignment': [[group[field] for field in ALIGNMENT_FIELDS] for group in pair['alignment']],
             }
             if is_batch:
                 row['request_id'] = request_id
@@ -341,7 +338,6 @@ def compact_review_prompt(workspace, prompt):
                 'surrounding_tibetan': ['passage', 'source'],
                 'source_tokens': ['id', 'text'],
                 'target_tokens': ['id', 'start', 'end'],
-                'alignment': ALIGNMENT_FIELDS,
                 'interrupted_rendering_candidates': [
                     'normalized_target_excerpt',
                     'glossary_headword',

@@ -35,8 +35,8 @@ INSTRUCTIONS = (
     'from retained references.\n'
     'Only suggest_translation may return edit proposals. Proposals must identify exact old_text at scalar '
     'start/end offsets within target_base.text.\n'
-    'For a target selection, edit only that selected range. For a source selection, use its aligned target '
-    'spans; if none exist, explain without an edit proposal.\n'
+    'For a target selection, edit only that selected range. For a source selection, edit only the words of '
+    'the translation that render the selected Tibetan; if none do, explain without an edit proposal.\n'
     'Use Unicode scalar offsets, not bytes or UTF-16. Include uncertainty rather than guessing when the '
     'source is unclear.\n'
     'Never accept edits, mark Ready, or use tools.'
@@ -98,39 +98,11 @@ class Research:
                 selected_tokens = self.w.load_snapshot(
                     db, source_snapshot_id, edition.text_version_id, request.segment_id, 'source'
                 )
-            alignment = (
-                draft['alignment']
-                if draft and draft['alignment_valid']
-                else None
-                if draft
-                else head['alignment']
-                if head
-                else None
-            )
-            from .integrity import target_tokens
-
-            target_snapshot = target_tokens(target, edition.target_language, self.w.character(db))
-            allowed = []
             if request.side == 'target':
                 allowed = [{'start': request.start, 'end': request.end}]
-            elif selected_tokens and alignment:
-                ids = {
-                    t.token_id
-                    for t in selected_tokens.tokens
-                    if t.start < request.end and t.end > request.start
-                }
-                target_ids = {
-                    tid
-                    for group in alignment
-                    if ids.intersection(group['source_token_ids'])
-                    for tid in group['target_token_ids']
-                }
-                for token in target_snapshot:
-                    if token.token_id in target_ids:
-                        if allowed and not target[allowed[-1]['end'] : token.start].strip():
-                            allowed[-1]['end'] = token.end
-                        else:
-                            allowed.append({'start': token.start, 'end': token.end})
+            else:
+                # No English span is tied to a Tibetan selection: the passage's whole translation is open.
+                allowed = [{'start': 0, 'end': len(target)}] if target else []
             policy = self.s.policies.effective(db, edition)
             policy_ref = self.r.artifact(db, policy)
             query = request.selected_text[:1000]
@@ -430,7 +402,7 @@ class Research:
                 ):
                     fail(
                         'RESPONSE_ENVELOPE_INVALID',
-                        'A proposed edit falls outside the selected or aligned translation passage.',
+                        'A proposed edit falls outside the selected words or their passage.',
                     )
                 proposal = Proposal(
                     proposal_id='proposal_' + digest(request_id + ':' + str(index))[:32],
@@ -452,7 +424,6 @@ class Research:
                     source_token_snapshot_id=context['source_snapshot']['token_snapshot_id']
                     if context['source_snapshot']
                     else None,
-                    proposed_alignment=None,
                     created_at=execution.completed_at,
                 )
                 self.s.editor.add_proposal_in(db, proposal)

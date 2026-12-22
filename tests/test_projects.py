@@ -24,17 +24,32 @@ def test_create_exact_retry_and_defaults(work):
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
 
 
-def test_legacy_readable_retry_keeps_matching_and_rejects_changed_input(work):
-    _, projects, *_ = work
-    request = ProjectCreate(text="བོད་", word_matching=True)
-    assert request.model_dump()["word_matching"] is True
-    original = projects.create(request, "legacy")
-    # Older clients omitted the switch and their receipts omitted true.
-    assert projects.create(ProjectCreate(text=request.text), "legacy") == original
-    for changed in (ProjectCreate(text="ཆོས།"), ProjectCreate(text=request.text, word_matching=False)):
-        with pytest.raises(KanavaError) as error:
-            projects.create(changed, "legacy")
-        assert error.value.code == "IDEMPOTENCY_CONFLICT"
+@pytest.mark.parametrize("recorded", [None, False])
+def test_a_retry_replays_a_creation_recorded_with_or_without_the_word_matching_choice(work, recorded):
+    w, projects, *_ = work
+    request = ProjectCreate(text="བོད་")
+    assert "word_matching" not in request.model_dump()
+    original = projects.create(request, "retry")
+    if recorded is not None:
+        # A project made while the choice existed recorded it in its receipt when it was off.
+        with w.repo.transaction() as db:
+            triggers = db.execute(
+                "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='operations'"
+            ).fetchall()
+            for name, _ in triggers:
+                db.execute(f"DROP TRIGGER {name}")
+            db.execute(
+                "UPDATE operations SET payload_hash=? WHERE idempotency_key='retry'",
+                (digest(json_bytes({**request.model_dump(), "word_matching": recorded})),),
+            )
+            for _, sql in triggers:
+                db.execute(sql)
+    # A window or agent started before word links were removed still sends its choice; it is ignored.
+    for again in (request, ProjectCreate(text=request.text, word_matching=False)):
+        assert projects.create(again, "retry") == original
+    with pytest.raises(KanavaError) as error:
+        projects.create(ProjectCreate(text="ཆོས།"), "retry")
+    assert error.value.code == "IDEMPOTENCY_CONFLICT"
 
 
 def test_setup_choices_sent_from_before_one_translation_per_language_are_ignored(work):

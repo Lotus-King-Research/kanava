@@ -89,8 +89,6 @@ class PassageFixes:
         if draft and (
             draft['base_revision'] != head['revision']
             or draft['text'] != head['target_text']
-            or draft['alignment'] != head['alignment']
-            or not draft['alignment_valid']
             or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
             or draft['marks'] != self.s.editor.retained_marks(db, head)
         ):
@@ -226,8 +224,6 @@ class PassageFixes:
                 draft['base_revision'] != head['revision']
                 or draft['text'] != head['target_text']
                 or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
-                or draft['alignment'] != head['alignment']
-                or not draft['alignment_valid']
                 or draft['marks'] != self.s.editor.retained_marks(db, head)
             ):
                 fail(
@@ -347,7 +343,6 @@ class PassageFixes:
                     expected_sequence=request.expected_draft_sequence,
                     expected_parent_revision=pair.revision,
                     text=pair.target_text,
-                    alignment=pair.alignment,
                     source_token_snapshot_id=pair.source_token_snapshot_id,
                     marks=self.s.editor.retained_marks(db, head),
                     origin='agent' if actor == 'agent' else 'human',
@@ -516,7 +511,6 @@ class PassageFixes:
                 (revised['pair_revision_id'], run.job_id),
             )
             if draft:
-                validation = self.r.load(db, revised['validation_record_id'], kind='validation')
                 updated = Draft.model_validate(
                     {
                         **draft,
@@ -524,10 +518,11 @@ class PassageFixes:
                         'base_revision': revised['revision'],
                         'text': revised['target_text'],
                         'text_sha256': digest(revised['target_text']),
-                        'alignment': revised['alignment'],
+                        'alignment': [],
+                        'alignment_valid': True,
                         'marks': marks,
                         'origin': 'agent',
-                        'diagnostics': validation['diagnostics'],
+                        'diagnostics': [],
                         'client_id': 'translation-agent',
                         'policy_snapshot_ref': target['edition_policy_ref'],
                         'provenance_ref': self.r.artifact(

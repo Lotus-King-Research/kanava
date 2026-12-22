@@ -16,7 +16,7 @@ async function person(browser: Browser, baseURL: string, account: string) {
   await context.addCookies([{name: 'kanava-test-person', value: account, url: baseURL}]);
   return context.newPage();
 }
-/** Saves `text` as passage 1's draft, word links as accepted before, and accepts it as the next revision. */
+/** Saves `text` as passage 1's draft and accepts it as the next revision. */
 async function revise(request: APIRequestContext, eid: string, text: string) {
   const path = `/api/editions/${eid}/segments/1`,
     state = await (await request.get(path)).json();
@@ -29,7 +29,6 @@ async function revise(request: APIRequestContext, eid: string, text: string) {
       expected_parent_revision: state.head.revision,
       text,
       source_token_snapshot_id: state.source_tokens.token_snapshot_id,
-      alignment: state.head.alignment,
       marks: []
     }
   });
@@ -117,7 +116,7 @@ test('a shared project names the other person by username and keeps You for the 
   const owner = await person(browser, baseURL!, people.owner),
     editor = await person(browser, baseURL!, people.editor);
   try {
-    const p = await (await owner.request.post('/__test/alignment/project', {headers})).json();
+    const p = await (await owner.request.post('/__test/pairs/project', {headers})).json();
     const pid = p.project.project_id as string,
       eid = p.editions[0].translation_edition_id as string;
     // Earlier specs can install library-wide glossaries in the shared test server.

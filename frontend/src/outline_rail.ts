@@ -348,13 +348,7 @@ export class OutlineRail {
     const tickAt = lane + dash + 1,
       tick = Math.max(1, width - tickAt - (bracket ? 1 : 0));
     const rank = (item: Item) =>
-      has(item, 'untranslated')
-        ? 3
-        : has(item, 'draft') || has(item, 'alignment')
-          ? 2
-          : has(item, 'ready')
-            ? 0
-            : 1;
+      has(item, 'untranslated') ? 3 : has(item, 'draft') ? 2 : has(item, 'ready') ? 0 : 1;
     const fill = [colors.ready, colors.muted, colors.muted, colors.muted],
       alpha = [0.9, 0.6, 0.35, 0.18],
       slot = height / count;

@@ -239,7 +239,6 @@ class Management:
                             expected_sequence=0,
                             expected_parent_revision=0,
                             text=text,
-                            alignment=None,
                             source_token_snapshot_id=(draft or head).get('source_token_snapshot_id'),
                             marks=[Mark.model_validate(m) for m in marks],
                             origin='memory_reuse',

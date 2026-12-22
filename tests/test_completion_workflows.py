@@ -61,13 +61,13 @@ def test_duplicate_is_independent_unready_and_replay_safe(project):
     assert result['copied_drafts'] == 4 and result['ready_marks_copied'] == 0
     state = s.editor.state(new_id, 1)
     assert state['head'] is None and state['draft']['text'] == 'Tibetan text.'
-    assert not state['draft']['alignment_valid'] and not state['ready']
+    assert state['draft']['alignment'] == [] and not state['ready']
     assert s.editor.state(eid, 1)['head']['revision'] == 1
     assert result['edition']['parent_edition_id'] == eid
     audit_database(s.workspace.repo.path)
 
 
-def test_duplicated_draft_can_be_aligned_and_committed_with_its_source_record(project):
+def test_duplicated_draft_can_be_committed_with_its_source_record(project):
     s, _, _, eid = project
     app = create_app(s.workspace.repo.directory, enable_workers=False)
     path = f'/api/editions/{eid}'
@@ -91,42 +91,23 @@ def test_duplicated_draft_can_be_aligned_and_committed_with_its_source_record(pr
         copied_id = result['edition']['translation_edition_id']
         passage = f'/api/editions/{copied_id}/segments/1'
         draft = client.get(passage).raise_for_status().json()['draft']
-        saved = (
-            client.put(
-                passage + '/draft',
-                json={
-                    'operation_id': 'align-copy',
-                    'client_id': 'test',
-                    'expected_sequence': draft['sequence'],
-                    'expected_parent_revision': 0,
-                    'text': draft['text'],
-                    'alignment': parent['alignment'],
-                    'origin': draft['origin'],
-                    'provenance_ref': draft['provenance_ref'],
-                },
-            )
-            .raise_for_status()
-            .json()
-        )
-        assert saved['alignment_valid']
         commit = {
             'operation_id': 'commit-copy',
-            'expected_sequence': saved['sequence'],
+            'expected_sequence': draft['sequence'],
             'expected_parent_revision': 0,
-            'reason': 'Reviewed copied translation and its alignment',
+            'reason': 'Reviewed copied translation',
         }
         response = client.post(passage + '/commit', json=commit)
         assert response.status_code == 200, response.json()
         assert client.post(passage + '/commit', json=commit).raise_for_status().json() == response.json()
         pair = response.json()['revision']
-        assert pair['origin'] == 'memory_reuse' and pair['alignment'] == parent['alignment']
+        assert pair['origin'] == 'memory_reuse' and pair['target_text'] == parent['target_text']
 
     with s.workspace.repo.connection() as db:
         change = s.workspace.repo.document(db, pair['change_record_ref'])
-        assert change['lineage_ref'] == saved['provenance_ref']
+        assert change['lineage_ref'] == draft['provenance_ref']
         provenance = s.workspace.repo.document(db, change['lineage_ref'])
         assert provenance['kind'] == 'edition_duplication' and provenance['parent_edition_id'] == eid
-        assert provenance['input_provenance_ref'] == draft['provenance_ref']
         assert provenance['source_record_id'] == parent['pair_revision_id']
         assert provenance['source_record_ref'] == s.workspace.repo.reference(db, parent['pair_revision_id'])
 
@@ -591,25 +572,20 @@ def test_project_search_cross_edition_unicode_and_cross_project_isolation(projec
 
 def test_more_than_one_thousand_memory_versions_are_reachable(project):
     s, p, pid, eid = project
-    callback = s.editor.on_saved
-    s.editor.on_saved = None
-    try:
-        with s.workspace.repo.transaction() as db:
-            for sequence in range(1005):
-                s.editor.save_in(
-                    db,
-                    eid,
-                    1,
-                    DraftSave(
-                        client_id='test',
-                        operation_id='history-' + str(sequence),
-                        expected_sequence=sequence,
-                        expected_parent_revision=1,
-                        text='retained history marker ' + str(sequence),
-                    ),
-                )
-    finally:
-        s.editor.on_saved = callback
+    with s.workspace.repo.transaction() as db:
+        for sequence in range(1005):
+            s.editor.save_in(
+                db,
+                eid,
+                1,
+                DraftSave(
+                    client_id='test',
+                    operation_id='history-' + str(sequence),
+                    expected_sequence=sequence,
+                    expected_parent_revision=1,
+                    text='retained history marker ' + str(sequence),
+                ),
+            )
     result = s.memory.search('retained history marker', edition_id=eid, offset=1000, limit=30)
     assert result['matched'] == 1005 and len(result['entries']) == 5
     assert result['next_offset'] is None and not result['candidate_limit_reached']
@@ -666,7 +642,6 @@ def test_portable_restore_keeps_editorial_search_and_workspace_dependencies(proj
 
 def test_literal_sql_rank_matches_policy_aware_rank_and_backfills_legacy_index(project):
     s, _, _, eid = project
-    s.editor.on_saved = None
     for sequence, text in enumerate(['Tibetan Straße.', 'Tibetan strasse.', 'Tibetan text.']):
         s.editor.save(
             eid,

@@ -1,6 +1,6 @@
 /** Tibetan inside the interface (stage 6, S6). A run of Tibetan in mixed interface text is wrapped in
  * <span lang="bo">, so it takes the interface's Tibetan face, about 1.3× the Latin around it on a taller line, and
- * is announced as Tibetan: review findings, notes, relationship lists, messages. A field whose value holds Tibetan
+ * is announced as Tibetan: review findings, notes, lists, messages. A field whose value holds Tibetan
  * is marked data-script=bo, so its box grows to fit the stacks, and passage text quoted in the interface (.tibetan)
  * is marked as Tibetan. The passages themselves are marked where they are rendered, and editors are left alone. */
 const letter = /[\u0F00-\u0FFF]/u;

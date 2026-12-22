@@ -10,12 +10,11 @@ import {
   type TextSelection
 } from './text';
 import type {PassageStatus} from './passage_state';
-import type {Alignment, Draft, Mark, Pair, Row} from './types';
+import type {Draft, Mark, Pair, Row} from './types';
 
 interface EditState {
   text: string;
   marks: Mark[];
-  alignment: Alignment[] | null;
   source: string | null;
   selection: TextSelection | null;
 }
@@ -67,7 +66,6 @@ export interface Pending {
   segmentId: number;
   text: string;
   marks?: Mark[];
-  alignment?: Alignment[] | null;
   source?: string | null;
   baseRevision: number;
   sequence: number;
@@ -101,20 +99,6 @@ const content = (state: EditState) =>
   JSON.stringify([
     state.text,
     state.marks.map(m => JSON.stringify([m.start, m.end, m.kind, m.href ?? null])).sort(),
-    // Typing clears links to null. With matching off the same draft comes back with an empty
-    // list. Treat both as no links so remounting a saved passage keeps its undo history.
-    state.alignment
-      ?.map(g =>
-        JSON.stringify([
-          [...g.source_token_ids].sort((a, b) => a - b),
-          [...g.target_token_ids].sort((a, b) => a - b),
-          g.kind,
-          g.reason,
-          g.transliteration_tag,
-          g.transliteration_profile_ref
-        ])
-      )
-      .sort() ?? [],
     state.source
   ]);
 export class DraftSession {
@@ -152,7 +136,6 @@ export class DraftSession {
     this.stable = {
       text: readText(node),
       marks: extractMarks(node),
-      alignment: structuredClone(row.draft ? row.draft.alignment : (row.head?.alignment ?? null)),
       source: row.draft?.source_token_snapshot_id ?? row.head?.source_token_snapshot_id ?? null,
       selection: null
     };
@@ -216,7 +199,6 @@ export class DraftSession {
     return {
       text: readText(this.node),
       marks: extractMarks(this.node),
-      alignment: structuredClone(this.stable?.alignment ?? null),
       source: this.stable?.source ?? null,
       selection: capture(this.node)
     };
@@ -246,11 +228,10 @@ export class DraftSession {
     this.history.redo = [];
     edition.redo = [];
   }
-  changed(record = true, retainMapping = false) {
+  changed(record = true) {
     if (this.composing) return;
     const before = this.before ?? this.stable;
     const after = this.snapshot();
-    if (!retainMapping && after.text !== this.stable.text) after.alignment = null;
     if (record) {
       this.action = 'edit';
       this.remember(before, after, this.inputKind);
@@ -276,7 +257,6 @@ export class DraftSession {
       segmentId: this.row.segment.segment_id,
       text: this.stable.text,
       marks: this.stable.marks,
-      alignment: this.stable.alignment,
       source: this.stable.source,
       sequence: this.sequence,
       baseRevision: this.revision,
@@ -300,19 +280,7 @@ export class DraftSession {
     renderText(this.node, this.stable.text, this.stable.marks);
     this.node.focus({preventScroll: true});
     if (this.stable.selection) restoreSelection(this.node, this.stable.selection);
-    this.changed(false, true);
-  }
-  get sourceSnapshot() {
-    return this.stable.source;
-  }
-  setAlignment(groups: Alignment[], source: string) {
-    if (this.composing || this.conflicted)
-      throw new Error('Resolve the current text input before editing its alignment.');
-    this.before = this.snapshot();
-    this.inputKind = 'alignment';
-    this.stable.alignment = structuredClone(groups);
-    this.stable.source = source;
-    this.changed(true, true);
+    this.changed(false);
   }
   format(command: 'bold' | 'italic' | 'createLink' | 'unlink', value?: string) {
     if (this.composing || this.conflicted) return;
@@ -324,10 +292,9 @@ export class DraftSession {
     this.attempt = pending.attempt ? structuredClone(pending.attempt) : undefined;
     this.before = this.snapshot();
     this.inputKind = 'recovery';
-    this.stable.alignment = pending.alignment ?? null;
     this.stable.source = pending.source ?? this.stable.source;
     renderText(this.node, pending.text, pending.marks ?? []);
-    this.changed(true, true);
+    this.changed(true);
   }
   async flush(): Promise<void> {
     clearTimeout(this.timer);
@@ -368,7 +335,6 @@ export class DraftSession {
             expected_parent_revision: sent.revision,
             text: state.text,
             source_token_snapshot_id: state.source,
-            alignment: state.alignment,
             marks: state.marks,
             origin: 'human',
             provenance_ref: null,
@@ -398,8 +364,7 @@ export class DraftSession {
           this.dirty = false;
           this.action = 'edit';
           await persist(this.journalKey);
-          if (generation === this.generation)
-            this.status.set({activity: 'saved', stage: 'draft', aligned: draft.alignment_valid});
+          if (generation === this.generation) this.status.set({activity: 'saved', stage: 'draft'});
         } else await this.journal();
         this.onSaved(draft);
       } catch (error) {
@@ -440,15 +405,13 @@ export class DraftSession {
     );
     this.stable = {
       ...this.snapshot(),
-      alignment: structuredClone(row.draft ? row.draft.alignment : (row.head?.alignment ?? null)),
       source: row.draft?.source_token_snapshot_id ?? row.head?.source_token_snapshot_id ?? null
     };
     this.history.undo = [];
     this.history.redo = [];
     this.status.set({
       activity: '',
-      stage: row.draft ? 'draft' : row.head ? 'translated' : 'untranslated',
-      aligned: row.draft?.alignment_valid ?? true
+      stage: row.draft ? 'draft' : row.head ? 'translated' : 'untranslated'
     });
   }
   review(ready: boolean) {
@@ -484,11 +447,11 @@ export class DraftSession {
     renderText(this.node, draft.text, draft.marks);
     this.stable = {
       ...this.snapshot(),
-      alignment: structuredClone(draft.alignment),
       source: draft.source_token_snapshot_id
     };
     this.remember(before, this.stable, 'applied edit');
-    this.status.set({activity: 'saved', stage: 'draft', aligned: draft.alignment_valid});
+    // A head comes only with the draft that was just accepted as it: nothing waits then.
+    this.status.set({activity: 'saved', stage: head ? 'translated' : 'draft'});
     this.row.draft = draft;
     if (head) this.row.head = head;
     return true;
