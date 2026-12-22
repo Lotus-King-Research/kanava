@@ -182,6 +182,9 @@ class Projects:
             "auto_fix": bool((project.get("auto_fix") or {}).get("enabled")),
             "final_edit": bool(project.get("final_edit_cycle")),
             "prepare_signoff": bool(project.get("signoff_cycle")),
+            # Not a stage. A window opened before word links were removed takes a project that does not say
+            # this to link its words, and would ask for links that are no longer made.
+            "word_matching": False,
         }
 
     def enqueue_processing_in(

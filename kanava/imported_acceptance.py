@@ -185,6 +185,10 @@ class ImportedAcceptance:
                 'can_start': not SHARED_PROJECT.get(),
                 'ready_possible': counts['accepted'] > 0,
                 'ai_review': 'not started by this operation',
+                # A window opened before word links were removed still reads these three.
+                'word_matching': False,
+                'failed': 0,
+                'failures': [],
             }
 
     # Starting a run.

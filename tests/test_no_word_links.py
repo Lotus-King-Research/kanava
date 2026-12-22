@@ -196,12 +196,15 @@ def test_a_project_has_no_word_matching_choice(tmp_path, monkeypatch, capsys):
             created = create(**options)
             assert created['word_matching'] is False  # The retained value that meant no links.
         settings = client.get(f"/api/projects/{created['project_id']}/pipeline").json()
+        # The switches, and what a window opened before word links were removed reads: without an answer it
+        # would take the project to link its words.
         assert settings == {
             'auto_translate': True,
             'auto_review': True,
             'auto_fix': True,
             'final_edit': True,
             'prepare_signoff': False,
+            'word_matching': False,
         }
         switched = client.patch(
             f"/api/projects/{created['project_id']}/pipeline",

@@ -200,6 +200,7 @@ def test_fully_automatic_project_creation_and_retry(native_cli, capsys, command,
         "auto_fix": True,
         "final_edit": True,
         "prepare_signoff": False,
+        "word_matching": False,
     }
     assert detail["project"]["auto_fix"] == {"enabled": True, "rounds": rounds}
     assert agent_cli.main(args) == 0

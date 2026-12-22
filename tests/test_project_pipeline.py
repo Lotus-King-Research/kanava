@@ -181,6 +181,7 @@ def test_translate_and_review_switches_use_the_same_durable_state(app):
         'auto_fix': False,
         'final_edit': False,
         'prepare_signoff': False,
+        'word_matching': False,
     }
     assert not pipeline.run_next()
     enabled = toggle(client, pid, 'auto_translate', True, 'start-translation')
@@ -303,6 +304,7 @@ def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
         'auto_fix': True,
         'final_edit': True,
         'prepare_signoff': False,
+        'word_matching': False,
     }
     assert project['project']['auto_fix'] == {'enabled': True, 'rounds': 5}
     french, edition = project['editions']

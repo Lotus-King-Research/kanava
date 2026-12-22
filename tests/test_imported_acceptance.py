@@ -185,7 +185,8 @@ def test_imported_english_is_committed_unchanged_with_truthful_provenance(client
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['imported'] and status['pending'] == 5 and status['accepted'] == 0
     assert status['package']['source_revision'] == 'pinned-test-commit'
-    assert not {'word_matching', 'failed', 'failures'} & set(status)
+    # What a window opened before word links were removed still reads: no links, and nothing failed.
+    assert (status['word_matching'], status['failed'], status['failures']) == (False, 0, [])
 
     job = start(client, eid)
     drain(s)  # No model call of any kind: the worker CLI would refuse one.

@@ -149,7 +149,7 @@ A draft becomes the passage's accepted wording as it stands. Nothing links its w
 - Saving word boundaries, or adopting the preferred word grouping, leaves the accepted wording as a draft on the new grouping, to be accepted again. Ready is cleared.
 - A passage without its word grouping gets it locally when accepted.
 - Imported English is accepted as it stands, without any model call ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).
-- Word links stored with earlier revisions stay in the library and its backups. Nothing shows, checks or requires them, and their notes are not points. `alignment` in a draft save and `alignment_request_id` in `accept_draft` are accepted and ignored.
+- Word links stored with earlier revisions stay in the library and its backups. Nothing shows, checks or requires them, and their notes are not points. `alignment` in a draft save and `alignment_request_id` in `accept_draft` are accepted and ignored. For a window that still expects word links, the pipeline settings answer `word_matching: false` and an imported edition's status answers `word_matching: false`, `failed: 0` and `failures: []`.
 
 ## Final edit
 
