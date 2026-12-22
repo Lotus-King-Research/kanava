@@ -359,12 +359,8 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   await text.fill('Exact é KVP correction.');
   await expect(page.locator('.phonetic-save-status')).toHaveText('Phonetic draft saved');
   await page.reload();
+  // The inspector comes back on Words, where its tool would close it: only Phonetics is opened.
   await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
-  await page.locator('.segment-row[data-segment="1"]').hover();
-  await page
-    .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Words', exact: true})
-    .click();
   await page.locator('.words-phonetics > summary').click();
   await expect(text).toHaveText('Exact é KVP correction.');
   await page.getByRole('button', {name: 'Undo phonetic edit', exact: true}).click();

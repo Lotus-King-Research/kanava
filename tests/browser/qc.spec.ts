@@ -21,6 +21,11 @@ async function phonetics(page: Page) {
 }
 const saved = async (page: Page) =>
   expect(page.locator('.phonetic-save-status')).toHaveText('Phonetic draft saved');
+/** After a reload the inspector comes back on Words, where its tool would close it: only Phonetics is opened. */
+async function phoneticsAgain(page: Page) {
+  await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
+  await page.locator('.words-phonetics > summary').click();
+}
 
 test('QC typing while phonetic acceptance responds is retained as a new draft', async ({page}) => {
   const {path, text} = await phonetics(page);
@@ -52,13 +57,7 @@ test('QC typing while phonetic acceptance responds is retained as a new draft', 
   const current = await (await page.request.get(path)).json();
   expect(current.revision.output_text).toBe('First accepted rendering.');
   await page.reload();
-  await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
-  await page.locator('.segment-row[data-segment="1"]').hover();
-  await page
-    .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Words', exact: true})
-    .click();
-  await page.locator('.words-phonetics > summary').click();
+  await phoneticsAgain(page);
   await expect(text).toHaveText('Later typing must survive.');
 });
 
@@ -161,13 +160,7 @@ for (const reload of [false, true])
     await expect(page.locator('#notifications')).toContainText('Failed to fetch');
     if (reload) {
       await page.reload();
-      await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
-      await page.locator('.segment-row[data-segment="1"]').hover();
-      await page
-        .locator('.segment-row[data-segment="1"]')
-        .getByRole('button', {name: 'Words', exact: true})
-        .click();
-      await page.locator('.words-phonetics > summary').click();
+      await phoneticsAgain(page);
     } else await page.getByRole('button', {name: 'Retry phonetic draft save', exact: true}).click();
     await saved(page);
     // Reload also flushes beforeunload; that aborted request must replay the same identity.
@@ -409,13 +402,7 @@ test('QC replay after a pre-commit connection loss displays the newly accepted p
   expect((await (await page.request.get(path)).json()).revision.revision).toBe(1);
   await page.reload();
   allow = true;
-  await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
-  await page.locator('.segment-row[data-segment="1"]').hover();
-  await page
-    .locator('.segment-row[data-segment="1"]')
-    .getByRole('button', {name: 'Words', exact: true})
-    .click();
-  await page.locator('.words-phonetics > summary').click();
+  await phoneticsAgain(page);
   await expect(page.locator('.phonetic-workbench')).toContainText('Phonetic revision 2');
   expect((await (await page.request.get(path)).json()).revision.revision).toBe(2);
 });
