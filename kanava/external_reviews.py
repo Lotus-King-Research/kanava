@@ -10,6 +10,7 @@ import json
 import time
 from contextlib import contextmanager
 
+from . import approach
 from .contracts import Proposal, ProposalDecision, model_allowed, require_model
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
@@ -64,6 +65,8 @@ REVIEW_INSTRUCTIONS = (
     "separate.\n"
     "Structural validation, completed fields, prior imported reviews and synthetic fixtures do not prove "
     "accuracy.\n"
+    "Judge the English against the project's translation approach set out below: wording that departs "
+    "from it is a material question, and wording it allows is not."
 )
 
 PAGE_BYTES = 128 * 1024
@@ -266,7 +269,12 @@ class ExternalReviews:
                 "whole_edition": scoped == available,
                 "instructions_ref": self.r.artifact(
                     db,
-                    {"schema_version": 1, "profile": "segment-review-1", "instructions": REVIEW_INSTRUCTIONS},
+                    {
+                        "schema_version": 1,
+                        "profile": "segment-review-1",
+                        "instructions": REVIEW_INSTRUCTIONS
+                        + approach.instructions(approach.of_project(db, project_id)),
+                    },
                 ),
                 "identity_assurance": "external_session_declared",
                 "created_at": now(),

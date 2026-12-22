@@ -2,7 +2,7 @@
 
 Use this protocol for **Question → Alternatives → Evidence → Decision** on an existing native edition, including imported English with no accepted heads. It creates a finite review assignment and retains exact source/draft/evidence dependencies. It does not translate/import a work, accept a revision, mark human Ready or approve publication. Tashi is the pilot; the software proof is not a review of its Tibetan.
 
-The authoritative operations live in `external_reviews.py`, with contracts in `review_contracts.py` and routes in `external_review_api.py`. The reusable review instruction is retained from `REVIEW_INSTRUCTIONS`; do not copy a translation standard into software AGENTS.md. All new review records use explicit schema version 1 in existing native entities/records/artifacts. Database schema 1 is unchanged. Research context schema 2 names delivered material `supplied_references`; old contexts remain readable.
+The authoritative operations live in `external_reviews.py`, with contracts in `review_contracts.py` and routes in `external_review_api.py`. The reusable review instruction is retained from `REVIEW_INSTRUCTIONS`, followed by the project's [translation approach](TRANSLATION-WORKFLOW.md#translation-approach) as it stood when the run started; do not copy a translation standard into software AGENTS.md. All new review records use explicit schema version 1 in existing native entities/records/artifacts. Database schema 1 is unchanged. Research context schema 2 names delivered material `supplied_references`; old contexts remain readable.
 
 ## Start and resume
 

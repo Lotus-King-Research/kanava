@@ -6,20 +6,24 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from test_external_reviews import review_work
 from test_project_pipeline import EditorialCli, run_all
 from test_project_ready import SignoffFixture
 
-from kanava import approach, final_edit, note_tasks, review_prompt, signoff, translation
+from kanava import approach, external_reviews, final_edit, note_tasks, review_prompt, signoff, translation
 from kanava.api import Services, create_app
 from kanava.completion_contracts import ProjectManage
 from kanava.contracts import ReviewResponse
 from kanava.integrity import digest, json_bytes
 from kanava.note_contracts import ThreadPost
 from kanava.pipeline import Pipeline
+from kanava.review_contracts import ReviewRunStart
 from kanava.review_prompt import compact_review_prompt
 from kanava.storage import identity
 from scripts.annotation_fixture import NoteCli
 from scripts.serve_test import seed
+
+external_review_work = review_work
 
 STEPS = {
     'translation': translation.TRANSLATION_INSTRUCTIONS,
@@ -28,6 +32,7 @@ STEPS = {
     'final edit': final_edit.INSTRUCTIONS,
     'sign-off preparation': signoff.EDITOR_INSTRUCTIONS,
     'note reply': note_tasks.INSTRUCTIONS,
+    'external review': external_reviews.REVIEW_INSTRUCTIONS,
 }
 
 
@@ -215,3 +220,31 @@ def test_a_translator_reply_to_a_note_keeps_to_the_approach(tmp_path):
     assert Pipeline(services, cli).run_next()
     (prompt,) = cli.calls
     assert prompt['instructions'].startswith(note_tasks.INSTRUCTIONS + approach.instructions('expressive'))
+
+
+def test_an_external_review_run_is_told_the_project_approach(external_review_work):
+    services, created, edition_id, _, _ = external_review_work
+    project = created['project']
+    services.management.update_project(
+        project['project_id'],
+        ProjectManage(operation_id=identity(), expected_version=1, title=project['title'], approach='word'),
+    )
+    run_id = services.external_reviews.start(
+        project['project_id'],
+        ReviewRunStart(
+            operation_id=identity(),
+            translation_edition_id=edition_id,
+            expected_text_version_id=created['source_edition']['active_text_version_id'],
+            label='Review under Word',
+            lead_reviewer_id='fixture-lead',
+            checker_ids=['fixture-checker'],
+            adjudicator_ids=['fixture-owner'],
+            edit_authority='draft_corrections',
+            expected_segment_count=4,
+        ),
+    )['run_id']
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        run = services.external_reviews.load_run(db, run_id)
+        told = repo.document(db, run['instructions_ref'])['instructions']
+    assert told == external_reviews.REVIEW_INSTRUCTIONS + approach.instructions('word')
