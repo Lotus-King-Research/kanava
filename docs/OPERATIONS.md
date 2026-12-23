@@ -127,6 +127,19 @@ python -m kanava.server_cli restore-native --destination /var/lib/kanava-rebuilt
 
 The restore validates and stages every library and restores project access before publishing the new server root. The command accepts `--manifest FILE` as a separate server backup manifest. Reset account passwords and provision agent and provider credentials after recovery. Restored processing is paused.
 
+### Retire hosted projects into backups
+
+Capture a fixed recovery manifest after the projects to retire have stopped processing. Restore the manifest to an isolated server root and verify that it includes the projects and working history to retain. Keep the manifest and its referenced native files together.
+
+Run the operator command with the fixed manifest and every project to keep. It rehearses the change on isolated database copies and audits the results.
+
+```sh
+python -m kanava.server_cli retire-projects --manifest /var/lib/kanava/pre-retirement.json \
+  --expected-project-count COUNT --keep PROJECT_ID --keep PROJECT_ID
+```
+
+Repeat with `--apply` after verification. The command requires a current native checkpoint for each affected library and refuses to apply if the library changes during rehearsal. The retained projects keep their existing IDs, editions, and records. The Git backup branch retains each retired project's accepted-work bundle.
+
 ## Project archives in Git
 
 The project checkpoint branch `project-work` holds one native `.kanava` per project and `projects.json` with the archive sizes and hashes. The archives preserve committed source editions, accepted translations and their original Ready decisions, completed notes, and selected policy and source dependencies. The full server backup carries working drafts, pending work, and the rest of the library history. A source-only project still has a source archive. Bundles preserve shared storage for retained artifacts. Git keeps earlier versions of each bundle.

@@ -27,6 +27,7 @@ from kanava.server_cli import main as server_main
                 "backup-projects",
                 "restore",
                 "restore-native",
+                "retire-projects",
                 "storage-rebuild",
             },
         ),
