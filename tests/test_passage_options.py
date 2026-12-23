@@ -238,6 +238,75 @@ def test_an_agent_takes_options_through_the_cli_and_is_never_taken_for_you(passa
     )
 
 
+@pytest.mark.parametrize("by", ["translator", "reviewer"])
+def test_committing_a_saved_option_preserves_its_wording_and_origin(passage, by, monkeypatch, capsys):
+    app, s, eid = passage
+    review_fixture(s, eid, 1, findings=OPTION_FINDINGS)
+    original = state(s, eid)['head']
+    option = next(option for option in state(s, eid)['options'] if option['by'] == by)
+    monkeypatch.setattr(
+        agent_cli.httpx, 'Client', lambda **kwargs: TestClient(app, base_url=kwargs['base_url'])
+    )
+    assert (
+        agent_cli.main(
+            [
+                '--no-profile',
+                'take-option',
+                eid,
+                '1',
+                option['option_id'],
+                '--operation-id',
+                'take-wording',
+                '--expected-parent-revision',
+                '1',
+                '--expected-sequence',
+                '0',
+            ]
+        )
+        == 0
+    )
+    draft = json.loads(capsys.readouterr().out)
+    review_fixture(s, eid, 1, outcome='pass')
+    if by == 'reviewer':
+        assert option['option_id'] not in {item['option_id'] for item in state(s, eid)['options']}
+    assert (
+        agent_cli.main(
+            [
+                '--no-profile',
+                'commit',
+                eid,
+                '1',
+                '--operation-id',
+                'commit-wording',
+                '--expected-parent-revision',
+                '1',
+                '--expected-sequence',
+                str(draft['sequence']),
+                '--reason',
+                'The selected wording fits the source.',
+            ]
+        )
+        == 0
+    )
+    committed = json.loads(capsys.readouterr().out)['revision']
+    assert (committed['revision'], committed['target_text'], committed['origin']) == (
+        2,
+        option['text'],
+        'accepted_suggestion',
+    )
+    with s.workspace.repo.connection() as db:
+        change = s.workspace.repo.document(db, committed['change_record_ref'])
+        lineage = s.workspace.repo.document(db, change['lineage_ref'])
+        assert change['lineage_ref'] == draft['provenance_ref']
+        assert (lineage['kind'], lineage['offered_for'], lineage['by'], lineage['actor']) == (
+            'option_choice',
+            original['pair_revision_id'],
+            by,
+            'agent',
+        )
+    assert not state(s, eid)['ready']
+
+
 def test_the_same_wording_keeps_the_translators_options_and_a_new_one_brings_its_own(passage, person_actor):
     _, s, eid = passage
     doubts = [
