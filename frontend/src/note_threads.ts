@@ -107,6 +107,7 @@ export class ThreadPane implements ThreadOwner {
   ) {
     this.composer = new ThreadComposer({
       ...host,
+      voice: !host.sourceAnchor,
       posted: () => this.refresh(),
       details: (type, body) => host.notes.edit(undefined, undefined, {type, body})
     });

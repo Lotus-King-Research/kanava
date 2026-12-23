@@ -29,13 +29,30 @@ class PassageNoteAnchor(Model):
     draft_sequence: Offset | None = None
 
 
+# A voice note is for people to listen to (voice_notes.py): at most five minutes long.
+MAX_VOICE_MS = 5 * 60 * 1000
+
+
+class VoiceClip(Model):
+    """A recording uploaded with POST /api/projects/{id}/voice: its reference, its length, and the
+    waveform drawn while it was recorded (0–100 per bar), so a thread shows it without the audio."""
+
+    ref: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+    duration_ms: Annotated[int, Field(ge=1, le=MAX_VOICE_MS)]
+    peaks: Annotated[list[Annotated[int, Field(ge=0, le=100)]], Field(max_length=64)] = Field(
+        default_factory=list
+    )
+
+
 class ThreadPost(Model):
     operation_id: Identity
     note_id: Identity
     edition_id: Identity
     segment_id: Positive | None = None
     parent_id: Identity | None = None
-    body: Annotated[str, Field(min_length=1, max_length=100000)]
+    # Empty only beside a recording: then it is the line that goes with it.
+    body: Annotated[str, Field(max_length=100000)] = ''
+    voice: VoiceClip | None = Field(default=None, exclude_if=lambda value: value is None)
     assigned_to: Literal['reviewer', 'translator', 'unassigned'] = 'translator'
     source_anchor: SourceNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
     anchor: PassageNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -50,7 +67,8 @@ class ThreadUpdate(Model):
     operation_id: Identity
     edition_id: Identity
     expected_revision: Positive
-    body: Annotated[str, Field(min_length=1, max_length=100000)] | None = None
+    # Empty only on a voice note, whose recording stays its content.
+    body: Annotated[str, Field(max_length=100000)] | None = None
     assigned_to: Literal['reviewer', 'translator', 'unassigned'] | None = None
     state: Literal['open', 'completed', 'closed'] | None = None
     reason: str = ''

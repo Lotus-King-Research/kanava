@@ -324,6 +324,8 @@ class Publications:
         for row in db.execute(sql, args):
             annotation = json.loads(row['data'])
             annotation_id = annotation['annotation_id']
+            if annotation.get('voice') and not annotation.get('body', '').strip():
+                continue  # A recording is for listening in Kanava; a page prints only what was written.
             if source_ids is not None:
                 # Number the whole edition while resolving only the notes displayed on this page.
                 segment_id = note_segment(annotation, source_ids)
