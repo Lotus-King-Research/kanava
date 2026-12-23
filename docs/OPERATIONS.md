@@ -129,7 +129,7 @@ The restore validates and stages every library and restores project access befor
 
 ## Project archives in Git
 
-The project checkpoint branch `project-work` holds one native `.kanava` per project and `projects.json` with the archive sizes and hashes. The archives preserve committed source editions, accepted translations and their original Ready decisions, completed notes, and selected policy and source dependencies. The full server backup carries working drafts, pending work, and the rest of the library history. A source-only project still has a source archive. Git keeps earlier versions of each bundle.
+The project checkpoint branch `project-work` holds one native `.kanava` per project and `projects.json` with the archive sizes and hashes. The archives preserve committed source editions, accepted translations and their original Ready decisions, completed notes, and selected policy and source dependencies. The full server backup carries working drafts, pending work, and the rest of the library history. A source-only project still has a source archive. Bundles preserve shared storage for retained artifacts. Git keeps earlier versions of each bundle.
 
 Download a project archive through `GET /api/projects/PROJECT_ID/work-backup` and restore it into a new library with the existing Backups upload and restore operations. Hosted owners and their agents can download their own project archives. Publishers use `python -m kanava.server_cli backup-projects --checkout DIR` from the dedicated project checkpoint checkout. A checkpoint is successful after GitHub confirms the branch tip.
 
