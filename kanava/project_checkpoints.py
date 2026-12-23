@@ -122,7 +122,7 @@ def backup_projects(root, checkout, *, report_status=False):
                     ['git', '-C', str(checkout), 'merge-base', '--is-ancestor', remote, 'HEAD'], check=False
                 ).returncode
             ):
-                fail('BACKUP_CONFLICT', 'The remote project checkpoint diverged from this checkout.', 409)
+                fail('BACKUP_CONFLICT', 'The remote project checkpoint diverged from this checkout.')
             counts = update_projects(root, checkout)
             git(checkout, 'add', '--', INDEX, 'projects')
             if subprocess.run(

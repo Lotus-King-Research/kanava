@@ -72,7 +72,7 @@ def latest_backup(root, directory):
                 'library_id': task.library_id,
                 'content_checkpoint': task.content_checkpoint,
             }
-    fail('BACKUP_NOT_FOUND', 'Every hosted library needs a completed native backup.', 409)
+    fail('BACKUP_NOT_FOUND', 'Every hosted library needs a completed native backup.')
 
 
 def capture_server(root, manifest):
