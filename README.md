@@ -72,6 +72,6 @@ npm run test:e2e
 
 `npx biome ci --error-on-warnings` checks the TypeScript and JavaScript format and lint rules (`biome.jsonc`); `npm run format` applies the format. `npm run test:unit` runs Vitest's unit tests of the frontend logic that runs without a browser (`tests/unit`), in Node.
 
-PR CI gives the Python and browser shards and the Reader scale test six minutes each. The glossary scale test has eight minutes. New tests enter the shards through normal discovery. Use the job timings to rebalance the suite as a shard approaches the budget.
+PR CI gives the Python and browser shards and the Reader scale test six minutes each. The glossary scale test has eight minutes. The Playwright install has fifteen minutes and each test job thirty, so a hung setup step fails instead of holding the required check. New tests enter the shards through normal discovery. Use the job timings to rebalance the suite as a shard approaches the budget.
 
 Browser tests run an isolated temporary library containing explicitly labeled fixtures. They do not add fixture translations to the user's library. Generated JSON schemas are under `schemas/`; regenerate them and initial CSS with `uv run python scripts/export_contracts.py`.
