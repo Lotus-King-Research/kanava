@@ -6,9 +6,13 @@ set -euo pipefail
 
 packages=$(
   npx playwright install --with-deps --dry-run chromium --only-shell |
-    sed -n 's/.* --no-install-recommends \(.*\)"$/\1/p'
+    sed -n 's/.* --no-install-recommends \(.*\)"$/\1/p' | tr ' ' '\n' | sort -u
 )
 [[ -n $packages ]]
-for package in $packages; do
-  [[ $(dpkg-query --show --showformat='${db:Status-Abbrev}' "$package" 2>/dev/null) == ii* ]] || echo "$package"
-done
+mapfile -t list <<< "$packages"
+# dpkg-query fails on a package it has never seen; that package is missing too.
+installed=$(
+  dpkg-query --show --showformat='${db:Status-Abbrev} ${Package}\n' "${list[@]}" 2>/dev/null |
+    sed -n 's/^.i  *//p' | sort -u || true
+)
+comm -23 <(echo "$packages") <(echo "$installed")
