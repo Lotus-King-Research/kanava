@@ -19,6 +19,7 @@ import {stamped} from './dates';
 import {readText} from './text';
 import type {SourceDraftState} from './source_editor';
 import type {Mark} from './types';
+import type {VoiceClip} from './voice_notes';
 
 export interface Citation {
   title: string;
@@ -75,6 +76,9 @@ export interface Note extends NoteInput {
   imported_note_id?: string;
   package_id?: string;
   assets?: {path: string; media_type: string}[];
+  /** A voice note's recording (voice_notes.ts). */
+  voice?: VoiceClip;
+  project_id?: string;
 }
 interface Resource {
   reference_id?: string;

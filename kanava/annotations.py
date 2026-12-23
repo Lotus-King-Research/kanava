@@ -175,7 +175,11 @@ class Annotations:
             ).fetchone()
         ):
             fail('ANNOTATION_TYPE_CONFLICT', 'Notes with replies cannot change type.', 409)
-        if not (a.body.strip() or a.raw_apparatus.strip() or a.variants or a.reference or a.reference_ids):
+        # A voice note's recording is its content (voice_notes.py); the words beside it may be empty.
+        voice = (extra or {}).get('voice') or (old or {}).get('voice')
+        if not (
+            a.body.strip() or a.raw_apparatus.strip() or a.variants or a.reference or a.reference_ids or voice
+        ):
             fail('SCHEMA_INVALID', 'A note needs content, a reference, or a variant reading.')
         if a.type != 'pedurma' and (a.variants or a.lemma or a.original_marker or a.raw_apparatus):
             fail('SCHEMA_INVALID', 'Variant readings and apparatus fields belong to Pedurma notes.')
@@ -256,6 +260,7 @@ class Annotations:
                 'package_id',
                 'assets',
                 'issue_resolution',
+                'voice',
             )
             if old and k in old
         }
@@ -428,7 +433,8 @@ class Annotations:
                     or pair['segment_id'] in item.get('additional_segments', [])
                 )
             ]
-            if not attachments:
+            # Nothing transcribes a recording yet: a voice note with no words says nothing to a model.
+            if not attachments or note.get('voice') and not note.get('body', '').strip():
                 continue
             attachment = attachments[0]
             primary = note.get('segment_id')

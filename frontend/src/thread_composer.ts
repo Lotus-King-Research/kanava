@@ -2,6 +2,20 @@ import {recoveryStorage} from './account';
 import {api, ApiError, button, clientId, dialog, el, operation, select} from './client';
 import {bindFormRecovery, settleFormRecovery} from './form_recovery';
 import type {Note, NoteInput} from './editorial';
+import {iconButton} from './navigation_icons';
+import {
+  clock,
+  dropRecording,
+  keepRecording,
+  keptRecording,
+  MAX_VOICE_MS,
+  type Recording,
+  type VoiceClip,
+  VoiceRecorder,
+  uploadVoice,
+  voicePlayer,
+  voiceSupported
+} from './voice_notes';
 
 export interface SourceNoteAnchor {
   start: number;
@@ -32,6 +46,8 @@ export interface ComposeHost {
   point?: {id: string; anchor: NoteAnchor | null; question: () => string};
   /** The field's words, where it does more than one thing. */
   placeholder?: string;
+  /** A voice note can be recorded here (voice_notes.ts): a new note or a reply, for people. */
+  voice?: boolean;
 }
 const composingInputs = new Set<HTMLElement>();
 export function threadComposing() {
@@ -52,6 +68,8 @@ interface Attempt {
   assigned: Role;
   revision: number;
   anchor?: NoteAnchor | null;
+  /** The recording, once uploaded: sending again names the same one. */
+  voice?: VoiceClip;
 }
 interface Journal {
   body: string;
@@ -98,6 +116,18 @@ export class ThreadComposer {
   private editBase = 0;
   private editOriginal = '';
   private conflict = button('Compare', () => this.compare(), 'conv-link');
+  /** The field and, on its right, the microphone; a recording made here sits at its top until it is sent. */
+  private field = el('div', 'thread-field');
+  private mic: HTMLButtonElement | null = null;
+  private recorder: VoiceRecorder | null = null;
+  private recordingRow = el('div', 'voice-recording');
+  private clipRow = el('div', 'voice-draft');
+  private recording: Recording | null = null;
+  private preview: string | null = null;
+  private voiceable = false;
+  private voiceAllowed = false;
+  private voiceHint = el('p', 'thread-assignment-hint');
+  private placeholder = '';
   readonly key: string;
   constructor(
     private host: ComposeHost,
@@ -120,10 +150,12 @@ export class ThreadComposer {
       'aria-label',
       edit ? 'Edit note' : parent ? 'Reply to this note' : host.point ? 'Answer this point' : 'New note'
     );
-    this.text.placeholder =
+    this.text.placeholder = this.placeholder =
       host.placeholder ??
       (edit
-        ? ''
+        ? edit.voice
+          ? 'Add a line (optional)…'
+          : ''
         : parent
           ? 'Reply…'
           : host.segmentId === null && !host.sourceAnchor
@@ -179,7 +211,33 @@ export class ThreadComposer {
     if (host.point) this.keys.hidden = this.send.hidden = true;
     this.status.role = 'status';
     this.anchorLine.hidden = true;
-    this.root.append(this.anchorLine, this.text, rail, this.status, this.hint);
+    this.field.append(this.clipRow, this.text);
+    // A voice note, where people talk: never an edit, a point's answer or Golden Edition commentary.
+    this.voiceable = !edit && !host.point && !host.sourceAnchor && voiceSupported();
+    if (this.voiceable) {
+      this.mic = iconButton('mic', 'Record a voice note', () => this.record());
+      this.mic.classList.add('thread-mic');
+      this.field.append(this.mic);
+      this.setVoice(host.voice ?? false);
+      void keptRecording(this.key).then(kept => {
+        if (kept && !this.recording && !this.recorder) {
+          this.hold(kept);
+          if (!this.attempt) this.status.textContent = 'Recovered unsent recording';
+        }
+      });
+    }
+    this.recordingRow.hidden = this.clipRow.hidden = this.voiceHint.hidden = true;
+    this.voiceHint.textContent =
+      'Voice notes are for people: the translator can’t listen, so it isn’t offered under To.';
+    this.root.append(
+      this.anchorLine,
+      this.recordingRow,
+      this.field,
+      rail,
+      this.status,
+      this.hint,
+      this.voiceHint
+    );
     this.root.addEventListener('focusin', () => this.sync());
     this.root.addEventListener('focusout', () => requestAnimationFrame(() => this.sync()));
     this.text.addEventListener('compositionstart', () => {
@@ -202,6 +260,12 @@ export class ThreadComposer {
       this.sync();
     });
     this.root.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && this.recorder) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cancelRecording();
+        return;
+      }
       if (
         event.key === 'Enter' &&
         (event.ctrlKey || event.metaKey) &&
@@ -246,6 +310,119 @@ export class ThreadComposer {
     this.retain();
     this.sync();
   }
+  /** Whether a voice note can be left here now: a thread with the translator is written. */
+  setVoice(allowed: boolean) {
+    this.voiceAllowed = this.voiceable && allowed;
+    if (!this.voiceAllowed && this.recorder) this.cancelRecording();
+    this.sync();
+  }
+  private async record() {
+    if (!this.voiceAllowed || !this.available || this.busy || this.attempt || this.recorder || this.recording)
+      return;
+    const dot = el('span', 'voice-dot'),
+      time = el('span', 'voice-time', '0:00'),
+      levels = el('div', 'voice-levels'),
+      stop = button('Stop', () => this.stopRecording(), 'voice-stop'),
+      box = el('div', 'voice-recording-box'),
+      foot = el('div', 'voice-recording-foot');
+    levels.setAttribute('aria-hidden', 'true');
+    stop.prepend(el('span', 'voice-stop-mark'));
+    stop.setAttribute('aria-label', 'Stop recording');
+    box.append(dot, time, levels, stop);
+    foot.append(
+      button('Cancel', () => this.cancelRecording(), 'conv-link'),
+      el('kbd', 'conversation-keys voice-esc', 'Esc'),
+      el('span', 'voice-limit', `Up to ${clock(MAX_VOICE_MS)}`)
+    );
+    const recorder = new VoiceRecorder(
+      (level, elapsed) => {
+        // A field taken away mid-recording (another passage, another place) lets the microphone go.
+        if (!this.root.isConnected) return this.cancelRecording();
+        time.textContent = clock(elapsed);
+        const bar = el('span', 'voice-bar');
+        bar.style.blockSize = `${Math.max(12, Math.round(level * 100))}%`;
+        levels.append(bar);
+        while (levels.childElementCount > 36) levels.firstElementChild!.remove();
+      },
+      () => void this.stopRecording()
+    );
+    this.recorder = recorder;
+    this.status.textContent = '';
+    try {
+      await recorder.start();
+    } catch (error) {
+      recorder.cancel();
+      this.recorder = null;
+      this.status.textContent =
+        (error as DOMException).name === 'NotAllowedError'
+          ? 'Kanava may not use the microphone. Allow it in the browser’s settings for this site.'
+          : 'No microphone could be used.';
+      this.sync();
+      return;
+    }
+    if (this.recorder !== recorder) return;
+    this.recordingRow.replaceChildren(box, foot);
+    this.status.textContent = 'Recording';
+    this.sync();
+    stop.focus({preventScroll: true});
+  }
+  private async stopRecording() {
+    const recorder = this.recorder;
+    if (!recorder) return;
+    this.recorder = null;
+    const recording = await recorder.stop();
+    if (!recording) {
+      this.status.textContent = 'Nothing was recorded.';
+      this.sync();
+      this.mic?.focus({preventScroll: true});
+      return;
+    }
+    this.hold(recording);
+    this.status.textContent = (await keepRecording(this.key, recording))
+      ? 'Recording kept on this device until you send it.'
+      : 'Recording not kept on this device · send it before you leave.';
+    this.text.focus({preventScroll: true});
+  }
+  private cancelRecording() {
+    this.recorder?.cancel();
+    this.recorder = null;
+    this.status.textContent = '';
+    this.sync();
+    this.mic?.focus({preventScroll: true});
+  }
+  /** A recording to send, at the top of the field: listen to it, or discard it. */
+  private hold(recording: Recording) {
+    this.recording = recording;
+    if (!this.parent) this.assigned = 'reviewer';
+    const discard = iconButton('close', 'Discard the recording', () => this.discard());
+    discard.classList.add('voice-discard');
+    const player = voicePlayer(
+      recording,
+      () => (this.preview ??= URL.createObjectURL(recording.blob)),
+      'your recording'
+    );
+    player.append(discard);
+    this.clipRow.replaceChildren(player);
+    this.text.placeholder = 'Add a line (optional)…';
+    this.retain();
+    this.sync();
+  }
+  private discard() {
+    if (this.busy || this.attempt) return;
+    this.release();
+    this.status.textContent = '';
+    this.sync();
+    this.mic?.focus({preventScroll: true});
+  }
+  /** Lets the recording go, sent or discarded. */
+  private release() {
+    this.recording = null;
+    if (this.preview) URL.revokeObjectURL(this.preview);
+    this.preview = null;
+    this.clipRow.replaceChildren();
+    this.text.placeholder = this.placeholder;
+    void dropRecording(this.key);
+  }
   private async details(type: NoteInput['type']) {
     // An unconfirmed note keeps its field and recovery copy until sending again reconciles it (#393).
     if (!this.host.details || this.busy || this.attempt) return;
@@ -281,11 +458,34 @@ export class ThreadComposer {
       this.status.textContent = 'Local recovery unavailable · keep this pane open';
     }
   }
+  /** Something to send: words, a recording, or a voice note's line changed (it may be cleared). */
+  private get sendable() {
+    return (
+      !!this.text.value.trim() ||
+      !!this.recording ||
+      (!!this.edit?.voice && this.text.value.trim() !== this.editOriginal.trim())
+    );
+  }
   private sync() {
+    const voice = !!this.recording || !!this.attempt?.voice;
     this.send.disabled =
-      !this.available || this.busy || this.composing || (!this.text.value.trim() && !this.attempt);
+      !this.available || this.busy || this.composing || !!this.recorder || (!this.sendable && !this.attempt);
     this.send.setAttribute('aria-busy', String(this.busy));
-    for (const kind of this.kinds) kind.disabled = !this.available || this.busy || !!this.attempt;
+    for (const kind of this.kinds) kind.disabled = !this.available || this.busy || !!this.attempt || voice;
+    if (this.mic) {
+      this.mic.hidden = !this.voiceAllowed || voice;
+      this.mic.disabled = !this.available || this.busy || !!this.attempt;
+    }
+    this.root.toggleAttribute('data-recording', !!this.recorder);
+    this.field.toggleAttribute('data-voice', voice);
+    this.recordingRow.hidden = !this.recorder;
+    this.field.hidden = !!this.recorder;
+    this.clipRow.hidden = !voice;
+    // A voice note goes to people: the translator is not offered under To while one is held.
+    const translator = this.to.querySelector<HTMLOptionElement>('option[value=translator]');
+    if (translator) translator.hidden = translator.disabled = voice;
+    if (voice && this.assigned === 'translator') this.assigned = 'reviewer';
+    this.voiceHint.hidden = !voice || !!this.parent;
     if (this.to.value !== this.assigned && (this.assigned === 'reviewer' || this.assigned === 'translator'))
       this.to.value = this.assigned;
     const toTranslator = !this.parent && !this.edit && this.assigned === 'translator';
@@ -322,6 +522,8 @@ export class ThreadComposer {
       'data-open',
       this.root.contains(document.activeElement) ||
         !!this.text.value ||
+        !!this.recording ||
+        !!this.recorder ||
         !!this.attempt ||
         !!this.edit ||
         !!this.anchor ||
@@ -361,16 +563,38 @@ export class ThreadComposer {
     return this.submit(role === 'translator' ? this.host.point.question() : undefined);
   }
   async submit(fallback?: string) {
-    if (!this.available || this.busy || this.composing) return false;
-    if (!this.text.value.trim() && !this.attempt && !fallback) return false;
+    if (!this.available || this.busy || this.composing || this.recorder) return false;
+    if (!this.sendable && !this.attempt && !fallback) return false;
     const root = !this.parent && !this.edit;
+    let voice: VoiceClip | undefined;
+    const recording = this.attempt ? null : this.recording;
+    if (recording) {
+      // The recording goes first; the note then names it, and sending again names the same one.
+      this.busy = true;
+      this.status.textContent = 'Sending…';
+      this.sync();
+      try {
+        const stored = await uploadVoice(this.host.projectId, recording.blob);
+        voice = {ref: stored.voice_ref, duration_ms: recording.duration_ms, peaks: recording.peaks};
+      } catch (error) {
+        this.status.textContent =
+          error instanceof ApiError
+            ? error.message
+            : 'Recording not sent · kept on this device. Send again to retry.';
+        return false;
+      } finally {
+        this.busy = false;
+        this.sync();
+      }
+    }
     this.attempt ??= {
       op: operation(),
       id: this.edit?.annotation_id ?? operation(),
-      body: this.text.value.trim() ? this.text.value : fallback!,
-      assigned: this.assigned,
+      body: this.text.value.trim() || !fallback ? this.text.value : fallback,
+      assigned: voice ? 'reviewer' : this.assigned,
       revision: this.editBase,
-      anchor: root ? (this.anchor ?? this.host.point?.anchor ?? null) : null
+      anchor: root ? (this.anchor ?? this.host.point?.anchor ?? null) : null,
+      ...(voice ? {voice} : {})
     };
     const sent = this.attempt;
     this.busy = true;
@@ -396,6 +620,7 @@ export class ThreadComposer {
           segment_id: this.host.segmentId,
           parent_id: this.parent?.annotation_id ?? null,
           body: sent.body,
+          ...(sent.voice ? {voice: sent.voice} : {}),
           assigned_to: sent.assigned,
           ...(root && this.host.sourceAnchor ? {source_anchor: this.host.sourceAnchor} : {}),
           ...(root && sent.anchor && this.host.segmentId !== null ? {anchor: sent.anchor} : {}),
@@ -422,6 +647,7 @@ export class ThreadComposer {
         'Sent',
         saved
       );
+      if (sent.voice) this.release();
       document.dispatchEvent(new Event('kanava:notes-changed'));
       await this.host.posted();
       if (!this.text.value && !this.edit && this.root.isConnected) this.focus();

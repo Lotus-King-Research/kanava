@@ -22,7 +22,6 @@
       "anyOf": [
         {
           "maxLength": 100000,
-          "minLength": 1,
           "type": "string"
         },
         {

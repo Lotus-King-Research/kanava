@@ -16,6 +16,7 @@ from .errors import fail
 from .git_checkpoints import load_manifest, manifest_files, row_bucket
 from .integrity import digest, json_bytes
 from .storage import Repository
+from .voice_notes import VOICE_TYPES
 
 FORMAT = 'kanava-files-1'
 # Schema-2 libraries: shared artifacts keep empty rows; their pieces are nodes/ files.
@@ -83,6 +84,7 @@ def export_library(directory: Path, destination: Path):
                         'text/plain': 'txt',
                         'text/html': 'html',
                         'application/x-ndjson': 'jsonl',
+                        **VOICE_TYPES,  # voice notes, so a backup's recordings open in any player
                     }.get(media, 'bin')
                     content = bytes(data.pop('content'))
                     if content or version == 1:

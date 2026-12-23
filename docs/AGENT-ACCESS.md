@@ -158,6 +158,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Review again under current instructions | `review-again EDITION --operation-id ID` |
 | Ask for a review of one passage | `review-passage EDITION PASSAGE --operation-id ID` |
 | Post a note or reply | `note-post PROJECT --input FILE` (`ThreadPost`, with `parent_id` for a reply) |
+| Leave or listen to a voice note | `voice-upload PROJECT --file RECORDING` (MP4/AAC, WebM or Ogg, at most 16 MB) returns `voice_ref`; `note-post` then sends `voice: {ref, duration_ms, peaks}`. `api-get /api/projects/PROJECT/threads/NOTE/voice --output FILE` saves the recording |
 | Edit, assign or close a note | `note-update PROJECT NOTE --input FILE` (`ThreadUpdate`) |
 | Retry Translator work on a note | `note-retry PROJECT NOTE --input FILE` (`ThreadRetry`) |
 | Editorial notes | `note-save`, `note-reattach`, `note-variant-draft`, `bibliography-save`, `witness-save` |

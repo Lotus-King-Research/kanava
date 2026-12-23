@@ -124,9 +124,42 @@
   /* The words a thread is about, in the passage, while you point at the thread or work in it. */
   ::highlight(kanava-note) { background-color: var(--selected); text-decoration: underline var(--indicator) var(--accent-text); text-underline-offset: .3em; }
 
+  /* Voice notes (voice_notes.ts). The microphone sits at the field's right end; while it records, the field becomes one
+     line with the on-air light, the time, the level and Stop; a recording not sent yet sits at the field's top. */
+  .thread-field { position: relative; }
+  .thread-field:has(.thread-mic:not([hidden])) .thread-input { padding-inline-end: calc(var(--control-md) + var(--space-2)); }
+  .thread-mic { position: absolute; inset-inline-end: var(--space-1); inset-block-end: var(--space-1); color: var(--muted); }
+  .thread-mic:hover { color: var(--accent-text); }
+  .thread-field[data-voice] { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-1) var(--space-1) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-container); background: var(--field); }
+  /* The box around the recording and its line shows the focus, once: the field inside it needs no ring of its own. */
+  .thread-field[data-voice]:focus-within { border-color: var(--accent-text); }
+  .thread-field[data-voice] .thread-input:focus-visible { outline: none; }
+  .thread-composer[data-variant=conversation] .thread-field[data-voice] .thread-input { min-height: var(--control-md); padding: 0 var(--space-1); border: 0; background: transparent; }
+  .voice-recording-box { display: flex; align-items: center; gap: var(--space-3); min-height: var(--space-16); padding: 0 var(--space-2) 0 var(--space-3); border: 1px solid var(--accent-text); border-radius: var(--radius-container); }
+  .voice-dot { flex: none; inline-size: var(--space-2); block-size: var(--space-2); border-radius: 50%; background: var(--on-air); animation: conv-breathe calc(var(--motion-slow) * 4) var(--motion-curve) infinite alternate; }
+  .voice-levels { display: flex; flex: 1; align-items: center; gap: var(--wave-bar); min-width: 0; block-size: var(--control-md); overflow: hidden; }
+  .voice-levels .voice-bar { background: var(--accent-text); }
+  .voice-stop { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); min-height: var(--control-sm); }
+  .voice-stop-mark { inline-size: var(--space-3); block-size: var(--space-3); border-radius: var(--radius-control); background: var(--on-air); }
+  .voice-recording-foot { display: flex; align-items: baseline; gap: var(--space-3); margin-block-start: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+  .voice-recording-foot .voice-esc { margin-inline-start: 0; }
+  .voice-limit { margin-inline-start: auto; }
+  .thread-composer[data-variant=conversation][data-recording] .thread-compose-rail { display: none; }
+  /* A recording to listen to: play, the waveform (played bars in the accent), its time, and while it plays, its speed. */
+  .voice-clip { display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-inline-size: var(--measure-field); margin-block: var(--space-1); }
+  .voice-play { display: inline-flex; flex: none; align-items: center; justify-content: center; inline-size: var(--control-sm); block-size: var(--control-sm); min-height: 0; padding: 0; border-radius: 50%; }
+  .voice-play svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
+  .voice-clip[data-playing] .voice-play { border-color: var(--accent-text); color: var(--accent-text); }
+  .voice-wave { display: flex; flex: 0 1 auto; align-items: center; gap: var(--wave-bar); min-width: 0; block-size: var(--control-sm); overflow: hidden; cursor: pointer; }
+  .voice-bar { flex: none; inline-size: var(--wave-bar); border-radius: var(--radius-control); background: var(--wave); }
+  .voice-wave .voice-bar[data-played] { background: var(--accent-text); }
+  .voice-time { flex: none; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .voice-clip[data-error] .voice-time { color: var(--ink); }
+  .voice-speed { flex: none; min-height: 0; padding: 0 var(--space-1); border-color: transparent; background: transparent; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .voice-discard { color: var(--muted); }
   @keyframes conv-breathe { to { opacity: .45; } }
   @keyframes conv-arrive { from { opacity: 0; transform: translateY(var(--space-1)); } }
   @media (prefers-reduced-motion: reduce) {
-    .conv-state[data-tone=working], .conv-writing, .inspector-standing[data-working=true], .conv-arrived { animation: none; }
+    .conv-state[data-tone=working], .conv-writing, .inspector-standing[data-working=true], .conv-arrived, .voice-dot { animation: none; }
   }
 }

@@ -1,7 +1,13 @@
 """Shared note-thread routes; no parallel store for pair annotations."""
 
+import asyncio
+
+from fastapi import Header, Request, Response
+
+from .errors import fail
 from .note_contracts import ThreadPost, ThreadRetry, ThreadUpdate
 from .people import name_notes
+from .voice_notes import MAX_VOICE_BYTES, byte_range
 
 
 def register_note_routes(app, services):
@@ -50,6 +56,32 @@ def register_note_routes(app, services):
         page = notes.comments(project_id, note_id, after, limit)
         name_notes(services, project_id, [page['thread'], *page['entries']])
         return page
+
+    @app.post('/api/projects/{project_id}/voice')
+    async def upload_voice(project_id: str, request: Request):
+        """A recording for a voice note, as the raw audio bytes; post the note with the reference returned."""
+        chunks, count = [], 0
+        async for chunk in request.stream():
+            count += len(chunk)
+            if count > MAX_VOICE_BYTES:
+                fail('VOICE_TOO_LARGE', 'A voice note can be at most 16 MB. Record a shorter one.')
+            chunks.append(chunk)
+        return await asyncio.to_thread(notes.upload_voice, project_id, b''.join(chunks))
+
+    @app.get('/api/projects/{project_id}/threads/{note_id}/voice')
+    def voice(project_id: str, note_id: str, range: str | None = Header(None)):
+        data, media = notes.recording(project_id, note_id)
+        headers = {
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'private, no-store',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+        }
+        part = byte_range(range, len(data))
+        if part is None:
+            return Response(data, media_type=media, headers=headers)
+        first, last = part
+        headers['Content-Range'] = f'bytes {first}-{last}/{len(data)}'
+        return Response(data[first : last + 1], status_code=206, media_type=media, headers=headers)
 
     @app.post('/api/projects/{project_id}/threads/{note_id}/retry')
     def retry(project_id: str, note_id: str, body: ThreadRetry):

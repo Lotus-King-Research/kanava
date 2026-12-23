@@ -237,6 +237,13 @@ _WRITES = {
         "Resolve translator questions using completed investigations.",
     ),
     "note-post": _Write("POST", "/api/projects/{project_id}/threads", "ThreadPost", "Add a note or reply."),
+    "voice-upload": _Write(
+        "POST",
+        "/api/projects/{project_id}/voice",
+        None,
+        "Upload a recording (MP4/AAC, WebM or Ogg, at most 16 MB); note-post names its voice_ref.",
+        upload=True,
+    ),
     "note-update": _Write(
         "PATCH",
         "/api/projects/{project_id}/threads/{note_id}",
