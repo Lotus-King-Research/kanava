@@ -520,6 +520,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
             'editions': results,
             'jobs': jobs,
             'blockers': blockers,
+            # How closely every automatic step keeps the English to the Tibetan's words (kanava.approach).
+            'approach': project.approach,
         }
         if project.signoff_cycle:
             report['signoff_findings'] = signoff_findings

@@ -10,6 +10,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from .approach import Approach
+
 Positive = Annotated[int, Field(ge=1)]
 Offset = Annotated[int, Field(ge=0)]
 Identity = Annotated[str, Field(min_length=1, max_length=160)]
@@ -709,6 +711,9 @@ class ProjectCreate(Model):
     final_edit: bool = Field(default=False, exclude_if=lambda value: value is False)
     prepare_signoff: bool = Field(default=False, exclude_if=lambda value: value is False)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    # How closely the English follows the Tibetan's words (kanava.approach). The default is left out of
+    # retained payloads so earlier import retries replay unchanged.
+    approach: Approach = Field(default="balanced", exclude_if=lambda value: value == "balanced")
     title: str = ""
     text: str | None = None
     url: str | None = None
@@ -824,6 +829,9 @@ class Project(ArtifactModel):
     processing: RetainedProcessing | ProcessingSettings | None = Field(
         default=None, union_mode="left_to_right", exclude_if=lambda value: value is None
     )
+    # How closely the English follows the Tibetan's words: Word, Balanced or Expressive (kanava.approach).
+    # Balanced is left out of the record, so a project saved before the setting existed reads back as stored.
+    approach: Approach = Field(default="balanced", exclude_if=lambda value: value == "balanced")
     # Retained from projects set up while a Word translation could be included. Nothing reads it.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Retained from projects that chose whether every translation word was linked to its source words.

@@ -195,6 +195,7 @@ A saved connection uses its fixed library. `library-select` uses the native libr
 - Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
 - `--fully-automatic` switches every pipeline stage on. `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
 - `--parallel 1–16` (default 4) sets concurrency, and `--processing group|whole` sends one translation group or the whole text per model turn ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
+- `--approach word|balanced|expressive` (`translate`, `prepare`; default balanced) sets how closely every automatic step keeps the English to the Tibetan's words, and a retry keeps the recorded approach. `project-manage` changes it later, and `status` reports it ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#translation-approach)).
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.
 

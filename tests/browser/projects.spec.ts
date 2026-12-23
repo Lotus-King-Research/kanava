@@ -281,6 +281,7 @@ test('refresh keeps expanded rows, exposes failures, and narrow windows fold col
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   expect((await saved.json()).processing).toEqual({mode: 'group'});
   await expect(detail).toContainText('Processing: By translation group');
+  await expect(detail).toContainText('Translation approach: Balanced');
   await page.route('**/api/library/desk?*overview=true*', route =>
     route.fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}})
   );

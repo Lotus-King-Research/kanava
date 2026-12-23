@@ -7,6 +7,7 @@ from contextlib import nullcontext
 
 import regex
 
+from . import approach
 from .contracts import Guidelines, PolicyInput, Project, TranslationEdition
 from .domain import Workspace
 from .errors import fail
@@ -335,6 +336,7 @@ class Policies:
                 {
                     "edition": edition.model_dump(mode="json"),
                     "baseline": BASELINE,
+                    "approach": approach.of_project(db, edition.project_id),
                     "policies": [list(row) for row in policies],
                     "settings": [list(row) for row in settings],
                 }
@@ -418,12 +420,16 @@ class Policies:
             entries.extend(items)
         from .dictionary_access import policy as dictionary_policy
 
+        # The project's translation approach. Balanced is left out, so a snapshot made before projects chose
+        # one is the snapshot made now: nothing already reviewed or marked Ready reads as changed.
+        chosen_approach = approach.of_project(db, edition.project_id)
         return {
             "schema_version": 1,
             "translation_edition_id": edition.translation_edition_id,
             "reference_dictionaries": dictionary_policy(self.r, db, edition.project_id),
             "target_language": edition.target_language,
             "baseline": BASELINE,
+            **({"approach": chosen_approach} if chosen_approach != approach.DEFAULT else {}),
             "collections": collections,
             "entries": entries,
             "guidelines": guides,
@@ -470,20 +476,25 @@ class Policies:
         }
 
     def fingerprint(self, snapshot: dict, source: str) -> str:
-        """Exactly what a policy says to one passage, guideline wording included. A review someone asks for
-        is matched on this, so asking after the guidelines were reworded reviews under the new text."""
+        """Exactly what a policy says to one passage, guideline wording and translation approach included. A
+        review someone asks for is matched on this, so asking after the guidelines were reworded, or the
+        project chose another approach, reviews under the new instructions."""
         sections = [
             {"precedence": g["precedence"], "sections": g["sections"]} for g in snapshot["guidelines"]
         ]
-        return digest(json_bytes({**self._standing(snapshot, source), "guidelines": sections}))
+        said = {**self._standing(snapshot, source), "guidelines": sections}
+        if "approach" in snapshot:
+            said["approach"] = snapshot["approach"]
+        return digest(json_bytes(said))
 
     def currency(self, snapshot: dict, source: str) -> str:
         """What a decision about one passage stays current under: the baseline rules, the target language,
         the glossary entries that apply to its Tibetan and the reference dictionaries.
 
-        Guideline wording is no part of it. Rewording the guidelines leaves reviews, Ready marks, accepted
-        translations and remembered ones as they are; a review under the new text runs when someone asks
-        for it (Pipeline.review_passage, Pipeline.review_again)."""
+        Guideline wording is no part of it, nor is the translation approach. Rewording the guidelines or
+        choosing another approach leaves reviews, Ready marks, accepted translations and remembered ones as
+        they are; a review under the new instructions runs when someone asks for it
+        (Pipeline.review_passage, Pipeline.review_again)."""
         return digest(json_bytes(self._standing(snapshot, source)))
 
     def _standing(self, snapshot: dict, source: str) -> dict:

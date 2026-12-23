@@ -624,7 +624,7 @@ class BatchProcessing:
                 halted=self.halted,
             )
 
-    def translate(self, segments, key, instructions):
+    def translate(self, segments, key):
         with self.r.connection() as db:
             missing = [
                 (
@@ -646,6 +646,10 @@ class BatchProcessing:
                     for sid, eids in missing
                     if eids
                 ]
+                # Prepared together for one project, the members carry the same instructions, its translation
+                # approach included.
+                with self.r.connection() as db:
+                    instructions = self.r.document(db, members[0].prompt_snapshot_ref)["instructions"]
                 return self.prepare("translation", instructions, members, schema)
 
             self._stage("translation", key, schema, request)

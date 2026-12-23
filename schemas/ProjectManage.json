@@ -61,6 +61,23 @@
       ],
       "default": null
     },
+    "approach": {
+      "anyOf": [
+        {
+          "enum": [
+            "word",
+            "balanced",
+            "expressive"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Approach"
+    },
     "operation_id": {
       "maxLength": 160,
       "minLength": 1,

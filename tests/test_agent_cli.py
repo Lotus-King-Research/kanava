@@ -1459,3 +1459,27 @@ def test_processing_mode_is_explicit_and_replays_original_setup(native_cli, caps
     assert payload['processing'] == {'mode': 'group'}
     assert agent_cli.main(start) == 0
     assert json.loads(capsys.readouterr().out) == started
+
+
+def test_translation_approach_is_chosen_at_setup_and_replays(native_cli, capsys):
+    services, policy = native_cli
+    args = [
+        '--no-profile',
+        'prepare',
+        '--url',
+        'https://www.lotsawahouse.org/bo/example',
+        '--policy',
+        str(policy),
+        '--operation-id',
+        'prepare-word',
+    ]
+    assert agent_cli.main([*args, '--approach', 'word']) == 0
+    result = json.loads(capsys.readouterr().out)
+    # Prepared, so not yet translated: status reports the approach with the blocked run.
+    agent_cli.main(['--no-profile', 'status', result['project_id']])
+    assert json.loads(capsys.readouterr().out)['approach'] == 'word'
+    # A retry without the option keeps the recorded approach; asking for another is a different request.
+    assert agent_cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == result
+    assert agent_cli.main([*args, '--approach', 'expressive']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'

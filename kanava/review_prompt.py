@@ -4,6 +4,7 @@ import unicodedata
 
 import regex
 
+from . import approach
 from .completed_series_spec import POLICY_HASHES
 from .integrity import digest, json_bytes
 from .translation import NAME_RULE
@@ -14,7 +15,9 @@ INSTRUCTIONS = (
     "constructions before declaring a reading unresolved. If source_context reports nearby context only and "
     "a decision requires an omitted passage, identify the missing context in the finding. Check source "
     "meaning, unsupported additions, omissions, boundary-crossing readings, negation, qualifications, names, "
-    "mantras, ambiguity, transliteration and terminology. The translation may rephrase naturally.\n"
+    "mantras, ambiguity, transliteration and terminology. Review the English against the translation "
+    "approach set out below: wording that departs from it is a material issue, and wording it allows is "
+    "not.\n"
     "Check every name against this rule. " + NAME_RULE + "\n"
     "Follow each policy's reference_dictionaries permissions. Organization glossary names the governing "
     "terminology; Reference dictionaries are separate author dictionaries.\n"
@@ -321,13 +324,16 @@ def compact_review_prompt(workspace, prompt):
     neighbors = _surrounding(manifest.segments, set(passages))
     padding = [whole_source['source_text']] if whole_source else [source for _, source in neighbors]
     projected, interrupted = {}, {}
+    approaches = [approach.of(policy) for _, policy, _, _ in policies.values()]
     for index, policy, sources, targets in policies.values():
         projected[index], interrupted[index] = _policy(policy, sources + padding, targets)
+        if len(set(approaches)) > 1:
+            projected[index]['approach'] = approach.of(policy)
     for row in rendered:
         if candidates := interrupted[row['policy']].get(row['passage']):
             row['interrupted_rendering_candidates'] = candidates
     result = {
-        'instructions': INSTRUCTIONS,
+        'instructions': INSTRUCTIONS + approach.instructions(*approaches),
         'context': {
             'source_context': {
                 'scope': 'complete' if whole_source else 'nearby',

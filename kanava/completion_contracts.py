@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
+from .approach import Approach
 from .contracts import (
     AnnotationInput,
     AutoFixSettings,
@@ -49,6 +50,8 @@ class LanguageCreate(Model):
 class ProjectManage(Model):
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Left out by a window opened before the setting existed: the project keeps its approach.
+    approach: Approach | None = Field(default=None, exclude_if=lambda value: value is None)
     operation_id: Identity
     expected_version: Positive
     title: Annotated[str, Field(min_length=1, max_length=1000)]

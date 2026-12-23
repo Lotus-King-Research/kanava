@@ -64,6 +64,8 @@ class Management:
                 setattr(project, name, getattr(request, name))
             if request.processing is not None:
                 project.processing = request.processing
+            if request.approach is not None:
+                project.approach = request.approach
             was_fixing = bool(project.auto_fix and project.auto_fix.enabled)
             if request.auto_fix is not None:
                 project.auto_fix = request.auto_fix

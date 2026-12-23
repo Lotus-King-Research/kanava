@@ -66,7 +66,7 @@ from .segmentation import (
 )
 from .signoff import SignoffPreparation
 from .storage import identity, now
-from .translation import NAME_RULE, TRANSLATION_INSTRUCTIONS
+from .translation import NAME_RULE
 
 GROUP_RULE = (
     "Set group_id on every {unit}: its translation group, the consecutive {unit}s that make up one sentence "
@@ -2461,7 +2461,7 @@ class Pipeline:
             if len(segments) > 1:
                 batch = BatchProcessing(self, run, profile, preflight, halted=halted)
                 try:
-                    batch.translate(segments, f'{first}-{last}', TRANSLATION_INSTRUCTIONS)
+                    batch.translate(segments, f'{first}-{last}')
                 except KanavaError as exc:
                     reviewable = RETRYABLE | (
                         BLOCKING - {'PROJECT_ARCHIVED', 'EDITION_ARCHIVED', 'EXECUTION_DISABLED'}
