@@ -39,7 +39,7 @@ def hosted_work(tmp_path, person_actor):
     source = project['source_edition']['active_text_version_id']
     workspace = services.workspace
     with workspace.repo.transaction() as db:
-        provenance = workspace.repo.artifact(db, {'origin': 'fixture'})
+        provenance = workspace.repo.artifact(db, {'origin': ['fixture' * 100] * 2}, share=True)
     services.projects.segment(
         source,
         [
@@ -133,6 +133,15 @@ def test_native_project_archive_round_trips_through_the_api(hosted_work, tmp_pat
             'accepted-note'
         ]
         assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+        if services.workspace.repo.schema == 2:
+            manifest, _ = recovered.workspace.manifest(db, source)
+            content = db.execute('SELECT content FROM artifacts WHERE hash=?', (manifest.provenance_ref,))
+            assert content.fetchone()[0] == b''
+            assert (
+                recovered.workspace.repo.document(db, manifest.provenance_ref)['origin']
+                == ['fixture' * 100] * 2
+            )
+
     recovered.editor.save(
         edition,
         1,

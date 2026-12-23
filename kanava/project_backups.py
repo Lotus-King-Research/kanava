@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import artifact_nodes
 from .backups import FONTS, Backups, hash_file, retained_references
 from .dictionary_access import KEY as DICTIONARY_SELECTION
 from .domain import Workspace
@@ -66,6 +67,40 @@ def done_settings(db, project_id, versions):
 def completed_note(data):
     note = json.loads(data)
     return note['state'] != 'open' and note.get('draft_sequence') is None
+
+
+def copy_artifacts(source, destination, refs, *, shared):
+    """Keep the original shared pieces of selected artifacts, once per piece."""
+    pending = set()
+    empty = digest(b'')
+    for ref in sorted(refs):
+        row = source.execute(
+            'SELECT content,media_type,created_at FROM artifacts WHERE hash=?', (ref,)
+        ).fetchone()
+        if row is None:
+            fail('BACKUP_DEPENDENCY_MISSING', 'Accepted work is missing a retained artifact.')
+        destination.execute('INSERT INTO artifacts VALUES (?,?,?,?)', (ref, *row))
+        if shared and not row[0] and ref != empty:
+            pending.add(ref)
+
+    copied = set()
+    while pending:
+        ref = pending.pop()
+        if ref in copied:
+            continue
+        row = source.execute('SELECT size,body FROM artifact_nodes WHERE hash=?', (ref,)).fetchone()
+        if row is None:
+            fail('BACKUP_DEPENDENCY_MISSING', 'Accepted work is missing a shared artifact piece.')
+        try:
+            pending.update(
+                child.hex()
+                for kind, child in artifact_nodes.segments(row['body'])
+                if kind == artifact_nodes.CHILD
+            )
+        except artifact_nodes.DamagedNode:
+            fail('BACKUP_INTEGRITY', 'Accepted work has an invalid shared artifact piece.')
+        destination.execute('INSERT INTO artifact_nodes VALUES (?,?,?)', (ref, *row))
+        copied.add(ref)
 
 
 def project_snapshot(repository, db, project_id, destination):
@@ -150,17 +185,12 @@ def project_snapshot(repository, db, project_id, destination):
         refs.update(asset['sha256'] for asset in content.get('assets', []))
     refs.update(row['policy_ref'] for row in [*revisions, *ready])
 
-    projected = Repository(destination, schema=1)
+    projected = Repository(destination, schema=repository.schema)
     with projected.transaction() as target:
         target.execute(
             'INSERT INTO metadata VALUES (?,?)', ('library_id', 'library_' + digest(project_id)[:32])
         )
-        # Expand shared pieces only for the selected authority and dependencies.
-        for ref in sorted(refs):
-            row = db.execute('SELECT media_type,created_at FROM artifacts WHERE hash=?', (ref,)).fetchone()
-            if row is None:
-                fail('BACKUP_DEPENDENCY_MISSING', 'Accepted work is missing a retained artifact.')
-            target.execute('INSERT INTO artifacts VALUES (?,?,?,?)', (ref, repository.content(db, ref), *row))
+        copy_artifacts(db, target, refs, shared=repository.schema == 2)
         insert(target, 'records', records)
         insert(target, 'entities', [*entities, *policies])
         insert(target, 'manifests', manifests)
