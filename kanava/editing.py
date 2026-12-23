@@ -553,14 +553,17 @@ class Editor:
         request_id, attempt_id = None, None
         if draft.origin == "accepted_suggestion":
             origin = self.r.document(db, draft.provenance_ref)
-            if origin.get("kind") != "suggestion_acceptance" or not origin.get("proposal_ids"):
-                fail("ARTIFACT_DEPENDENCY_MISSING", "The suggestion acceptance origin is incomplete.")
-            for proposal_id in origin["proposal_ids"]:
-                proposal = self.r.load(db, proposal_id, Proposal, "proposal")
-                if (proposal.translation_edition_id, proposal.segment_id) != (edition_id, segment_id):
-                    fail("TARGET_MISMATCH", "Accepted suggestion belongs to another passage.")
-                if proposal.request_id:
-                    request_id, attempt_id = proposal.request_id, proposal.attempt_id
+            if origin.get("kind") == "option_choice":
+                self._validate_option_origin(db, draft, origin)
+            else:
+                if origin.get("kind") != "suggestion_acceptance" or not origin.get("proposal_ids"):
+                    fail("ARTIFACT_DEPENDENCY_MISSING", "The suggestion acceptance origin is incomplete.")
+                for proposal_id in origin["proposal_ids"]:
+                    proposal = self.r.load(db, proposal_id, Proposal, "proposal")
+                    if (proposal.translation_edition_id, proposal.segment_id) != (edition_id, segment_id):
+                        fail("TARGET_MISMATCH", "Accepted suggestion belongs to another passage.")
+                    if proposal.request_id:
+                        request_id, attempt_id = proposal.request_id, proposal.attempt_id
         if draft.origin == "memory_reuse":
             origin = self.r.document(db, draft.provenance_ref)
             kind = origin.get("kind")
@@ -948,6 +951,35 @@ class Editor:
         return passage_options.options(
             head, self._reviews(db, head["pair_revision_id"]) if reviews is None else reviews
         )
+
+    def _validate_option_origin(self, db, draft, origin):
+        offered_for = origin.get("offered_for")
+        if not offered_for or not origin.get("option_id"):
+            fail("ARTIFACT_DEPENDENCY_MISSING", "The wording option origin is incomplete.")
+        revision = self.r.load(db, offered_for, kind="pair_revision")
+        if (revision["translation_edition_id"], revision["text_version_id"], revision["segment_id"]) != (
+            draft.translation_edition_id,
+            draft.text_version_id,
+            draft.segment_id,
+        ):
+            fail("TARGET_MISMATCH", "Accepted suggestion belongs to another passage.")
+        by = origin.get("by")
+        # A later review can replace its options while an earlier choice is still the editor's draft.
+        reviews = (
+            [()]
+            if by == "translator"
+            else [({**review, "superseded": False},) for review in self._reviews(db, offered_for)]
+        )
+        expected = (origin["option_id"], by, origin.get("after"))
+        if not any(
+            (option["option_id"], option["by"], option["text"]) == expected
+            for retained in reviews
+            for option in self.options_in(db, revision, retained)
+        ):
+            fail(
+                "ARTIFACT_DEPENDENCY_MISSING",
+                "The selected wording option is missing from its retained revision.",
+            )
 
     def take_option(self, edition_id: str, segment_id: int, request: OptionChoice):
         """Make one of the passage's options its working draft, or its accepted wording again (option_id
