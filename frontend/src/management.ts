@@ -189,6 +189,12 @@ export class ProjectSettings {
 
     const about = this.section('project', 'Changes save as you type.');
     about.append(field('Title', title), field('Author', author), field('Description', description));
+    if (!detail.shared_by) {
+      const backup = el('a', 'backup-download', 'Download accepted work');
+      backup.href = '/api/projects/' + encodeURIComponent(project.project_id) + '/work-backup';
+      backup.download = '';
+      about.append(backup);
+    }
     if (hostedAccount) this.mountAccess();
 
     const run = this.section(

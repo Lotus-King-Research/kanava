@@ -51,6 +51,7 @@ _PATH_KINDS = (
 
 OWNER_ONLY = {
     ('GET', '/api/projects/{project_id}/access'),
+    ('GET', '/api/projects/{project_id}/work-backup'),
     ('PUT', '/api/projects/{project_id}/access'),
     ('DELETE', '/api/projects/{project_id}/access/{member_id}'),
     ('POST', '/api/editions/{edition_id}/imported-acceptance'),

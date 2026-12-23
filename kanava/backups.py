@@ -203,6 +203,19 @@ def expected_schema(version=1):
             return {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
 
 
+def retained_references(value, key=""):
+    """Artifact references in native records, including nested and plural references."""
+    if isinstance(value, dict):
+        for name, child in value.items():
+            yield from retained_references(child, key if key.endswith("_refs") else name)
+    elif isinstance(value, list):
+        for child in value:
+            yield from retained_references(child, key)
+    elif isinstance(value, str) and HASH.fullmatch(value):
+        if key in {"ref", "manifest_hash"} or key.endswith(("_ref", "_refs")):
+            yield key, value
+
+
 def audit_database(path):
     """Hash every artifact; check authority edges and transactional query projections."""
     with closing(sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)) as db:
@@ -262,18 +275,10 @@ def audit_snapshot(db):
 
         objects = {}
 
-        def refs(value, key=""):
-            if isinstance(value, dict):
-                for k, v in value.items():
-                    refs(v, key if key.endswith("_refs") else k)
-            elif isinstance(value, list):
-                for v in value:
-                    refs(v, key)
-            elif isinstance(value, str) and HASH.fullmatch(value):
-                if (
-                    key in {"ref", "manifest_hash"} or key.endswith(("_ref", "_refs"))
-                ) and value not in hashes:
-                    fail("BACKUP_DEPENDENCY_MISSING", f"Required {key} artifact {value} is missing.")
+        def refs(value):
+            for key, ref in retained_references(value):
+                if ref not in hashes:
+                    fail("BACKUP_DEPENDENCY_MISSING", f"Required {key} artifact {ref} is missing.")
 
         for row in db.execute(
             "SELECT records.id,records.kind,content FROM records JOIN artifacts ON artifact_ref=hash"
@@ -952,6 +957,10 @@ class Backups:
             }
 
     def extract(self, archive, destination):
+        return self.extract_archive(archive, destination, check_stop=self.check_stop)
+
+    @staticmethod
+    def extract_archive(archive, destination, *, check_stop=lambda: None):
         """Extract only declared safe files, then verify the full dependency graph."""
         archive = Path(archive)
         if archive.stat().st_size > MAX_ARCHIVE:
@@ -1012,7 +1021,7 @@ class Backups:
                 size = 0
                 with z.open(item) as src, output.open("xb") as out:
                     while chunk := src.read(1024**2):
-                        self.check_stop()
+                        check_stop()
                         size += len(chunk)
                         if size > expected.size:
                             fail("BACKUP_INTEGRITY", "An expanded file exceeds its declared size.")
@@ -1051,15 +1060,26 @@ class Backups:
         return manifest
 
     def restore(self, task):
-        destination = Path(task.destination)
+        return self.restore_archive(
+            task.archive_path,
+            task.destination,
+            task.task_id,
+            check_stop=self.check_stop,
+            start=lambda: self.update(task.task_id, stage="validating_restore"),
+        )
+
+    @staticmethod
+    def restore_archive(
+        archive, destination, task_id, *, backup_directory=None, check_stop=lambda: None, start=lambda: None
+    ):
+        """Validate and restore one native archive without starting its copied work."""
+        destination = Path(destination)
         marker_name = "restore-origin.json"
         if destination.exists():
             marker = destination / marker_name
             if marker.is_file():
                 data = json.loads(marker.read_text())
-                if data.get("task_id") == task.task_id and data.get("archive_sha256") == hash_file(
-                    task.archive_path
-                ):
+                if data.get("task_id") == task_id and data.get("archive_sha256") == hash_file(archive):
                     audit_database(destination / "kanava.sqlite3")
                     return {
                         "archive_id": data["archive_id"],
@@ -1070,12 +1090,12 @@ class Backups:
                 "RESTORE_DESTINATION", "The restore destination already exists; nothing was overwritten.", 409
             )
         destination.parent.mkdir(parents=True, exist_ok=True)
-        self.update(task.task_id, stage="validating_restore")
+        start()
         with tempfile.TemporaryDirectory(prefix=".kanava-restore-", dir=destination.parent) as tmp:
             stage = Path(tmp) / "library"
             stage.mkdir(mode=0o700)
-            manifest = self.extract(task.archive_path, stage)
-            archive_sha = hash_file(task.archive_path)
+            manifest = Backups.extract_archive(archive, stage, check_stop=check_stop)
+            archive_sha = hash_file(archive)
             # New mutable projections, preserving every original immutable record.
             restored = Repository(stage)
             from .final_edit import FinalEdits
@@ -1107,7 +1127,9 @@ class Backups:
                 FinalEdits.hold_restored_cycles(restored, db)
                 SignoffPreparation.hold_restored_cycles(restored, db)
                 archived, version = restored.setting(db, "global", "backup", {})
-                archived["directory"] = str(destination.with_name(destination.name + "-backups"))
+                archived["directory"] = str(
+                    backup_directory or destination.with_name(destination.name + "-backups")
+                )
                 prefs = BackupPreferences.model_validate(archived)
                 restored.save_setting(db, "global", "backup", prefs.model_dump(), version)
                 restored.event(
@@ -1124,7 +1146,7 @@ class Backups:
                 db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             marker = {
                 "schema_version": 1,
-                "task_id": task.task_id,
+                "task_id": task_id,
                 "archive_id": manifest.archive_id,
                 "archive_sha256": archive_sha,
                 "restored_at": now(),
@@ -1134,7 +1156,7 @@ class Backups:
                 os.fsync(handle.fileno())
             for folder, _, _ in os.walk(stage, topdown=False):
                 fsync_directory(folder)
-            self.check_stop()
+            check_stop()
             publish_directory(stage, destination)
             fsync_directory(destination.parent)
         return {

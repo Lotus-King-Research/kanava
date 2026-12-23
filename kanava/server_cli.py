@@ -17,6 +17,8 @@ from .errors import KanavaError, fail
 from .file_backups import export_library, restore_library, write_changed
 from .git_checkpoints import git, publish
 from .integrity import json_bytes
+from .project_checkpoints import backup_projects
+from .server_backups import SERVER_INDEX, capture_server, restore_server
 
 GRANT_FIELDS = ('owner_id', 'owner_library', 'project_id', 'member_id', 'member_library')
 
@@ -204,6 +206,18 @@ def main(argv=None):
     restore = commands.add_parser('restore', help='Recover accounts and libraries from a Git backup.')
     restore.add_argument('--checkout', required=True, type=Path)
     restore.add_argument('--destination', required=True, type=Path)
+    native = commands.add_parser('backup-native', help='Pin a complete local native server restore set.')
+    native.add_argument('--manifest', type=Path)
+    recover = commands.add_parser('restore-native', help='Restore a complete native server backup.')
+    recover.add_argument('--manifest', type=Path)
+    recover.add_argument('--destination', required=True, type=Path)
+    projects = commands.add_parser('backup-projects', help='Publish one accepted-work archive per project.')
+    projects.add_argument('--checkout', required=True, type=Path)
+    projects.add_argument(
+        '--report-status',
+        action='store_true',
+        help='Publish production checkpoint status after the verified cutover.',
+    )
     rebuild = commands.add_parser(
         'storage-rebuild', help='Rebuild a library database at another storage schema.'
     )
@@ -218,6 +232,17 @@ def main(argv=None):
             from .storage_rebuild import rebuild as rebuild_storage
 
             print(json.dumps(rebuild_storage(args.library, args.schema, args.swap)))
+            return 0
+        if args.command in {'backup-native', 'restore-native', 'backup-projects'}:
+            if args.command == 'backup-native':
+                result = capture_server(args.root, args.manifest or args.root / SERVER_INDEX)
+            elif args.command == 'restore-native':
+                result = restore_server(
+                    args.root, args.manifest or args.root / SERVER_INDEX, args.destination
+                )
+            else:
+                result = backup_projects(args.root, args.checkout, report_status=args.report_status)
+            print(json.dumps(result))
             return 0
         accounts = Accounts(args.root)
         if args.command == 'add-user':
@@ -282,7 +307,7 @@ def main(argv=None):
     except KanavaError as exc:
         print(json.dumps(exc.payload()))
         return 1
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         print(
             json.dumps(
                 {

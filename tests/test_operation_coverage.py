@@ -19,6 +19,7 @@ HUMAN_CALLERS = {
     ('GET', '/api/artifacts/{ref}'): 'source_content.ts:sourceObject',
     ('GET', '/api/backups'): 'backups.ts:mount',
     ('GET', '/api/backups/{task_id}/download'): 'backups.ts:renderStatus',
+    ('GET', '/api/projects/{project_id}/work-backup'): 'management.ts:mount',
     # Import answers with the same receipt and opens the work; Processing › Imported English names its
     # package.
     ('GET', '/api/completed-packages/{package_id}'): 'completed_import.ts:completedImportForm',
@@ -427,6 +428,7 @@ AGENT_OPERATIONS = {
     ('GET', '/api/artifacts/{ref}'): 'api-get --output',
     ('GET', '/api/projects/{project_id}/threads/{note_id}/voice'): 'api-get --output',
     ('GET', '/api/backups/{task_id}/download'): 'api-get --output',
+    ('GET', '/api/projects/{project_id}/work-backup'): 'api-get --output',
     ('GET', '/api/completed-packages/{package_id}/files/{path:path}'): 'api-get --output',
     ('GET', '/api/projects/{project_id}/access'): 'project-collaborator-list',
     ('GET', '/api/publications/{publication_id}/outputs/{format_}'): 'api-get --output',
