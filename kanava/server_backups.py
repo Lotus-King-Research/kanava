@@ -48,6 +48,7 @@ def latest_backup(root, directory):
         tasks = db.execute(
             "SELECT data FROM entities WHERE kind='backup_task' "
             "AND json_extract(data,'$.state')='completed' AND json_extract(data,'$.action')='create' "
+            "AND json_extract(data,'$.library_id')=(SELECT value FROM metadata WHERE key='library_id') "
             "ORDER BY json_extract(data,'$.content_checkpoint') DESC, updated_at DESC, id"
         )
         for (data,) in tasks:

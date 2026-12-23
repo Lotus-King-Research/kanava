@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import response_for, retain_execution
@@ -8,7 +9,14 @@ from fastapi.testclient import TestClient
 from kanava.accounts import Accounts
 from kanava.api import Services, create_app
 from kanava.backups import Backups
-from kanava.contracts import DraftSave, ProjectCreate, ReadyInput, SegmentProposal
+from kanava.contracts import (
+    AnnotationInput,
+    AnnotationSave,
+    DraftSave,
+    ProjectCreate,
+    ReadyInput,
+    SegmentProposal,
+)
 from kanava.errors import KanavaError
 from kanava.project_checkpoints import BRANCH, backup_projects
 from kanava.server_backups import capture_server, restore_server
@@ -63,6 +71,26 @@ def hosted_work(tmp_path, person_actor):
             text='Working draft only.',
         ),
     )
+    for note_id, attachment in (
+        ('accepted-note', {'segment_id': 1}),
+        ('draft-note', {'segment_id': 2, 'anchor_side': 'target', 'draft_sequence': 1}),
+    ):
+        services.annotations.save(
+            project_id,
+            note_id,
+            AnnotationSave(
+                operation_id=note_id,
+                expected_revision=0,
+                annotation=AnnotationInput(
+                    type='editorial',
+                    body=note_id,
+                    state='completed',
+                    text_version_id=source,
+                    translation_edition_id=edition,
+                    **attachment,
+                ),
+            ),
+        )
     accounts.add_project_editor(owner, 'library', project_id, 'editor', member_library='library')
     empty = Services(root / 'accounts' / member / 'library')
     return root, owner, member, services, empty, project_id, edition, source
@@ -101,6 +129,9 @@ def test_native_project_archive_round_trips_through_the_api(hosted_work, tmp_pat
             is None
         )
         assert db.execute('SELECT ready FROM ready').fetchone()[0] == 1
+        assert [row[0] for row in db.execute("SELECT id FROM entities WHERE kind='annotation'")] == [
+            'accepted-note'
+        ]
         assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     recovered.editor.save(
         edition,
@@ -182,3 +213,21 @@ def test_native_server_set_recovers_working_state_from_only_the_backups(hosted_w
     with pytest.raises(KanavaError, match='unavailable'):
         restore_server(copies, manifest, tmp_path / 'must-stay-absent')
     assert not (tmp_path / 'must-stay-absent').exists()
+
+
+def test_native_index_does_not_reuse_a_restored_librarys_original_backup(hosted_work):
+    root, owner, _, services, empty, _, _, _ = hosted_work
+    for service in (services, empty):
+        service.backups.enqueue('native-checkpoint')
+        assert service.backups.run_next()
+    services.backups.enqueue('native-checkpoint-followup')
+    assert services.backups.run_next()
+    manifest = root / 'server-backup.json'
+    capture_server(root, manifest)
+    original = manifest.read_bytes()
+    archive = Path(services.backups.list()[0]['archive_path'])
+    recovered = root / 'accounts' / owner / 'library-restored'
+    Backups.restore_archive(archive, recovered, 'restored-copy')
+    with pytest.raises(KanavaError, match='Every hosted library needs a completed native backup'):
+        capture_server(root, manifest)
+    assert manifest.read_bytes() == original

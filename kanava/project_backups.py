@@ -63,6 +63,11 @@ def done_settings(db, project_id, versions):
     return [*project_settings, *source_settings]
 
 
+def completed_note(data):
+    note = json.loads(data)
+    return note['state'] != 'open' and note.get('draft_sequence') is None
+
+
 def project_snapshot(repository, db, project_id, destination):
     """Build a native library in an empty staging directory from one read transaction."""
     project, _ = repository.entity(db, project_id, kind='project')
@@ -83,7 +88,7 @@ def project_snapshot(repository, db, project_id, destination):
         if row['kind']
         in {'source_edition', 'translation_edition', 'language_version', 'bibliography', 'witness', 'policy'}
         or row['kind'] == 'annotation'
-        and json.loads(row['data'])['state'] != 'open'
+        and completed_note(row['data'])
     ]
     notes = {row['id']: row for row in owned if row['kind'] == 'annotation'}
     included = {row['id'] for row in entities}
