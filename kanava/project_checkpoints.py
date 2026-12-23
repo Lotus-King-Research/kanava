@@ -47,7 +47,7 @@ def update_projects(root, checkout):
         projects = {}
     seen = set()
     entries, _ = Accounts(root).backup_identities()
-    with TemporaryDirectory(prefix='.kanava-project-checkpoint-', dir=checkout.parent) as pending:
+    with TemporaryDirectory(prefix='kanava-project-checkpoint-', dir=checkout / '.git') as pending:
         pending = Path(pending)
         for entry in entries:
             account = root / 'accounts' / entry['id']
@@ -65,7 +65,7 @@ def update_projects(root, checkout):
                     if project_id in seen:
                         continue
                     seen.add(project_id)
-                    with TemporaryDirectory(prefix='build-', dir=pending) as build:
+                    with TemporaryDirectory(prefix='kanava-project-build-') as build:
                         with repository.connection() as db:
                             db.execute('BEGIN')
                             projected, receipt = project_snapshot(
@@ -112,6 +112,9 @@ def backup_projects(root, checkout, *, report_status=False):
         except BlockingIOError:
             fail('BACKUP_RUNNING', 'Another project backup owns this checkout.', 409)
         try:
+            tracked = git(checkout, 'ls-files', '-z').decode().split('\x00')
+            if any(path and path != INDEX and not path.startswith('projects/') for path in tracked):
+                fail('BACKUP_REPOSITORY', 'The project checkout contains other tracked files.')
             remote = remote_tip(checkout)
             if (
                 remote
