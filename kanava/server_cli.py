@@ -218,6 +218,15 @@ def main(argv=None):
         action='store_true',
         help='Publish production checkpoint status after the verified cutover.',
     )
+    retire = commands.add_parser(
+        'retire-projects', help='Rehearse removing hosted projects covered by a fixed native recovery set.'
+    )
+    retire.add_argument('--manifest', required=True, type=Path)
+    retire.add_argument('--keep', required=True, action='append', metavar='PROJECT_ID')
+    retire.add_argument('--expected-project-count', required=True, type=int)
+    retire.add_argument(
+        '--apply', action='store_true', help='Apply the retirement after the rehearsal passes.'
+    )
     rebuild = commands.add_parser(
         'storage-rebuild', help='Rebuild a library database at another storage schema.'
     )
@@ -228,6 +237,21 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
+        if args.command == 'retire-projects':
+            from .project_retirement import retire_server_projects
+
+            print(
+                json.dumps(
+                    retire_server_projects(
+                        args.root,
+                        args.manifest,
+                        set(args.keep),
+                        args.expected_project_count,
+                        apply=args.apply,
+                    )
+                )
+            )
+            return 0
         if args.command == 'storage-rebuild':
             from .storage_rebuild import rebuild as rebuild_storage
 

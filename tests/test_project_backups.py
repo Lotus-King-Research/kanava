@@ -19,6 +19,7 @@ from kanava.contracts import (
 )
 from kanava.errors import KanavaError
 from kanava.project_checkpoints import BRANCH, backup_projects
+from kanava.project_retirement import retire_server_projects
 from kanava.server_backups import capture_server, restore_server
 
 
@@ -240,3 +241,65 @@ def test_native_index_does_not_reuse_a_restored_librarys_original_backup(hosted_
     with pytest.raises(KanavaError, match='Every hosted library needs a completed native backup'):
         capture_server(root, manifest)
     assert manifest.read_bytes() == original
+
+
+def test_retirement_keeps_live_work_and_recovers_retired_drafts(hosted_work, tmp_path):
+    root, owner, member, services, empty, keep, kept_edition, _ = hosted_work
+    outgoing = services.projects.create(ProjectCreate(title='Retired work', text='ཡིག།'), 'retired-project')
+    retired = outgoing['project']['project_id']
+    edition = outgoing['editions'][0]['translation_edition_id']
+    text_version = outgoing['source_edition']['active_text_version_id']
+    with services.workspace.repo.transaction() as db:
+        provenance = services.workspace.repo.artifact(db, {'origin': ['retirement fixture']})
+    services.projects.segment(
+        text_version,
+        [
+            SegmentProposal(
+                text='ཡིག།',
+                type='prose',
+                formatting='body',
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            ),
+        ],
+        provenance,
+    )
+    services.editor.save(
+        edition,
+        1,
+        DraftSave(
+            client_id='test',
+            operation_id='retired-draft',
+            expected_sequence=0,
+            expected_parent_revision=0,
+            text='Preserve this retired draft.',
+        ),
+    )
+    accounts = Accounts(root)
+    accounts.add_project_editor(owner, 'library', retired, 'editor', member_library='library')
+    expected = services.editor.state(kept_edition, 1)
+    for service in (services, empty):
+        service.backups.enqueue('before-retirement')
+        assert service.backups.run_next()
+    manifest = root / 'pre-retirement.json'
+    capture_server(root, manifest)
+    assert retire_server_projects(root, manifest, {keep}, 2) == {
+        'state': 'verified',
+        'kept': 1,
+        'retired': 1,
+    }
+    assert services.editor.state(edition, 1)['draft']['text'] == 'Preserve this retired draft.'
+    assert retire_server_projects(root, manifest, {keep}, 2, apply=True)['state'] == 'completed'
+    assert retire_server_projects(root, manifest, {keep}, 2, apply=True)['retired'] == 1
+    assert services.editor.state(kept_edition, 1) == expected
+    assert accounts.project_editors(owner, 'library', keep)[0]['id'] == member
+    assert accounts.project_editors(owner, 'library', retired) == []
+    app = create_app(services.workspace.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'test'}) as client:
+        assert [p['project_id'] for p in client.get('/api/projects').raise_for_status().json()] == [keep]
+        assert client.get(f'/api/projects/{retired}').status_code == 404
+    target = tmp_path / 'recovered-retired'
+    restore_server(root, manifest, target)
+    recovered = Services(target / 'accounts' / owner / 'library')
+    assert recovered.editor.state(edition, 1)['draft']['text'] == 'Preserve this retired draft.'
