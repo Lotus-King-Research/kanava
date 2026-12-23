@@ -116,9 +116,26 @@ python -m kanava.incremental_backups /backup/automatic.kanava-store --point POIN
 
 Export checks the point, its blocks and file hashes before publishing the archive. Native backups exclude passwords, sessions and credential secrets.
 
-## Private Git checkpoints
+## Native hosted recovery
 
-Hosted, every account's work is also checkpointed as individual files to the private repository `Lotus-King-Research/kanava-backup`, through a repository-scoped writable key; a separate read-only key fetches the application source. The `kanava-backup` timer runs `server_cli backup` five minutes after the previous run finishes, in a dedicated disposable container with a 45-minute timeout and worker cleanup on cancellation. The checkout lock excludes concurrent manual and scheduled writers, and unpushed commits are retried even without new work. The export audits and reads one SQLite transaction and writes only changed files. Settings › Library › Backups also reports the checkpoint status.
+The complete server backup consists of its native library backups and the local server recovery manifest. The manifest pins one completed native restore point for each hosted library and preserves account identities and project access. Keep the pinned backup files with the manifest, preserving paths relative to the server root. For a live automatic store use SQLite's online backup API to copy it consistently.
+
+```sh
+python -m kanava.server_cli backup-native
+python -m kanava.server_cli restore-native --destination /var/lib/kanava-rebuilt
+```
+
+The restore validates and stages every library and restores project access before publishing the new server root. The command accepts `--manifest FILE` as a separate server backup manifest. Reset account passwords and provision agent and provider credentials after recovery. Restored processing is paused.
+
+## Project archives in Git
+
+The project checkpoint branch `project-work` holds one native `.kanava` per project and `projects.json` with the archive sizes and hashes. The archives preserve committed source editions, accepted translations and their original Ready decisions, completed notes, and selected policy and source dependencies. The full server backup carries working drafts, pending work, and the rest of the library history. A source-only project still has a source archive. Git keeps earlier versions of each bundle.
+
+Download a project archive through `GET /api/projects/PROJECT_ID/work-backup` and restore it into a new library with the existing Backups upload and restore operations. Hosted owners and their agents can download their own project archives. Publishers use `python -m kanava.server_cli backup-projects --checkout DIR` from the dedicated project checkpoint checkout. A checkpoint is successful after GitHub confirms the branch tip.
+
+## Legacy private Git checkpoints
+
+The legacy format checkpoints every hosted account's work as individual files to the private repository `Lotus-King-Research/kanava-backup`, through a repository-scoped writable key; a separate read-only key fetches the application source. The `kanava-backup` timer runs `server_cli backup` five minutes after the previous run finishes, in a dedicated disposable container with a 45-minute timeout and worker cleanup on cancellation. The checkout lock excludes concurrent manual and scheduled writers, and unpushed commits are retried even without new work. The export audits and reads one SQLite transaction and writes only changed files. Settings › Library › Backups also reports the checkpoint status.
 
 A checkpoint counts only once its push succeeds; a failed push leaves the local commit for retry and reports failure. Work since the last successful checkpoint is the recovery window, and disconnected browser edits are not yet server backups.
 

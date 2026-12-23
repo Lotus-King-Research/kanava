@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from ..backups import MAX_ARCHIVE, fsync_directory
 from ..contracts import RestoreInput, SettingSave
 from ..errors import fail
+from ..project_backups import project_archive
 from ..storage import identity
 
 
@@ -41,6 +42,16 @@ def register_backup_routes(app, services):
     @app.get('/api/backups/{task_id}/download')
     def download_backup(path: Path = prepared_backup):
         return FileResponse(path, media_type='application/zip', filename=path.name)
+
+    def completed_project_file(project_id: str):
+        with project_archive(services.workspace.repo, project_id) as path:
+            yield path
+
+    prepared_project = Depends(completed_project_file)
+
+    @app.get('/api/projects/{project_id}/work-backup')
+    def download_project(project_id: str, path: Path = prepared_project):
+        return FileResponse(path, media_type='application/zip', filename=f'{project_id}.kanava')
 
     @app.post('/api/backups/import')
     async def upload_backup(request: Request):
