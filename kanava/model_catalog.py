@@ -7,7 +7,6 @@ import subprocess
 import tempfile
 from typing import Literal, get_args
 
-import httpx
 from pydantic import Field, model_validator
 
 from .contracts import (
@@ -162,8 +161,6 @@ def save(repo, request):
 
 
 def resolve(repo, db, role, base=None, *, catalog=None):
-    from .antigravity_review import uses_antigravity
-
     if catalog is None:
         catalog, _ = load(repo, db)
     choice = catalog.select(role)
@@ -178,8 +175,7 @@ def resolve(repo, db, role, base=None, *, catalog=None):
             settings, _ = repo.setting(db, "global", "execution", {})
             selected.update(transport="cli", executable=settings.get("executable", "codex"))
         return base.model_copy(update=selected)
-    transport = "antigravity" if uses_antigravity(repo) else "gemini"
-    return GeminiReviewProfile.from_execution(base, transport).model_copy(update=selected)
+    return GeminiReviewProfile.from_execution(base).model_copy(update=selected)
 
 
 def route(workspace, request, role, base, *, gemini_capacity):
@@ -229,37 +225,16 @@ def codex_choices(profile):
 
 
 def gemini_choices(workspace):
-    from .antigravity_review import connection, uses_antigravity
-    from .gemini_review import API_ROOT, GeminiReview
+    from .antigravity_review import connection
 
-    if uses_antigravity(workspace.repo):
-        executable, env = connection(workspace.repo)
-        if not executable:
-            raise ValueError("Antigravity is unavailable")
-        for line in command([executable, "models"], env).splitlines():
-            selector = line.split(maxsplit=1)[0] if line.strip() else ""
-            name, _, effort = selector.rpartition("-")
-            if name.startswith("gemini-") and effort in {"low", "medium", "high", "xhigh", "max"}:
-                yield Choice(provider="gemini", model=name, reasoning=effort)
-        return
-    key = GeminiReview(workspace).key()
-    if not key:
-        raise ValueError("Gemini API key required")
-    with httpx.Client(timeout=15, trust_env=False, headers={"x-goog-api-key": key}) as client:
-        params = {"pageSize": 100}
-        while True:
-            page = client.get(f"{API_ROOT}/models", params=params).raise_for_status().json()
-            for model in page["models"]:
-                name = model["name"].removeprefix("models/")
-                if name.startswith("gemini-") and "generateContent" in model.get(
-                    "supportedGenerationMethods", []
-                ):
-                    yield Choice(
-                        provider="gemini", model=name, reasoning=DEFAULT_MODELS["secondary"]["reasoning"]
-                    )
-            if not page.get("nextPageToken"):
-                break
-            params["pageToken"] = page["nextPageToken"]
+    executable, env = connection(workspace.repo)
+    if not executable:
+        raise ValueError("Antigravity is unavailable")
+    for line in command([executable, "models"], env).splitlines():
+        selector = line.split(maxsplit=1)[0] if line.strip() else ""
+        name, _, effort = selector.rpartition("-")
+        if name.startswith("gemini-") and effort in {"low", "medium", "high", "xhigh", "max"}:
+            yield Choice(provider="gemini", model=name, reasoning=effort)
 
 
 def refresh(workspace, expected_version):
@@ -288,7 +263,6 @@ def refresh(workspace, expected_version):
         except (
             OSError,
             subprocess.SubprocessError,
-            httpx.HTTPError,
             ValueError,
             TypeError,
             KeyError,

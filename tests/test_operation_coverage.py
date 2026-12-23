@@ -374,7 +374,6 @@ HUMAN_CALLERS = {
     ('PUT', '/api/projects/{project_id}/workspace'): 'workspace_preferences.ts:saveWorkspace',
     # A person decides each point in Review: Keep the wording or Ask the translator.
     ('PUT', '/api/review-runs/{run_id}/segments/{segment_id}/review'): 'passage_conversation.ts:decidePoint',
-    ('PUT', '/api/settings/ai-review'): 'places/settings.ts:aiReviewPanel',
     ('PUT', '/api/settings/models'): 'model_catalog.ts:update',
     ('PUT', '/api/settings/{scope}/{key}'): 'dictionaries.ts:savePreferences',
     ('PUT', '/api/source-drafts/{draft_id}'): 'source_editor.ts:flush',
@@ -456,7 +455,6 @@ AGENT_OPERATIONS = {
     ('PATCH', '/api/projects/{project_id}/pipeline'): 'pipeline',
     ('PUT', '/api/editions/{edition_id}/segments/{segment_id}/draft'): 'save-draft',
     ('PUT', '/api/projects/{project_id}/ready-decisions'): 'signoff-decisions',
-    ('PUT', '/api/settings/ai-review'): 'review-key-set',
 }
 
 

@@ -180,7 +180,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Concordance | `concordance --input query.json [--compact]`, `concordance-register-records`, `concordance-source-connect` ([CONCORDANCE.md](CONCORDANCE.md)) |
 | Dictionaries | `dictionary-install`, `dictionary-refresh`, `dictionary-catalog-select`, `dictionary-version-select`, `dictionary-task-control`, `dictionary-import LABEL --file FILE --catalog-id ID --operation-id ID` |
 | Appearance | `appearance-save`, `appearance-preset-create`, `appearance-preset-update`, `appearance-preset-apply`, `appearance-preset-import` |
-| Library settings | `settings-save`, `review-key-set --key-file FILE` (the Gemini API key for AI review) |
+| Library settings | `settings-save` |
 | Save model assignments | `models-save --input FILE` (`SaveModels`) |
 | Refresh the model catalogue | `models-refresh --input FILE` (`RefreshModels`) |
 

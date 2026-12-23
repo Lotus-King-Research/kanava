@@ -113,11 +113,12 @@ def _installed_agent(env, name, definition):
             path.unlink(missing_ok=True)
 
 
-def uses_antigravity(repo):
+def antigravity_available(repo):
+    """Gemini review runs only through the signed-in Antigravity CLI: managed on a host, your own locally."""
     root = getattr(repo, "hosted_server_root", None)
     if root is not None:
         return (root / "antigravity" / "enabled").is_file()
-    return os.environ.get("KANAVA_AI_REVIEW_TRANSPORT") == "antigravity"
+    return shutil.which("agy") is not None
 
 
 def connection(repo):
@@ -131,7 +132,7 @@ def connection(repo):
     ):
         env.pop(key, None)
     if (root := getattr(repo, "hosted_server_root", None)) is not None:
-        if not uses_antigravity(repo):
+        if not antigravity_available(repo):
             fail("AUTHENTICATION_REQUIRED", "The managed Antigravity Google sign-in is unavailable.")
         directory = root / "antigravity"
         env["HOME"] = str(directory / "home")

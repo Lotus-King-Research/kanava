@@ -1560,7 +1560,7 @@ export class Workbench {
         id: 'ai-review.settings',
         title: 'AI review',
         group: 'Settings',
-        aliases: ['AI review settings', 'Gemini API key'],
+        aliases: ['AI review settings', 'Antigravity'],
         run: () => this.openSettings('ai-review')
       },
       {

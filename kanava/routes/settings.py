@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from .. import model_catalog
-from ..antigravity_review import uses_antigravity
+from ..antigravity_review import antigravity_available
 from ..claude import connected
 from ..contracts import (
     AppearanceSave,
     DictionaryPreferences,
     ExecutionProfile,
-    GeminiKeyInput,
     PhoneticException,
     Project,
     SettingSave,
@@ -17,7 +16,6 @@ from ..contracts import (
 )
 from ..dictionary_access import save
 from ..errors import fail
-from ..gemini_review import GeminiReview
 
 
 def register_settings_routes(app, services):
@@ -48,22 +46,14 @@ def register_settings_routes(app, services):
             return {"model": reviewer.model, "configured": True, "transport": "cli"}
         if reviewer.transport == "claude":
             return {"model": reviewer.model, "configured": connected(r), "transport": "claude"}
-        if uses_antigravity(r):
-            with r.connection() as db:
-                usage, _ = r.setting(db, "global", "antigravity_usage", {})
-            return {
-                "model": reviewer.model,
-                "configured": True,
-                "transport": "antigravity",
-                **({"usage": usage} if usage else {}),
-            }
-        return GeminiReview(w).settings()
-
-    @app.put("/api/settings/ai-review")
-    def save_ai_review_settings(body: GeminiKeyInput):
-        if uses_antigravity(r):
-            fail("EXECUTION_FORBIDDEN", "AI review uses the managed Antigravity Google sign-in.")
-        return GeminiReview(w).save_key(body.api_key.get_secret_value())
+        with r.connection() as db:
+            usage, _ = r.setting(db, "global", "antigravity_usage", {})
+        return {
+            "model": reviewer.model,
+            "configured": antigravity_available(r),
+            "transport": "antigravity",
+            **({"usage": usage} if usage else {}),
+        }
 
     @app.get("/api/settings/{scope}/{key}")
     def setting(scope: str, key: str):

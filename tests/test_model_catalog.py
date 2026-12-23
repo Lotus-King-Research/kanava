@@ -25,7 +25,6 @@ def selection(data):
 
 def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
     monkeypatch.setattr('kanava.claude.connected', lambda _: False)
-    monkeypatch.setenv('KANAVA_AI_REVIEW_TRANSPORT', 'antigravity')
     monkeypatch.setattr('kanava.antigravity_review.connection', lambda _: ('agy', {}))
     monkeypatch.setattr('kanava.cli.Cli.executable', lambda _: 'codex')
 

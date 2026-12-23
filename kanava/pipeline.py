@@ -392,11 +392,11 @@ class Pipeline:
         self._requeue_blocked(candidates, 'Codex signed in again.')
 
     def recover_review_transport(self):
-        from .antigravity_review import uses_antigravity
+        from .antigravity_review import antigravity_available
 
-        if not uses_antigravity(self.r):
+        if not antigravity_available(self.r):
             return
-        # These are retained diagnostics from the direct Gemini API. Antigravity
+        # These are retained diagnostics from the retired direct Gemini API route. Antigravity
         # uses different diagnostics so its own blocked jobs never loop here.
         placeholders = ','.join('?' for _ in LEGACY_REVIEW_BLOCKERS)
         with self.r.connection() as db:
@@ -1707,18 +1707,14 @@ class Pipeline:
         return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
 
     def review_profile(self, retained):
-        from .antigravity_review import uses_antigravity
-
         profile = (
             GeminiReviewProfile.model_validate(retained)
             if retained.get('transport') in {'gemini', 'antigravity'}
             else GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(retained))
         )
-        # A managed switch applies to unfinished reviews without rewriting their request or sending them to
-        # the API.
-        return (
-            profile.model_copy(update={'transport': 'antigravity'}) if uses_antigravity(self.r) else profile
-        )
+        # Gemini runs only through Antigravity: unfinished reviews retained for the retired API route
+        # move to it without rewriting their request.
+        return profile.model_copy(update={'transport': 'antigravity'})
 
     @contextmanager
     def _dispatch(self, request, role, base, cancel):

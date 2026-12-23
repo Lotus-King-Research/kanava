@@ -8,14 +8,14 @@ import {keyboardHelp} from '../workbench_keys';
 import {DictionaryPane} from '../dictionaries';
 import {BackupPane} from '../backups';
 import type {SourceDraftState} from '../source_editor';
-import {actionBar, api, button, el, field, input, notify, report, placeSave} from '../client';
+import {api, button, el, notify, report, placeSave} from '../client';
 import {passageLabel} from '../labels';
 import {readText} from '../text';
 import type {Project, ProjectDetail} from '../types';
 import {projectParts, settingsGroups, settingsSections, type SettingsSection} from '../settings_sections';
 
 // Settings: every setting in one place, a section at a time. Its code loads when Settings first opens (#438).
-/** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
+/** The AI review model and how Kanava reaches it, in Settings. Gemini runs only through Antigravity. */
 async function aiReviewPanel(this: Workbench, container: HTMLElement) {
   const settings = await api<{
     model: string;
@@ -41,52 +41,16 @@ async function aiReviewPanel(this: Workbench, container: HTMLElement) {
     container.append(el('p', '', settings.model + ' · Codex'));
     return;
   }
-  if (settings.transport === 'antigravity') {
-    container.append(
-      el('p', '', settings.model),
-      el('p', 'muted', 'Kanava uses the managed Google sign-in through Antigravity.')
-    );
-    return undefined;
-  }
-  const state = el(
-    'p',
-    '',
-    settings.configured ? settings.model + ' · API key configured' : settings.model + ' · API key required'
+  container.append(
+    el('p', '', settings.model),
+    el(
+      'p',
+      'muted',
+      settings.configured
+        ? 'Kanava uses the managed Google sign-in through Antigravity.'
+        : 'Sign in to Antigravity on the Kanava host.'
+    )
   );
-  const key = input(
-    '',
-    settings.configured ? 'Enter a new key to replace the saved key' : 'Enter a Gemini API key'
-  );
-  key.type = 'password';
-  key.autocomplete = 'off';
-  key.spellcheck = false;
-  const save = button(
-    'Save API key',
-    async () => {
-      save.disabled = true;
-      try {
-        await api('/settings/ai-review', 'PUT', {api_key: key.value.trim()});
-        key.value = '';
-        key.placeholder = 'Enter a new key to replace the saved key';
-        state.textContent = settings.model + ' · API key configured';
-        notify('Gemini API key saved.');
-      } finally {
-        save.disabled = !key.value.trim();
-      }
-    },
-    'primary'
-  );
-  save.disabled = true;
-  key.oninput = () => {
-    save.disabled = !key.value.trim();
-  };
-  key.onkeydown = event => {
-    if (event.key === 'Enter' && !save.disabled) save.click();
-  };
-  container.append(state, field('Gemini API key', key), actionBar(save));
-  return () => {
-    key.value = '';
-  };
 }
 /** The passage the Appearance preview shows: the active one, or the first in view. */
 function sample(this: Workbench) {
@@ -315,7 +279,10 @@ async function settingsPanel(
     await modelsPanel(panel);
     return;
   }
-  if (section === 'ai-review') return aiReviewPanel.call(this, panel);
+  if (section === 'ai-review') {
+    await aiReviewPanel.call(this, panel);
+    return undefined;
+  }
   if (section === 'dictionaries') {
     await new DictionaryPane().mount(panel);
     return undefined;

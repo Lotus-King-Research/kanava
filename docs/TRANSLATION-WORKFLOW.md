@@ -121,7 +121,7 @@ While the switch is on, restoring an edition adds its passages back to the check
 
 ## AI review
 
-The `review` role can use a Codex, Claude or Gemini model. Gemini runs through the Gemini API with a per-library key (Settings › Library › AI review, or `kanava agent review-key-set --key-file FILE`), or through the managed Antigravity CLI where the host enables it ([OPERATIONS.md](OPERATIONS.md#ai-providers-on-the-host)).
+The `review` role can use a Codex, Claude or Gemini model. Gemini runs only through the signed-in Antigravity CLI ([OPERATIONS.md](OPERATIONS.md#ai-providers-on-the-host)); Settings › Library › AI review shows whether it is signed in.
 
 Outcomes are `pass`, `uncertain` and `changes_requested`. A review keeps the exact revision, a snapshot of the instructions, the attached editorial and research notes and the model evidence it used. A current review with `changes_requested` blocks Ready for review until a correction settles it.
 

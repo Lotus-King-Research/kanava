@@ -506,16 +506,12 @@ class Cli:
             with self.execution_slot(cancel):
                 return execute(self, request_id, operation, prompt, output_model, profile, cancel, preflight)
         if isinstance(profile, GeminiReviewProfile):
-            from .gemini_review import GeminiReview
+            from .antigravity_review import AntigravityReview
 
+            # Gemini runs only through Antigravity; "gemini" is the retired direct API route.
+            profile = profile.model_copy(update={"transport": "antigravity"})
             with self.execution_slot(cancel, review=True):
-                if profile.transport == "antigravity":
-                    from .antigravity_review import AntigravityReview
-
-                    return AntigravityReview(self.w).execute(
-                        request_id, prompt, output_model, profile, cancel
-                    )
-                return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
+                return AntigravityReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
         attempt = ExecutionAttempt(self.w, request_id, operation, profile, transport="cli")
         attempt_id, root = attempt.id, attempt.directory
         waiting_since = capacity_ms = process_ms = None

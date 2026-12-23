@@ -154,7 +154,6 @@ def file_cli(tmp_path, monkeypatch):
     state.write_text(json.dumps({'calls': 0, 'mode': 'valid'}))
     monkeypatch.setenv('PATH', f'{tmp_path}{os.pathsep}{os.environ["PATH"]}')
     monkeypatch.setenv('HOME', str(tmp_path / 'provider-home'))
-    monkeypatch.setenv('KANAVA_AI_REVIEW_TRANSPORT', 'antigravity')
     monkeypatch.setenv('KANAVA_TEST_FILE_REVIEW', str(state))
     return state
 
