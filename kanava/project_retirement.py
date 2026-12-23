@@ -129,7 +129,7 @@ def classify_projects(db, keep):
     """Find the canonical record and event identities belonging to retired projects."""
     project_ids = {row[0] for row in db.execute("SELECT id FROM entities WHERE kind='project'")}
     if not keep <= project_ids:
-        fail("RETIRE_PROJECTS", "A project to retain is absent from the source library.", 409)
+        fail("RETIRE_PROJECTS", "A project to retain is absent from the source library.")
     if keep == project_ids:
         return set()
     members = Membership()
@@ -151,7 +151,7 @@ def classify_projects(db, keep):
             continue
         data = json.loads(raw)
         if not isinstance(data, dict):
-            fail("RETIRE_RECORD", f"Unsupported {kind} record while planning project retirement.", 409)
+            fail("RETIRE_RECORD", f"Unsupported {kind} record while planning project retirement.")
         members.connect(record_id, project_links(kind, data))
         if kind not in {"account_recovery", "settings", "policy"}:
             members.connect(record_id, ("artifact:" + ref,))
@@ -170,7 +170,7 @@ def classify_projects(db, keep):
     retained = {members.root(project_id) for project_id in keep}
     retired = {members.root(project_id) for project_id in project_ids - keep}
     if retained & retired:
-        fail("RETIRE_SHARED_HISTORY", "A retained project and a retired project share scoped history.", 409)
+        fail("RETIRE_SHARED_HISTORY", "A retained project and a retired project share scoped history.")
     return {
         identity
         for identity in {*members.parents, *members.parents.values(), *project_ids}
@@ -269,7 +269,7 @@ def unused_artifacts(db, schema):
             visited.add(ref)
             row = db.execute("SELECT body FROM artifact_nodes WHERE hash=?", (ref,)).fetchone()
             if row is None:
-                fail("RETIRE_ARTIFACT", "A retained artifact is missing a shared node.", 409)
+                fail("RETIRE_ARTIFACT", "A retained artifact is missing a shared node.")
             node_roots.update(
                 child.hex() for kind, child in artifact_nodes.segments(row[0]) if kind == artifact_nodes.CHILD
             )
@@ -323,7 +323,7 @@ def trim_library(db, keep, *, plan=None, receipt=None):
         db.execute(f"DELETE FROM {table} WHERE {retired_scope(columns)}")
     actual = {row[0] for row in db.execute("SELECT id FROM entities WHERE kind='project'")}
     if actual != keep:
-        fail("RETIRE_INVENTORY", "The resulting project inventory differs from the requested set.", 409)
+        fail("RETIRE_INVENTORY", "The resulting project inventory differs from the requested set.")
     count = len(projects - keep)
     raw = json_bytes({"retirement_id": receipt, "projects_retired": sorted(projects - keep)})
     ref, stamp = digest(raw), now()
@@ -341,7 +341,7 @@ def trim_library(db, keep, *, plan=None, receipt=None):
         db.execute(immutable_trigger(table, "DELETE"))
     db.execute("DROP TABLE retirement_ids")
     if db.execute("PRAGMA foreign_key_check").fetchone():
-        fail("RETIRE_INTEGRITY", "The retired library has an incomplete reference.", 409)
+        fail("RETIRE_INTEGRITY", "The retired library has an incomplete reference.")
     return {"retired": count, "content_checkpoint": checkpoint(db)}, plan
 
 
@@ -351,11 +351,11 @@ def recovery_checkpoint(root, point):
         with incremental_backups.connect(archive) as store:
             row = incremental_backups.lookup(store, point["archive_id"])
         if not row or digest(row[0]) != point["archive_sha256"] or row[1] != point["archive_sha256"]:
-            fail("RETIRE_RECOVERY", "A pinned native recovery receipt failed verification.", 409)
+            fail("RETIRE_RECOVERY", "A pinned native recovery receipt failed verification.")
         manifest = BackupManifest.model_validate(json.loads(row[0])["manifest"])
     else:
         if hash_file(archive) != point["archive_sha256"]:
-            fail("RETIRE_RECOVERY", "A pinned native archive differs from its receipt.", 409)
+            fail("RETIRE_RECOVERY", "A pinned native archive differs from its receipt.")
         with zipfile.ZipFile(archive) as bundle:
             manifest = BackupManifest.model_validate_json(bundle.read("manifest.json"))
     if (manifest.archive_id, manifest.library_id, manifest.content_checkpoint) != (
@@ -363,7 +363,7 @@ def recovery_checkpoint(root, point):
         point["library_id"],
         point["content_checkpoint"],
     ):
-        fail("RETIRE_RECOVERY", "A pinned native archive identifies a different library checkpoint.", 409)
+        fail("RETIRE_RECOVERY", "A pinned native archive identifies a different library checkpoint.")
     return manifest.library_id, manifest.content_checkpoint
 
 
@@ -388,7 +388,7 @@ def version(db):
 def require_inactive(db, removed):
     for (project_id,) in db.execute("SELECT DISTINCT project_id FROM jobs WHERE state='running'"):
         if project_id in removed:
-            fail("RETIRE_ACTIVE", "Pause the retiring project's active processing before applying.", 409)
+            fail("RETIRE_ACTIVE", "Pause the retiring project's active processing before applying.")
 
 
 @dataclass
@@ -409,7 +409,6 @@ def rehearse(source, path, keep, recovery):
             fail(
                 "RETIRE_RECOVERY",
                 "Pin a native backup of the current library checkpoint before retirement.",
-                409,
             )
         require_inactive(live, projects - keep)
         with closing(sqlite3.connect(path, isolation_level=None)) as stage:
@@ -430,9 +429,7 @@ def apply_rehearsals(rehearsals, receipt, remove_access):
             )
             db.execute("BEGIN IMMEDIATE")
             if version(db) != rehearsal.stamp or project_ids(db) != rehearsal.projects:
-                fail(
-                    "RETIRE_CHANGED", "A library changed during rehearsal. Refresh its backup and retry.", 409
-                )
+                fail("RETIRE_CHANGED", "A library changed during rehearsal. Refresh its backup and retry.")
             require_inactive(db, rehearsal.projects - rehearsal.keep)
             connections.append((db, rehearsal))
         # All libraries are checked and locked before the first live edit.
@@ -460,11 +457,11 @@ def retire_server_projects(root, manifest, keep, expected_count, *, apply=False)
     root = root.resolve()
     manifest = contained_backup(root, manifest)
     if manifest.name == SERVER_INDEX:
-        fail("RETIRE_RECOVERY", "Use a fixed native recovery manifest outside the rolling checkpoint.", 409)
+        fail("RETIRE_RECOVERY", "Use a fixed native recovery manifest outside the rolling checkpoint.")
     raw_index = manifest.read_bytes()
     index = json.loads(raw_index)
     if index.get("format") != FORMAT:
-        fail("RETIRE_RECOVERY", "Choose a native hosted recovery manifest.", 409)
+        fail("RETIRE_RECOVERY", "Choose a native hosted recovery manifest.")
     points = {
         library_path(root, account["id"], name) / "kanava.sqlite3": point
         for account in index["accounts"]
@@ -478,7 +475,7 @@ def retire_server_projects(root, manifest, keep, expected_count, *, apply=False)
         for source in library_path(root, account["id"], "library").parent.glob("*/kanava.sqlite3")
     }
     if libraries != points.keys():
-        fail("RETIRE_INVENTORY", "The fixed native manifest differs from the current library inventory.", 409)
+        fail("RETIRE_INVENTORY", "The fixed native manifest differs from the current library inventory.")
     receipt = digest(json_bytes({"backup": digest(raw_index), "keep": sorted(keep), "count": expected_count}))
     by_library = {}
     seen = set()
@@ -488,11 +485,11 @@ def retire_server_projects(root, manifest, keep, expected_count, *, apply=False)
             projects = project_ids(db)
             completed.update(already_retired(db, receipt))
         if seen & projects:
-            fail("RETIRE_INVENTORY", "A project identity appears in multiple libraries.", 409)
+            fail("RETIRE_INVENTORY", "A project identity appears in multiple libraries.")
         seen.update(projects)
         by_library[source] = projects
     if seen & completed or len(seen | completed) != expected_count or not keep or not keep <= seen:
-        fail("RETIRE_INVENTORY", "The live project inventory differs from the requested retirement.", 409)
+        fail("RETIRE_INVENTORY", "The live project inventory differs from the requested retirement.")
     outgoing = (seen | completed) - keep
 
     def remove_access():
@@ -514,7 +511,7 @@ def retire_server_projects(root, manifest, keep, expected_count, *, apply=False)
                 proof = recovery_checkpoint(root, points[source])
                 rehearsal = rehearse(source, candidate, retained, proof)
                 if rehearsal.projects != projects:
-                    fail("RETIRE_CHANGED", "The project inventory changed during rehearsal.", 409)
+                    fail("RETIRE_CHANGED", "The project inventory changed during rehearsal.")
                 rehearsals.append(rehearsal)
         if apply and outgoing:
             with (root / SERVER_INDEX).with_suffix(".lock").open("a") as lock:

@@ -218,9 +218,7 @@ def main(argv=None):
         action='store_true',
         help='Publish production checkpoint status after the verified cutover.',
     )
-    retire = commands.add_parser(
-        'retire-projects', help='Rehearse removing hosted projects covered by a fixed native recovery set.'
-    )
+    retire = commands.add_parser('retire-projects', help='Rehearse backed-up project retirement.')
     retire.add_argument('--manifest', required=True, type=Path)
     retire.add_argument('--keep', required=True, action='append', metavar='PROJECT_ID')
     retire.add_argument('--expected-project-count', required=True, type=int)
