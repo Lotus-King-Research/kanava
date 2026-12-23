@@ -51,6 +51,8 @@
     /* The Library's progress bars: Ready in the accent, accepted and with-text in two lighter shares of it. */
     --meter-accepted: color-mix(in srgb, var(--accent-text) 55%, var(--ground));
     --meter-text: color-mix(in srgb, var(--accent-text) 25%, var(--ground));
+    /* A voice note's waveform, unplayed: between the muted ink and the ground (voice_notes.ts). */
+    --wave: color-mix(in srgb, var(--muted) 50%, var(--ground));
     /* A row that belongs to the row above it, such as an edition under its project in the Library. */
     --sub-row: color-mix(in srgb, var(--raised) 55%, var(--ground));
     --scrim: rgb(0 0 0 / calc(var(--shadow-intensity) + .2));
@@ -173,6 +175,10 @@
     --indicator: 2px;
     --dot: 5px;
     --focus-offset: 2px;
+    /* A waveform's bars (voice_notes.ts): two wide, two apart, at most a control tall. */
+    --wave-bar: 2px;
+    /* The one red in Kanava: a microphone's on-air light while a voice note records. */
+    --on-air: #E0664F;
 
     /* Elevation: one shadow for popovers, one for dialogs and sheets. */
     --shadow-popover: 0 4px 16px rgb(0 0 0 / calc(var(--shadow-intensity) * .6));

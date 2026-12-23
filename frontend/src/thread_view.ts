@@ -279,6 +279,8 @@ export interface Thread {
   places?: Place[];
   /** A passage point (passage_points.py): answered from the foot. */
   point?: PointHandle;
+  /** A voice note is in it: it stays with people, since the translator can't listen (voice_notes.py). */
+  voice?: boolean;
 }
 
 /** A passage point's answers, in its thread's foot: keep the wording (what is written is the reason), ask the
@@ -686,6 +688,7 @@ export class ThreadView {
             prepare: this.owner.host.prepare,
             sourceAnchor: this.owner.sourceAnchor,
             placeholder: point ? 'Reply, or why you keep it…' : undefined,
+            voice: true,
             posted: async () => {
               if (this.replyParent) {
                 this.replyParent = null;
@@ -697,6 +700,12 @@ export class ThreadView {
           parent
         );
       }
+      // A voice reply while the thread is with people; Golden Edition commentary stays written.
+      this.composer.setVoice(
+        !this.owner.sourceAnchor &&
+          !note.tags?.includes('golden-edition') &&
+          note.assigned_to !== 'translator'
+      );
       if (parent !== note) {
         this.replying.replaceChildren(
           `Replying to ${noteName(parent)} `,
@@ -727,7 +736,7 @@ export class ThreadView {
     const tools = this.owner.host.notes,
       golden = !!this.owner.sourceAnchor || !!note.tags?.includes('golden-edition');
     if (thread.open) {
-      if (!golden) {
+      if (!golden && !(thread.voice && assigned !== 'translator')) {
         const ask = act(
           'Ask the translator',
           () =>
@@ -1049,6 +1058,7 @@ export function noteThread(note: ThreadNote, options: NoteThreadOptions): Thread
     messages,
     spans,
     places: options.places,
+    voice: !!note.voice || comments.some(comment => !!comment.voice),
     writing: writing ? 'The translator is writing…' : undefined,
     signature: JSON.stringify([
       note,

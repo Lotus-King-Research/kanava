@@ -223,6 +223,7 @@ def create_app(
             "Content-Security-Policy",
             (
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;"
+                " media-src 'self' blob:;"
                 " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
             ),
         )

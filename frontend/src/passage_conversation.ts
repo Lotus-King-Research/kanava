@@ -239,6 +239,7 @@ export class PassageConversation implements ThreadOwner {
       segmentId: host.segmentId,
       sourceAnchor: anchor,
       prepare: host.prepare,
+      voice: !anchor,
       posted: () => this.refreshNotes(),
       details:
         'notes' in host && host.notes
