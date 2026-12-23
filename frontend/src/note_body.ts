@@ -1,12 +1,17 @@
 import {el} from './client';
 import {renderText} from './text';
 import type {Mark} from './types';
+import {type VoiceClip, voicePlayer, voiceSource} from './voice_notes';
 
 export interface NoteBody {
   body: string;
   body_marks?: Mark[];
   package_id?: string;
   assets?: {path: string; media_type: string}[];
+  /** A voice note's recording; its body is then the line written with it, or nothing. */
+  voice?: VoiceClip;
+  project_id?: string;
+  annotation_id?: string;
 }
 
 export function renderNoteBody(note: NoteBody, className = 'thread-prose') {
@@ -14,6 +19,11 @@ export function renderNoteBody(note: NoteBody, className = 'thread-prose') {
     body = el('div', className);
   body.dataset.noteField = 'body';
   renderText(body, note.body, note.body_marks ?? []);
+  if (note.voice && note.project_id && note.annotation_id) {
+    const {project_id, annotation_id} = note;
+    root.append(voicePlayer(note.voice, () => voiceSource(project_id, annotation_id)));
+    body.hidden = !note.body.trim();
+  }
   root.append(body);
   if (note.package_id)
     for (const asset of note.assets ?? []) {

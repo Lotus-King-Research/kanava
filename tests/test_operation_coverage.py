@@ -136,6 +136,8 @@ HUMAN_CALLERS = {
     ('GET', '/api/projects/{project_id}/status'): 'processing_history.ts:processingHistory',
     ('GET', '/api/projects/{project_id}/threads'): 'note_threads.ts:load',
     ('GET', '/api/projects/{project_id}/threads/{note_id}/comments'): 'note_threads.ts:loadComments',
+    ('POST', '/api/projects/{project_id}/voice'): 'voice_notes.ts:uploadVoice',
+    ('GET', '/api/projects/{project_id}/threads/{note_id}/voice'): 'voice_notes.ts:voiceSource',
     ('GET', '/api/projects/{project_id}/token-usage'): 'processing_history.ts:processingHistory',
     # Project sign-off reads the same readiness report.
     ('GET', '/api/projects/{project_id}/translation-workflow'): 'project_ready.ts:check',
@@ -423,6 +425,7 @@ AGENT_OPERATIONS = {
     ('GET', '/auth/agents'): 'agent-credential-list',
     ('GET', '/auth/session'): 'connection-status',
     ('GET', '/api/artifacts/{ref}'): 'api-get --output',
+    ('GET', '/api/projects/{project_id}/threads/{note_id}/voice'): 'api-get --output',
     ('GET', '/api/backups/{task_id}/download'): 'api-get --output',
     ('GET', '/api/completed-packages/{package_id}/files/{path:path}'): 'api-get --output',
     ('GET', '/api/projects/{project_id}/access'): 'project-collaborator-list',

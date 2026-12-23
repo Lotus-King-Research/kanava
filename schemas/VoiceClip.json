@@ -1,0 +1,33 @@
+{
+  "additionalProperties": false,
+  "description": "A recording uploaded with POST /api/projects/{id}/voice: its reference, its length, and the\nwaveform drawn while it was recorded (0–100 per bar), so a thread shows it without the audio.",
+  "properties": {
+    "ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Ref",
+      "type": "string"
+    },
+    "duration_ms": {
+      "maximum": 300000,
+      "minimum": 1,
+      "title": "Duration Ms",
+      "type": "integer"
+    },
+    "peaks": {
+      "items": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "maxItems": 64,
+      "title": "Peaks",
+      "type": "array"
+    }
+  },
+  "required": [
+    "ref",
+    "duration_ms"
+  ],
+  "title": "VoiceClip",
+  "type": "object"
+}

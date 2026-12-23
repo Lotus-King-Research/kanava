@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import json
 
+from . import voice_notes
 from .annotations import ANCHOR_FIELDS
-from .contracts import AnnotationInput, AnnotationSave
+from .contracts import AnnotationInput, AnnotationSave, Project
 from .errors import fail
 from .integrity import strict_text
 from .storage import AUDIT_ACTOR
+from .voice_notes import VOICE_TYPES
+
+# The translator reads a thread's words; nothing transcribes a recording for it yet.
+VOICE_FOR_PEOPLE = 'A voice note is for people to listen to. The translator only reads written notes.'
+# Golden Edition commentary is evidence for the source's readings, which models read: it stays written.
+VOICE_NOT_SOURCE = 'Source commentary in the Golden Edition is written. Leave voice notes on passages.'
 
 
 def note_input(note):
@@ -22,6 +29,31 @@ def thread_state(note):
 class NoteThreads:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
+
+    def upload_voice(self, project_id, data):
+        """Keep a recording for a voice note about to be posted; the same bytes are kept once."""
+        media = voice_notes.checked(data)
+        with self.r.transaction() as db:
+            self.r.entity(db, project_id, Project, 'project')
+            ref = self.r.artifact(db, data, media)
+        return {'voice_ref': ref, 'media_type': media, 'bytes': len(data)}
+
+    def recording(self, project_id, note_id):
+        """A voice note's recording, for listening: its bytes and container."""
+        with self.r.connection() as db:
+            note, _ = self.r.entity(db, note_id, kind='annotation')
+            if note['project_id'] != project_id:
+                fail('TARGET_MISMATCH', 'This note belongs to another project.')
+            if not note.get('voice'):
+                fail('VOICE_MISSING', 'This note has no recording.')
+            return self.r.content(db, note['voice']['ref']), note['voice']['media_type']
+
+    def voice(self, db, clip):
+        """The recording a voice note names: uploaded to this library as audio (voice_notes.py)."""
+        row = db.execute('SELECT media_type FROM artifacts WHERE hash=?', (clip.ref,)).fetchone()
+        if row is None or row['media_type'] not in VOICE_TYPES:
+            fail('VOICE_MISSING', 'The recording was not uploaded. Record it again.')
+        return {**clip.model_dump(), 'media_type': row['media_type']}
 
     def edition(self, db, project_id, edition_id):
         edition = self.w.edition(db, edition_id)
@@ -237,10 +269,21 @@ class NoteThreads:
                 return prior
             edition = self.edition(db, project_id, request.edition_id)
             value = {'type': 'editorial', 'body': request.body, 'assigned_to': request.assigned_to}
+            voice = self.voice(db, request.voice) if request.voice else None
+            if voice and not request.parent_id and request.assigned_to == 'translator':
+                fail('VOICE_UNAVAILABLE', VOICE_FOR_PEOPLE)
+            if voice and request.source_anchor:
+                fail('VOICE_UNAVAILABLE', VOICE_NOT_SOURCE)
             if request.parent_id:
                 parent, _ = self.r.entity(db, request.parent_id, kind='annotation')
                 if parent['project_id'] != project_id:
                     fail('TARGET_MISMATCH', 'A reply must belong to this project.')
+                if voice:
+                    root, _ = self.root(db, request.parent_id)
+                    if root.get('assigned_to') == 'translator':
+                        fail('VOICE_UNAVAILABLE', VOICE_FOR_PEOPLE)
+                    if 'golden-edition' in root.get('tags', []):
+                        fail('VOICE_UNAVAILABLE', VOICE_NOT_SOURCE)
                 value.update({key: parent.get(key) for key in ANCHOR_FIELDS})
                 value.update(
                     type=parent['type'], parent_annotation_id=request.parent_id, assigned_to='reviewer'
@@ -294,6 +337,7 @@ class NoteThreads:
                     annotation=AnnotationInput.model_validate(value),
                 ),
                 actor=AUDIT_ACTOR.get(),
+                extra={'voice': voice} if voice else None,
             )
             if request.point_id:
                 # Asking the translator is the point's answer until it replies; a reply to no one decides
@@ -327,6 +371,12 @@ class NoteThreads:
                 fail('TARGET_MISMATCH', 'This note belongs to another project.')
             if request.assigned_to == 'translator' and 'golden-edition' in note.get('tags', []):
                 fail('TARGET_MISMATCH', 'Source commentary uses editorial roles.')
+            if (
+                request.assigned_to == 'translator'
+                and note.get('assigned_to') != 'translator'
+                and any(json.loads(row['data']).get('voice') for row in self.messages(db, note_id))
+            ):
+                fail('VOICE_UNAVAILABLE', VOICE_FOR_PEOPLE)
             if note.get('parent_annotation_id') and (
                 request.state is not None or request.assigned_to is not None
             ):
