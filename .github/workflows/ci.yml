@@ -16,6 +16,8 @@ jobs:
   test:
     name: ${{ matrix.name }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
     runs-on: ubuntu-24.04
+    # A hung step fails its job instead of holding the required check for GitHub's six-hour default.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +60,8 @@ jobs:
           UV_NO_SYNC: '1'
       # Python publication tests also use Chromium to render PDFs.
       - run: npx playwright install --with-deps chromium --only-shell
+        # Usually under a minute, but its apt-get update has stalled here for hours.
+        timeout-minutes: 15
       - if: matrix.suite == 'python'
         timeout-minutes: 6
         run: uv run --no-sync pytest -ra --ci-shard "$KANAVA_SHARD"
