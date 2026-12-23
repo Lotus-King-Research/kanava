@@ -1,0 +1,75 @@
+name: Playwright packages
+
+# Saves the .deb files of the packages `playwright install --with-deps` would add to the runner
+# image (today only fonts: the image has every library Chromium needs) in the Actions cache, so PR
+# CI installs them without an Ubuntu mirror. A cache saved on main serves every pull request; one
+# saved on a pull request serves only that pull request.
+on:
+  push:
+    branches: [main]
+    paths: [package-lock.json, scripts/playwright_missing_packages.sh, .github/workflows/playwright-packages.yml]
+  pull_request:
+    branches: [main]
+    paths: [package-lock.json, scripts/playwright_missing_packages.sh, .github/workflows/playwright-packages.yml]
+  # GitHub updates the runner image about weekly; a new image gets its own cache within a day.
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playwright-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    name: Cache the Playwright packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same key as in ci.yml; tests/test_ci.py checks that they match.
+      - name: Name the Playwright packages cache
+        id: playwright-packages
+        run: |
+          prefix="playwright-packages-$ImageOS-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$(jq -r '.packages["node_modules/playwright-core"].version' package-lock.json)-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/playwright-packages
+          key: ${{ steps.playwright-packages.outputs.key }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts
+      - name: Download the packages the runner image lacks
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          missing=$(scripts/playwright_missing_packages.sh)
+          mkdir -p ~/playwright-packages
+          if [[ -z $missing ]]; then
+            echo 'The runner image has every package.'
+          else
+            mapfile -t packages <<< "$missing"
+            echo "Not on the runner image: ${packages[*]}"
+            sudo apt-get clean
+            sudo apt-get update
+            sudo apt-get install --download-only --yes --no-install-recommends "${packages[@]}"
+            cp /var/cache/apt/archives/*.deb ~/playwright-packages/
+          fi
+          ls -l ~/playwright-packages
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/playwright-packages
+          key: ${{ steps.playwright-packages.outputs.key }}

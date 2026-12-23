@@ -58,10 +58,63 @@ jobs:
       - run: npm run build
         env:
           UV_NO_SYNC: '1'
-      # Python publication tests also use Chromium to render PDFs.
-      - run: npx playwright install --with-deps chromium --only-shell
-        # Usually under a minute, but its apt-get update has stalled here for hours.
+      # Python publication tests also use Chromium to render PDFs. The runner image has every library
+      # Chromium needs but not the fonts `playwright install --with-deps` adds. Their .deb files come
+      # from the cache the Playwright packages workflow saves, not from an Ubuntu mirror.
+      - name: Name the Playwright packages cache
+        id: playwright-packages
+        run: |
+          prefix="playwright-packages-$ImageOS-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$(jq -r '.packages["node_modules/playwright-core"].version' package-lock.json)-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Restore the Playwright packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Without them the next step installs from the mirror, as before the cache.
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          path: ~/playwright-packages
+          key: ${{ steps.playwright-packages.outputs.key }}
+          # Until this runner image has its own cache, the newest other one; the next step checks it.
+          restore-keys: ${{ steps.playwright-packages.outputs.prefix }}
+      - name: Install Chromium and the packages it needs
+        # Seconds from the cache. The --with-deps fallback's apt-get update has stalled here for hours.
         timeout-minutes: 15
+        run: |
+          shopt -s nullglob
+          debs=(~/playwright-packages/*.deb)
+          if (( ${#debs[@]} )); then
+            sudo dpkg --install --skip-same-version --refuse-downgrade "${debs[@]}" ||
+              echo '::warning::dpkg did not install every cached Playwright package'
+          fi
+          if missing=$(scripts/playwright_missing_packages.sh) && [[ -z $missing ]]; then
+            npx playwright install chromium --only-shell
+          else
+            echo "::warning::Installing Playwright packages from the Ubuntu mirror: ${missing//$'\n'/ }"
+            npx playwright install --with-deps chromium --only-shell
+          fi
+      # TEMPORARY, removed before review: what the tests see, compared between the two install paths.
+      - name: Compare install paths
+        continue-on-error: true
+        run: |
+          echo "runner image: $ImageOS $ImageVersion"
+          dpkg-query --show --showformat='${db:Status-Abbrev} ${Package} ${Version}\n' libasound2t64 libcups2t64 libdbus-1-3 libpango-1.0-0 fonts-freefont-ttf fonts-ipafont-gothic fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei xfonts-cyrillic xfonts-scalable
+          echo "font files: $(fc-list --format='%{file}\n' | sort | sha256sum)"
+          for pattern in sans-serif serif monospace :lang=bo :lang=zh-cn :lang=ja :lang=th; do echo "$pattern -> $(fc-match "$pattern")"; done
+          ldd ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | grep -E 'dbus|asound|cups|pango' || echo 'links none of dbus, asound, cups, pango'
+          node -e '
+            const { chromium } = require("playwright");
+            (async () => {
+              const browser = await chromium.launch();
+              const page = await browser.newPage();
+              const samples = ["Waiting for you · 12 passages in 3 projects", "བཀྲ་ཤིས་བདེ་ལེགས།", "漢字とかな", "ภาษาไทย", "😀 → … ⌘"];
+              const families = ["system-ui", "serif", "monospace"];
+              await page.setContent(families.map(f => samples.map(t => `<span style="font: 16px ${f}">${t}</span>`).join("<br>")).join("<br>"));
+              const widths = await page.$$eval("span", spans => spans.map(s => s.getBoundingClientRect().width.toFixed(3)));
+              console.log("text widths:", widths.join(" "));
+              await browser.close();
+            })();
+          '
       - if: matrix.suite == 'python'
         timeout-minutes: 6
         run: uv run --no-sync pytest -ra --ci-shard "$KANAVA_SHARD"
