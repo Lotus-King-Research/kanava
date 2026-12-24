@@ -334,16 +334,18 @@ class Projects:
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
             if finish_setup is None:
                 default_policies, _ = self.r.setting(db, "global", "shared_policies")
-                inherited = default_policies or [
-                    row[0]
-                    for row in db.execute(
-                        "SELECT id FROM entities WHERE kind='policy' AND project_id IS NULL "
+                if not default_policies:
+                    shared = db.execute(
+                        "SELECT id, json_extract(data, '$.selected_only') FROM entities "
+                        "WHERE kind='policy' AND project_id IS NULL "
                         "AND json_extract(data, '$.scope')='global' AND json_extract(data, '$.active')=1 "
                         "ORDER BY id"
-                    )
-                ]
-                if inherited:
-                    self.r.save_setting(db, project_id, "shared_policies", inherited, 0)
+                    ).fetchall()
+                    # Preserve the live library default unless it would omit a shared collection.
+                    if any(selected_only for _, selected_only in shared):
+                        default_policies = [policy_id for policy_id, _ in shared]
+                if default_policies:
+                    self.r.save_setting(db, project_id, "shared_policies", default_policies, 0)
             editions = self.default_editions(db, project, source, request.target_language)
             result = {
                 "project": project.model_dump(),
