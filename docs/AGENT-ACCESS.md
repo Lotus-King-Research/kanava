@@ -186,7 +186,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 
 Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
 
-Set the library's shared collections for future projects with `settings-save global shared_policies`. Send the current version from `GET /api/settings/global/shared_policies` as `expected_version` and an array of collection IDs as `data`. Kanava saves that selection at project creation, before processing is queued. An empty array restores the normal library defaults for future projects. Existing selections and explicit policy-file setup keep their own collections.
+New projects inherit the active shared glossary and guidelines collections in their own library before processing is queued. To choose a different set for future projects, use `settings-save global shared_policies` with the current version from `GET /api/settings/global/shared_policies` as `expected_version` and the collection IDs as `data`. An empty array restores automatic inheritance. Existing projects and explicit policy-file setup keep their own selections.
 
 Read `processing_priority.version` from `GET /api/projects/PROJECT`. Send it as `expected_version` with `enabled: true` to `project-priority PROJECT --input FILE --operation-id ID` to give the project priority in its library. The project owner or the owner's agent can make that choice.
 

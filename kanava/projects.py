@@ -332,9 +332,18 @@ class Projects:
             )
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
-            default_policies, _ = self.r.setting(db, "global", "shared_policies")
-            if default_policies and finish_setup is None:
-                self.r.save_setting(db, project_id, "shared_policies", default_policies, 0)
+            if finish_setup is None:
+                default_policies, _ = self.r.setting(db, "global", "shared_policies")
+                inherited = default_policies or [
+                    row[0]
+                    for row in db.execute(
+                        "SELECT id FROM entities WHERE kind='policy' AND project_id IS NULL "
+                        "AND json_extract(data, '$.scope')='global' AND json_extract(data, '$.active')=1 "
+                        "ORDER BY id"
+                    )
+                ]
+                if inherited:
+                    self.r.save_setting(db, project_id, "shared_policies", inherited, 0)
             editions = self.default_editions(db, project, source, request.target_language)
             result = {
                 "project": project.model_dump(),

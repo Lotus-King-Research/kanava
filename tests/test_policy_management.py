@@ -258,7 +258,7 @@ def test_library_shared_policy_default_is_bound_at_project_creation(tmp_path):
 
         client.put(settings, json={"expected_version": 1, "data": []}).raise_for_status()
         after = create("after-clear")
-        assert context(after["editions"][0]["translation_edition_id"])["effective"]["collections"] == []
+        assert context(after["editions"][0]["translation_edition_id"])["selection"] == ["house"]
         assert create("with-default") == created
         assert context(edition_id)["selection"] == ["house"]
 
