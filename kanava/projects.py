@@ -332,6 +332,9 @@ class Projects:
             )
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
+            default_policies, _ = self.r.setting(db, "global", "shared_policies")
+            if default_policies and finish_setup is None:
+                self.r.save_setting(db, project_id, "shared_policies", default_policies, 0)
             editions = self.default_editions(db, project, source, request.target_language)
             result = {
                 "project": project.model_dump(),

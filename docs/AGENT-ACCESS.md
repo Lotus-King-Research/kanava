@@ -186,6 +186,8 @@ Native translation backups continue to exclude passwords, sessions, credential s
 
 Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
 
+Set the library's shared collections for future projects with `settings-save global shared_policies`. Send the current version from `GET /api/settings/global/shared_policies` as `expected_version` and an array of collection IDs as `data`. Kanava saves that selection at project creation, before processing is queued. An empty array restores the normal library defaults for future projects. Existing selections and explicit policy-file setup keep their own collections.
+
 Read `processing_priority.version` from `GET /api/projects/PROJECT`. Send it as `expected_version` with `enabled: true` to `project-priority PROJECT --input FILE --operation-id ID` to give the project priority in its library. The project owner or the owner's agent can make that choice.
 
 `kanava agent COMMAND --help` gives each command's arguments. Commands with `--input FILE` take the native request JSON, including any revision guards and operation ID fields in the schema. Supply `--operation-id ID` when the command takes the operation ID as an HTTP header. Use the same ID and input when retrying.

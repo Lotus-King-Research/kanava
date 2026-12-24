@@ -200,6 +200,69 @@ def test_management_http_contracts_and_shared_policy_restore(tmp_path):
             assert client.get(f"/api/editions/{eid}/policy-context").json()["selection"] == selection
 
 
+def test_library_shared_policy_default_is_bound_at_project_creation(tmp_path):
+    headers = {"X-Kanava-Client": "fixture"}
+    settings = "/api/settings/global/shared_policies"
+    project = {"text": "ཆོས།"}
+    policy = {
+        "name": "House policy",
+        "scope": "global",
+        "selected_only": True,
+        "entries": [{"entry_id": "dharma", "headword": "ཆོས་", "preferred": "Dharma"}],
+        "guidelines": {"translation": "Follow the house terminology."},
+    }
+    with TestClient(
+        create_app(tmp_path, enable_workers=False), base_url="http://127.0.0.1:8743", headers=headers
+    ) as client:
+
+        def create(operation_id):
+            return (
+                client.post("/api/projects", headers={"X-Operation-Id": operation_id}, json=project)
+                .raise_for_status()
+                .json()
+            )
+
+        def context(edition_id):
+            return client.get(f"/api/editions/{edition_id}/policy-context").raise_for_status().json()
+
+        existing = create("before-default")
+        client.put("/api/policies/house", headers={"X-Operation-Id": "house"}, json=policy).raise_for_status()
+        client.put(settings, json={"expected_version": 0, "data": ["house"]}).raise_for_status()
+
+        created = create("with-default")
+        edition_id = created["editions"][0]["translation_edition_id"]
+        applied = context(edition_id)
+        assert applied["selection"] == ["house"]
+        assert applied["effective"]["entries"][0]["preferred"] == "Dharma"
+        guidelines = applied["effective"]["guidelines"][0]["sections"]
+        assert guidelines["translation"] == "Follow the house terminology."
+        assert context(existing["editions"][0]["translation_edition_id"])["effective"]["collections"] == []
+
+        custom = (
+            client.post(
+                "/api/projects/policy-setup",
+                headers={"X-Operation-Id": "with-file"},
+                json={
+                    "project": project,
+                    "policy": {
+                        "filename": "other.json",
+                        "text": json.dumps({**policy, "name": "Explicit policy", "selected_only": False}),
+                    },
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        explicit = context(custom["edition_ids"][0])["effective"]
+        assert [collection["name"] for collection in explicit["collections"]] == ["Explicit policy"]
+
+        client.put(settings, json={"expected_version": 1, "data": []}).raise_for_status()
+        after = create("after-clear")
+        assert context(after["editions"][0]["translation_edition_id"])["effective"]["collections"] == []
+        assert create("with-default") == created
+        assert context(edition_id)["selection"] == ["house"]
+
+
 def test_usage_includes_the_directly_selected_global_glossary(tmp_path):
     app = create_app(
         tmp_path, enable_workers=False, allowed_hosts=["testserver"], allowed_origins=["http://testserver"]
