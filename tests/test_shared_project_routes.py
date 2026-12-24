@@ -100,6 +100,40 @@ def call(client, method, path, body=None, operation=None, *, status=200, actor=U
     return response.json()
 
 
+def test_new_projects_inherit_only_their_own_active_library_collections(hosted):
+    app, owner, _, second = hosted
+    login(owner)
+    other = editor_client(app, second)
+    for client, collection, term in [(owner, 'first-house', 'Teaching'), (other, 'second-house', 'Dharma')]:
+        call(client, 'PUT', '/api/policies/ordinary', {'name': 'Ordinary', 'scope': 'global'}, 'ordinary')
+        existing, old_edition, _ = create(client, 'Existing project')
+        policy = {
+            'name': collection,
+            'scope': 'global',
+            'selected_only': True,
+            'entries': [{'entry_id': 'term', 'headword': 'ཆོས་', 'preferred': term}],
+            'guidelines': {'translation': f'Use {term} for this term.'},
+        }
+        call(client, 'PUT', f'/api/policies/{collection}', policy, 'house-policy')
+        call(client, 'PUT', '/api/policies/inactive', {**policy, 'active': False}, 'inactive-policy')
+        call(
+            client,
+            'PUT',
+            '/api/policies/project-only',
+            {**policy, 'scope': 'project', 'scope_id': existing},
+            'project-policy',
+        )
+        _, edition, _ = create(client, 'New project')
+        inherited = call(client, 'GET', f'/api/editions/{edition}/policy-context')
+        assert inherited['selection'] == sorted([collection, 'ordinary'])
+        effective = inherited['effective']
+        assert [p['policy_id'] for p in effective['collections']] == inherited['selection']
+        assert effective['entries'][0]['preferred'] == term
+        assert effective['guidelines'][0]['sections'] == policy['guidelines']
+        prior = call(client, 'GET', f'/api/editions/{old_edition}/policy-context')
+        assert prior['selection'] is None
+
+
 def research_input(edition, text, operation, *, sequence=0):
     return {
         'operation_id': operation,
