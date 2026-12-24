@@ -798,6 +798,7 @@ class ExecutionProfile(ArtifactModel):
 
 
 class GeminiReviewProfile(ArtifactModel):
+    # "gemini" is the retired direct API route. Retained profiles load as saved; new work uses Antigravity.
     transport: Literal["gemini", "antigravity"] = "gemini"
     model: ModelName = DEFAULT_MODELS["secondary"]["model"]
     reasoning: Reasoning = DEFAULT_MODELS["secondary"]["reasoning"]
@@ -806,17 +807,13 @@ class GeminiReviewProfile(ArtifactModel):
     enabled: bool
 
     @classmethod
-    def from_execution(cls, profile: ExecutionProfile, transport="gemini") -> GeminiReviewProfile:
+    def from_execution(cls, profile: ExecutionProfile, transport="antigravity") -> GeminiReviewProfile:
         return cls(
             transport=transport,
             timeout_seconds=profile.timeout_seconds,
             retry_limit=profile.retry_limit,
             enabled=profile.enabled,
         )
-
-
-class GeminiKeyInput(Model):
-    api_key: Annotated[SecretStr, Field(min_length=20, max_length=160)]
 
 
 class Project(ArtifactModel):
@@ -1049,6 +1046,12 @@ class ProjectUpdate(Model):
 class SettingSave(Model):
     expected_version: Offset
     data: dict | list
+
+
+class ProviderCode(Model):
+    """The code a model provider's sign-in page gives. It is passed to that provider's CLI and never kept."""
+
+    code: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
 
 class PhoneticUnit(Model):

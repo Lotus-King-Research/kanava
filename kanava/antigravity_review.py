@@ -19,7 +19,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from . import antigravity_inputs
+from . import antigravity_inputs, providers
 from .cli import Cli
 from .contracts import Diagnostic, require_model
 from .errors import KanavaError, fail
@@ -113,30 +113,31 @@ def _installed_agent(env, name, definition):
             path.unlink(missing_ok=True)
 
 
-def uses_antigravity(repo):
+SIGN_IN_REQUIRED = "Connect Gemini in Settings › Connections. This work continues once it is connected."
+SIGN_IN_ERRORS = (
+    SIGN_IN_REQUIRED,
+    # Work stopped by an earlier release still says it so.
+    "The managed Antigravity Google sign-in is unavailable.",
+    "Sign in to Antigravity with the Google account for AI reviews.",
+)
+
+
+def antigravity_available(repo):
+    """Gemini review runs only through the signed-in Antigravity CLI: with the account's own sign-in or the
+    server's, and your own on a personal computer."""
     root = getattr(repo, "hosted_server_root", None)
     if root is not None:
-        return (root / "antigravity" / "enabled").is_file()
-    return os.environ.get("KANAVA_AI_REVIEW_TRANSPORT") == "antigravity"
+        return (
+            providers.own_directory(repo, "gemini") is not None
+            or (root / "antigravity" / "enabled").is_file()
+        )
+    return shutil.which("agy") is not None
 
 
 def connection(repo):
-    env = dict(os.environ)
-    for key in (
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "AGY_ADC_AUTH",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "GOOGLE_GEMINI_BASE_URL",
-    ):
-        env.pop(key, None)
-    if (root := getattr(repo, "hosted_server_root", None)) is not None:
-        if not uses_antigravity(repo):
-            fail("AUTHENTICATION_REQUIRED", "The managed Antigravity Google sign-in is unavailable.")
-        directory = root / "antigravity"
-        env["HOME"] = str(directory / "home")
-        return shutil.which(str(directory / "agy")), env
-    return shutil.which("agy"), env
+    if getattr(repo, "hosted_server_root", None) is not None and not antigravity_available(repo):
+        fail("AUTHENTICATION_REQUIRED", SIGN_IN_REQUIRED)
+    return providers.executable(repo, "gemini"), providers.environment(repo, "gemini")
 
 
 def _failure(raw):
@@ -151,7 +152,7 @@ def _failure(raw):
             "sign in to",
         )
     ):
-        fail("AUTHENTICATION_REQUIRED", "Sign in to Antigravity with the Google account for AI reviews.")
+        fail("AUTHENTICATION_REQUIRED", SIGN_IN_REQUIRED)
     if any(word in raw for word in ("quota", "resource_exhausted", "rate limit")):
         fail("RATE_LIMITED", "The Antigravity Google account has reached its review quota.")
     if any(word in raw for word in ("invalid model selection", "model not found", "model_unavailable")):

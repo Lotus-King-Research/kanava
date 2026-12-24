@@ -436,14 +436,40 @@ _WRITES = {
         "PUT", "/api/settings/{scope}/{key}", "SettingSave", "Save a library or project setting."
     ),
     "models-save": _Write(
-        "PUT", "/api/settings/models", "SaveModels", "Save the library's model assignments."
+        "PUT", "/api/settings/models", "SaveModels", "Save the account's model assignments."
     ),
     "models-refresh": _Write(
         "POST",
         "/api/settings/models/refresh",
         "RefreshModels",
-        "Refresh the library's model catalogue.",
-        timeout=120,
+        "Refresh the account's model catalogue.",
+        timeout=180,
+    ),
+    "provider-connect": _Write(
+        "POST",
+        "/api/settings/providers/{provider}/sign-in",
+        None,
+        "Start connecting codex, claude or gemini. Read its link and code with api-get on the same path.",
+        timeout=60,
+    ),
+    "provider-code": _Write(
+        "POST",
+        "/api/settings/providers/{provider}/sign-in/code",
+        "ProviderCode",
+        "Pass on the code a provider's sign-in page gave, from a private file.",
+    ),
+    "provider-connect-cancel": _Write(
+        "DELETE",
+        "/api/settings/providers/{provider}/sign-in",
+        None,
+        "Cancel a provider sign-in that is under way.",
+    ),
+    "provider-disconnect": _Write(
+        "DELETE",
+        "/api/settings/providers/{provider}",
+        None,
+        "Remove the account's own sign-in with a provider.",
+        timeout=60,
     ),
     "phonetics-edit": _Write(
         "PUT",
@@ -764,10 +790,6 @@ def _parser():
     )
     decisions.add_argument("project_id")
     decisions.add_argument("--input", type=Path, required=True)
-    gemini_key = commands.add_parser(
-        "review-key-set", help="Set the Gemini AI review key from a private file."
-    )
-    gemini_key.add_argument("--key-file", type=Path, required=True)
     schema = commands.add_parser(
         "schema", help="List native request schemas, or retrieve one complete JSON Schema by name."
     )
@@ -1496,15 +1518,6 @@ def _execute(client, args):
             "POST",
             f"/api/projects/{_id(args.project_id)}/concordance/records",
             json=json.loads(args.input.read_text(encoding="utf-8")),
-        )
-    if args.command == "review-key-set":
-        if args.key_file.stat().st_mode & 0o077:
-            raise AgentError("FILE_ERROR", "The key file must be owner-only.")
-        return api_request(
-            client,
-            "PUT",
-            "/api/settings/ai-review",
-            json={"api_key": args.key_file.read_text(encoding="ascii").strip()},
         )
     if args.command == "schema":
         return api_request(client, "GET", "/api/schemas" + ("/" + _id(args.name) if args.name else ""))

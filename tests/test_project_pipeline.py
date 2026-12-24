@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from test_backups import completed, upload
 
 from kanava.api import create_app
-from kanava.cli import CODEX_SESSION_REJECTED
+from kanava.cli import CODEX_SESSION_EXPIRED
 from kanava.contracts import GlossaryEntry, PolicyInput
 from kanava.errors import fail
 from kanava.pipeline import Interrupted
@@ -105,18 +105,18 @@ def test_portable_restore_waits_for_resume_after_provider_recovery(app, tmp_path
     job = project['job_id']
 
     def expired(_):
-        fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
+        fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_EXPIRED)
 
     monkeypatch.setattr(pipeline.cli, 'preflight', expired)
-    monkeypatch.setattr(pipeline, '_codex_sign_in_at', lambda: None)
+    monkeypatch.setattr(pipeline, '_signed_in_at', lambda _: None)
     assert pipeline.run_next()
     before = pipeline.detail(job)
     assert before['job']['state'] == before['run']['state'] == 'blocked'
 
     restored, worker = restored_app(pipeline, tmp_path / 'restored')
     with restored:
-        monkeypatch.setattr(worker, '_codex_sign_in_at', lambda: '2099-01-01T00:00:00.000Z')
-        worker.recover_codex_sign_in()
+        monkeypatch.setattr(worker, '_signed_in_at', lambda _: '2099-01-01T00:00:00.000Z')
+        worker.recover_sign_ins()
         state = restored.get(f'/api/jobs/{job}/summary').json()
         assert state['job']['state'] == state['run']['state'] == 'paused'
         assert state['run']['error'] == before['run']['error']

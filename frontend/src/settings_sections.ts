@@ -1,6 +1,7 @@
 import type {ProjectSection} from './management';
 
-/** Every setting, in one place, grouped by whom it applies to: one project, every project in this library, or you. */
+/** Every setting, in one place, grouped by whom it applies to: one project, every project in this library, or you. The
+ * AI models and the sign-ins they run on are your account's, whichever library is open. */
 export type SettingsSection =
   | 'general'
   | 'access'
@@ -8,14 +9,14 @@ export type SettingsSection =
   | 'sources'
   | 'editions'
   | 'models'
-  | 'ai-review'
+  | 'connections'
   | 'dictionaries'
   | 'backups'
   | 'appearance'
   | 'workspace'
   | 'agents'
   | 'shortcuts';
-export type SettingsGroup = 'project' | 'library' | 'personal';
+export type SettingsGroup = 'project' | 'library' | 'ai' | 'personal';
 export const settingsGroups: {group: SettingsGroup; title: string; sections: [SettingsSection, string][]}[] =
   [
     {
@@ -33,10 +34,16 @@ export const settingsGroups: {group: SettingsGroup; title: string; sections: [Se
       group: 'library',
       title: 'Library',
       sections: [
-        ['models', 'Models'],
-        ['ai-review', 'AI review'],
         ['dictionaries', 'Dictionaries'],
         ['backups', 'Backups']
+      ]
+    },
+    {
+      group: 'ai',
+      title: 'AI models',
+      sections: [
+        ['models', 'Models'],
+        ['connections', 'Connections']
       ]
     },
     {

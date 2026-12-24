@@ -70,5 +70,5 @@ print(json.dumps(dict(type='result',subtype='success',result=json.dumps(dict(tok
     assert rejected.error['code'] == 'CONTEXT_UNVERIFIED' and rejected.value is None
     assert failed == [result.execution.attempt_id, rejected.execution.attempt_id]
     monkeypatch.setattr(claude, 'connected', lambda _: False)
-    with pytest.raises(KanavaError, match='Sign in'):
+    with pytest.raises(KanavaError, match='Connect Claude in Settings'):
         cli.preflight(profile)

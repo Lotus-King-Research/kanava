@@ -12,7 +12,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
-from . import model_catalog
+from . import antigravity_review, claude, model_catalog, providers
 from .backfill import Backfills, next_heads, switch_editions
 from .batch_processing import (
     GROUP_PASSAGES,
@@ -22,9 +22,7 @@ from .batch_processing import (
     processing_groups,
 )
 from .cli import (
-    CODEX_SESSION_EXPIRED,
-    CODEX_SESSION_REJECTED,
-    CODEX_SIGN_IN_REQUIRED,
+    CODEX_SIGN_IN_ERRORS,
     HARNESS_RESERVE_TOKENS,
     Cli,
 )
@@ -193,7 +191,11 @@ BLOCKING = {
 }
 # Jobs that write translations or reviews stop once their project, source or edition is archived.
 ARCHIVE_STOPS = {'pipeline', 'review', 'alignment', 'passage_fix', 'final_edit', 'signoff'}
-CODEX_SIGN_IN_ERRORS = (CODEX_SESSION_EXPIRED, CODEX_SESSION_REJECTED, CODEX_SIGN_IN_REQUIRED)
+SIGN_IN_ERRORS = {
+    'codex': CODEX_SIGN_IN_ERRORS,
+    'claude': claude.SIGN_IN_ERRORS,
+    'gemini': antigravity_review.SIGN_IN_ERRORS,
+}
 LEGACY_REVIEW_BLOCKERS = (
     'Gemini API review quota is exhausted.',
     'Check Gemini billing or available credits in Google AI Studio.',
@@ -339,7 +341,7 @@ class Pipeline:
         while not self.stopping.is_set():
             try:
                 if time.monotonic() >= next_recovery_check:
-                    self.recover_codex_sign_in()
+                    self.recover_sign_ins()
                     self.recover_review_transport()
                     self.recover_review_quota()
                     next_recovery_check = time.monotonic() + 5
@@ -368,35 +370,49 @@ class Pipeline:
                     run.state, run.updated_at = 'queued', now()
                     self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
 
-    @staticmethod
-    def _codex_sign_in_at():
-        try:
-            modified = datetime.fromtimestamp(Cli.credential_file().stat().st_mtime, UTC)
-        except OSError:
+    def _signed_in_at(self, provider):
+        changed = providers.signed_in_at(self.r, provider)
+        if changed is None:
             return
+        modified = datetime.fromtimestamp(changed, UTC)
         return modified.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
-    def recover_codex_sign_in(self):
-        """The native worker retries after the managed Codex file is refreshed."""
-        cutoff = self._codex_sign_in_at()
-        if cutoff is None:
-            return
+    def recover_sign_ins(self):
+        """Work stopped for want of a sign-in continues once that sign-in changes, wherever it was made."""
+        for provider in SIGN_IN_ERRORS:
+            if cutoff := self._signed_in_at(provider):
+                self._continue_signed_in(provider, cutoff)
+
+    def _continue_signed_in(self, provider, cutoff):
+        messages = SIGN_IN_ERRORS[provider]
         with self.r.connection() as db:
             candidates = db.execute(
-                """SELECT id,run_id,updated_at FROM jobs
+                f"""SELECT id,run_id,updated_at FROM jobs
                 WHERE state='blocked' AND updated_at<?
                 AND json_extract(error,'$.code')='AUTHENTICATION_REQUIRED'
-                AND json_extract(error,'$.message') IN (?,?,?)""",
-                (cutoff, *CODEX_SIGN_IN_ERRORS),
+                AND json_extract(error,'$.message') IN ({','.join('?' for _ in messages)})""",
+                (cutoff, *messages),
             ).fetchall()
-        self._requeue_blocked(candidates, 'Codex signed in again.')
+        self._requeue_blocked(candidates, f'{providers.PROVIDERS[provider]} signed in again.')
+
+    def provider_connected(self, provider):
+        """A sign-in was completed in Settings: list its models and continue the work that waited for it."""
+        with self.r.transaction() as db:
+            self.w.audit(
+                db,
+                'provider:' + provider,
+                'provider.connected',
+                {'provider': provider, 'scope': providers.scope(self.r, provider)},
+            )
+        warnings = model_catalog.refresh_provider(self.w, provider)
+        self._continue_signed_in(provider, '9999')
+        self.wake.set()
+        return warnings
 
     def recover_review_transport(self):
-        from .antigravity_review import uses_antigravity
-
-        if not uses_antigravity(self.r):
+        if not antigravity_review.antigravity_available(self.r):
             return
-        # These are retained diagnostics from the direct Gemini API. Antigravity
+        # These are retained diagnostics from the retired direct Gemini API route. Antigravity
         # uses different diagnostics so its own blocked jobs never loop here.
         placeholders = ','.join('?' for _ in LEGACY_REVIEW_BLOCKERS)
         with self.r.connection() as db:
@@ -776,12 +792,15 @@ class Pipeline:
                 return current
             updated_at = now()
             error = changes.get('error')
+            provider = error and next(
+                (p for p, said in SIGN_IN_ERRORS.items() if error.message in said), None
+            )
             if (
                 error_observed_at
                 and changes.get('state') == 'blocked'
                 and error.code == 'AUTHENTICATION_REQUIRED'
-                and error.message in CODEX_SIGN_IN_ERRORS
-                and (self._codex_sign_in_at() or '') > error_observed_at
+                and provider
+                and (self._signed_in_at(provider) or '') > error_observed_at
             ):
                 # A sign-in can complete while the independent reviewer drains.
                 changes.update(state='queued', error=None)
@@ -789,7 +808,7 @@ class Pipeline:
                     db,
                     run.job_id,
                     'pipeline.recovered',
-                    {'state': 'queued', 'reason': 'Codex signed in again.'},
+                    {'state': 'queued', 'reason': f'{providers.PROVIDERS[provider]} signed in again.'},
                 )
             updated = current.model_copy(update={**changes, 'updated_at': updated_at})
             self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', updated, version, run.project_id)
@@ -1707,18 +1726,14 @@ class Pipeline:
         return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
 
     def review_profile(self, retained):
-        from .antigravity_review import uses_antigravity
-
         profile = (
             GeminiReviewProfile.model_validate(retained)
             if retained.get('transport') in {'gemini', 'antigravity'}
             else GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(retained))
         )
-        # A managed switch applies to unfinished reviews without rewriting their request or sending them to
-        # the API.
-        return (
-            profile.model_copy(update={'transport': 'antigravity'}) if uses_antigravity(self.r) else profile
-        )
+        # Gemini runs only through Antigravity: unfinished reviews retained for the retired API route
+        # move to it without rewriting their request.
+        return profile.model_copy(update={'transport': 'antigravity'})
 
     @contextmanager
     def _dispatch(self, request, role, base, cancel):

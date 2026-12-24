@@ -12,7 +12,7 @@ describe('readProjectLink', () => {
     expect(
       readProjectLink(
         at(
-          '?project=p-1&edition=e_2&view=reader&passage=12&place=settings&section=ai-review&child=notes&of=p-3'
+          '?project=p-1&edition=e_2&view=reader&passage=12&place=settings&section=connections&child=notes&of=p-3'
         )
       )
     ).toEqual({
@@ -21,7 +21,7 @@ describe('readProjectLink', () => {
       view: 'reader',
       passage: 12,
       place: 'settings',
-      section: 'ai-review',
+      section: 'connections',
       child: 'notes',
       of: 'p-3'
     });

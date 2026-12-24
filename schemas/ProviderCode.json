@@ -1,0 +1,19 @@
+{
+  "additionalProperties": false,
+  "description": "The code a model provider's sign-in page gives. It is passed to that provider's CLI and never kept.",
+  "properties": {
+    "code": {
+      "format": "password",
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Code",
+      "type": "string",
+      "writeOnly": true
+    }
+  },
+  "required": [
+    "code"
+  ],
+  "title": "ProviderCode",
+  "type": "object"
+}

@@ -1,6 +1,7 @@
 import type {Workbench, PlaceView} from '../main';
 import {hostedAccount} from '../account';
 import {agentAccessPanel} from '../agent_access';
+import {connectionsPanel} from '../connections';
 import {modelsPanel} from '../model_catalog';
 import {ProjectSettings} from '../management';
 import {workspacePanel} from '../workspace_preferences';
@@ -8,86 +9,13 @@ import {keyboardHelp} from '../workbench_keys';
 import {DictionaryPane} from '../dictionaries';
 import {BackupPane} from '../backups';
 import type {SourceDraftState} from '../source_editor';
-import {actionBar, api, button, el, field, input, notify, report, placeSave} from '../client';
+import {api, button, el, notify, report, placeSave} from '../client';
 import {passageLabel} from '../labels';
 import {readText} from '../text';
 import type {Project, ProjectDetail} from '../types';
 import {projectParts, settingsGroups, settingsSections, type SettingsSection} from '../settings_sections';
 
 // Settings: every setting in one place, a section at a time. Its code loads when Settings first opens (#438).
-/** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
-async function aiReviewPanel(this: Workbench, container: HTMLElement) {
-  const settings = await api<{
-    model: string;
-    configured: boolean;
-    transport?: 'antigravity' | 'cli' | 'claude';
-  }>('/settings/ai-review');
-  // What the section holds, said as every other section does (#428).
-  container.append(
-    el('p', 'muted settings-lead', 'The model that reviews translations, and how Kanava reaches it.')
-  );
-  if (settings.transport === 'claude') {
-    container.append(
-      el(
-        'p',
-        '',
-        settings.model +
-          (settings.configured ? ' · Claude Code' : ' · Sign in to Claude Code on the Kanava host.')
-      )
-    );
-    return;
-  }
-  if (settings.transport === 'cli') {
-    container.append(el('p', '', settings.model + ' · Codex'));
-    return;
-  }
-  if (settings.transport === 'antigravity') {
-    container.append(
-      el('p', '', settings.model),
-      el('p', 'muted', 'Kanava uses the managed Google sign-in through Antigravity.')
-    );
-    return undefined;
-  }
-  const state = el(
-    'p',
-    '',
-    settings.configured ? settings.model + ' · API key configured' : settings.model + ' · API key required'
-  );
-  const key = input(
-    '',
-    settings.configured ? 'Enter a new key to replace the saved key' : 'Enter a Gemini API key'
-  );
-  key.type = 'password';
-  key.autocomplete = 'off';
-  key.spellcheck = false;
-  const save = button(
-    'Save API key',
-    async () => {
-      save.disabled = true;
-      try {
-        await api('/settings/ai-review', 'PUT', {api_key: key.value.trim()});
-        key.value = '';
-        key.placeholder = 'Enter a new key to replace the saved key';
-        state.textContent = settings.model + ' · API key configured';
-        notify('Gemini API key saved.');
-      } finally {
-        save.disabled = !key.value.trim();
-      }
-    },
-    'primary'
-  );
-  save.disabled = true;
-  key.oninput = () => {
-    save.disabled = !key.value.trim();
-  };
-  key.onkeydown = event => {
-    if (event.key === 'Enter' && !save.disabled) save.click();
-  };
-  container.append(state, field('Gemini API key', key), actionBar(save));
-  return () => {
-    key.value = '';
-  };
-}
 /** The passage the Appearance preview shows: the active one, or the first in view. */
 function sample(this: Workbench) {
   const id = this.active ?? this.viewport?.segmentId,
@@ -108,7 +36,7 @@ async function publicationTypography(this: Workbench) {
   if (this.publishing) await this.publication?.openTypography();
 }
 /** Every setting in one place, one section at a time beside a list of every section, grouped by whom it applies to:
- * one project (the open one, or another chosen in the list), every project in this library, and you. */
+ * one project (the open one, or another chosen in the list), every project in this library, your AI models, and you. */
 export async function settingsPlace(
   this: Workbench,
   body: HTMLElement,
@@ -312,10 +240,13 @@ async function settingsPanel(
     return saveAppearance;
   }
   if (section === 'models') {
-    await modelsPanel(panel);
-    return;
+    await modelsPanel(panel, () => this.openSettings('connections'));
+    return undefined;
   }
-  if (section === 'ai-review') return aiReviewPanel.call(this, panel);
+  if (section === 'connections') {
+    connectionsPanel(panel);
+    return undefined;
+  }
   if (section === 'dictionaries') {
     await new DictionaryPane().mount(panel);
     return undefined;

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from collections import defaultdict
+from contextlib import closing, contextmanager
 from pathlib import Path
 from weakref import WeakValueDictionary
 
 from .errors import KanavaError, fail
+from .integrity import json_bytes
 from .storage import identity
 
 _PASSWORD_SLOTS = threading.BoundedSemaphore(2)
@@ -92,6 +95,10 @@ class Accounts:
                 'REAL NOT NULL);\n'
                 '                CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,'
                 'attempted_at);\n'
+                '                CREATE TABLE IF NOT EXISTS account_settings(\n'
+                '                    account_id TEXT NOT NULL REFERENCES accounts(id), key TEXT NOT NULL,\n'
+                '                    version INTEGER NOT NULL, data TEXT NOT NULL,\n'
+                '                    PRIMARY KEY(account_id,key));\n'
                 '            '
             )
             if 'library' not in {row[1] for row in db.execute('PRAGMA table_info(accounts)')}:
@@ -408,7 +415,58 @@ class Accounts:
                         entry.get('library', 'library'),
                     ),
                 )
+                for key, setting in entry.get('settings', {}).items():
+                    db.execute(
+                        'INSERT INTO account_settings VALUES(?,?,?,?)',
+                        (entry['id'], key, setting['version'], json_bytes(setting['data']).decode()),
+                    )
             db.commit()
+
+    def setting(self, account_id, key, default=None):
+        with self.connection() as db:
+            row = db.execute(
+                'SELECT data,version FROM account_settings WHERE account_id=? AND key=?', (account_id, key)
+            ).fetchone()
+        return (json.loads(row['data']), row['version']) if row else (default, 0)
+
+    def save_setting(self, account_id, key, data, expected_version):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute(
+                'SELECT version FROM account_settings WHERE account_id=? AND key=?', (account_id, key)
+            ).fetchone()
+            version = row['version'] if row else 0
+            if version != expected_version:
+                fail('REVISION_CONFLICT', 'Settings changed in another window.', 409)
+            db.execute(
+                'INSERT INTO account_settings VALUES(?,?,?,?) ON CONFLICT(account_id,key) '
+                'DO UPDATE SET version=excluded.version,data=excluded.data',
+                (account_id, key, version + 1, json_bytes(data).decode()),
+            )
+            db.commit()
+        return version + 1
+
+    def adopt_setting(self, account_id, key):
+        """Take up, once, a setting the account's selected library kept before it was the account's."""
+        if self.setting(account_id, key)[1]:
+            return
+        with self.connection() as db:
+            library = db.execute('SELECT library FROM accounts WHERE id=?', (account_id,)).fetchone()
+        try:
+            database = self.existing_library(account_id, library['library'] if library else 'library')
+        except KanavaError:
+            return  # A new account has no library yet.
+        with closing(
+            sqlite3.connect((database / 'kanava.sqlite3').as_uri() + '?mode=ro', uri=True, timeout=30)
+        ) as kept:
+            if not kept.execute("SELECT 1 FROM sqlite_master WHERE name='settings'").fetchone():
+                return
+            row = kept.execute(
+                "SELECT version,data FROM settings WHERE scope='global' AND key=?", (key,)
+            ).fetchone()
+        if row:
+            with self.connection() as db:
+                db.execute('INSERT OR IGNORE INTO account_settings VALUES(?,?,?,?)', (account_id, key, *row))
 
     def select_library(self, account_id, name):
         with self.connection() as db:
@@ -549,6 +607,15 @@ class Accounts:
         with self.connection() as db:
             db.execute('BEGIN')
             accounts = [dict(row) for row in db.execute(_ACCOUNT_INVENTORY)]
+            settings = defaultdict(dict)
+            for row in db.execute('SELECT * FROM account_settings ORDER BY account_id,key'):
+                settings[row['account_id']][row['key']] = {
+                    'version': row['version'],
+                    'data': json.loads(row['data']),
+                }
+            for account in accounts:
+                if account['id'] in settings:
+                    account['settings'] = settings[account['id']]
             editors = [
                 dict(row)
                 for row in db.execute(
@@ -568,3 +635,16 @@ class Accounts:
                 entries,
             )
             db.commit()
+
+
+class AccountSettings:
+    """One account's own settings, for the libraries that belong to it."""
+
+    def __init__(self, accounts, account_id):
+        self.accounts, self.account_id = accounts, account_id
+
+    def read(self, key, default=None):
+        return self.accounts.setting(self.account_id, key, default)
+
+    def save(self, key, data, expected_version):
+        return self.accounts.save_setting(self.account_id, key, data, expected_version)

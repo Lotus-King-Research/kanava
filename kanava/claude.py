@@ -4,11 +4,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import get_args
 
-from .cli import TEXT_ONLY_INSTRUCTIONS
+from . import providers
+from .cli import TEXT_ONLY_INSTRUCTIONS, Cli
 from .contracts import Reasoning, model_allowed, require_model
 from .errors import KanavaError, fail
 from .execution import ExecutionAttempt
@@ -17,18 +20,17 @@ from .model_catalog import Choice
 from .storage import now
 from .token_usage import reported_usage
 
+SIGN_IN_REQUIRED = "Connect Claude in Settings › Connections. This work continues once it is connected."
+# Work stopped by an earlier release still says it so.
+SIGN_IN_ERRORS = (
+    SIGN_IN_REQUIRED,
+    "Sign in to Claude Code on the Kanava host before using a Claude slot.",
+)
+CATALOG_SECONDS = 20
+
 
 def environment(repo):
-    env = dict(os.environ)
-    # Use the service's own Claude login. Never silently switch billing or providers.
-    for key in list(env):
-        if key.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_")) or key == "CLAUDE_CODE_OAUTH_TOKEN":
-            env.pop(key)
-    if root := getattr(repo, "hosted_server_root", None):
-        env["CLAUDE_CONFIG_DIR"] = str(root / "claude")
-    env["DISABLE_AUTOUPDATER"] = "1"
-    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-    return env
+    return providers.environment(repo, "claude")
 
 
 def connected(repo):
@@ -46,21 +48,84 @@ def connected(repo):
         return False
 
 
+def _catalogs(repo):
+    directory = Path(environment(repo).get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    files = (directory / "cache/model-catalog").glob("*.json")
+    # The command-line tool's own lists come first: the desktop app keeps its own beside them.
+    return sorted(files, key=lambda p: (p.name.endswith("-cc.json"), p.stat().st_mtime), reverse=True)
+
+
+def update_catalog(repo):
+    """Have Claude Code fetch its signed-in model list, by starting it without asking it anything. An old list
+    that could not be renewed is an error, never passed off as the current one."""
+
+    def newest():
+        for path in _catalogs(repo):
+            try:
+                kept = json.loads(path.read_text())
+                return kept["fetchedAt"], kept["staleAt"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return None, 0
+
+    fetched, stale = newest()
+    if isinstance(stale, (int, float)) and stale / 1000 > time.time():
+        return
+    env = environment(repo)
+    # The list is not fetched under the setting that keeps Kanava's own requests to themselves.
+    env.pop("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", None)
+    with tempfile.TemporaryDirectory(prefix="kanava-models-") as cwd:
+        process = subprocess.Popen(
+            [
+                "claude",
+                "-p",
+                "--safe-mode",
+                "--strict-mcp-config",
+                "--tools",
+                "",
+                "--no-session-persistence",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            start = {"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}
+            with suppress(BrokenPipeError):
+                process.stdin.write(json_bytes(start) + b"\n")
+                process.stdin.flush()
+            deadline = time.monotonic() + CATALOG_SECONDS
+            while process.poll() is None and time.monotonic() < deadline and newest()[0] == fetched:
+                time.sleep(0.1)
+        finally:
+            with suppress(BrokenPipeError):
+                process.stdin.close()
+            Cli.stop(process)
+    if newest()[0] == fetched:
+        raise ValueError("Claude Code did not renew its model list")
+
+
 def models(repo):
     # Claude Code publishes its signed-in catalog locally, including per-model limits.
-    directory = Path(environment(repo).get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
-    try:
-        latest = max((directory / "cache/model-catalog").glob("*.json"), key=lambda p: p.stat().st_mtime)
-        entries = json.loads(latest.read_text())["catalog"]["config"]["models"]
-        return {
-            m["id"]: m["runtime"] for m in entries if m.get("runtime") and model_allowed("claude", m["id"])
-        }
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        fail(
-            "MODEL_UNAVAILABLE",
-            "Open Claude Code once to populate its model catalog, then refresh Models.",
-            409,
-        )
+    for path in _catalogs(repo):
+        try:
+            entries = json.loads(path.read_text())["catalog"]["config"]["models"]
+            return {
+                m["id"]: m["runtime"]
+                for m in entries
+                if m.get("runtime") and model_allowed("claude", m["id"])
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    fail("MODEL_UNAVAILABLE", "Claude has not listed its models. Refresh them in Settings › Models.", 409)
 
 
 def choices(repo):
@@ -74,10 +139,7 @@ def preflight(repo, profile):
     if not profile.enabled:
         fail("EXECUTION_DISABLED", "AI processing is paused in Kanava settings.")
     if not connected(repo):
-        fail(
-            "AUTHENTICATION_REQUIRED",
-            "Sign in to Claude Code on the Kanava host before using a Claude slot.",
-        )
+        fail("AUTHENTICATION_REQUIRED", SIGN_IN_REQUIRED)
     runtime = models(repo).get(profile.model, {})
     window = runtime.get("max_input_tokens")
     if (

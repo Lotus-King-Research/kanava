@@ -105,7 +105,7 @@ test('#428: every Settings section starts at one height and says what it holds, 
     'Sources',
     'Editions',
     'Models',
-    'AI review',
+    'Connections',
     'Dictionaries',
     'Backups',
     'Appearance',
@@ -118,10 +118,8 @@ test('#428: every Settings section starts at one height and says what it holds, 
     tops.set(section, Math.round((await heading.boundingBox())!.y));
   }
   expect(new Set(tops.values()), JSON.stringify(Object.fromEntries(tops))).toHaveProperty('size', 1);
-  await settingsSection(settings, 'AI review');
-  await expect(
-    settings.getByText('The model that reviews translations, and how Kanava reaches it.', {exact: true})
-  ).toBeVisible();
+  await settingsSection(settings, 'Connections');
+  await expect(settings.getByText(/^Connect the subscriptions your models run on\./)).toBeVisible();
   // A dictionary whose file another catalogue entry shares names that entry by its title, not its label.
   await settingsSection(settings, 'Dictionaries');
   const twins = settings.getByText(/^Upstream file is identical to /);

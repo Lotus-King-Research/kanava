@@ -1,4 +1,5 @@
 import {actionBar, announceSave, apart, api, button, el, field, input, notify, select} from './client';
+import {connection} from './connections';
 import {exactly} from './dates';
 import {usageSummary} from './processing_history';
 
@@ -16,7 +17,6 @@ interface Catalog {
   role_labels: Record<string, string>;
   providers: Record<string, string[]>;
   model_patterns: Record<string, string>;
-  claude_connected: boolean;
   efforts: string[];
   refreshed: Record<string, string>;
   warnings: string[];
@@ -26,7 +26,8 @@ const key = (c: Choice) => [c.provider, c.model, c.reasoning].join('/');
 const label = (c: Choice) => c.model + ' · ' + c.reasoning;
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export async function modelsPanel(panel: HTMLElement) {
+/** Settings › Models: the account's choice of models, the same in each of its libraries. */
+export async function modelsPanel(panel: HTMLElement, openConnections: () => unknown) {
   let saved = await api<Catalog>('/settings/models');
   let draft = structuredClone(saved);
   const form = el('fieldset', 'model-settings');
@@ -128,6 +129,38 @@ export async function modelsPanel(panel: HTMLElement) {
       .filter(Boolean)
       .join(' ');
   }
+  // A slot whose provider is not connected cannot run: say so where it is chosen, with the way to connect it.
+  const unconnected = el('div'),
+    checked = new Map<string, string>();
+  function connections() {
+    const used = [...new Set(Object.values(draft.slots).map(value => choices().get(value)?.provider ?? ''))];
+    const missing = used.map(provider => checked.get(provider)).filter(Boolean);
+    unconnected.replaceChildren();
+    if (missing.length) {
+      const notice = el('div', 'settings-notice');
+      notice.append(
+        el(
+          'p',
+          '',
+          `Not connected: ${missing.join(', ')}. Work that needs them waits until you connect them.`
+        ),
+        button('Open Connections', () => void openConnections())
+      );
+      unconnected.append(notice);
+    }
+    for (const provider of used) {
+      if (!provider || checked.has(provider)) continue;
+      checked.set(provider, '');
+      void connection(provider).then(
+        status => {
+          if (status.signed_in !== false) return;
+          checked.set(provider, status.name);
+          if (form.isConnected) connections();
+        },
+        () => checked.delete(provider)
+      );
+    }
+  }
   function draw() {
     slots.replaceChildren();
     roles.replaceChildren();
@@ -138,13 +171,7 @@ export async function modelsPanel(panel: HTMLElement) {
       label: title(choice.provider) + ' · ' + label(choice)
     }));
     const dates = Object.entries(saved.refreshed).map(([p, at]) => title(p) + ' refreshed ' + exactly(at));
-    count.textContent = [
-      entries.size + ' model and effort combinations',
-      ...dates,
-      saved.claude_connected
-        ? 'Claude Code signed in'
-        : 'Claude Code needs sign-in on the Kanava host before use'
-    ].join(' · ');
+    count.textContent = [entries.size + ' model and effort combinations', ...dates].join(' · ');
     for (const [slot, value] of Object.entries(draft.slots)) {
       const control = select(
         entries.has(value) ? options : [{value, label: describe(value)}, ...options],
@@ -193,6 +220,7 @@ export async function modelsPanel(panel: HTMLElement) {
       row.append(el('span', '', title(choice.provider) + ' · ' + label(choice)), remove);
       custom.append(row);
     }
+    connections();
     status();
   }
   // One action bar at the foot of the form, kept in view: Discard apart, Refresh, then Save, last (coherence review A3).
@@ -216,10 +244,11 @@ export async function modelsPanel(panel: HTMLElement) {
     el(
       'p',
       'settings-lead',
-      'Choose three models for the library. Each role uses its assigned slot when the next attempt starts, including queued work and retries.'
+      'Choose three models for your account. Each role uses its assigned slot when the next attempt starts, including queued work and retries.'
     ),
     el('h4', '', 'Model slots'),
     slots,
+    unconnected,
     count,
     custom,
     addForm,

@@ -316,8 +316,11 @@ class BatchProcessing:
                 requested = self.r.document(db, parent.execution_profile_ref)
                 if requested.get("transport") in {"cli", "gemini"}:
                     current = self.p.review_profile(requested)
+                    # Older batches ran a Codex-requested review through the retired API route.
                     original = (
-                        GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(requested))
+                        GeminiReviewProfile.from_execution(
+                            ExecutionProfile.from_retained(requested), transport="gemini"
+                        )
                         if requested.get("transport") == "cli"
                         else GeminiReviewProfile.model_validate(requested)
                     )

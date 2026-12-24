@@ -237,16 +237,19 @@ def test_saved_connection_runs_native_editorial_writes(hosted, saved_agent):
 def test_saved_connection_refreshes_and_saves_library_models(hosted, saved_agent, monkeypatch):
     _, client, _, _ = hosted
     protocol.login(client)
-    monkeypatch.setattr('kanava.claude.connected', lambda _: False)
     path = '/api/settings/models'
     before = client.get(path).json()
     discovered = model_catalog.Choice(provider='codex', model='gpt-9-sol', reasoning='max')
-    gemini = [
-        model_catalog.Choice.model_validate(choice)
-        for choice in before['available']
-        if choice['provider'] == 'gemini'
-    ]
-    monkeypatch.setattr(model_catalog, 'codex_choices', lambda _: [discovered])
+    claude, gemini = (
+        [
+            model_catalog.Choice.model_validate(choice)
+            for choice in before['available']
+            if choice['provider'] == provider
+        ]
+        for provider in ('claude', 'gemini')
+    )
+    monkeypatch.setattr(model_catalog, 'codex_choices', lambda *_: [discovered])
+    monkeypatch.setattr(model_catalog, 'claude_choices', lambda _: claude)
     monkeypatch.setattr(model_catalog, 'gemini_choices', lambda _: gemini)
 
     refresh = {'expected_version': before['version']}
@@ -266,6 +269,12 @@ def test_saved_connection_refreshes_and_saves_library_models(hosted, saved_agent
     assert saved['version'] == refreshed['version'] + 1 and saved['slots']['primary'] == discovered.key
     assert client.get(path).json() == saved
     assert saved_agent('models-save', body=assignments, exit_code=1)['error']['code'] == 'REVISION_CONFLICT'
+
+    # The agent reaches the account's provider sign-ins by the same operations as Settings › Connections.
+    assert saved_agent('provider-connect', 'other', exit_code=1)['error']['code'] == 'NOT_FOUND'
+    assert saved_agent('provider-disconnect', 'claude', exit_code=1)['error']['code'] == 'SIGN_IN_NOT_OWN'
+    code = {'code': 'unused-code'}
+    assert saved_agent('provider-code', 'claude', body=code, exit_code=1)['error']['code'] == 'NOT_FOUND'
 
 
 def test_saved_connection_creates_updates_and_deletes_through_native_routes(hosted, saved_agent):

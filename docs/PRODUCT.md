@@ -46,8 +46,9 @@ The menu is the index of everything, and its shape never changes: what needs an 
 One place, one section at a time, grouped by whom a setting applies to:
 
 - **Project** (with a project picker): General (title, author, description, archive) · Access (hosted) · Processing (mode, translation approach, Auto-fix rounds, the pipeline switches, the project's Reference dictionaries for agents) · Sources · Editions
-- **Library:** Models · AI review · Dictionaries (the Padma dictionaries, downloaded in the background and looked up offline, with retained versions; the Reference dictionary allowlist for agents; concordance corpora) · Backups
-- **Personal:** Appearance · Workspace · Keyboard shortcuts
+- **Library:** Dictionaries (the Padma dictionaries, downloaded in the background and looked up offline, with retained versions; the Reference dictionary allowlist for agents; concordance corpora) · Backups
+- **AI models**, for your account whichever library is open: Models (three slots, the role each one serves, usage) · Connections (Claude, Codex and Gemini: who is signed in, Connect, Reconnect, Disconnect)
+- **Personal:** Appearance · Workspace · Agent access (hosted) · Keyboard shortcuts
 
 Project settings is one step from anywhere: the menu (which also serves the project a Golden Edition shows) and a settings button on every project in the Library. Opened from the Library, a Golden Edition or Edit source, Settings is that place's child, so Close returns there. Edit glossary and Edit guidelines open as children of Settings. Everything saves as you type; buttons remain only for creating things and for decisions.
 

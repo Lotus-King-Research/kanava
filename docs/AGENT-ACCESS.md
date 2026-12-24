@@ -180,11 +180,14 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Concordance | `concordance --input query.json [--compact]`, `concordance-register-records`, `concordance-source-connect` ([CONCORDANCE.md](CONCORDANCE.md)) |
 | Dictionaries | `dictionary-install`, `dictionary-refresh`, `dictionary-catalog-select`, `dictionary-version-select`, `dictionary-task-control`, `dictionary-import LABEL --file FILE --catalog-id ID --operation-id ID` |
 | Appearance | `appearance-save`, `appearance-preset-create`, `appearance-preset-update`, `appearance-preset-apply`, `appearance-preset-import` |
-| Library settings | `settings-save`, `review-key-set --key-file FILE` (the Gemini API key for AI review) |
+| Library settings | `settings-save` |
 | Save model assignments | `models-save --input FILE` (`SaveModels`) |
 | Refresh the model catalogue | `models-refresh --input FILE` (`RefreshModels`) |
+| Connect a model provider | `provider-connect claude/codex/gemini`, `provider-code PROVIDER --input FILE` (`ProviderCode`), `provider-connect-cancel PROVIDER`, `provider-disconnect PROVIDER` |
 
-Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue.
+Use the version returned by `api-get /api/settings/models` as `expected_version` when saving assignments or refreshing the model catalogue. The model choice and the provider sign-ins belong to the account, not to one library.
+
+`api-get /api/settings/providers/PROVIDER` says whether a provider is connected and whose sign-in is in use. After `provider-connect`, read `api-get /api/settings/providers/PROVIDER/sign-in` until its `state` is `waiting`: give the person its `url`, and its `code` when `method` is `enter`. When `method` is `paste`, put the code the page gives in a private file as `{"code": "…"}` for `provider-code`. The person signs in; an agent never enters their password.
 
 New projects inherit the active shared glossary and guidelines collections in their own library before processing is queued. To choose a different set for future projects, use `settings-save global shared_policies` with the current version from `GET /api/settings/global/shared_policies` as `expected_version` and the collection IDs as `data`. An empty array restores automatic inheritance. Existing projects and explicit policy-file setup keep their own selections.
 

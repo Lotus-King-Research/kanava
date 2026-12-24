@@ -25,7 +25,6 @@ def selection(data):
 
 def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
     monkeypatch.setattr('kanava.claude.connected', lambda _: False)
-    monkeypatch.setenv('KANAVA_AI_REVIEW_TRANSPORT', 'antigravity')
     monkeypatch.setattr('kanava.antigravity_review.connection', lambda _: ('agy', {}))
     monkeypatch.setattr('kanava.cli.Cli.executable', lambda _: 'codex')
 
@@ -50,7 +49,11 @@ def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
         path = '/api/settings/models'
         old = client.get(path).json()
         updated = client.post(path + '/refresh', json={'expected_version': old['version']}).json()
-        assert not updated['warnings'] and len(updated['available']) == 4
+        assert len(updated['available']) == 4
+        # A provider that is not connected says so, rather than quietly keeping an old list.
+        assert updated['warnings'] == [
+            'Claude is not connected, so its models were not refreshed. Connect it in Settings › Connections.'
+        ]
         assert client.get('/api/execution/preflight').json()['code'] == 'MODEL_UNAVAILABLE'
         body = selection(updated)
         body['slots'] = dict(
@@ -74,14 +77,13 @@ def test_refresh_discovery_and_atomic_role_settings(tmp_path, monkeypatch):
             ).status_code
             == 422
         )
-        assert client.get('/api/settings/ai-review').json()['model'] == 'gemini-9-neon'
         invalid = selection(current)
         invalid['roles']['research'] = 'secondary'
         assert client.put(path, json=invalid).status_code == 422
         assert client.get(path).json() == current
         monkeypatch.setattr(model_catalog, 'command', lambda *_: '')
         retained = client.post(path + '/refresh', json={'expected_version': current['version']}).json()
-        assert len(retained['warnings']) == 2 and retained['available'] == current['available']
+        assert len(retained['warnings']) == 3 and retained['available'] == current['available']
 
 
 def assign(repo, role, slot, provider, model, reasoning):

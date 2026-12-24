@@ -9,7 +9,7 @@ from conftest import two_translations
 from fastapi.testclient import TestClient
 
 from kanava.api import Services, create_app
-from kanava.cli import CODEX_SESSION_REJECTED, Result
+from kanava.cli import CODEX_SESSION_EXPIRED, CODEX_SIGN_IN_ERRORS, Result
 from kanava.contracts import (
     Diagnostic,
     ExecutionRecord,
@@ -27,7 +27,7 @@ from kanava.contracts import (
     TranslationResponse,
 )
 from kanava.errors import fail
-from kanava.pipeline import Pipeline
+from kanava.pipeline import SIGN_IN_ERRORS, Pipeline
 from kanava.segmentation import (
     IndexedSegmentationResponse,
     IndexedSegmentationWindow,
@@ -533,6 +533,30 @@ def test_blocked_run_retries_with_valid_prerequisites_and_no_duplicate_revisions
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
 
 
+@pytest.mark.parametrize('provider', ['codex', 'claude', 'gemini'])
+def test_connecting_a_provider_continues_the_work_that_waited_for_it(queued, monkeypatch, provider):
+    _, pipeline, fixture, project = queued
+    original = fixture.preflight
+    monkeypatch.setattr(pipeline, '_signed_in_at', lambda _: None)
+    monkeypatch.setattr('kanava.model_catalog.refresh_provider', lambda _, name: [name])
+
+    def blocked(_):
+        fail('AUTHENTICATION_REQUIRED', SIGN_IN_ERRORS[provider][0])
+
+    monkeypatch.setattr(fixture, 'preflight', blocked)
+    jid = project['job_id']
+    assert pipeline.run_next()
+    assert pipeline.detail(jid)['job']['state'] == 'blocked'
+    monkeypatch.setattr(fixture, 'preflight', original)
+    for other in SIGN_IN_ERRORS.keys() - {provider}:
+        pipeline.provider_connected(other)
+        assert pipeline.detail(jid)['job']['state'] == 'blocked'
+    assert pipeline.provider_connected(provider) == [provider]
+    assert pipeline.detail(jid)['job']['state'] == 'queued'
+    assert pipeline.run_next()
+    assert pipeline.detail(jid)['job']['state'] == 'completed'
+
+
 def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monkeypatch, tmp_path):
     _, pipeline, fixture, project = queued
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
@@ -542,7 +566,7 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
     original = fixture.preflight
 
     def expired(_):
-        fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
+        fail('AUTHENTICATION_REQUIRED', CODEX_SIGN_IN_ERRORS[-2])  # As an earlier release worded it.
 
     monkeypatch.setattr(fixture, 'preflight', expired)
     jid = project['job_id']
@@ -551,7 +575,7 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
     request_id = blocked['steps'][0]['request_id']
     at = datetime.fromisoformat(blocked['job']['updated_at']).timestamp()
     os.utime(auth, (at - 60, at - 60))
-    pipeline.recover_codex_sign_in()
+    pipeline.recover_sign_ins()
     assert pipeline.detail(jid)['job']['state'] == 'blocked'
 
     # The existing job is requeued automatically and resumes its retained request.
@@ -567,7 +591,7 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
         )
     assert pipeline.detail(jid)['job']['updated_at'] == blocked['job']['updated_at']
     monkeypatch.setattr(fixture, 'preflight', original)
-    pipeline.recover_codex_sign_in()
+    pipeline.recover_sign_ins()
     resumed = pipeline.detail(jid)
     assert resumed['job']['state'] == resumed['run']['state'] == 'queued'
     assert resumed['job']['error'] is None and resumed['run']['error'] is None
@@ -1403,7 +1427,7 @@ def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monke
                 and not self.signed_in
             ):
                 assert review_started.wait(15)
-                fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
+                fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_EXPIRED)
             return super().execute(request_id, operation, prompt, *args, **kwargs)
 
     fixture = RefreshingCli(services)
@@ -1412,7 +1436,7 @@ def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monke
 
     def observe(run, **changes):
         result = update(run, **changes)
-        if changes.keys() == {'error'} and changes['error'].message == CODEX_SESSION_REJECTED:
+        if changes.keys() == {'error'} and changes['error'].message == CODEX_SESSION_EXPIRED:
             auth_failed.set()
         return result
 
