@@ -127,15 +127,6 @@ def register_settings_routes(app, services):
             data = [PhoneticException.model_validate(item).model_dump() for item in data]
             with r.connection() as db:
                 r.entity(db, scope, SourceEdition, "source_edition")
-        elif key == "shared_policies":
-            if not isinstance(data, list) or any(not isinstance(item, str) for item in data):
-                fail("SCHEMA_INVALID", "Shared collection selection must be a list of collection IDs.")
-            with r.connection() as db:
-                r.entity(db, scope, Project, "project")
-                for item in data:
-                    policy, _ = r.entity(db, item, kind="policy")
-                    if policy["scope"] != "global":
-                        fail("POLICY_CONFLICT", "Only global collections can be shared across projects.")
         if key == "appearance":
             if not isinstance(data, dict):
                 fail("SCHEMA_INVALID", "Appearance preferences must be an object.")
@@ -148,12 +139,20 @@ def register_settings_routes(app, services):
                 )
             )
         with r.transaction() as db:
-            before = (
-                services.policies.review_context(db, "project", scope) if key == "shared_policies" else {}
-            )
+            project_policies = key == "shared_policies" and scope != "global"
+            if key == "shared_policies":
+                if not isinstance(data, list) or any(not isinstance(item, str) for item in data):
+                    fail("SCHEMA_INVALID", "Shared collection selection must be a list of collection IDs.")
+                if project_policies:
+                    r.entity(db, scope, Project, "project")
+                for item in data:
+                    policy, _ = r.entity(db, item, kind="policy")
+                    if policy["scope"] != "global":
+                        fail("POLICY_CONFLICT", "Only global collections can be shared across projects.")
+            before = services.policies.review_context(db, "project", scope) if project_policies else {}
             version = r.save_setting(db, scope, key, data, body.expected_version)
             if key == "execution":
                 data = model_catalog.resolve(r, db, "translation").model_dump()
-            if key == "shared_policies":
+            if project_policies:
                 services.pipeline.policy_changed(db, before)
             return {"data": data, "version": version}
