@@ -1,16 +1,15 @@
-"""Native settings, model catalogue and AI review configuration."""
+"""Native settings, the model catalogue and the sign-ins its providers use."""
 
 from __future__ import annotations
 
-from .. import model_catalog
-from ..antigravity_review import antigravity_available
-from ..claude import connected
+from .. import model_catalog, providers
 from ..contracts import (
     AppearanceSave,
     DictionaryPreferences,
     ExecutionProfile,
     PhoneticException,
     Project,
+    ProviderCode,
     SettingSave,
     SourceEdition,
 )
@@ -19,41 +18,50 @@ from ..errors import fail
 
 
 def register_settings_routes(app, services):
-    w, r = services.workspace, services.workspace.repo
-
-    def model_settings(data):
-        return {**data, "claude_connected": connected(r)}
+    w, r, sign_ins = services.workspace, services.workspace.repo, services.sign_ins
 
     @app.get("/api/settings/models")
     def models():
         with r.connection() as db:
             catalog, version = model_catalog.load(r, db)
-        return model_settings(catalog.view(version))
+        return catalog.view(version)
 
     @app.put("/api/settings/models")
     def save_models(body: model_catalog.SaveModels):
-        return model_settings(model_catalog.save(r, body))
+        return model_catalog.save(r, body)
 
     @app.post("/api/settings/models/refresh")
     def refresh_models(body: model_catalog.RefreshModels):
-        return model_settings(model_catalog.refresh(w, body.expected_version))
+        return model_catalog.refresh(w, body.expected_version)
 
-    @app.get("/api/settings/ai-review")
-    def ai_review_settings():
-        with r.connection() as db:
-            reviewer = model_catalog.resolve(r, db, "review")
-        if reviewer.transport == "cli":
-            return {"model": reviewer.model, "configured": True, "transport": "cli"}
-        if reviewer.transport == "claude":
-            return {"model": reviewer.model, "configured": connected(r), "transport": "claude"}
-        with r.connection() as db:
-            usage, _ = r.setting(db, "global", "antigravity_usage", {})
-        return {
-            "model": reviewer.model,
-            "configured": antigravity_available(r),
-            "transport": "antigravity",
-            **({"usage": usage} if usage else {}),
-        }
+    @app.get("/api/settings/providers/{provider}")
+    def provider_status(provider: str):
+        answer = {**providers.status(r, provider), "sign_in": sign_ins.under_way(provider)}
+        if provider == "gemini":
+            with r.connection() as db:
+                usage, _ = r.setting(db, "global", "antigravity_usage", {})
+            answer["usage"] = usage or None
+        return answer
+
+    @app.delete("/api/settings/providers/{provider}")
+    def disconnect_provider(provider: str):
+        return {**sign_ins.disconnect(provider), "sign_in": None}
+
+    @app.post("/api/settings/providers/{provider}/sign-in")
+    def start_sign_in(provider: str):
+        return sign_ins.start(provider)
+
+    @app.get("/api/settings/providers/{provider}/sign-in")
+    def sign_in(provider: str):
+        return sign_ins.view(provider)
+
+    @app.post("/api/settings/providers/{provider}/sign-in/code")
+    def submit_sign_in_code(provider: str, body: ProviderCode):
+        return sign_ins.submit(provider, body.code.get_secret_value())
+
+    @app.delete("/api/settings/providers/{provider}/sign-in")
+    def cancel_sign_in(provider: str):
+        return sign_ins.cancel(provider)
 
     @app.get("/api/settings/{scope}/{key}")
     def setting(scope: str, key: str):
@@ -94,7 +102,7 @@ def register_settings_routes(app, services):
                 field in data and getattr(supplied, field) != getattr(active, field)
                 for field in ("model", "reasoning", "transport")
             ):
-                fail("SCHEMA_INVALID", "Choose models and reasoning in Settings → Models.", 422)
+                fail("SCHEMA_INVALID", "Choose models and reasoning in Settings › Models.", 422)
             data = supplied.model_dump(exclude={"model", "reasoning"})
             if active.transport == "claude":
                 data.update(transport="cli", executable=previous.get("executable", "codex"))

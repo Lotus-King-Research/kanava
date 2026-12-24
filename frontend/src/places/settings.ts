@@ -1,6 +1,7 @@
 import type {Workbench, PlaceView} from '../main';
 import {hostedAccount} from '../account';
 import {agentAccessPanel} from '../agent_access';
+import {connectionsPanel} from '../connections';
 import {modelsPanel} from '../model_catalog';
 import {ProjectSettings} from '../management';
 import {workspacePanel} from '../workspace_preferences';
@@ -15,43 +16,6 @@ import type {Project, ProjectDetail} from '../types';
 import {projectParts, settingsGroups, settingsSections, type SettingsSection} from '../settings_sections';
 
 // Settings: every setting in one place, a section at a time. Its code loads when Settings first opens (#438).
-/** The AI review model and how Kanava reaches it, in Settings. Gemini runs only through Antigravity. */
-async function aiReviewPanel(this: Workbench, container: HTMLElement) {
-  const settings = await api<{
-    model: string;
-    configured: boolean;
-    transport?: 'antigravity' | 'cli' | 'claude';
-  }>('/settings/ai-review');
-  // What the section holds, said as every other section does (#428).
-  container.append(
-    el('p', 'muted settings-lead', 'The model that reviews translations, and how Kanava reaches it.')
-  );
-  if (settings.transport === 'claude') {
-    container.append(
-      el(
-        'p',
-        '',
-        settings.model +
-          (settings.configured ? ' · Claude Code' : ' · Sign in to Claude Code on the Kanava host.')
-      )
-    );
-    return;
-  }
-  if (settings.transport === 'cli') {
-    container.append(el('p', '', settings.model + ' · Codex'));
-    return;
-  }
-  container.append(
-    el('p', '', settings.model),
-    el(
-      'p',
-      'muted',
-      settings.configured
-        ? 'Kanava uses the managed Google sign-in through Antigravity.'
-        : 'Sign in to Antigravity on the Kanava host.'
-    )
-  );
-}
 /** The passage the Appearance preview shows: the active one, or the first in view. */
 function sample(this: Workbench) {
   const id = this.active ?? this.viewport?.segmentId,
@@ -72,7 +36,7 @@ async function publicationTypography(this: Workbench) {
   if (this.publishing) await this.publication?.openTypography();
 }
 /** Every setting in one place, one section at a time beside a list of every section, grouped by whom it applies to:
- * one project (the open one, or another chosen in the list), every project in this library, and you. */
+ * one project (the open one, or another chosen in the list), every project in this library, your AI models, and you. */
 export async function settingsPlace(
   this: Workbench,
   body: HTMLElement,
@@ -276,11 +240,11 @@ async function settingsPanel(
     return saveAppearance;
   }
   if (section === 'models') {
-    await modelsPanel(panel);
-    return;
+    await modelsPanel(panel, () => this.openSettings('connections'));
+    return undefined;
   }
-  if (section === 'ai-review') {
-    await aiReviewPanel.call(this, panel);
+  if (section === 'connections') {
+    connectionsPanel(panel);
     return undefined;
   }
   if (section === 'dictionaries') {

@@ -4,7 +4,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 WORKDIR /app
-RUN npm install --prefix /opt/claude --no-audit --no-fund @anthropic-ai/claude-code@2.1.335
+RUN npm install --prefix /opt/claude --no-audit --no-fund @anthropic-ai/claude-code@2.1.352
 COPY . .
 RUN pip install --no-cache-dir . && npm ci --ignore-scripts && python scripts/export_contracts.py && npm run build --ignore-scripts && npm prune --omit=dev --ignore-scripts
 

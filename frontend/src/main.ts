@@ -1557,11 +1557,11 @@ export class Workbench {
         run: () => this.openSettings('models')
       },
       {
-        id: 'ai-review.settings',
-        title: 'AI review',
+        id: 'connections.settings',
+        title: 'Connections',
         group: 'Settings',
-        aliases: ['AI review settings', 'Antigravity'],
-        run: () => this.openSettings('ai-review')
+        aliases: ['Connect Claude', 'Connect Codex', 'Connect Gemini', 'Model sign-in', 'Antigravity'],
+        run: () => this.openSettings('connections')
       },
       {
         id: 'dictionaries',

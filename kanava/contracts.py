@@ -1048,6 +1048,12 @@ class SettingSave(Model):
     data: dict | list
 
 
+class ProviderCode(Model):
+    """The code a model provider's sign-in page gives. It is passed to that provider's CLI and never kept."""
+
+    code: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
+
+
 class PhoneticUnit(Model):
     source_token_ids: list[Positive]
     source_start: Offset

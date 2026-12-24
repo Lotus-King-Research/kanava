@@ -8,7 +8,7 @@ import {
 
 describe('settings sections', () => {
   it('knows each section by its key', () => {
-    expect(isSettingsSection('ai-review')).toBe(true);
+    expect(isSettingsSection('connections')).toBe(true);
     expect(isSettingsSection('shortcuts')).toBe(true);
     expect(isSettingsSection('everything')).toBe(false);
     expect(isSettingsSection('')).toBe(false);

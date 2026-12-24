@@ -121,7 +121,7 @@ While the switch is on, restoring an edition adds its passages back to the check
 
 ## AI review
 
-The `review` role can use a Codex, Claude or Gemini model. Gemini runs only through the signed-in Antigravity CLI ([OPERATIONS.md](OPERATIONS.md#ai-providers-on-the-host)); Settings › Library › AI review shows whether it is signed in.
+The `review` role can use a Codex, Claude or Gemini model. Gemini runs only through the signed-in Antigravity CLI ([OPERATIONS.md](OPERATIONS.md#ai-providers-on-the-host)). Settings › Connections shows whether it is signed in and connects it.
 
 Outcomes are `pass`, `uncertain` and `changes_requested`. A review keeps the exact revision, a snapshot of the instructions, the attached editorial and research notes and the model evidence it used. A current review with `changes_requested` blocks Ready for review until a correction settles it.
 
@@ -215,7 +215,7 @@ No translation run, however started (Translate untranslated passages, `POST /api
 
 ## Models
 
-Settings › Library › Models (`GET/PUT /api/settings/models`, `POST /api/settings/models/refresh`, with the settings version) assigns three slots and each role to a slot:
+Settings › AI models › Models (`GET/PUT /api/settings/models`, `POST /api/settings/models/refresh`, with the settings version) assigns three slots and each role to a slot. The choice belongs to the account and is the same in each of its libraries; work on a shared project uses its owner's:
 
 | Slot | Default |
 | --- | --- |
@@ -223,6 +223,6 @@ Settings › Library › Models (`GET/PUT /api/settings/models`, `POST /api/sett
 | Secondary | Gemini `gemini-4-hydrogen`, xhigh |
 | Tertiary | Claude `claude-opus-5-5`, max |
 
-**Refresh** discovers the models the installed providers offer; **Add model** adds a name and reasoning level by hand. Roles: segmentation, translation, corrections and Auto-fix, review, final edit, thread replies and research. Review uses Secondary by default; every other role uses Primary. Only review accepts Gemini. Codex accepts the Sol family and `gpt-6.3-astra` (older Astra releases stay excluded), Gemini the Hydrogen, Carbon and Neon families, and Claude any model except the Astra and Fable families. Kanava resolves the slot before each new attempt, including retries; completed attempts keep their original model evidence. A slot whose model is no longer allowed needs a replacement in Settings before work assigned to it runs.
+**Refresh** discovers the models the connected providers offer, and names each one it could not ask; connecting a provider refreshes its models by itself. **Add model** adds a name and reasoning level by hand. Roles: segmentation, translation, corrections and Auto-fix, review, final edit, thread replies and research. Review uses Secondary by default; every other role uses Primary. Only review accepts Gemini. Codex accepts the Sol family and `gpt-6.3-astra` (older Astra releases stay excluded), Gemini the Hydrogen, Carbon and Neon families, and Claude any model except the Astra and Fable families. Kanava resolves the slot before each new attempt, including retries; completed attempts keep their original model evidence. A slot whose model is no longer allowed needs a replacement in Settings before work assigned to it runs.
 
-Codex runs through Codex CLI 0.166.0 or later with its ChatGPT login and delegation disabled; Claude runs through Claude Code with its own subscription sign-in. Source text and the selected translation context go to the assigned provider. Prompts, schemas, outputs, logs, validation results and token usage are retained in the library (`kanava agent usage [PROJECT]`, `GET /api/projects/{id}/token-usage`).
+Codex runs through Codex CLI 0.166.0 or later with its ChatGPT login and delegation disabled; Claude runs through Claude Code with its own subscription sign-in. Both are connected in Settings › Connections. Work that finds no sign-in stops with that message and continues once the provider is connected. Source text and the selected translation context go to the assigned provider. Prompts, schemas, outputs, logs, validation results and token usage are retained in the library (`kanava agent usage [PROJECT]`, `GET /api/projects/{id}/token-usage`).

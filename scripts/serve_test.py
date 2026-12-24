@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
+from kanava import providers
 from kanava.api import create_app
 from kanava.contracts import (
     ExecutionRecord,
@@ -447,6 +448,8 @@ def long_text(services):
 
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='kanava-browser-test-') as temp:
+        # The person's own provider sign-ins are not this server's to ask about.
+        providers.executable = lambda *_: None
         app = create_app(
             Path(temp) / "library", enable_workers=False, allowed_origins=['http://127.0.0.1:8754']
         )

@@ -209,7 +209,7 @@ test('views, panes and popovers use one type scale and the 4 px grid', async ({p
   for (const name of [
     'Appearance',
     'Workspace',
-    'AI review',
+    'Connections',
     'Dictionaries',
     'Backups',
     'Keyboard shortcuts'

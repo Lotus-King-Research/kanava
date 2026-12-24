@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from . import providers
 from .cli_diagnostics import (
     TRACE_DIRECTORY,
     completed_output_items,
@@ -41,10 +42,19 @@ TEXT_ONLY_INSTRUCTIONS = (
 )
 MAX_TRANSPORT_RECOVERY_SECONDS = 15 * 60
 CODEX_SIGN_IN_REQUIRED = (
-    "Sign in to Codex CLI with ChatGPT before running translations. Kanava does not use API keys."
+    "Connect Codex in Settings › Connections with ChatGPT. This work continues once it is connected."
 )
-CODEX_SESSION_REJECTED = "Codex sign-in required. Sign in through Codex CLI, then resume."
-CODEX_SESSION_EXPIRED = "Codex sign-in expired. Kanava will retry after you sign in again."
+CODEX_SESSION_EXPIRED = (
+    "The Codex sign-in expired. Reconnect it in Settings › Connections; this work then continues."
+)
+CODEX_SIGN_IN_ERRORS = (
+    CODEX_SIGN_IN_REQUIRED,
+    CODEX_SESSION_EXPIRED,
+    # Work stopped by an earlier release still says it so.
+    "Sign in to Codex CLI with ChatGPT before running translations. Kanava does not use API keys.",
+    "Codex sign-in required. Sign in through Codex CLI, then resume.",
+    "Codex sign-in expired. Kanava will retry after you sign in again.",
+)
 _ALLOWED_EVENTS = {
     "thread.started",
     "turn.started",
@@ -94,17 +104,11 @@ class Cli:
             self.capacity.held = False
             slots.release()
 
-    @staticmethod
-    def environment() -> dict:
-        environment = dict(os.environ)
-        # Saved ChatGPT authentication belongs to Codex. Never switch to API-key billing implicitly.
-        environment.pop("OPENAI_API_KEY", None)
-        environment.pop("CODEX_API_KEY", None)
-        return environment
+    def environment(self) -> dict:
+        return providers.environment(self.r, "codex")
 
-    @staticmethod
-    def credential_file() -> Path:
-        return Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
+    def credential_file(self) -> Path:
+        return Path(self.environment().get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
 
     @staticmethod
     def executable(profile: ExecutionProfile) -> str | None:

@@ -45,6 +45,7 @@ from .project_access import api_routes, project_for_keys, request_keys
 from .project_policy import ProjectPolicy
 from .project_search import ProjectSearch
 from .projects import Projects
+from .provider_sign_in import ProviderSignIns
 from .publication_tasks import PublicationTasks
 from .publications import Publications
 from .reading import Reading
@@ -102,6 +103,7 @@ class Services:
         self.resource_worker = ResourceWorker(self.dictionaries)
         self.research = Research(self)
         self.pipeline = Pipeline(self)
+        self.sign_ins = ProviderSignIns(self.workspace, self.pipeline.provider_connected)
         self.imported_acceptance = ImportedAcceptance(self)
         self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(
             version_id, segment_id, db=db
@@ -151,6 +153,7 @@ def create_app(
             yield
         finally:
             workflow_status.close()
+            await asyncio.to_thread(services.sign_ins.close)
             if enable_workers:
                 await asyncio.gather(
                     asyncio.to_thread(services.pipeline.stop),

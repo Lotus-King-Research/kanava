@@ -155,8 +155,14 @@ HUMAN_CALLERS = {
     ('GET', '/api/review-runs/{run_id}/status'): 'external_reviews.ts:load',
     # Words shows the glossary terms that apply to each passage; Review raises the glossary checks.
     ('GET', '/api/review-runs/{run_id}/terminology'): 'words.ts:passageTerms',
-    ('GET', '/api/settings/ai-review'): 'places/settings.ts:aiReviewPanel',
     ('GET', '/api/settings/models'): 'model_catalog.ts:modelsPanel',
+    # Settings › Connections: each provider's sign-in, connected and disconnected there.
+    ('GET', '/api/settings/providers/{provider}'): 'connections.ts:connectionsPanel',
+    ('DELETE', '/api/settings/providers/{provider}'): 'connections.ts:connectionsPanel',
+    ('GET', '/api/settings/providers/{provider}/sign-in'): 'connections.ts:providerRow',
+    ('POST', '/api/settings/providers/{provider}/sign-in'): 'connections.ts:providerRow',
+    ('DELETE', '/api/settings/providers/{provider}/sign-in'): 'connections.ts:providerRow',
+    ('POST', '/api/settings/providers/{provider}/sign-in/code'): 'connections.ts:providerRow',
     # Each setting is read in the section that changes it, as Dictionaries reads its preferences.
     ('GET', '/api/settings/{scope}/{key}'): 'dictionaries.ts:mount',
     ('GET', '/api/source-drafts/{draft_id}'): 'main.ts:openProject',

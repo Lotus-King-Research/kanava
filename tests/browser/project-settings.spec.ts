@@ -17,7 +17,10 @@ test('Project settings holds the project, its processing, sources, editions and 
   ).toHaveText(['General', 'Processing', 'Sources', 'Editions']);
   await expect(
     settings.getByRole('group', {name: 'Library', exact: true}).locator('.settings-link')
-  ).toHaveText(['Models', 'AI review', 'Dictionaries', 'Backups']);
+  ).toHaveText(['Dictionaries', 'Backups']);
+  await expect(
+    settings.getByRole('group', {name: 'AI models', exact: true}).locator('.settings-link')
+  ).toHaveText(['Models', 'Connections']);
   await expect(
     settings.getByRole('group', {name: 'Personal', exact: true}).locator('.settings-link')
   ).toHaveText(['Appearance', 'Workspace', 'Keyboard shortcuts']);

@@ -208,7 +208,7 @@ def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkey
     assert json.loads(blocked["job"]["payload"])["review_retry_at"] == reset
     request = next(s["request_id"] for s in blocked["steps"] if s["operation"] == "review")
     client = TestClient(app, base_url="http://127.0.0.1:8743", headers={"X-Kanava-Client": "agent-cli"})
-    usage = client.get("/api/settings/ai-review").json()["usage"]
+    usage = client.get("/api/settings/global/antigravity_usage").json()["data"]
     assert usage["retry_at"] == reset and usage["buckets"][0]["window"] == "5h"
 
     worker = Pipeline(services, fixture)
@@ -556,7 +556,9 @@ def test_retained_review_batch_switches_to_signed_in_cli(
         assert execution.requested_model == "gemini-4-hydrogen"
         assert execution.effective_reasoning == ("xhigh" if state == "completed" else None)
         assert execution.token_usage.reasoning_output_tokens == 20
-        assert len(step["attempt_ids"]) == attempts + 1  # The attempt the retired API route blocked is still retained.
+        assert (
+            len(step["attempt_ids"]) == attempts + 1
+        )  # The attempt the retired API route blocked is still retained.
         started = repo.document(
             db,
             db.execute(

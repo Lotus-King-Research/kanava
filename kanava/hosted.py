@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from .accounts import Accounts
+from . import model_catalog, providers
+from .accounts import Accounts, AccountSettings
 from .api import create_app
 from .codex_updates import codex_updates
 from .errors import KanavaError, fail
@@ -66,6 +67,9 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 repo.account_id = aid
                 repo.hosted_root = account_root
                 repo.hosted_server_root = root
+                # The person's choice of models follows them, whichever of their libraries is open.
+                await asyncio.to_thread(accounts.adopt_setting, aid, model_catalog.SETTING)
+                repo.account_settings = AccountSettings(accounts, aid)
                 # Usernames of the people who can open one of its projects, to name their work there
                 # (people.py).
                 repo.project_people = lambda project_id, aid=aid, name=name: accounts.project_people(
@@ -86,6 +90,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     async def lifespan(_app):
         async with codex_updates(), stack, hosted_alerts(root, origin, accounts, apps, enable_workers):
             for account in accounts.list():
+                await asyncio.to_thread(providers.sweep, root / 'accounts' / account['id'])
                 if account['enabled']:
                     await library(account['id'], account.get('library', 'library'))
             yield

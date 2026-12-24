@@ -436,14 +436,40 @@ _WRITES = {
         "PUT", "/api/settings/{scope}/{key}", "SettingSave", "Save a library or project setting."
     ),
     "models-save": _Write(
-        "PUT", "/api/settings/models", "SaveModels", "Save the library's model assignments."
+        "PUT", "/api/settings/models", "SaveModels", "Save the account's model assignments."
     ),
     "models-refresh": _Write(
         "POST",
         "/api/settings/models/refresh",
         "RefreshModels",
-        "Refresh the library's model catalogue.",
-        timeout=120,
+        "Refresh the account's model catalogue.",
+        timeout=180,
+    ),
+    "provider-connect": _Write(
+        "POST",
+        "/api/settings/providers/{provider}/sign-in",
+        None,
+        "Start connecting codex, claude or gemini. Read its link and code with api-get on the same path.",
+        timeout=60,
+    ),
+    "provider-code": _Write(
+        "POST",
+        "/api/settings/providers/{provider}/sign-in/code",
+        "ProviderCode",
+        "Pass on the code a provider's sign-in page gave, from a private file.",
+    ),
+    "provider-connect-cancel": _Write(
+        "DELETE",
+        "/api/settings/providers/{provider}/sign-in",
+        None,
+        "Cancel a provider sign-in that is under way.",
+    ),
+    "provider-disconnect": _Write(
+        "DELETE",
+        "/api/settings/providers/{provider}",
+        None,
+        "Remove the account's own sign-in with a provider.",
+        timeout=60,
     ),
     "phonetics-edit": _Write(
         "PUT",

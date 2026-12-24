@@ -1,4 +1,4 @@
-"""Library model catalog. Jobs retain their evidence, while each new attempt resolves its role."""
+"""An account's model catalog. Jobs retain their evidence, while each new attempt resolves its role."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Literal, get_args
 
 from pydantic import Field, model_validator
 
+from . import providers
 from .contracts import (
     DEFAULT_MODELS,
     MODEL_PATTERNS,
@@ -23,6 +24,7 @@ from .contracts import (
 from .errors import KanavaError, fail
 from .storage import now
 
+SETTING = "model_catalog"
 Slot = Literal["primary", "secondary", "tertiary"]
 ROLES = {
     "segmentation": "Dividing into passages",
@@ -47,7 +49,7 @@ class Choice(Model):
         return f"{self.provider}/{self.model}/{self.reasoning}"
 
 
-PROVIDERS = {
+ROLE_PROVIDERS = {
     role: ["codex", "claude", "gemini"] if role == "review" else ["codex", "claude"] for role in ROLES
 }
 
@@ -97,10 +99,10 @@ class Catalog(Assignments):
         if choice is None or not model_allowed(choice.provider, choice.model):
             fail(
                 "MODEL_UNAVAILABLE",
-                f"The {slot} model is unavailable. Choose a replacement in Settings → Models.",
+                f"The {slot} model is unavailable. Choose a replacement in Settings › Models.",
                 409,
             )
-        if choice.provider not in PROVIDERS[role]:
+        if choice.provider not in ROLE_PROVIDERS[role]:
             fail("SCHEMA_INVALID", f"{ROLES[role]} requires a Codex or Claude slot.", 422)
         return choice
 
@@ -111,13 +113,22 @@ class Catalog(Assignments):
             "warnings": list(warnings),
             "efforts": list(get_args(Reasoning)),
             "role_labels": ROLES,
-            "providers": PROVIDERS,
+            "providers": ROLE_PROVIDERS,
             "model_patterns": MODEL_PATTERNS,
         }
 
 
+def _store(repo, db, data, expected_version):
+    """The choice belongs to the account. On a personal computer that is its one library."""
+    account = getattr(repo, "account_settings", None)
+    if account is not None:
+        return account.save(SETTING, data, expected_version)
+    return repo.save_setting(db, "global", SETTING, data, expected_version)
+
+
 def load(repo, db):
-    data, version = repo.setting(db, "global", "model_catalog", None)
+    account = getattr(repo, "account_settings", None)
+    data, version = account.read(SETTING) if account else repo.setting(db, "global", SETTING, None)
     defaults = {slot: Choice(**row) for slot, row in DEFAULT_MODELS.items()}
     if data is not None:
         catalog = Catalog.model_validate(data)
@@ -154,9 +165,7 @@ def save(repo, request):
             fail("MODEL_UNAVAILABLE", "Choose an available model for each slot.")
         for role in ROLES:
             catalog.select(role)
-        version = repo.save_setting(
-            db, "global", "model_catalog", catalog.model_dump(), request.expected_version
-        )
+        version = _store(repo, db, catalog.model_dump(), request.expected_version)
     return catalog.view(version)
 
 
@@ -208,13 +217,13 @@ def command(args, env):
         ).stdout
 
 
-def codex_choices(profile):
+def codex_choices(repo, profile):
     from .cli import Cli
 
     executable = Cli.executable(profile)
     if not executable:
         raise ValueError("Codex is unavailable")
-    data = json.loads(command([executable, "debug", "models"], Cli.environment()))
+    data = json.loads(command([executable, "debug", "models"], providers.environment(repo, "codex")))
     models = data["models"] if isinstance(data, dict) else data
     for model in models:
         if model.get("visibility") == "hide" or not model.get("context_window"):
@@ -237,10 +246,18 @@ def gemini_choices(workspace):
             yield Choice(provider="gemini", model=name, reasoning=effort)
 
 
-def refresh(workspace, expected_version):
-    from .claude import choices as claude_choices
-    from .claude import connected
+def claude_choices(repo):
+    from . import claude
 
+    if claude.connected(repo):
+        claude.update_catalog(repo)
+        yield from claude.choices(repo)
+    else:
+        fail("AUTHENTICATION_REQUIRED", claude.SIGN_IN_REQUIRED)
+
+
+def refresh(workspace, expected_version, only=None):
+    """List each provider's models again. One that cannot answer keeps its earlier list and says why."""
     repo = workspace.repo
     with repo.connection() as db:
         catalog, version = load(repo, db)
@@ -252,27 +269,47 @@ def refresh(workspace, expected_version):
         fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
     previous_refresh = catalog.refreshed.copy()
     warnings = []
-    sources = [("codex", codex_choices(profile)), ("gemini", gemini_choices(workspace))]
-    if connected(repo):
-        sources.append(("claude", claude_choices(repo)))
-    for provider, choices in sources:
+    sources = {
+        "codex": lambda: codex_choices(repo, profile),
+        "claude": lambda: claude_choices(repo),
+        "gemini": lambda: gemini_choices(workspace),
+    }
+    for provider, choices in sources.items():
+        if only and provider != only:
+            continue
+        name = providers.PROVIDERS[provider]
         try:
-            found = {c.key: c for c in choices if model_allowed(c.provider, c.model)}
+            found = {c.key: c for c in choices() if model_allowed(c.provider, c.model)}
             if not found:
                 raise ValueError("Empty provider catalog")
-        except (
-            OSError,
-            subprocess.SubprocessError,
-            ValueError,
-            TypeError,
-            KeyError,
-            KanavaError,
-        ):
-            warnings.append(f"Could not refresh {provider}. Previous entries retained.")
+        except KanavaError as exc:
+            warnings.append(
+                f"{name} is not connected, so its models were not refreshed. "
+                "Connect it in Settings › Connections."
+                if exc.code == "AUTHENTICATION_REQUIRED"
+                else f"Could not refresh {name}’s models. Its earlier list is kept."
+            )
+            continue
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+            warnings.append(f"Could not refresh {name}’s models. Its earlier list is kept.")
             continue
         catalog.available = [c for c in catalog.available if c.provider != provider] + list(found.values())
         catalog.refreshed[provider] = now()
     if catalog.refreshed != previous_refresh:
         with repo.transaction() as db:
-            version = repo.save_setting(db, "global", "model_catalog", catalog.model_dump(), expected_version)
+            version = _store(repo, db, catalog.model_dump(), expected_version)
     return catalog.view(version, warnings)
+
+
+def refresh_provider(workspace, provider):
+    """List one provider's models once it is connected, over whatever was saved meanwhile."""
+    for last in (False, False, True):
+        with workspace.repo.connection() as db:
+            _, version = load(workspace.repo, db)
+        try:
+            return refresh(workspace, version, only=provider)["warnings"]
+        except KanavaError as exc:
+            if last or exc.code != "REVISION_CONFLICT":
+                return [
+                    f"Could not refresh {providers.PROVIDERS[provider]}’s models. Refresh them in Models."
+                ]
