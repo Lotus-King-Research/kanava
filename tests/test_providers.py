@@ -49,7 +49,7 @@ import json, os, sys, time
 from pathlib import Path
 home, args = Path(os.environ['CLAUDE_CONFIG_DIR']), sys.argv[1:]
 kept = home / '.credentials.json'
-assert 'ANTHROPIC_API_KEY' not in os.environ
+assert 'ANTHROPIC_API_KEY' not in os.environ and 'CLAUDECODE' not in os.environ
 if args == ['--version']:
     print('2.1.352 (Claude Code)')
 elif args == ['auth', 'status', '--json']:
@@ -127,6 +127,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setenv('CODEX_HOME', str(shared))
     monkeypatch.setenv('OPENAI_API_KEY', 'unused-test-value')
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'unused-test-value')
+    monkeypatch.setenv('CLAUDECODE', '1')
     app = create_hosted_app(root, ORIGIN, enable_workers=False)
     accounts = app.state.accounts
     first, second = accounts.create('first', PASSWORD), accounts.create('second', PASSWORD)

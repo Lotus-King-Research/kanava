@@ -81,8 +81,10 @@ def environment(repo, provider: str, directory: Path | None = None) -> dict:
         if directory:
             env["CODEX_HOME"] = str(directory)
     elif provider == "claude":
+        # Never another billing or provider, nor the settings of a Claude Code session Kanava was started
+        # from: those stop its model list renewing.
         for key in list(env):
-            if key.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_")) or key == "CLAUDE_CODE_OAUTH_TOKEN":
+            if key.startswith(("ANTHROPIC_", "CLAUDE")) and key != "CLAUDE_CONFIG_DIR":
                 env.pop(key)
         if directory or server:
             env["CLAUDE_CONFIG_DIR"] = str(directory or Path(server) / "claude")
