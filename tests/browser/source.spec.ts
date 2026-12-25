@@ -120,6 +120,59 @@ test('inline source drafts autosave, reload, split/join and checkpoint exact lin
   expect(errors).toEqual([]);
 });
 
+test('Split at caret takes a selection: the text after it becomes the new passage', async ({page}) => {
+  const p = await fixture(page),
+    target = await edit(page),
+    row = page.locator('[data-segment="1"]'),
+    split = row.getByRole('button', {name: 'Split at caret', exact: true}),
+    parts = row.locator('.source-split-preview > div');
+  // The passage as imported, 'བོད་ ཡིག།': a split is a finished edit on its own, with no word corrected.
+  const first = 'བོད་',
+    second = 'ཡིག།',
+    text = first + ' ' + second,
+    space = first.length;
+  const select = (start: number, end: number) =>
+    target.evaluate(
+      (node, [start, end]) => {
+        node.focus();
+        const range = document.createRange();
+        range.setStart(node.firstChild!, start);
+        range.setEnd(node.firstChild!, end);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+      },
+      [start, end]
+    );
+  await expect(target).toHaveText(text);
+  // Everything selected leaves no text on either side: it says so and splits nothing.
+  await select(0, text.length);
+  await split.click();
+  await expect(page.getByText('A split needs text on both sides of it.', {exact: true})).toBeVisible();
+  await expect(parts).toHaveCount(0);
+  // A selection that runs to the end has nothing after it, so it becomes the new passage itself.
+  await select(space + 1, text.length);
+  await split.click();
+  expect(await parts.allTextContents()).toEqual([first + ' ', second]);
+  await row.getByRole('button', {name: 'Clear splits', exact: true}).click();
+  await expect(parts).toHaveCount(0);
+  // The space between two phrases selected: the second phrase is the new passage, and the space stays.
+  await select(space, space + 1);
+  await split.click();
+  expect(await parts.allTextContents()).toEqual([first + ' ', second]);
+  await page.getByLabel('Editorial reason', {exact: true}).fill('Divide two phrases.');
+  await saved(page);
+  await checkpoint(page);
+  const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json(),
+    source = detail.source_editions.find((s: any) => !s.is_original);
+  const child = await (await page.request.get(`/api/sources/${source.active_text_version_id}`)).json();
+  expect(child.version.source_text).toBe(text + '\n\nཆོས་ཀྱི་དབྱིངས།');
+  const lineage = await (
+    await page.request.get(`/api/sources/${source.active_text_version_id}/lineage`)
+  ).json();
+  expect(lineage.entries[0]).toMatchObject({parent_segment_ids: [1], child_segment_ids: [1, 2]});
+  await expect(page.locator('.pair-row[data-segment="2"] .source-text')).toHaveText(second);
+});
+
 test('source undo spans passages and native Tibetan composition never saves an intermediate reading', async ({
   page
 }) => {
