@@ -119,6 +119,21 @@ async function adopt(from: string, to: string): Promise<Journal | null> {
     tx.onerror = () => reject(tx.error);
   });
 }
+/** Where a passage splits: at the caret, or after what is selected. A selection with no text after it, up to the end or
+ * the next split, becomes the new passage itself. Null where either side would hold no text. */
+function splitPoint(text: string, splits: number[], {start, end}: TextSelection) {
+  const chars = Array.from(text),
+    cuts = [0, ...splits, chars.length];
+  const holdsText = (from: number, to: number) => !!chars.slice(from, to).join('').trim();
+  return (
+    [end, start].find(
+      at =>
+        !cuts.includes(at) &&
+        holdsText(Math.max(0, ...cuts.filter(cut => cut < at)), at) &&
+        holdsText(at, Math.min(chars.length, ...cuts.filter(cut => cut > at)))
+    ) ?? null
+  );
+}
 const same = (a: Content, b: Content) => JSON.stringify(a) === JSON.stringify(b);
 
 export class SourceEditor {
@@ -392,17 +407,21 @@ export class SourceEditor {
       'Split at caret',
       () => {
         const selection = capture(item.node);
-        if (!selection || selection.start !== selection.end)
-          throw new Error('Place the caret at the intended source boundary.');
+        if (!selection)
+          throw new Error('Place the caret in this passage where the new passage should begin.');
         const text = readText(item.node),
-          length = Array.from(text).length;
-        if (selection.start <= 0 || selection.start >= length)
-          throw new Error('Choose an interior source position.');
+          at = splitPoint(text, splits, selection);
+        if (at === null)
+          throw new Error(
+            splits.includes(selection.end)
+              ? 'This passage already splits there.'
+              : 'A split needs text on both sides of it.'
+          );
         const before = this.snapshot();
         this.setPassage(
           id,
           text,
-          [...new Set([...splits, selection.start])].sort((a, b) => a - b)
+          [...new Set([...splits, at])].sort((a, b) => a - b)
         );
         this.record(before, id, selection, 'boundary');
         this.boundaries(id);
@@ -414,7 +433,9 @@ export class SourceEditor {
     const fixed = !!this.viewport?.fixedBoundaries(id),
       next = this.viewport?.neighbour(id, 1);
     split.disabled = fixed;
-    if (fixed) split.title = 'Original source objects keep their boundaries.';
+    split.title = fixed
+      ? 'Original source objects keep their boundaries.'
+      : 'The text after the caret, or after the selection, becomes a new passage.';
     const join = button(
       joined ? 'Keep separate' : 'Join next passage',
       () => {
