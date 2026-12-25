@@ -67,7 +67,7 @@ test('QC two windows keep separate Tibetan source recovery for one source draft'
   const p = await project(page, 'source');
   const settings = await openProjectSettings(page, 'Sources');
   await settings.getByRole('button', {name: 'Edit source', exact: true}).click();
-  const first = page.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+  const first = page.getByRole('textbox', {name: 'Tibetan passage 1', exact: true});
   await expect(first).toBeVisible();
   await expect
     .poll(
@@ -79,7 +79,7 @@ test('QC two windows keep separate Tibetan source recovery for one source draft'
   // The second window opens the project the first one has open, with its source draft.
   const other = await context.newPage();
   await other.goto('/');
-  const second = other.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+  const second = other.getByRole('textbox', {name: 'Tibetan passage 1', exact: true});
   await expect(second).toBeVisible();
   for (const window of [page, other])
     await window.route('**/api/source-drafts/*', route =>

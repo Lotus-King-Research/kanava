@@ -932,7 +932,12 @@ export class Workbench {
       (name: InspectorTab) =>
       ({keyboard}: {keyboard: boolean}) =>
         this.openTab(name, this.active!, eid(), '', keyboard);
-    const changeable = () => editor() && !!this.active && this.canChangePassages();
+    const changeable = () => editor() && this.canChangePassages();
+    // Listed with no passage chosen too, as the menu does, and then says what to do first.
+    const onPassage = (run: (id: number) => unknown) => async () => {
+      if (this.active) await run(this.active);
+      else notify('Click in the passage first.');
+    };
     const undoable = (redo: boolean) => editor() && nextUndo(eid(), redo) !== null;
     // The Golden Edition's own Go commands, run by the place itself (golden_edition.ts) while it shows a text.
     const goldenPlace = () => (this.fullscreen?.name === 'golden' ? this.fullscreen : null),
@@ -1311,7 +1316,7 @@ export class Workbench {
         keys: 'S',
         aliases: ['Split here', 'Split at caret', 'Divide passage', 'Break passage'],
         when: changeable,
-        run: () => this.startSplit(this.active!)
+        run: onPassage(id => this.startSplit(id))
       },
       {
         id: 'passage.merge-next',
@@ -1320,7 +1325,7 @@ export class Workbench {
         keys: 'M',
         aliases: ['Merge passages', 'Merge rows', 'Join passages', 'Join next passage'],
         when: changeable,
-        run: () => this.mergePassages([this.active!, this.active! + 1])
+        run: onPassage(id => this.mergePassages([id, id + 1]))
       },
       {
         id: 'passage.merge-previous',
