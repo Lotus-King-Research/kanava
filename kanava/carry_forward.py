@@ -22,11 +22,21 @@ a differing working draft (for example a completed work's imported English) is c
 carried record keeps explicit memory provenance: the origin record and revision and the new binding. Human
 Ready is never carried. Changed or unproven passages follow the normal workflow, and the earlier English is
 offered as an explicit suggestion. Review currentness is evaluated under the new binding by the pipeline.
-"""
+
+Splitting or merging passages in Translate (passage_changes.py) also makes a checkpoint, but it corrects no
+Tibetan: only the passages it names change. Every other passage continues as it was, with the same revision
+and draft numbers, whatever happened next door, and passage_moves.py brings the rest of its work, Ready
+included. The English of the passages it names is kept as a working draft: joined where they were merged, and
+where one was split divided at the break nearest the Tibetan's own division. Undoing either is one more
+checkpoint: the passages it brings back continue from the edition that still has them as they were, and
+wording someone gave the passages it replaces is their working draft."""
 
 from __future__ import annotations
 
+import json
+import re
 from collections import Counter, OrderedDict
+from contextlib import suppress
 from threading import RLock
 
 from .contracts import (
@@ -43,7 +53,7 @@ from .contracts import (
 from .errors import KanavaError, fail
 from .golden_collation import passage_variants
 from .integrity import digest, target_tokens
-from .storage import editor_actor, identity, now
+from .storage import KANAVA_AUTOMATION, SYSTEM_ACTOR, editor_actor, identity, now
 
 SETTING = 'carry_forward'
 # Segment fields the translation prompt reads besides the Tibetan itself.
@@ -59,12 +69,54 @@ CHECKS = [
     'edition_name',
     'source_evidence',
 ]
+# Whose saved wording nobody has read yet: Kanava's own work.
+AUTOMATIC = {SYSTEM_ACTOR, KANAVA_AUTOMATION}
+# What a split or merge of other passages is checked for: it leaves a passage's own inputs as they were.
+UNTOUCHED = [check for check in CHECKS if check not in {'adjoining_passages', 'source_evidence'}]
+# Where wording can divide, the strongest place first, and how far from the Tibetan's own proportion each is
+# worth going, as a share of the wording: a new line, a sentence, a clause, a phrase, a word.
+BREAKS = [
+    (re.compile(pattern), reach)
+    for pattern, reach in (
+        (r'\s*\n\s*', 0.35),
+        (r'[.!?…]["”’»)\]]*\s+|[。！？][」』”’)]*', 0.25),
+        (r'[;:]["”’»)\]]*\s+|\s*[—–]\s*|[；：]', 0.15),
+        (r',["”’»)\]]*\s+|[，、]', 0.1),
+        (r'\s+', 0),
+    )
+]
+
+
+def divided(text, sizes):
+    """The ranges of `text` that go with each part of its Tibetan, whose sizes are given: in proportion, each
+    division at the best break near its place. Nothing is left out; wording with no break left to use stays
+    whole in the earlier part."""
+    places = {}
+    for pattern, reach in BREAKS:
+        for match in pattern.finditer(text):
+            if 0 < match.end() < len(text):
+                places.setdefault(match.end(), reach)
+    cuts, done = [0], 0
+    for size in sizes[:-1]:
+        done += size
+        ideal = len(text) * done / sum(sizes)
+        later = [place for place in places if place > cuts[-1]]
+        cuts.append(
+            max(later, key=lambda place: (places[place] - abs(place - ideal) / len(text), -place))
+            if later
+            else len(text)
+        )
+    return list(zip(cuts, [*cuts[1:], len(text)], strict=True))
+
+
+def letters(text):
+    return sum(not character.isspace() for character in text)
 
 
 class CarryForward:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
-        self._reports, self._lock = OrderedDict(), RLock()
+        self._reports, self._runs, self._lock = OrderedDict(), OrderedDict(), RLock()
 
     # Retained reports ---------------------------------------------------------------------------------------
 
@@ -187,7 +239,22 @@ class CarryForward:
         except KanavaError:
             return False
 
-    def _plan(self, db, parent, child, lineage, *, preserve_wording=False):
+    def _written(self, db, edition_id, segment_id, left_id, events):
+        """Whether someone worked on a passage's wording since a split or a merge left it there, in the
+        edition `left_id`."""
+        head, (_, draft) = self.w.head(db, edition_id, segment_id), self._draft(db, edition_id, segment_id)
+        entry = self.entries(db, left_id).get(segment_id) or {}
+        left = self.r.load(db, entry['draft_record_id'])['text'] if entry.get('draft_record_id') else ''
+        if not (head or draft) or (draft['text'] if draft else head['target_text']) == left:
+            return False
+        event = events.get(
+            ('draft', edition_id, segment_id, draft['sequence'])
+            if draft
+            else ('pair', head['pair_revision_id'])
+        )
+        return bool(event) and json.loads(event['content'])['actor'] not in AUTOMATIC
+
+    def _plan(self, db, parent, child, lineage, *, change=None, restored=None, events=None):
         before, _ = self.w.manifest(db, parent.text_version_id)
         after, _ = self.w.manifest(db, child.text_version_id)
         parents, children = before.segments, after.segments
@@ -200,9 +267,10 @@ class CarryForward:
                 unchanged[entry['child_segment_ids'][0]] = entry['parent_segment_ids'][0]
         same_language = child.target_language == parent.target_language
         same_name = child.name == parent.name
-        destination = self.s.memory.compile_policy(self.s.policies.effective(db, child))
-        parent_policy = self.s.memory.compile_policy(self.s.policies.effective(db, parent))
-        old_evidence, new_evidence = self._evidence(db, old), self._evidence(db, new)
+        if not change:
+            destination = self.s.memory.compile_policy(self.s.policies.effective(db, child))
+            parent_policy = self.s.memory.compile_policy(self.s.policies.effective(db, parent))
+            old_evidence, new_evidence = self._evidence(db, old), self._evidence(db, new)
         matchers, plans = {}, []
         for segment in children:
             cid = segment.segment_id
@@ -220,6 +288,10 @@ class CarryForward:
                 'draft_current': False,
                 'wording': [],
             }
+            if restored and cid in restored['passages']:
+                self._bring_back(db, plan, parent.translation_edition_id, restored, events)
+                plans.append(plan)
+                continue
             for pid in plan['parent_segment_ids']:
                 head = self.w.head(db, parent.translation_edition_id, pid)
                 draft_id, draft = self._draft(db, parent.translation_edition_id, pid)
@@ -228,10 +300,11 @@ class CarryForward:
                     plan['candidates'].append(head['pair_revision_id'])
                 if dirty:
                     plan['candidates'].append(draft_id)
-                if preserve_wording and (head or draft):
+                if change and (head or draft):
                     plan['wording'].append((pid, head, draft_id, draft, dirty))
                 if len(plan['parent_segment_ids']) == 1:
-                    plan['head'], plan['draft'] = head, (draft_id, draft) if dirty else None
+                    plan['head'] = head
+                    plan['draft'] = (draft_id, draft) if dirty or change and draft else None
             reason = None
             if entry is None:
                 reason = 'no_lineage'
@@ -251,6 +324,8 @@ class CarryForward:
                     reason = 'language_changed'
                 elif not same_name:
                     reason = 'name_changed'
+                elif change:
+                    plan['carry_head'], plan['carry_draft'] = bool(plan['head']), bool(plan['draft'])
                 elif not self._adjoining(old, new, parents, children, unchanged, pid, cid):
                     reason = 'context_changed'
                 elif self._variants(old_evidence, old, previous) != self._variants(
@@ -292,9 +367,34 @@ class CarryForward:
             plans.append(plan)
         return plans
 
+    def _bring_back(self, db, plan, parent_id, restored, events):
+        """A passage an undo brings back continues from the edition that has it as it was."""
+        number = restored['passages'][plan['segment_id']]
+        head = self.w.head(db, restored['edition_id'], number)
+        draft_id, draft = self._draft(db, restored['edition_id'], number)
+        plan.update(
+            relation='restored',
+            restored_from=[restored['edition_id'], number],
+            head=head,
+            draft=(draft_id, draft) if draft else None,
+            carry_head=bool(head),
+            carry_draft=bool(draft),
+            reason=None if head or draft else 'no_translation',
+        )
+        if any(
+            self._written(db, parent_id, pid, restored['left_id'], events)
+            for pid in plan['parent_segment_ids']
+        ):
+            for pid in plan['parent_segment_ids']:
+                head, (draft_id, draft) = self.w.head(db, parent_id, pid), self._draft(db, parent_id, pid)
+                if head or draft:
+                    plan['wording'].append((pid, head, draft_id, draft, True))
+
     # Carrying -----------------------------------------------------------------------------------------------
 
-    def _source_tokens(self, db, ctx, segment, origin_id, origin_version, origin_segment):
+    def source_tokens(self, db, ctx, segment, origin_id, origin_version, origin_segment):
+        """The passage's word groups as another version of the source has them: its own, when they are the
+        same there already. The first it gets are the ones in use."""
         key = (segment.segment_id, origin_id)
         if key in ctx['tokens']:
             return ctx['tokens'][key]
@@ -362,7 +462,7 @@ class CarryForward:
             'binding': binding,
             'lineage_ref': ctx['lineage_ref'],
             'relation': 'unchanged',
-            'checks': CHECKS,
+            'checks': UNTOUCHED if ctx['change'] else CHECKS,
             'operation_id': ctx['operation_id'],
             'actor': ctx['actor'],
             'created_at': now(),
@@ -385,10 +485,35 @@ class CarryForward:
         self.s.editor.validate_marks(origin.target_text, marks)
         return origin, tokens, marks
 
+    def _first(self, db, pair):
+        """The revision a passage's reviews are kept with: this one, or the one it goes on from through any
+        number of splits and merges of other passages, until one was reviewed anew."""
+        while pair.origin == 'memory_reuse':
+            made = self.r.document(db, pair.change_record_ref)
+            provenance = self.r.document(db, made['lineage_ref'])
+            if (
+                not provenance.get('change')
+                or db.execute(
+                    """SELECT 1 FROM events ev JOIN artifacts ea ON ea.hash=ev.artifact_ref
+                    JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
+                    JOIN artifacts ar ON ar.hash=rr.artifact_ref
+                    WHERE ev.entity_id=? AND ev.kind='review.created'
+                    AND json_extract(ar.content,'$.reused_from_review_id') IS NULL
+                    AND json_extract(ar.content,'$.continues_review_id') IS NULL LIMIT 1""",
+                    (pair.pair_revision_id,),
+                ).fetchone()
+            ):
+                break
+            pair = self.r.load(db, provenance['memory_record_id'], PairRevision, 'pair_revision')
+        return pair
+
     def _carry_revision(self, db, ctx, segment, checked):
         origin, tokens, marks = checked
-        child = ctx['child']
-        snapshot = self._source_tokens(
+        # An untouched passage goes on from the revision it had, made when and by whom it was made.
+        child, continues = ctx['child'], ctx['events'].get(('pair', origin.pair_revision_id))
+        first = not ctx['change']
+        kept = origin if first else self._first(db, origin)
+        snapshot = self.source_tokens(
             db, ctx, segment, origin.source_token_snapshot_id, origin.text_version_id, origin.segment_id
         )
         ready = db.execute(
@@ -397,20 +522,20 @@ class CarryForward:
         ).fetchone()
         provenance = self._provenance(
             ctx,
-            origin.pair_revision_id,
-            self.r.reference(db, origin.pair_revision_id),
+            kept.pair_revision_id,
+            self.r.reference(db, kept.pair_revision_id),
             {
                 'kind': 'pair_revision',
-                'translation_edition_id': origin.translation_edition_id,
-                'text_version_id': origin.text_version_id,
-                'segment_id': origin.segment_id,
-                'revision': origin.revision,
-                'pair_revision_id': origin.pair_revision_id,
-                'origin': origin.origin,
-                'policy_snapshot_ref': origin.policy_snapshot_ref,
-                'source_token_snapshot_id': origin.source_token_snapshot_id,
-                'target_token_snapshot_id': origin.target_token_snapshot_id,
-                # Recorded as history only: human Ready is never carried as approval of the new binding.
+                'translation_edition_id': kept.translation_edition_id,
+                'text_version_id': kept.text_version_id,
+                'segment_id': kept.segment_id,
+                'revision': kept.revision,
+                'pair_revision_id': kept.pair_revision_id,
+                'origin': kept.origin,
+                'policy_snapshot_ref': kept.policy_snapshot_ref,
+                'source_token_snapshot_id': kept.source_token_snapshot_id,
+                'target_token_snapshot_id': kept.target_token_snapshot_id,
+                # Recorded as history only: this is never approval of the new binding.
                 'human_ready_revision': ready[0] if ready and ready[0] == origin.revision else None,
             },
             {
@@ -424,6 +549,8 @@ class CarryForward:
                 'effective_policy_ref': ctx['policy_ref'],
             },
         )
+        if not first:
+            provenance.update(change=ctx['change'], continues=origin.pair_revision_id)
         provenance['policy_current'] = ctx['head_current']
         provenance['carried'] = {
             'marks': len(marks),
@@ -449,12 +576,13 @@ class CarryForward:
         change = ChangeRecord(
             change_id=identity('change_'),
             idempotency_key=ctx['operation_id'],
-            actor=ctx['actor'],
+            # Whoever made the wording, not whoever split or merged the passages around it.
+            actor=ctx['actor'] if first else self._made_by(db, origin),
             kind='memory_reuse',
             before_ref=None,
             after_ref=provenance_ref,
             lineage_ref=provenance_ref,
-            expected_parent_revision=0,
+            expected_parent_revision=0 if first else origin.parent_revision,
             expected_draft_sequence=0,
             created_at=now(),
         )
@@ -487,8 +615,8 @@ class CarryForward:
             segment_id=segment.segment_id,
             manifest_hash=ctx['manifest_ref'],
             source_sha256=segment.source_sha256,
-            revision=1,
-            parent_revision=0,
+            revision=1 if first else origin.revision,
+            parent_revision=0 if first else origin.parent_revision,
             origin='memory_reuse',
             change_record_ref=change_ref,
             request_id=None,
@@ -501,9 +629,9 @@ class CarryForward:
             translation_options=origin.translation_options,
             policy_snapshot_ref=origin.policy_snapshot_ref,
             validation_record_id=validation.validation_record_id,
-            created_at=now(),
+            created_at=now() if first else origin.created_at,
         )
-        self.s.translations.append_pair(db, pair)
+        self.s.translations.append_pair(db, pair, continues=continues)
         if marks:
             self.r.record(
                 db,
@@ -516,6 +644,20 @@ class CarryForward:
                 },
             )
         return pair
+
+    def _saved_before(self, db, plan):
+        """Whether a passage's draft is older than its accepted revision."""
+        first = db.execute(
+            'SELECT id FROM records WHERE id IN (?,?) ORDER BY rowid LIMIT 1',
+            (plan['draft'][0], plan['head']['pair_revision_id']),
+        ).fetchone()
+        return first[0] == plan['draft'][0]
+
+    def _made_by(self, db, revision):
+        made = self.r.document(db, revision.change_record_ref)
+        if revision.origin == 'accepted_suggestion' and made.get('lineage_ref'):
+            made = self.r.document(db, made['lineage_ref'])
+        return made.get('actor') or editor_actor()
 
     def _check_draft(self, db, ctx, draft):
         """A working draft keeps its words and marks, and its Tibetan word grouping when that still loads."""
@@ -536,12 +678,12 @@ class CarryForward:
         return marks, source
 
     def _carry_draft(self, db, ctx, segment, draft_id, draft, checked, base):
-        child = ctx['child']
+        child, first = ctx['child'], not ctx['change']
         text = draft['text']
         marks, source = checked
         snapshot_id = None
         if source is not None:
-            snapshot_id = self._source_tokens(
+            snapshot_id = self.source_tokens(
                 db, ctx, segment, source.token_snapshot_id, draft['text_version_id'], draft['segment_id']
             ).token_snapshot_id
         provenance = self._provenance(
@@ -573,13 +715,20 @@ class CarryForward:
         )
         provenance['policy_current'] = ctx['draft_current']
         provenance['carried'] = {'marks': len(marks)}
+        if not first:
+            # Someone's draft goes on being theirs. A suggestion they took belongs to the earlier passage.
+            made = self.r.document(db, draft['provenance_ref']) if draft['provenance_ref'] else {}
+            provenance.update(
+                change=ctx['change'], continues=draft_id, actor=made.get('actor') or ctx['actor']
+            )
+        kept = not first and draft['origin'] in {'human', 'agent', 'ai_annotation'}
         record = Draft(
             project_id=child.project_id,
             translation_edition_id=child.translation_edition_id,
             text_version_id=child.text_version_id,
             segment_id=segment.segment_id,
-            client_id='memory-carry-forward',
-            sequence=1,
+            client_id='memory-carry-forward' if first else draft['client_id'],
+            sequence=1 if first else draft['sequence'],
             base_revision=base,
             text=text,
             text_sha256=digest(text),
@@ -588,32 +737,38 @@ class CarryForward:
             alignment_valid=True,
             diagnostics=[],
             marks=marks,
-            origin='memory_reuse',
+            origin=draft['origin'] if kept else 'memory_reuse',
             provenance_ref=self.r.artifact(db, provenance),
-            updated_at=now(),
+            updated_at=now() if first else draft['updated_at'],
             policy_snapshot_ref=draft['policy_snapshot_ref'],
         )
         # Native persistence without draft callbacks: a carried draft queues no review work.
         record_id = self.s.editor.write_draft_in(db, record)
-        self.w.audit(
-            db,
-            child.translation_edition_id,
-            'draft.saved',
-            {
-                'segment_id': segment.segment_id,
-                'sequence': 1,
-                'client_id': record.client_id,
-                'action': 'carry_forward',
-            },
-        )
+        saved = {
+            'segment_id': segment.segment_id,
+            'sequence': record.sequence,
+            'client_id': record.client_id,
+            'action': 'carry_forward',
+        }
+        if continues := ctx['events'].get(
+            ('draft', draft['translation_edition_id'], draft['segment_id'], draft['sequence'])
+        ):
+            self.r.continue_event(db, child.translation_edition_id, continues, saved)
+        else:
+            self.w.audit(db, child.translation_edition_id, 'draft.saved', saved)
         return record_id
 
     def _retain_wording(self, db, ctx, parent_id, segment, entry, wording):
         """Keep the working target text where a boundary change needs a fresh review or mapping."""
-        text, marks, origins = '', [], []
+        child, sid = ctx['child'], segment.segment_id
+        # What someone wrote since goes over a passage an undo brought back, as its next draft.
+        restored = entry['relation'] == 'restored'
+        text, marks, origins, placed = '', [], [], []
         for parent_segment, head, draft_id, draft, dirty in wording:
-            if entry['pair_revision_id'] and (
-                not draft or (draft['text'] == head['target_text'] and not dirty)
+            if (
+                entry['pair_revision_id']
+                and not restored
+                and (not draft or (draft['text'] == head['target_text'] and not dirty))
             ):
                 continue  # The accepted version is already present, and there is no differing working text.
             if draft is not None:
@@ -624,14 +779,41 @@ class CarryForward:
                     self.s.editor.retained_marks(db, head),
                     head['pair_revision_id'],
                 )
+            start, end = 0, len(value)
+            if parts := ctx['parts'].get(parent_segment):
+                # This passage is one part of the one that was split: its share of the wording, trimmed.
+                start, end = divided(value, [size for _, size in parts])[
+                    next(place for place, (part, _) in enumerate(parts) if part == sid)
+                ]
+                share = value[start:end]
+                start, end = end - len(share.lstrip()), start + len(share.rstrip())
+                if start >= end:
+                    continue
+                value = value[start:end]
             if text and value and not (text[-1].isspace() or value[0].isspace()):
                 text += ' '
             offset = len(text)
             marks.extend(
-                Mark.model_validate(span | {'start': span['start'] + offset, 'end': span['end'] + offset})
+                Mark.model_validate(
+                    span
+                    | {
+                        'start': max(span['start'], start) - start + offset,
+                        'end': min(span['end'], end) - start + offset,
+                    }
+                )
                 for span in spans
+                if span['start'] < end and span['end'] > start
             )
             text += value
+            placed.append(
+                {
+                    'parent_segment_id': parent_segment,
+                    'start': start,
+                    'end': end,
+                    'segment_id': sid,
+                    'offset': offset,
+                }
+            )
             origins.append(
                 {
                     'kind': 'draft' if draft is not None else 'pair_revision',
@@ -643,9 +825,8 @@ class CarryForward:
                     'record_ref': self.r.reference(db, record_id),
                 }
             )
-        if not origins or (not text.strip() and not entry['pair_revision_id']):
+        if not origins or (not text.strip() and (restored or not entry['pair_revision_id'])):
             return
-        child, sid = ctx['child'], segment.segment_id
         provenance = self._provenance(
             ctx,
             origins[0]['record_id'],
@@ -666,15 +847,16 @@ class CarryForward:
             checks=[],
             policy_current=False,
         )
+        draft = self.w.draft(db, child.translation_edition_id, sid)
         self.s.editor.save_in(
             db,
             child.translation_edition_id,
             sid,
             DraftSave(
                 operation_id=ctx['operation_id'],
-                client_id='passage-merge',
-                expected_sequence=0,
-                expected_parent_revision=int(bool(entry['pair_revision_id'])),
+                client_id='passage-' + ctx['change'],
+                expected_sequence=draft['sequence'] if draft else 0,
+                expected_parent_revision=self._revision(db, child.translation_edition_id, sid),
                 text=text,
                 marks=marks,
                 origin='memory_reuse',
@@ -686,11 +868,34 @@ class CarryForward:
         if not entry['pair_revision_id']:
             entry['policy_current'] = False
         entry['carried_from'].extend(origin['record_id'] for origin in origins)
+        entry['wording'] = placed
 
-    def apply(self, db, parent_id, child_id, lineage_ref, operation_id, *, preserve_wording=False):
-        """
-        Carry eligible English into a child edition inside the caller's transaction and retain the report.
-        """
+    def _revision(self, db, edition_id, segment_id):
+        head = self.w.head(db, edition_id, segment_id)
+        return head['revision'] if head else 0
+
+    def _events(self, db, edition_id):
+        """The event of each accepted revision and saved draft of an edition: who made it, and when."""
+        found = {}
+        for row in db.execute(
+            """SELECT e.event_id,e.kind,e.artifact_ref,e.created_at,a.content FROM events e
+            JOIN artifacts a ON a.hash=e.artifact_ref
+            WHERE e.entity_id=? AND e.kind IN ('translation.accepted','draft.saved') ORDER BY e.sequence""",
+            (edition_id,),
+        ):
+            data = json.loads(row['content'])
+            found[
+                ('pair', data['pair_revision_id'])
+                if row['kind'] == 'translation.accepted'
+                else ('draft', edition_id, data['segment_id'], data['sequence'])
+            ] = row
+        return found
+
+    def apply(self, db, parent_id, child_id, lineage_ref, operation_id, *, change=None, restored=None):
+        """Carry eligible English into a child edition inside the caller's transaction and retain the report.
+        `change` is 'split' or 'merge' where that is all the checkpoint did, or 'undo' where it took one back.
+        `restored` then names the edition that has the passages it brings back (`edition_id`), their numbers
+        now and there (`passages`), and the edition the change it takes back made (`left_id`)."""
         parent, child = self.w.edition(db, parent_id), self.w.edition(db, child_id)
         lineage = self.r.document(db, lineage_ref)
         if (
@@ -705,6 +910,14 @@ class CarryForward:
             )
         previous = self._report(db, child_id)
         prior = previous[1] if previous else {}
+        if previous and previous[0].get('change'):
+            # What a split or a merge did is complete. Carrying again would add nothing.
+            return {
+                'translation_edition_id': child_id,
+                'parent_edition_id': parent_id,
+                'report_ref': previous[2],
+                **previous[0]['counts'],
+            }
         after, manifest_ref = self.w.manifest(db, child.text_version_id)
         ctx = {
             'child': child,
@@ -714,9 +927,26 @@ class CarryForward:
             'policy_ref': self.s.policies.pin(db, child),
             'tokens': {},
             'actor': editor_actor(),
+            'change': change,
+            'events': {
+                key: event
+                for edition_id in (
+                    [parent_id, *([restored['edition_id']] if restored else [])] if change else ()
+                )
+                for key, event in self._events(db, edition_id).items()
+            },
+            # The parts each split passage became, with the size of their Tibetan.
+            'parts': {
+                entry['parent_segment_ids'][0]: [
+                    (part, letters(after.segments[part - 1].source_text))
+                    for part in entry['child_segment_ids']
+                ]
+                for entry in lineage['entries']
+                if change and entry['relation'] == 'split'
+            },
         }
         entries, counts = [], Counter()
-        plans = self._plan(db, parent, child, lineage, preserve_wording=preserve_wording)
+        plans = self._plan(db, parent, child, lineage, change=change, restored=restored, events=ctx['events'])
         for plan, segment in zip(plans, after.segments, strict=True):
             sid = segment.segment_id
             entry = {
@@ -731,6 +961,14 @@ class CarryForward:
                 'draft_record_id': None,
                 'policy_current': None,
             }
+            if 'restored_from' in plan:
+                entry['restored_from'] = plan['restored_from']
+            if change and plan['relation'] in {'unchanged', 'restored'}:
+                # Where its English was last decided about, however many times it is numbered again.
+                earlier = plan.get('restored_from') or [parent_id, plan['parent_segment_ids'][0]]
+                decided = self.entries(db, earlier[0]).get(earlier[1])
+                if decided:
+                    entry['settled'] = decided.get('settled') or earlier
             if prior.get(sid, {}).get('outcome') == 'carried':
                 entry = prior[sid]  # A retry or resumed run never carries the same passage twice.
             elif self.w.head(db, child_id, sid) or self._draft(db, child_id, sid)[0]:
@@ -740,37 +978,56 @@ class CarryForward:
             elif plan['reason'] is None:
                 # Every check precedes the first write, so a passage is carried completely or not at all.
                 head_check = draft_check = None
+                # An undo brings back exactly what was there, or changes nothing.
+                unproven = () if plan['relation'] == 'restored' else KanavaError
                 if plan['carry_head']:
-                    try:
+                    with suppress(unproven):
                         head_check = self._check_revision(db, ctx, plan['head'])
-                    except KanavaError:
-                        pass
                 if plan['carry_draft']:
-                    try:
+                    with suppress(unproven):
                         draft_check = self._check_draft(db, ctx, plan['draft'][1])
-                    except KanavaError:
-                        pass
                 ctx['head_current'], ctx['draft_current'] = plan['head_current'], plan['draft_current']
+                kinds = ['head'] * bool(head_check) + ['draft'] * bool(draft_check)
+                if change and len(kinds) == 2 and self._saved_before(db, plan):
+                    kinds.reverse()  # History lists what goes on in the order it was made.
+                for kind in kinds:
+                    if kind == 'head':
+                        entry['pair_revision_id'] = self._carry_revision(
+                            db, ctx, segment, head_check
+                        ).pair_revision_id
+                    else:
+                        draft_id, draft = plan['draft']
+                        base = 0 if not head_check else plan['head']['revision'] if change else 1
+                        entry['draft_record_id'] = self._carry_draft(
+                            db,
+                            ctx,
+                            segment,
+                            draft_id,
+                            draft,
+                            draft_check,
+                            min(draft['base_revision'], base) if change else base,
+                        )
                 if head_check:
-                    entry['pair_revision_id'] = self._carry_revision(
-                        db, ctx, segment, head_check
-                    ).pair_revision_id
                     entry['carried_from'].append(plan['head']['pair_revision_id'])
                 if draft_check:
-                    draft_id, draft = plan['draft']
-                    entry['draft_record_id'] = self._carry_draft(
-                        db, ctx, segment, draft_id, draft, draft_check, 1 if entry['pair_revision_id'] else 0
-                    )
-                    entry['carried_from'].append(draft_id)
+                    entry['carried_from'].append(plan['draft'][0])
                 if head_check or draft_check:
                     # The passage shows its accepted text when one was carried, otherwise the working draft.
                     entry.update(
                         outcome='carried',
-                        policy_current=plan['head_current'] if head_check else plan['draft_current'],
+                        policy_current=None
+                        if change
+                        else plan['head_current']
+                        if head_check
+                        else plan['draft_current'],
                     )
                 else:
                     entry['reason'] = 'mapping_unverified'
-            if plan['wording'] and entry['outcome'] != 'kept' and not entry['draft_record_id']:
+            if (
+                plan['wording']
+                and entry['outcome'] != 'kept'
+                and (not entry['draft_record_id'] or plan['relation'] == 'restored')
+            ):
                 self._retain_wording(db, ctx, parent_id, segment, entry, plan['wording'])
             counts[entry['outcome']] += 1
             counts['revisions'] += int(bool(entry['pair_revision_id']))
@@ -801,6 +1058,7 @@ class CarryForward:
             'lineage_ref': lineage_ref,
             'policy_snapshot_ref': ctx['policy_ref'],
             'operation_id': operation_id,
+            **({'change': change} if change else {}),
             'actor': ctx['actor'],
             'created_at': now(),
             'counts': summary,
@@ -832,6 +1090,11 @@ class CarryForward:
             'report_ref': report_ref,
             **summary,
         }
+
+    def entries(self, db, edition_id):
+        """What became of each passage of an edition at its checkpoint, by passage."""
+        found = self._report(db, edition_id)
+        return found[1] if found else {}
 
     def run(self, edition_id, request: MemoryCarryForward):
         """
@@ -910,38 +1173,88 @@ class CarryForward:
             'current': text == current_text,
         }
 
+    def before(self, db, edition_id, segment_id):
+        """Where a passage was before others were split or merged: the edition, and its number there. None
+        where this edition holds the passage from its beginning."""
+        for first, last, earlier_id, moved in self._continuing(db, edition_id):
+            if first <= segment_id <= last:
+                return earlier_id, segment_id - moved
+        return None
+
+    def _continuing(self, db, edition_id):
+        """The runs of passages that were in an earlier edition: the first and the last number of each, the
+        edition, and how far the numbers moved. A few for each split or merge, so all of them are kept."""
+        value, _ = self.r.setting(db, edition_id, SETTING, None)
+        if not value:
+            return []
+        with self._lock:
+            if (runs := self._runs.get(value['report_ref'])) is not None:
+                self._runs.move_to_end(value['report_ref'])
+                return runs
+        report, entries, ref, _ = self._report(db, edition_id)
+        runs = []
+        for number, entry in sorted(entries.items()) if report.get('change') else []:
+            if entry['relation'] == 'restored':
+                earlier_id, earlier = entry['restored_from']
+            elif entry['relation'] == 'unchanged':
+                earlier_id, earlier = report['parent_edition_id'], entry['parent_segment_ids'][0]
+            else:
+                continue
+            if runs and runs[-1][1:] == [number - 1, earlier_id, number - earlier]:
+                runs[-1][1] = number
+            else:
+                runs.append([number, number, earlier_id, number - earlier])
+        with self._lock:
+            self._runs[ref] = runs
+            while len(self._runs) > 2048:
+                self._runs.popitem(last=False)
+        return runs
+
+    def continued(self, db, edition_id):
+        """Every passage of an edition that was in an earlier one: its number, that edition, its number
+        there."""
+        return [
+            (number, earlier_id, number - moved)
+            for first, last, earlier_id, moved in self._continuing(db, edition_id)
+            for number in range(first, last + 1)
+        ]
+
+    def trail(self, db, edition_id, segment_id):
+        """A passage where it is and everywhere it was before others were split or merged, the latest first:
+        each an edition and a number."""
+        found = [(edition_id, segment_id)]
+        while earlier := self.before(db, *found[-1]):
+            found.append(earlier)
+        return found
+
+    def _settled(self, db, edition_id, segment_id):
+        """The report that decided about a passage's English, and the passage's entry: splitting or merging
+        others since then only numbered it again."""
+        found = self._report(db, edition_id)
+        if entry := found and found[1].get(segment_id):
+            if 'settled' in entry:
+                return self._settled(db, *entry['settled'])
+            if not self.before(db, edition_id, segment_id):
+                return found[0], entry, found[2]
+        return None, None, None
+
     def passage(self, db, edition, segment, head, draft):
         """Memory provenance and suggestions for one passage, as the workbench and CLI show them."""
-        found = self._report(db, edition.translation_edition_id)
-        entry = found[1].get(segment.segment_id) if found else None
+        report, entry, report_ref = self._settled(db, edition.translation_edition_id, segment.segment_id)
         if not entry:
             return None
-        report = found[0]
         parent = self.w.edition(db, report['parent_edition_id'])
-        draft_row = db.execute(
-            'SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
-            (edition.translation_edition_id, segment.segment_id),
-        ).fetchone()
         destination, matchers = self.s.memory.compile_policy(self.s.policies.effective(db, edition)), {}
         carried = {'revision': None, 'draft': None}
-        if entry.get('pair_revision_id'):
-            carried['revision'] = self._carried_record(
-                db,
-                entry['pair_revision_id'],
-                bool(head and head['pair_revision_id'] == entry['pair_revision_id']),
-                segment,
-                destination,
-                matchers,
-            )
-        if entry.get('draft_record_id'):
-            carried['draft'] = self._carried_record(
-                db,
-                entry['draft_record_id'],
-                bool(draft_row and draft_row[0] == entry['draft_record_id']),
-                segment,
-                destination,
-                matchers,
-            )
+        for kind, record_id, working, number in (
+            ('revision', entry.get('pair_revision_id'), head, 'revision'),
+            ('draft', entry.get('draft_record_id'), draft, 'sequence'),
+        ):
+            if record_id:
+                # A passage keeps its numbers when others are split or merged, so they tell whether it moved
+                # on.
+                current = bool(working and working[number] == self.r.load(db, record_id)[number])
+                carried[kind] = self._carried_record(db, record_id, current, segment, destination, matchers)
         sources = set(entry['carried_from'])
         current_text = draft['text'] if draft else head['target_text'] if head else ''
         suggestions = [
@@ -954,7 +1267,9 @@ class CarryForward:
             'reason': entry['reason'],
             'relation': entry['relation'],
             'parent_segment_ids': entry['parent_segment_ids'],
-            'report_ref': found[2],
+            'report_ref': report_ref,
+            # The passage was itself split or merged in Translate, or brought back by undoing that.
+            **({'change': report['change']} if report.get('change') else {}),
             'parent': {
                 'translation_edition_id': parent.translation_edition_id,
                 'name': parent.name,
@@ -972,8 +1287,7 @@ class CarryForward:
             retried = db.execute(
                 'SELECT 1 FROM operations WHERE idempotency_key=?', (request.operation_id,)
             ).fetchone()
-            found = None if retried else self._report(db, edition_id)
-            entry = found[1].get(segment_id) if found else None
+            _, entry, _ = (None, None, None) if retried else self._settled(db, edition_id, segment_id)
             # Offered means what the passage view offers: a candidate that was not itself carried here.
             if not retried and (
                 not entry

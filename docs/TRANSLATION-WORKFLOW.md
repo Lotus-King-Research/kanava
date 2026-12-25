@@ -181,7 +181,11 @@ When an investigation settles a translator question without changing the English
 
 ## Source corrections keep unchanged English
 
-In **Translate**, open **Application menu → Merge passages**, select two adjacent passage numbers and choose **Merge passages**. The Tibetan flows inline across the former passage boundary. Kanava keeps the exact source text and joins the saved translations into one working draft in a new edition. The edition menu keeps the earlier editions and their history. Imported source objects keep their fixed boundaries. The same operation is available through `POST /api/editions/{id}/segments/merge` and `kanava agent merge-passages EDITION_ID --input FILE`, with a `PassageMerge` body containing an operation ID and the two passage IDs.
+Split and merge passages in **Translate**, where you read them ([`passage_changes.py`](../kanava/passage_changes.py)). Select Tibetan in a passage and press **Split here**: what follows the selection becomes the next passage. Select over several passages and press **Merge passages**. With nothing selected, a passage's Split tool (S) asks where, and its Merge tool (M) takes the next passage. **Undo**, in the notice, with ⌘Z or as *Undo split or merge* in ⌘K, brings the passages back as they were and keeps work done elsewhere since.
+
+A split or a merge never changes the Tibetan. It creates a source version and one new edition per translation, which takes the earlier edition's place under the same name. Every other passage keeps its wording, history, reviews, notes, suggestions and Ready under its new number. The passages themselves keep their English as a working draft, divided or joined, and need Ready again. Nothing more can be written to the edition left behind (`EDITION_CONTINUED`); `GET /api/editions/{id}/successor` says where it, and any of its passages, went on, and open windows follow by themselves. Imported source objects keep their boundaries, and Edit source must have no unfinished changes.
+
+The same operations are `POST /api/editions/{id}/segments/split`, `…/merge` and `…/undo` (`PassageSplit`, `PassageMerge`, `PassageChangeUndo`) and `kanava agent split-passage`, `merge-passages` and `undo-passage-change`.
 
 Edit source → **Finish and translate** creates a new source version and one new translation edition per parent edition. Each new edition starts from its parent's English wherever the source lineage proves the passage's inputs unchanged ([`carry_forward.py`](../kanava/carry_forward.py)):
 

@@ -62,6 +62,8 @@ export interface ProjectDetail {
   pipeline: import('./project_pipeline').PipelineState;
   source_editions: SourceEdition[];
   editions: Edition[];
+  /** The split or merge that undoing takes back next (passage_changes.py), if there is one. */
+  passage_change?: {kind: 'split' | 'merge'; before: number[]; after: number[]};
 }
 export interface Token {
   token_id: number;
@@ -205,6 +207,8 @@ export interface PassageMemory {
   outcome: 'carried' | 'translate' | 'kept';
   reason: string;
   relation: string | null;
+  /** A split, a merge or an undo in Translate made this passage, not a correction of the Tibetan. */
+  change?: 'split' | 'merge' | 'undo';
   parent_segment_ids: number[];
   report_ref: string;
   parent: {translation_edition_id: string; name: string; text_version_id: string};

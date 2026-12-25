@@ -35,7 +35,7 @@ from .domain import Workspace
 from .errors import KanavaError, fail
 from .final_edit import guard_final_edit_proposal
 from .integrity import (
-    classify,
+    classifier,
     digest,
     json_bytes,
     strict_text,
@@ -91,6 +91,8 @@ class Editor:
         self.on_reviewed = None
         self.fix_status = None
         self.memory_status = None
+        # Where a passage was before others were split or merged (CarryForward.trail).
+        self.trail = lambda _db, edition_id, segment_id: [(edition_id, segment_id)]
         self.settle_notes = (
             None  # (db, project_id, point_id, state, note_ids=None) -> the notes about a point it settled.
         )
@@ -324,14 +326,14 @@ class Editor:
                 },
             )
             offsets = [0, *cuts, len(segment.source_text)]
-            character = self.w.character(db)
+            kind = classifier(self.w.character(db))
             tokens = [
                 Token(
                     token_id=i,
                     start=start,
                     end=end,
                     text=segment.source_text[start:end],
-                    kind=classify(segment.source_text[start:end], character),
+                    kind=kind(segment.source_text[start:end]),
                 )
                 for i, (start, end) in enumerate(zip(offsets, offsets[1:], strict=False), 1)
             ]
@@ -784,6 +786,7 @@ class Editor:
         if len(set(request.proposal_ids)) != len(request.proposal_ids):
             fail("PROPOSAL_AMBIGUOUS", "A suggestion appears more than once in this selection.")
         proposals = [self.r.load(db, pid, Proposal, "proposal") for pid in request.proposal_ids]
+        self.w.working_edition(db, proposals[0].translation_edition_id)
         states = [
             db.execute("SELECT state FROM proposal_state WHERE proposal_id=?", (pid,)).fetchone()
             for pid in request.proposal_ids
@@ -1671,10 +1674,12 @@ class Editor:
                 )
                 proposals.append({**proposal, "state": p[1]})
             if any(p["state"] == "accepted" for p in proposals):
-                takers = self._suggestion_takers(db, edition_id, segment_id, draft)
+                takers = self._suggestion_takers(db, edition_id, segment_id)
                 for p in proposals:
                     if p["state"] == "accepted":
-                        p["decided_by"] = takers.get(p["proposal_id"])
+                        p["decided_by"] = takers.get(p["proposal_id"]) or takers.get(
+                            p.get("continues_proposal_id")
+                        )
             reviews = self._reviews(db, head["pair_revision_id"]) if head else []
             formatting, formatting_revision = self.r.setting(
                 db,
@@ -1771,17 +1776,20 @@ class Editor:
             return self._actor(self.r.document(db, change["lineage_ref"]))
         return self._actor(change)
 
-    def _suggestion_takers(self, db, edition_id, segment_id, draft):
-        """
-        Who took each accepted suggestion of a passage, from the acceptances its draft and revisions retain.
-        """
-        refs = [draft.get("provenance_ref")] if draft and draft.get("origin") == "accepted_suggestion" else []
-        for (record_id,) in db.execute(
-            "SELECT id FROM revisions WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)
-        ):
-            revision = self.r.load(db, record_id, kind="pair_revision")
-            if revision.get("origin") == "accepted_suggestion" and revision.get("change_record_ref"):
-                refs.append(self.r.document(db, revision["change_record_ref"]).get("lineage_ref"))
+    def _suggestion_takers(self, db, edition_id, segment_id):
+        """Who took each accepted suggestion of a passage, from the acceptances its draft and revisions
+        retain. A suggestion carried here (continues_proposal_id) was taken where the passage was then."""
+        refs = []
+        for place in self.trail(db, edition_id, segment_id):
+            draft = self.w.draft(db, *place)
+            if draft and draft.get("origin") == "accepted_suggestion":
+                refs.append(draft.get("provenance_ref"))
+            for (record_id,) in db.execute(
+                "SELECT id FROM revisions WHERE edition_id=? AND segment_id=?", place
+            ):
+                revision = self.r.load(db, record_id, kind="pair_revision")
+                if revision.get("origin") == "accepted_suggestion" and revision.get("change_record_ref"):
+                    refs.append(self.r.document(db, revision["change_record_ref"]).get("lineage_ref"))
         takers = {}
         for ref in filter(None, refs):
             acceptance = self.r.document(db, ref)
@@ -1816,37 +1824,47 @@ class Editor:
         for revision in revisions:
             revision["ready_events"] = by_revision.get(revision["revision"], [])
 
+    def revisions(self, db, edition_id, segment_id, before=0, limit=None):
+        """A passage's accepted revisions, the latest first, back through the splits and merges of others that
+        numbered it again. The one that was current then goes on here under its own revision number."""
+        from .imported_acceptance import imported_revision
+
+        found = []
+        for place in self.trail(db, edition_id, segment_id):
+            stretch = [
+                self.r.load(db, row[0], kind="pair_revision")
+                for row in db.execute(
+                    "SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND (?=0 OR revision<?) "
+                    "ORDER BY revision DESC LIMIT ?",
+                    (*place, before, before, -1 if limit is None else limit - len(found)),
+                ).fetchall()
+            ]
+            for revision in stretch:
+                if imported := imported_revision(self.r, db, revision):
+                    revision["imported"] = imported  # Who supplied the wording, for the History timeline.
+            self.attach_ready_history(db, *place, stretch)
+            found += stretch
+            if found:
+                before = found[-1]["revision"]
+            if before == 1 or len(found) == limit:
+                break
+        return found
+
     def history(self, edition_id: str, segment_id: int):
         with self.r.connection() as db:
             self.w.edition(db, edition_id)
-            rows = db.execute(
-                "SELECT id FROM revisions WHERE edition_id=? AND segment_id=? ORDER BY revision DESC",
-                (edition_id, segment_id),
-            ).fetchall()
-            from .imported_acceptance import imported_revision
-
-            history = []
-            for row in rows:
-                revision = {
-                    **self.r.load(db, row[0], kind="pair_revision"),
-                    "reviews": self._reviews(db, row[0]),
-                }
+            history = self.revisions(db, edition_id, segment_id)
+            for revision in history:
+                revision["reviews"] = self._reviews(db, revision["pair_revision_id"])
                 revision["by"] = self._revision_by(db, revision)
-                if imported := imported_revision(self.r, db, revision):
-                    revision["imported"] = imported  # Who supplied the wording, for the History timeline.
-                history.append(revision)
-            self.attach_ready_history(db, edition_id, segment_id, history)
             return history
 
     def restore(self, edition_id: str, segment_id: int, revision: int, request: DraftSave):
         with self.r.connection() as db:
-            row = db.execute(
-                "SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?",
-                (edition_id, segment_id, revision),
-            ).fetchone()
-            if row is None:
+            found = self.revisions(db, edition_id, segment_id, before=revision + 1, limit=1)
+            if not found or found[0]["revision"] != revision:
                 fail("NOT_FOUND", "The requested historical revision does not exist.", 404)
-            head = self.r.load(db, row[0], kind="pair_revision")
+            head = found[0]
             marks = self.retained_marks(db, head)
         with self.r.transaction() as db:
             provenance = self.r.artifact(
@@ -1861,7 +1879,10 @@ class Editor:
         restored = request.model_copy(
             update={
                 "text": head["target_text"],
-                "source_token_snapshot_id": head["source_token_snapshot_id"],
+                # Words are divided for the source as it is now where others were split or merged since.
+                "source_token_snapshot_id": head["source_token_snapshot_id"]
+                if head["translation_edition_id"] == edition_id
+                else None,
                 "marks": [Mark.model_validate(m) for m in marks],
                 "origin": "human",
                 "provenance_ref": provenance,

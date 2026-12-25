@@ -204,6 +204,7 @@ def remove_search_entries(db):
             ("project_id", "record_id", "edition_id", "version_id"),
         ),
         ("memory_rank_index", None, ("record_id",)),
+        ("memory_continued", None, ("record_id",)),
         ("memory_versions", None, ("record_id", "edition_id", "version_id")),
     ):
         if table not in tables:

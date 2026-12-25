@@ -1016,6 +1016,17 @@ export class PassageConversation implements ThreadOwner {
       );
       box.append(actions);
     }
+    if (memory.change)
+      return [
+        prose(
+          memory.change === 'split'
+            ? 'The English before the passage was split:'
+            : memory.change === 'merge'
+              ? 'The English before the passages were merged:'
+              : 'The English before the split or merge was undone:'
+        ),
+        box
+      ];
     return [prose(MEMORY_REASONS[memory.reason] ?? 'The earlier English was not carried forward.'), box];
   }
   /** A suggested wording. Inside a point only Use this wording shows: the point's Keep the wording declines it. */
@@ -1099,7 +1110,7 @@ export class PassageConversation implements ThreadOwner {
       parts: string[] = [];
     if (!head) {
       const carried = state.memory?.carried.draft;
-      if (carried?.current)
+      if (carried?.current && !state.memory?.change)
         return `Working draft carried from ${carried.origin.edition_name} · waiting to be accepted`;
       return state.draft?.text
         ? 'Working draft · not accepted yet'
@@ -1110,7 +1121,9 @@ export class PassageConversation implements ThreadOwner {
     // Wording carried across a source correction says where it came from until someone changes it.
     const carried = state.memory?.carried.revision;
     parts.push(
-      carried?.current ? `Carried from ${carried.origin.edition_name}` : 'Translated',
+      carried?.current && !state.memory?.change
+        ? `Carried from ${carried.origin.edition_name}`
+        : 'Translated',
       reviewed ? `reviewed ${times(reviewed)}` : 'not reviewed yet'
     );
     if (state.ready) parts.push('marked Ready');
@@ -1118,6 +1131,7 @@ export class PassageConversation implements ThreadOwner {
     if (state.draft && state.draft.text !== head.target_text) parts.push('working draft not accepted yet');
     if (
       !state.ready &&
+      !state.memory?.change &&
       state.memory?.carried.revision?.current &&
       state.memory.carried.revision.origin.human_ready_revision
     )

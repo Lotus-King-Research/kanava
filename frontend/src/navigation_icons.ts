@@ -58,7 +58,10 @@ export const paths = {
   left: ['M12.75 4.5 7.25 10l5.5 5.5'],
   right: ['M7.25 4.5 12.75 10l-5.5 5.5'],
   pin: ['M7.5 2.75h5M8.5 2.75v4.75L5.5 11h9l-3-3.5V2.75', 'M10 11v6.25'],
-  // Passage tools: word boundaries, Ready and the passage style.
+  // Passage tools: split and merge, a line with the passages parting from it or coming together, word boundaries, Ready
+  // and the passage style.
+  split: ['M3 10h14', 'M6.75 6.5 10 3.25l3.25 3.25M6.75 13.5 10 16.75l3.25-3.25'],
+  merge: ['M3 10h14', 'M6.75 3.25 10 6.5l3.25-3.25M6.75 16.75 10 13.5l3.25 3.25'],
   boundaries: ['M3 6.5h4M3 10h4M3 13.5h4M13 6.5h4M13 10h4M13 13.5h4', 'M10 3.5v13'],
   ready: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M6.75 10.25 9 12.5l4.25-4.75'],
   style: ['M8.75 3.5h6M12.5 3.5v13M8.75 3.5v13', 'M8.75 3.5a3.25 3.25 0 0 0 0 6.5'],

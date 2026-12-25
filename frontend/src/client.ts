@@ -282,24 +282,22 @@ export function notify(message: string, error = false) {
   box.textContent = message;
   document.querySelector('#notifications')!.append(box);
   setTimeout(() => box.remove(), error ? 14000 : 5000);
+  return box;
+}
+/** A notice with something to press beside it. It returns itself, to take away when it no longer holds. */
+export function notifyAction(message: string, label: string, action: () => unknown, stay = 8000) {
+  const box = el('div', 'notice notice-undo');
+  const press = async () => {
+    box.remove();
+    await action();
+  };
+  box.append(el('span', 'notice-text', message), button(label, press, 'quiet'));
+  document.querySelector('#notifications')!.append(box);
+  setTimeout(() => box.remove(), stay);
+  return box;
 }
 /** A notice for a change that starts or stops work, with Undo beside it (coherence review W3). */
-export function notifyUndo(message: string, undo: () => unknown) {
-  const box = document.createElement('div');
-  box.className = 'notice notice-undo';
-  box.append(el('span', 'notice-text', message));
-  const action = button(
-    'Undo',
-    async () => {
-      box.remove();
-      await undo();
-    },
-    'quiet'
-  );
-  box.append(action);
-  document.querySelector('#notifications')!.append(box);
-  setTimeout(() => box.remove(), 8000);
-}
+export const notifyUndo = (message: string, undo: () => unknown) => notifyAction(message, 'Undo', undo);
 export function report(error: unknown) {
   notify(error instanceof Error ? error.message : 'The operation did not complete.', true);
 }

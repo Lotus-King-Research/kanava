@@ -80,10 +80,13 @@ import {
 } from './client';
 import {passageLabel} from './labels';
 import {motion} from './motion';
-import {type DraftSession, pendingDrafts, undoPassage} from './drafts';
+import {type DraftSession, pendingDrafts} from './drafts';
+import {nextUndo, type PassageStep} from './edit_history';
+import type {SplitMarker, SplitPicker} from './passage_split';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import type {Edition, Phonetic, Project, ProjectDetail, SegmentState} from './types';
-import {WorkbenchText, type PassageMergeSelection} from './workbench_text';
+import {WorkbenchPassages} from './workbench_passages';
+import {WorkbenchText} from './workbench_text';
 import {inspectorTabs, WorkbenchInspector, type InspectorTab, type WordsFocus} from './workbench_inspector';
 import {isSettingsSection, projectParts, type SettingsSection} from './settings_sections';
 import type {NewWay} from './places/library';
@@ -259,9 +262,10 @@ const places = {
 } satisfies Record<View, () => Promise<unknown>>;
 const modKey = mac ? '⌘' : 'Ctrl+';
 
-/** Workbench's text and its passage inspector live in modules of their own (workbench_text.ts, workbench_inspector.ts);
+/** Workbench's text, its passages' splits and merges, and its passage inspector live in modules of their own
+ * (workbench_text.ts, workbench_passages.ts, workbench_inspector.ts);
  * their methods join the class below, which holds the state they share (#442). */
-export interface Workbench extends WorkbenchText, WorkbenchInspector {}
+export interface Workbench extends WorkbenchText, WorkbenchPassages, WorkbenchInspector {}
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: the parts' methods join Workbench.prototype below.
 export class Workbench {
   notesTools: NoteTools | null = null;
@@ -369,12 +373,21 @@ export class Workbench {
   readonly bubble = new SelectionBubble(
     command => this.formatSelection(command),
     command => (command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`)),
-    () => void this.noteOnSelection().catch(report)
+    () => void this.noteOnSelection().catch(report),
+    {
+      apply: () => {
+        const step = this.bubbleStep;
+        if (step) void this.applyStep(step).catch(report);
+      },
+      preview: on => {
+        if (!this.changing) this.previewSplit(on ? this.bubbleStep : null);
+      }
+    }
   );
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>();
   private historyTimer = 0;
   restoring = false;
-  private jumping = false;
+  jumping = false;
   private bubbleFrame = 0;
   private depth = 0;
   private departure: Place | null = null;
@@ -392,7 +405,7 @@ export class Workbench {
   private readonly menuEnabled = new Map<HTMLElement, () => boolean>();
   // The bar (stage 5): where you are, the mode, and what is happening.
   status: TextStatus | null = null;
-  private statusSignature = '';
+  statusSignature = '';
   private chip: HTMLButtonElement | null = null;
   private chipRetry: HTMLButtonElement | null = null;
   private chipPanel: FloatingPanel | null = null;
@@ -622,6 +635,19 @@ export class Workbench {
         !!target?.closest(
           '[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup'
         );
+      // Undo works from anywhere in Translate, not only inside a translation: a split or merge leaves you outside one.
+      const key = event.key.toLowerCase();
+      if (
+        !restricted &&
+        this.view === 'editor' &&
+        !event.altKey &&
+        (((event.metaKey || event.ctrlKey) && key === 'z') || (event.ctrlKey && key === 'y')) &&
+        !target?.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        event.preventDefault();
+        void this.undoEdition(event.shiftKey || key === 'y').catch(report);
+        return;
+      }
       if (this.commands.handle(event, restricted)) return;
       // Esc closes a place, one level: a child returns to its parent, a first place to the mode under it. Publish is a mode, so it stays.
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
@@ -716,6 +742,7 @@ export class Workbench {
     this.scroll.addEventListener('focusout', event => {
       if (event.target instanceof HTMLElement && event.target.matches('.target-text')) this.bubble.hide();
     });
+    this.scroll.addEventListener('kanava:edition-continued', () => void this.followPassages().catch(report));
     this.hud.setAttribute('role', 'status');
     document.body.append(this.hud);
     // In focus mode the top edge of the window brings the bar back while the pointer is there.
@@ -905,7 +932,13 @@ export class Workbench {
       (name: InspectorTab) =>
       ({keyboard}: {keyboard: boolean}) =>
         this.openTab(name, this.active!, eid(), '', keyboard);
-    const undoable = (redo: boolean) => editor() && undoPassage(eid(), redo) !== null;
+    const changeable = () => editor() && this.canChangePassages();
+    // Listed with no passage chosen too, as the menu does, and then says what to do first.
+    const onPassage = (run: (id: number) => unknown) => async () => {
+      if (this.active) await run(this.active);
+      else notify('Click in the passage first.');
+    };
+    const undoable = (redo: boolean) => editor() && nextUndo(eid(), redo) !== null;
     // The Golden Edition's own Go commands, run by the place itself (golden_edition.ts) while it shows a text.
     const goldenPlace = () => (this.fullscreen?.name === 'golden' ? this.fullscreen : null),
       goldenText = () => goldenPlace()?.body.dataset.goldenText === 'true',
@@ -1277,12 +1310,46 @@ export class Workbench {
           })
         ),
       {
-        id: 'edit.merge-passages',
-        title: 'Merge passages…',
-        group: 'Edit',
-        aliases: ['Merge rows', 'Join passages'],
-        when: () => this.canMergePassages(),
-        run: () => this.startPassageMerge()
+        id: 'passage.split',
+        title: 'Split passage…',
+        group: 'Passage',
+        keys: 'S',
+        aliases: ['Split here', 'Split at caret', 'Divide passage', 'Break passage'],
+        when: changeable,
+        run: onPassage(id => this.startSplit(id))
+      },
+      {
+        id: 'passage.merge-next',
+        title: 'Merge with next passage',
+        group: 'Passage',
+        keys: 'M',
+        aliases: ['Merge passages', 'Merge rows', 'Join passages', 'Join next passage'],
+        when: changeable,
+        run: onPassage(id => this.mergePassages([id, id + 1]))
+      },
+      {
+        id: 'passage.merge-previous',
+        title: 'Merge with previous passage',
+        group: 'Passage',
+        aliases: ['Merge passages', 'Merge rows', 'Join passages', 'Join previous passage'],
+        when: () => changeable() && this.active! > 1,
+        run: () => this.mergePassages([this.active! - 1, this.active!])
+      },
+      {
+        id: 'passage.undo-change',
+        title: 'Undo split or merge',
+        group: 'Passage',
+        aliases: ['Undo split', 'Undo merge', 'Unsplit', 'Unmerge'],
+        detail: () => {
+          const change = this.project?.passage_change;
+          return change
+            ? change.kind === 'split'
+              ? `Passages ${change.after.join(' and ')} become passage ${change.before[0]} again`
+              : `Passage ${change.after[0]} becomes passages ${change.before.join(' and ')} again`
+            : '';
+        },
+        when: () => editor() && this.canChangePassages() && !!this.project?.passage_change,
+        run: () => this.undoPassageChange()
       },
       {
         id: 'edit.undo',
@@ -2023,11 +2090,28 @@ export class Workbench {
     link: ProjectLink,
     recoverSurface = false,
     opening?: ReturnType<typeof Workbench.readProject>
-  ) {
+  ): Promise<void> {
     if (this.project?.project.project_id !== link.project) {
       try {
         await this.openProject(link.project, link, recoverSurface, opening);
       } catch (error) {
+        if (error instanceof ApiError && error.code === 'EDITION_UNAVAILABLE') {
+          // A link to passages as they were before a split or a merge opens them where they are.
+          const now = await this.editionNow(
+            await api(`/projects/${link.project}`),
+            link.edition!,
+            link.passage
+          );
+          if (!now) throw new Error(error.message);
+          return this.openBookmark(
+            {
+              ...link,
+              edition: now.edition.translation_edition_id,
+              ...(now.segment ? {passage: now.segment} : {})
+            },
+            recoverSurface
+          );
+        }
         if (error instanceof ApiError && error.status === 404)
           throw new Error('This linked project is unavailable in the current library.');
         throw error;
@@ -2043,8 +2127,15 @@ export class Workbench {
             edition.project_id === link.project &&
             !edition.archived
         )
-      )
-        throw new Error('This linked edition is unavailable in the requested project.');
+      ) {
+        const now = await this.editionNow(this.project, link.edition, link.passage);
+        if (!now) throw new Error('This linked edition is unavailable in the requested project.');
+        link = {
+          ...link,
+          edition: now.edition.translation_edition_id,
+          ...(now.segment ? {passage: now.segment} : {})
+        };
+      }
       await this.flush();
       await this.closeGlossaryTable(false);
       await this.closeFullscreen(false);
@@ -2216,7 +2307,7 @@ export class Workbench {
   }
   private async restorePlace(visit: Visit | null) {
     this.depth = visit?.depth ?? 0;
-    const place = visit?.kanava;
+    let place = visit?.kanava;
     if (!place) return;
     this.restoring = true;
     clearTimeout(this.historyTimer);
@@ -2228,23 +2319,26 @@ export class Workbench {
       await this.closeFullscreen(false);
       if (this.project?.project.project_id !== place.project)
         await this.openProject(place.project, {project: place.project});
-      const edition = this.project?.editions.find(
-        item => item.translation_edition_id === place.edition && !item.archived
-      );
-      if (!edition) throw new Error('This history entry’s edition is unavailable in the requested project.');
+      const now =
+        this.project &&
+        (await this.editionNow(this.project, place.edition, place.segment ?? place.position?.segment_id));
+      if (!now) throw new Error('This history entry’s edition is unavailable in the requested project.');
+      const edition = now.edition;
+      // Passages split or merged since have other numbers: Back goes to where the passage is.
+      if (edition.translation_edition_id !== place.edition)
+        place = {...place, segment: place.segment && now.segment, position: null};
+      const target = place.position?.segment_id ?? place.segment ?? now.segment;
       await this.switchEdition(edition.translation_edition_id);
       // A Publish entry keeps the text's own mode and place under it.
       const publish = place.view === 'publish';
       if (!publish && (this.publishing || place.view !== this.view)) await this.switchView(place.view);
       // A place outside the current find is shown by showing every passage again.
-      const target = place.position?.segment_id ?? place.segment;
       if (target && this.viewport && !this.viewport.contains(target) && this.searching)
         await this.clearFind();
       const viewport = this.viewport;
       if (viewport && place.position && viewport.contains(place.position.segment_id))
         await viewport.jump(place.position.segment_id, place.position);
-      else if (viewport && place.segment && viewport.contains(place.segment))
-        await viewport.jump(place.segment);
+      else if (viewport && target && viewport.contains(target)) await viewport.jump(target);
       if (viewport && place.segment && viewport.contains(place.segment)) {
         await this.activate(place.segment);
         if (level && this.view === 'editor' && !publish) this.passageLevel(place.segment, false);
@@ -2340,6 +2434,8 @@ export class Workbench {
       f: () => this.openTab('review', id, eid, '', false),
       w: () => this.openTab('words', id, eid, '', false),
       n: () => this.newNote(id, eid),
+      s: () => this.startSplit(id),
+      m: () => this.mergePassages([id, id + 1]),
       h: () => this.openTab('history', id, eid, '', false),
       '/': () => this.openFind(),
       ']': () => this.moveUnresolved(1, true),
@@ -2415,7 +2511,9 @@ export class Workbench {
         ? ''
         : item.dataset.command === 'manage'
           ? 'Open a project first'
-          : 'Open a project with an edition first';
+          : item.dataset.command?.startsWith('passage.') && this.project && this.edition
+            ? this.passageChangeBar() || 'Select a passage first'
+            : 'Open a project with an edition first';
       if (on) delete item.dataset.tooltip;
     }
   }
@@ -2513,6 +2611,7 @@ export class Workbench {
     }
   }
   async flush(includeAppearance = false) {
+    while (this.changing) await this.changing;
     await flushThreadInput();
     await this.glossaryTable?.flush();
     await flushPhonetics();
@@ -2564,7 +2663,7 @@ export class Workbench {
       session.node.isConnected &&
       !session.conflicted &&
       readText(session.node) === selection.text;
-    if (!exact) this.bubble.hide();
+    if ((!exact && this.bubble.formatting) || this.fullscreen || this.publishing) this.bubble.hide();
     // The menu marks the place that is open: the Library home counts as the Library, and Settings at a project section as Project settings.
     const top = this.fullscreen,
       here: string | null =
@@ -2696,6 +2795,7 @@ export class Workbench {
     recoverSurface = false,
     opening?: ReturnType<typeof Workbench.readProject>
   ) {
+    while (this.changing) await this.changing;
     const sequence = ++this.loadSequence;
     await this.flush();
     if (sequence !== this.loadSequence) return;
@@ -2710,7 +2810,11 @@ export class Workbench {
         )
       : null;
     if (link?.edition && !linkedEdition)
-      throw new Error('This linked project or edition is unavailable in the current library.');
+      throw new ApiError(
+        'EDITION_UNAVAILABLE',
+        'This linked project or edition is unavailable in the current library.',
+        404
+      );
     await this.closeGlossaryTable(false);
     if (sequence !== this.loadSequence) return;
     if (this.project?.project.project_id !== id) {
@@ -2778,6 +2882,10 @@ export class Workbench {
         project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)
           ?.active_text_version_id
         ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId)
+        : null) ??
+      // The edition last open here goes on in another when its passages were split or merged elsewhere.
+      (saved.editionId && !project.editions.some(e => e.translation_edition_id === saved.editionId)
+        ? (await this.editionNow(project, saved.editionId))?.edition
         : null) ??
       project.editions.find(
         e =>
@@ -3046,7 +3154,6 @@ export class Workbench {
       this.appbar.querySelector<HTMLElement>(`[data-command="${focused}"]`)?.focus({preventScroll: true});
     this.renderStatus();
     this.renderFind();
-    this.showPassageMerge();
     this.syncToolbar();
   }
   /** The menu is the index of everything: the Library and new projects, the open project's places and settings, every
@@ -3064,7 +3171,8 @@ export class Workbench {
       panel?: string;
     };
     const open = () => !!this.project && !!this.edition,
-      text = () => open() && !this.fullscreen && !this.glossaryTable && !this.publishing;
+      text = () => open() && !this.fullscreen && !this.glossaryTable && !this.publishing,
+      passage = () => text() && !!this.active && this.canChangePassages();
     const theme = (value: 'dark' | 'daylight' | 'system'): Item => ({
       label: themeLabels[value],
       id: `theme.${value}`,
@@ -3088,7 +3196,8 @@ export class Workbench {
           {label: 'Notes', id: 'notes', enabled: open, panel: 'notes'},
           {label: 'Processing', id: 'processing.history', enabled: open, panel: 'processing'},
           {label: 'Project search', id: 'find.project', enabled: open, panel: 'search'},
-          {label: 'Merge passages…', id: 'edit.merge-passages', enabled: () => this.canMergePassages()},
+          {label: 'Split passage…', id: 'passage.split', enabled: passage},
+          {label: 'Merge with next passage', id: 'passage.merge-next', enabled: passage},
           {
             label: 'Edit source',
             id: 'source.edit',
@@ -3341,8 +3450,9 @@ export class Workbench {
   }
   /** Changes run one after another, so a second press waits for the first; the mode buttons stay usable and keep focus.
    * From Publish, the text comes back in the mode asked for, where it was. */
-  switchView(view: 'editor' | 'reader' | 'publish', position?: ReadingPosition) {
+  switchView(view: 'editor' | 'reader' | 'publish', position?: ReadingPosition): Promise<void> {
     if (view === 'publish') return this.publish();
+    if (this.changing) return this.changing.then(() => this.switchView(view, position));
     const project = this.project?.project.project_id,
       edition = this.edition?.translation_edition_id;
     const change = this.viewFlight
@@ -3448,7 +3558,17 @@ export class Workbench {
     if (settings && then) await then(settings);
   }
   undoFlight: Promise<void> | null = null;
-  passageMerge: PassageMergeSelection | null = null;
+  /** Splitting and merging (workbench_passages.ts): the change under way, which everything that saves waits for, what the
+   * selection offers, the line shown in the Tibetan, and choosing a place for it. */
+  changing: Promise<void> | null = null;
+  following = false;
+  settledEdition = '';
+  bubbleStep: PassageStep | null = null;
+  splitMarker: SplitMarker | null = null;
+  splitting: SplitPicker | null = null;
+  changeNotice: HTMLElement | null = null;
+  changeAttempt: {key: string; id: string} | null = null;
+  changeFocus: ReturnType<WorkbenchPassages['keepFocus']> = {node: null, id: null, range: null, level: false};
   /** Where each tool lives now: a tab of the passage inspector, a dialog, or a full-screen view. */
   async openPanel(name: string) {
     if (name === 'glossary' || name === 'guidelines') return this.openFullscreen(name);
@@ -3491,9 +3611,10 @@ export class Workbench {
     return this.openFullscreen('notes');
   }
   /** Edit source: the project's source draft, resumed, or started from the source edition the text reads. */
-  private async editSource() {
+  async editSource() {
     if (!this.project || !this.edition || this.project.project.archived) return;
-    await this.openFullscreen('source');
+    // It opens where you are, when the draft is of the text on screen.
+    await this.openFullscreen('source', {passage: this.active ?? this.viewport?.location()?.segment_id});
   }
   async startSourceDraft(draft: SourceDraftState, passage?: number) {
     if (!this.project || draft.project_id !== this.project.project.project_id) return;
@@ -3537,6 +3658,7 @@ export class Workbench {
         : name === 'golden'
           ? options.project
           : undefined;
+    this.closeSplit();
     const top = this.fullscreen;
     // A child opens over the place it came from, one level deep; a first place replaces whatever places are open.
     const child = !!options.child && !!top && top.name !== name && name !== 'golden' && name !== 'library';
@@ -3989,7 +4111,23 @@ export class Workbench {
   navigateProjectMatch(match: ProjectMatch) {
     return this.jump(() => this.projectMatch(match));
   }
+  /** A result found before a split or a merge, in the passage where it is now. */
+  private async matchNow(match: ProjectMatch): Promise<ProjectMatch> {
+    const id = match.translation_edition_id;
+    if (!this.project || !id || this.project.editions.some(e => e.translation_edition_id === id))
+      return match;
+    const now = await this.editionNow(this.project, id, match.segment_id);
+    return now
+      ? {
+          ...match,
+          translation_edition_id: now.edition.translation_edition_id,
+          text_version_id: now.edition.text_version_id,
+          segment_id: now.segment
+        }
+      : match;
+  }
   private async projectMatch(match: ProjectMatch) {
+    match = await this.matchNow(match);
     if (this.project?.project.project_id !== match.project_id)
       throw new Error('The project changed. Reopen its search results.');
     const project = this.project;
@@ -4097,6 +4235,20 @@ export class Workbench {
   private async noteTarget(note: Note) {
     if (!this.project || !note.segment_id || !note.text_version_id) return;
     const projectId = this.project.project.project_id;
+    if (
+      note.translation_edition_id &&
+      !this.project.editions.some(e => e.translation_edition_id === note.translation_edition_id)
+    ) {
+      const now = await this.editionNow(this.project, note.translation_edition_id, note.segment_id);
+      if (now)
+        note = {
+          ...note,
+          translation_edition_id: now.edition.translation_edition_id,
+          text_version_id: now.edition.text_version_id,
+          segment_id: now.segment
+        };
+    }
+    if (!note.segment_id) return;
     const edition = this.project.editions.find(e =>
       note.translation_edition_id
         ? e.translation_edition_id === note.translation_edition_id
@@ -4167,6 +4319,11 @@ export class Workbench {
       ) {
         this.project.pipeline = status.pipeline;
         this.quick.refresh();
+      }
+      // Its edition is in the list no more: its passages were split or merged elsewhere.
+      if (eid && !status.editions.some(item => item.translation_edition_id === eid)) {
+        await this.followPassages();
+        if (this.edition?.translation_edition_id !== eid) return;
       }
       const processing = status.processing,
         active = processing.active;
@@ -4316,7 +4473,7 @@ export class Workbench {
   }
 }
 // The parts' methods join the class's own.
-for (const part of [WorkbenchText, WorkbenchInspector])
+for (const part of [WorkbenchText, WorkbenchPassages, WorkbenchInspector])
   for (const key of Object.getOwnPropertyNames(part.prototype))
     if (key !== 'constructor')
       Object.defineProperty(Workbench.prototype, key, Object.getOwnPropertyDescriptor(part.prototype, key)!);

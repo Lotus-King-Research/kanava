@@ -70,9 +70,14 @@ def source_evidence(workspace, db, source, segment):
         evidence["variants"], segment.source_start, segment.source_end, len(source.source_text)
     )
     comparison = []
-    base, _ = workspace.manifest(db, evidence["base_version_id"])
+    base_version_id, edition_id = evidence["base_version_id"], evidence["discussion_edition_id"]
+    if edition_id:
+        # Where the base's passages were split or merged since, its notes went along (passage_moves.py).
+        discussion = workspace.latest_edition(db, edition_id)
+        if discussion.translation_edition_id != edition_id:
+            base_version_id, edition_id = discussion.text_version_id, discussion.translation_edition_id
+    base, _ = workspace.manifest(db, base_version_id)
     starts = [item.source_start for item in base.segments]
-    edition_id = evidence["discussion_edition_id"]
     for variant in variants:
         decision = evidence["decisions"][str(variant["variant_id"])]
         readings = []

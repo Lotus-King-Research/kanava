@@ -23,6 +23,32 @@ ANCHOR_FIELDS = (
 )
 
 
+# Where a note is, which changes with the number of its passage when others are split or merged.
+WHEREABOUTS = frozenset(
+    {
+        'text_version_id',
+        'translation_edition_id',
+        'segment_id',
+        'additional_segments',
+        'anchor_ref',
+        'previous_anchor_ref',
+        'anchor_current',
+        'annotation_ref',
+        'annotation_revision',
+        'entity_version',
+        'thread_ref',
+    }
+)
+
+
+def said_in(note):
+    """A note as evidence, without where it is: the same before and after its passage was numbered again."""
+    value = {key: item for key, item in note.items() if key not in WHEREABOUTS}
+    # The tag of the point a note is about names the point by the passage's place too.
+    value['tags'] = ['point' if tag.startswith('point:') else tag for tag in note.get('tags', [])]
+    return value
+
+
 # Lists an omitted value keeps (other passages; marks while the body is unchanged) and an explicitly empty one
 # clears.
 CLEARABLE = ('additional_segments', 'body_marks')

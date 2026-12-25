@@ -303,3 +303,15 @@ export const keptRecording = (key: string) =>
   store<Recording | undefined>('readonly', recordings => recordings.get(key)).catch(() => undefined);
 export const dropRecording = (key: string) =>
   store('readwrite', recordings => recordings.delete(key)).catch(() => undefined);
+/** Recordings whose note is now kept under another key go there. */
+export async function moveRecordings(moved: (key: string) => string | null) {
+  try {
+    for (const key of await store('readonly', recordings => recordings.getAllKeys())) {
+      const to = moved(String(key)),
+        recording = to && (await keptRecording(String(key)));
+      if (recording && (await keepRecording(to, recording))) await dropRecording(String(key));
+    }
+  } catch {
+    /* A recording that could not be read stays where it was. */
+  }
+}

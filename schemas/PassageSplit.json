@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "offset": {
+      "minimum": 1,
+      "title": "Offset",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "segment_id",
+    "offset"
+  ],
+  "title": "PassageSplit",
+  "type": "object"
+}

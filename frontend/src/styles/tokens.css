@@ -192,6 +192,8 @@
     /* How long the pointer rests on something before its secondary details unfold (Golden Edition readings).
        A pause, not motion: it stays when motion is reduced. */
     --reveal-delay: 1s;
+    /* How long passages that were just split or merged stay lit (workbench_passages.ts). */
+    --linger: 2.4s;
 
     /* Layers, lowest to highest. Dialogs, popovers and tooltips use the browser's top layer, above all of these. */
     --layer-beneath: -1;

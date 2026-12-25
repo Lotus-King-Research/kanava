@@ -48,9 +48,9 @@ test('inline draft, local persistence, typography controls and exact source bran
   };
   await sources('Original source');
   await page.getByRole('button', {name: 'Edit source', exact: true}).click();
-  await page.getByRole('textbox', {name: 'Source draft passage 1', exact: true}).fill('བོད་ ཡིག་གསར།');
-  await page.getByLabel('Editorial reason', {exact: true}).fill('Correct a transcription error');
-  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Tibetan passage 1', exact: true}).fill('བོད་ ཡིག་གསར།');
+  await page.getByRole('button', {name: 'Finish', exact: true}).click();
+  await page.getByLabel('Reason for the change', {exact: true}).fill('Correct a transcription error');
   await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
   // Edit source closes once the text under it is the new source's.
   await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);

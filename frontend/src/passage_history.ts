@@ -274,7 +274,8 @@ export function passageEvents(revisions: Revision[], state: SegmentState): Histo
   // Translation memory: where the wording came from across a source correction.
   for (const kind of ['revision', 'draft'] as const) {
     const carried = state.memory?.carried[kind];
-    if (!carried) continue;
+    // A split or a merge is told by the version it made.
+    if (!carried || state.memory?.change) continue;
     events.push({
       key: `memory:${carried.record_id}`,
       time: carried.created_at,

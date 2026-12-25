@@ -8,5 +8,10 @@ export const accountDatabase = (name: string) => (hostedAccount ? `${name}:${hos
 export const recoveryStorage = {
   getItem: (key: string) => localStorage.getItem(prefix + key),
   setItem: (key: string, value: string) => localStorage.setItem(prefix + key, value),
-  removeItem: (key: string) => localStorage.removeItem(prefix + key)
+  removeItem: (key: string) => localStorage.removeItem(prefix + key),
+  /** The keys that start with these words. */
+  keys: (start: string) =>
+    Object.keys(localStorage)
+      .filter(key => key.startsWith(prefix + start))
+      .map(key => key.slice(prefix.length))
 };

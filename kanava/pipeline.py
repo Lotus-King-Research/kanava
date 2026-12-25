@@ -13,6 +13,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
 from . import antigravity_review, claude, model_catalog, providers
+from .annotations import said_in
 from .backfill import Backfills, next_heads, switch_editions
 from .batch_processing import (
     GROUP_PASSAGES,
@@ -545,6 +546,9 @@ class Pipeline:
             payload = json.loads(row['payload'])
             if target == 'queued' and (replacement := payload.get('superseded_by')):
                 fail('REVISION_CONFLICT', f'Translation moved to job {replacement}. Resume that job.', 409)
+            if target == 'queued' and row['kind'] != 'research':
+                for edition_id in payload.get('edition_ids', []):
+                    self.w.working_edition(db, edition_id)
             format_wait = payload.get('review_format_retries') and payload.get('review_retry_at') is not None
             db.execute(
                 "UPDATE jobs SET payload=json_remove(payload,'$.pipeline_paused') WHERE id=?", (job_id,)
@@ -583,7 +587,7 @@ class Pipeline:
             if source.project_id != project_id or len(set(request.edition_ids)) != len(request.edition_ids):
                 fail("TARGET_MISMATCH", "Choose distinct editions from this project's source edition.")
             for eid in request.edition_ids:
-                edition = self.w.edition(db, eid)
+                edition = self.w.working_edition(db, eid)
                 if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (
                     project_id,
                     source.source_edition_id,
@@ -1503,16 +1507,14 @@ class Pipeline:
             "nearest first."
         )
         starts = [pair]
-        if pair.revision > 1:
-            row = db.execute(
-                (
-                    'SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=1 AND '
-                    'target_text=?'
-                ),
-                (pair.translation_edition_id, pair.segment_id, pair.target_text),
-            ).fetchone()
-            if row:
-                starts.append(self.r.load(db, row[0], PairRevision, 'pair_revision'))
+        # The passage's first revision here was carried. It keeps its number when others are split or merged.
+        first = db.execute(
+            'SELECT id,target_text FROM revisions WHERE edition_id=? AND segment_id=? '
+            'ORDER BY revision LIMIT 1',
+            (pair.translation_edition_id, pair.segment_id),
+        ).fetchone()
+        if first and first['id'] != pair.pair_revision_id and first['target_text'] == pair.target_text:
+            starts.append(self.r.load(db, first['id'], PairRevision, 'pair_revision'))
         content, tokens = {'target_text', 'translation_issues', 'source_sha256'}, None
         for current in starts:
             for _ in range(64):
@@ -1557,7 +1559,7 @@ class Pipeline:
         source = self.w.segment(db, pair.text_version_id, pair.segment_id).source_text
         compare = self.s.policies.fingerprint if exact else self.s.policies.currency
         fingerprint = compare(expected, source)
-        latest = None
+        latest, attached = None, None
         # Currentness is always evaluated under this revision's own binding. A carried revision may rely on
         # its origin's verified review only for identical content and Tibetan tokens, the same attached notes
         # and an equivalent policy for this passage; the review is then retained by reference, never copied
@@ -1577,7 +1579,12 @@ class Pipeline:
                 review = json.loads(row[0])
                 if review['pair_revision_id'] == pair.pair_revision_id:
                     latest = latest or review
-                if review['execution_ref'] is None or review.get('reused_from_review_id'):
+                # One that was carried here is found where it was made.
+                if (
+                    review['execution_ref'] is None
+                    or review.get('reused_from_review_id')
+                    or review.get('continues_review_id')
+                ):
                     continue
                 execution = self.r.document(db, review['execution_ref'])
                 if execution['status'] != 'completed' or not execution['context_verified']:
@@ -1601,11 +1608,16 @@ class Pipeline:
                 }
                 if binding.model_dump(include=fields) != {k: original.get(k) for k in fields}:
                     continue
-                if (
-                    context.get('editorial_notes', []) == editorial_notes
-                    and context.get('policy')
-                    and compare(context['policy'], source) == fingerprint
-                ):
+                reviewed_notes = context.get('editorial_notes', [])
+                if reviewed_notes != editorial_notes:
+                    if binding is pair or len(reviewed_notes) != len(editorial_notes):
+                        continue
+                    # Splitting or merging other passages moved these notes with their passage. What they say
+                    # is what counts.
+                    attached = [said_in(note) for note in editorial_notes] if attached is None else attached
+                    if [said_in(note) for note in reviewed_notes] != attached:
+                        continue
+                if context.get('policy') and compare(context['policy'], source) == fingerprint:
                     return review, latest
         return None, latest
 
@@ -1613,7 +1625,10 @@ class Pipeline:
         existing, latest = self.existing_review(db, pair, policy_ref, editorial_notes, exact=exact)
         if not existing or existing['pair_revision_id'] == pair.pair_revision_id:
             return existing
-        if latest and latest.get('reused_from_review_id') == existing['review_event_id']:
+        if latest and existing['review_event_id'] in (
+            latest.get('reused_from_review_id'),
+            latest.get('continues_review_id'),
+        ):
             return latest
         review = ReviewEvent.model_validate(
             {

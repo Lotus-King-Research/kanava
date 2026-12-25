@@ -162,7 +162,7 @@ class PolicyImports:
         elif scope == 'project':
             self.r.entity(db, scope_id, Project, 'project')
         else:
-            self.w.edition(db, scope_id)
+            self.w.working_edition(db, scope_id)
 
     @staticmethod
     def _entry(row, mapping, language, source_id, number):
@@ -294,6 +294,8 @@ class PolicyImports:
             }
             conflicts = []
             for edition in self.r.entities(db, 'translation_edition'):
+                if edition.get('continued_by'):
+                    continue
                 if request.scope == 'project' and request.scope_id != edition['project_id']:
                     continue
                 if request.scope == 'edition' and request.scope_id != edition['translation_edition_id']:

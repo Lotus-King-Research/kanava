@@ -41,7 +41,7 @@
 
   /* The active passage: a band a little stronger than a raised surface, with an accent rule in the gutter. */
   .continuous-editor .pair-row.active { background: transparent; }
-  .continuous-editor .pair-row:is(.active, .merge-selected)::before {
+  .continuous-editor .pair-row.active::before {
     content: '';
     position: absolute;
     inset: calc(var(--row-before) - var(--space-1)) 0 calc(var(--row-after) - var(--space-1)) 0;
@@ -72,19 +72,6 @@
   .pair-row .segment-number { display: block; text-box: trim-both cap alphabetic; }
   .pair-row :is(.segment-number, .passage-mark):hover { color: var(--ink); background: transparent; }
   .continuous-editor .pair-row.active .segment-number { color: var(--accent-text); }
-  .continuous-editor .pair-row.merge-selected::before { box-shadow: inset 0 0 0 1px var(--marker); }
-  .pair-row .segment-number[aria-pressed=true] { color: var(--accent-text); }
-  .passage-merge-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-4);
-    border-bottom: 1px solid var(--border);
-    background: var(--overlay);
-    font-size: var(--text-sm);
-  }
-  .passage-merge-bar > [role=status] { margin-inline-end: auto; }
   .passage-glyph { display: inline-flex; flex: none; }
   .passage-glyph svg { display: block; inline-size: var(--glyph); block-size: var(--glyph); }
   .passage-state[data-shape=ready], .passage-mark:is([data-mark=finding], [data-open=true]) { color: var(--accent-text); }
@@ -124,6 +111,30 @@
   .pair-tool[data-tool=ready][data-ready=false] .icon-detail { opacity: .38; }
   .pair-tool[data-tool=ready][data-ready=true] .icon-detail { opacity: 1; }
   .pair-tool[aria-busy=true] { opacity: .55; }
+  .pair-tool[aria-disabled=true] { opacity: .38; }
+
+  /* Splitting and merging (workbench_passages.ts). The line stands where the passage divides, and what follows it takes
+     the accent; a choice of place follows the pointer. The passages concerned dim while the library works, and what they
+     became is lit for a moment where it stands. */
+  .pair-row .source-wrap { position: relative; }
+  .choosing-tibetan :is(.target-wrap, .target-wrap *, .segment-number)::selection { background: transparent; }
+  .split-marker { position: absolute; z-index: var(--layer-raised); inline-size: var(--indicator); margin-inline-start: calc(var(--indicator) * -1); background: var(--accent-text); pointer-events: none; }
+  .split-marker:focus-visible { outline: var(--indicator) solid var(--selected); outline-offset: 0; }
+  .source-text[data-splitting] { cursor: pointer; user-select: none; }
+  ::highlight(kanava-split) { color: var(--accent-text); }
+  .pair-row[data-changing] :is(.source-wrap, .target-wrap) { opacity: .6; transition: opacity var(--motion-base) var(--motion-curve); }
+  .continuous-editor .pair-row[data-changed]::after {
+    content: '';
+    position: absolute;
+    inset: calc(var(--row-before) - var(--space-1)) 0 calc(var(--row-after) - var(--space-1)) 0;
+    z-index: var(--layer-beneath);
+    border-radius: var(--radius-control);
+    background: var(--selected);
+    pointer-events: none;
+    animation: passage-changed var(--linger) var(--motion-curve) forwards;
+  }
+  @keyframes passage-changed { 0%, 40% { opacity: 1; } 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .continuous-editor .pair-row[data-changed]::after { animation: none; } }
   .style-menu { inline-size: max-content; min-inline-size: 11rem; }
 
   /* Clipped while it opens and closes, but not so close that it cuts a focus ring. */

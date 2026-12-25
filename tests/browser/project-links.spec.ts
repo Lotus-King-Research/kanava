@@ -215,8 +215,8 @@ test('same-window reload preserves active source draft recovery despite the shar
   await page.keyboard.type('Source editions');
   await page.keyboard.press('Enter');
   await page.getByRole('button', {name: 'Edit source', exact: true}).click();
-  await expect(page.getByRole('textbox', {name: 'Source draft passage 1', exact: true})).toBeVisible();
+  await expect(page.getByRole('textbox', {name: 'Tibetan passage 1', exact: true})).toBeVisible();
   await expect(page.locator('.bar-save')).toHaveText('Saved');
   await page.reload();
-  await expect(page.getByRole('textbox', {name: 'Source draft passage 1', exact: true})).toBeVisible();
+  await expect(page.getByRole('textbox', {name: 'Tibetan passage 1', exact: true})).toBeVisible();
 });

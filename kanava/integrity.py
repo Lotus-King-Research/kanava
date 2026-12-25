@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from collections.abc import Callable
 from functools import lru_cache
 
 import regex
@@ -75,14 +76,16 @@ def character_profile() -> CharacterProfile:
     )
 
 
-def classify(text: str, profile: CharacterProfile) -> str:
-    spaces, punctuation = set(profile.whitespace), set(profile.punctuation)
-    points = set(map(ord, text))
-    if points <= spaces:
-        return "whitespace"
-    if points <= (spaces | punctuation):
-        return "punctuation"
-    return "lexical"
+def classifier(profile: CharacterProfile) -> Callable[[str], str]:
+    """What kind each piece of a text is. The profile's long lists are read once for the whole text."""
+    spaces = set(profile.whitespace)
+    marks = spaces.union(profile.punctuation)
+
+    def kind(text: str) -> str:
+        points = set(map(ord, text))
+        return "whitespace" if points <= spaces else "punctuation" if points <= marks else "lexical"
+
+    return kind
 
 
 def is_separator(text: str, start: int = 0) -> bool:
@@ -222,14 +225,14 @@ def materialize_segments(
 
 
 def validate_tokens(text: str, tokens: list[Token], profile: CharacterProfile) -> list[Diagnostic]:
-    ds, cursor = [], 0
+    ds, cursor, kind = [], 0, classifier(profile)
     for i, token in enumerate(tokens, 1):
         valid = (
             token.token_id == i
             and token.start == cursor
             and cursor < token.end <= len(text)
             and token.text == text[token.start : token.end]
-            and token.kind == classify(token.text, profile)
+            and token.kind == kind(token.text)
         )
         if not valid:
             ds.append(
@@ -250,7 +253,7 @@ def validate_tokens(text: str, tokens: list[Token], profile: CharacterProfile) -
 
 
 def tokens_from_chunks(text: str, chunks: list[str], profile: CharacterProfile) -> list[Token]:
-    tokens, cursor = [], 0
+    tokens, cursor, kind = [], 0, classifier(profile)
     for index, chunk in enumerate(chunks, 1):
         if not chunk:
             fail("TOKEN_SNAPSHOT_INVALID", "Empty proposed token.")
@@ -276,9 +279,7 @@ def tokens_from_chunks(text: str, chunks: list[str], profile: CharacterProfile) 
                 )
             )
         end = start + len(chunk)
-        tokens.append(
-            Token(token_id=len(tokens) + 1, start=start, end=end, text=chunk, kind=classify(chunk, profile))
-        )
+        tokens.append(Token(token_id=len(tokens) + 1, start=start, end=end, text=chunk, kind=kind(chunk)))
         cursor = end
     if cursor < len(text):
         if any(c not in WHITESPACE for c in text[cursor:]):
@@ -304,8 +305,9 @@ def target_tokens(text: str, language: str, profile: CharacterProfile) -> list[T
     strict_text(text)
     if not language:
         fail("TOKEN_SNAPSHOT_INVALID", "A target-language profile is required.")
+    kind = classifier(profile)
     tokens = [
-        Token(token_id=i, start=m.start(), end=m.end(), text=m.group(), kind=classify(m.group(), profile))
+        Token(token_id=i, start=m.start(), end=m.end(), text=m.group(), kind=kind(m.group()))
         for i, m in enumerate(_TARGET_PATTERN.finditer(text), 1)
     ]
     validate_tokens(text, tokens, profile)

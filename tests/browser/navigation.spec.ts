@@ -83,6 +83,7 @@ test('the menu holds each thing once, in sections, with keyboard navigation and 
   page
 }) => {
   await open(page);
+  await page.locator('.pair-row[data-segment="1"] .target-text').click();
   const trigger = page.getByRole('button', {name: 'Application menu', exact: true});
   await trigger.focus();
   await trigger.press('Enter');
@@ -99,15 +100,16 @@ test('the menu holds each thing once, in sections, with keyboard navigation and 
       'Notes',
       'Processing',
       'Project search',
-      'Merge passages…',
+      'Split passage…',
+      'Merge with next passage',
       'Edit source',
       'Project settings',
       'Settings',
       'Keyboard shortcuts'
     ].map(name => new RegExp('^' + name))
   );
-  await expect(menu.getByRole('group', {name: 'Project', exact: true}).getByRole('menuitem')).toHaveCount(9);
-  await expect(menu.getByRole('menuitem', {name: 'Merge passages…', exact: true})).toBeEnabled();
+  await expect(menu.getByRole('group', {name: 'Project', exact: true}).getByRole('menuitem')).toHaveCount(10);
+  await expect(menu.getByRole('menuitem', {name: 'Merge with next passage', exact: true})).toBeEnabled();
   await expect(menu.getByRole('group', {name: 'Theme', exact: true}).getByRole('menuitemradio')).toHaveText([
     'Dark',
     'Daylight',
@@ -165,7 +167,7 @@ test('passage jumps live in ⌘P and reading layouts in the menu, without a tool
   await expect(page.locator('.pair-row[data-segment="3"]')).toBeVisible();
   await selectView(page, 'reader');
   await page.getByRole('button', {name: 'Application menu', exact: true}).click();
-  await expect(page.getByRole('menuitem', {name: 'Merge passages…', exact: true})).toBeDisabled();
+  await expect(page.getByRole('menuitem', {name: 'Merge with next passage', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   // Read's options are in the bar's Reading control; the rail is the same in every mode.
   await readingCommand(page, 'Translation + phonetics + Tibetan');

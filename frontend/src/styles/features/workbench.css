@@ -144,21 +144,36 @@
 
   /* Source editing. */
   .source-edit-workspace { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-  .source-edit-bar { display: grid; grid-template-columns: minmax(var(--measure-menu), .7fr) minmax(var(--measure-popover), 1.3fr); gap: var(--space-2) var(--space-6); padding: var(--space-4) var(--space-6); border-bottom: 1px solid var(--hairline); }
-  .source-edit-bar > p, .source-edit-commands { grid-column: 1 / -1; }
-  .source-edit-bar .field { margin: 0; }
-  .source-edit-commands { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .source-edit-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-6); padding: var(--space-3) var(--space-6); border-bottom: 1px solid var(--hairline); }
+  .source-edit-bar > p { margin: 0; }
+  .source-edit-commands { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+  .source-edit-go { display: flex; align-items: center; gap: var(--space-1); }
+  .source-edit-go input { inline-size: calc(var(--space-6) * 4); }
   .source-edit-status { color: var(--muted); }
-  .source-edit-host { flex: 1; min-height: 0; }
+  .source-edit-host { flex: 1; min-height: 0; padding-top: var(--space-4); }
+  /* The number, the Tibetan, and what can be done with it: one column, centred, with nothing beside it to compare. */
+  .continuous-editor .source-edit-row.editing-unit { display: grid; grid-template-columns: calc(var(--space-6) * 1.5) minmax(0, 1fr) calc(var(--measure-menu) + var(--space-6) * 2); align-items: baseline; gap: var(--space-4); padding-block: var(--space-1) var(--space-3); padding-inline: max(var(--space-6), calc((100% - var(--measure-dialog-wide) - var(--measure-field)) / 2)); }
+  @media (width < 900px) {
+    .continuous-editor .source-edit-row.editing-unit { grid-template-columns: calc(var(--space-6) * 1.5) minmax(0, 1fr); padding-inline: var(--space-3); }
+    .source-edit-row > .source-boundary-controls { grid-column: 2; }
+  }
+  .source-edit-number { color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .source-edit-row:focus-within .source-edit-number { color: var(--accent-text); }
   .source-edit-column { min-width: 0; }
-  .source-edit-column > .eyebrow { display: block; margin-bottom: var(--space-2); }
-  .source-edit-text { min-height: calc(var(--bo-size) * var(--bo-leading)); outline: none; white-space: pre-wrap; }
-  .source-edit-text:focus { box-shadow: 0 var(--indicator) var(--accent-text); }
-  .source-boundary-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-  .source-boundary-controls button { font-size: var(--text-sm); }
-  .source-boundary-controls > small, .source-split-preview { flex-basis: 100%; }
-  .source-split-preview { padding-left: var(--space-2); border-left: var(--indicator) solid var(--accent-text); }
-  .source-split-preview > div { padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); white-space: pre-wrap; }
+  .source-edit-text { min-height: calc(var(--bo-size) * var(--bo-leading)); padding-inline: var(--space-3); border-radius: var(--radius-control); outline: none; white-space: pre-wrap; }
+  .source-edit-text:hover { background: var(--band); }
+  .source-edit-text:focus { background: var(--field); outline: 1px solid var(--accent-text); }
+  .source-part { display: block; }
+  .source-part + .source-part { border-block-start: 1px dashed var(--accent-text); }
+  .source-was { display: flex; align-items: baseline; gap: var(--space-3); margin: var(--space-1) 0 0; padding-inline: var(--space-3); color: var(--muted); }
+  .source-was[hidden] { display: none; }
+  .source-was .tibetan { white-space: pre-wrap; }
+  .source-boundary-controls { display: grid; grid-template-columns: max-content max-content; align-items: center; gap: 0 var(--space-1); }
+  .source-boundary-controls button { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+  .source-boundary-controls svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
+  .source-boundary-controls > small { padding-inline: var(--space-3); }
+  .source-boundary-controls > small:nth-child(3) { grid-column: 1 / -1; }
+  .source-boundary-controls > button { justify-self: start; }
   .source-segment-preview { max-height: 55vh; overflow: auto; }
   .source-segment-preview section, .source-recovery-comparison, .source-edition-entry { padding: var(--space-4) 0; border-bottom: 1px solid var(--hairline); }
   .source-segment-preview .tibetan, .source-recovery-comparison .tibetan { white-space: pre-wrap; }

@@ -588,11 +588,12 @@ class Translations:
                 self.reject(request_id, response.model_dump(), exc)
             raise
 
-    def append_pair(self, db, pair: PairRevision):
+    def append_pair(self, db, pair: PairRevision, *, continues=None):
+        """Make `pair` the passage's accepted revision. `continues` is the event of the revision it continues
+        under a new passage number (passage_changes.py): it keeps that revision's number, author and time."""
         current = self.w.head(db, pair.translation_edition_id, pair.segment_id)
-        if (
-            current["revision"] if current else 0
-        ) != pair.parent_revision or pair.revision != pair.parent_revision + 1:
+        parent = current["revision"] if current else pair.parent_revision if continues else 0
+        if parent != pair.parent_revision or pair.revision != pair.parent_revision + 1:
             fail("REVISION_CONFLICT", "Another edit advanced this translation.", 409)
         self.r.record(db, pair.pair_revision_id, "pair_revision", pair)
         db.execute(
@@ -617,12 +618,11 @@ class Translations:
             "UPDATE ready SET ready=0 WHERE edition_id=? AND segment_id=?",
             (pair.translation_edition_id, pair.segment_id),
         )
-        self.w.audit(
-            db,
-            pair.translation_edition_id,
-            "translation.accepted",
-            {"pair_revision_id": pair.pair_revision_id, "segment_id": pair.segment_id},
-        )
+        accepted = {"pair_revision_id": pair.pair_revision_id, "segment_id": pair.segment_id}
+        if continues:
+            self.r.continue_event(db, pair.translation_edition_id, continues, accepted)
+        else:
+            self.w.audit(db, pair.translation_edition_id, "translation.accepted", accepted)
 
     def reject(self, operation_id: str, candidate: dict, exc: KanavaError):
         with self.r.transaction() as db:

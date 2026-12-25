@@ -120,7 +120,7 @@ test('each passage is one tab stop, and the toolbar is reached with Ctrl/⌘ + A
   const tools = row(page, 3).getByRole('toolbar', {name: 'Passage 3 tools'});
   await expect(tools.getByRole('button', {name: 'Word boundaries', exact: true})).toBeFocused();
   await page.keyboard.press('ArrowRight');
-  await expect(tools.getByRole('button', {name: 'Words', exact: true})).toBeFocused();
+  await expect(tools.getByRole('button', {name: 'Split passage', exact: true})).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await expect(tools.getByRole('button', {name: 'Passage style', exact: true})).toBeFocused();

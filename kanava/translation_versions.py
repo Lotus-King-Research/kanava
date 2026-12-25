@@ -1,13 +1,19 @@
 """Read every immutable translation checkpoint, including draft autosaves.
 
-The small memory_* index is rebuildable. Original records, not this index, remain
-history authority. Hashes describe the exact UTF-8 translated string, not JSON.
-"""
+The small memory_* index is rebuildable. Original records, not this index, remain history authority. Hashes
+describe the exact UTF-8 translated string, not JSON.
+
+Splitting or merging passages gives the ones around them another number in a new edition, and their current
+wording a record there. That record `continues` the earlier one: one version, listed once, with the versions
+before it."""
 
 from __future__ import annotations
 
+import json
+
 from .errors import fail
 from .integrity import digest
+from .memory import continues
 from .people import name_versions
 from .storage import KANAVA_AUTOMATION
 
@@ -20,6 +26,15 @@ _ROLES = {
 }
 
 
+# A passage's versions, where it is and where it was before others were split or merged (CarryForward.trail).
+_VERSIONS = """WITH trail AS (
+        SELECT json_extract(value,'$[0]') edition_id,json_extract(value,'$[1]') segment_id FROM json_each(?)),
+    held AS (SELECT v.* FROM trail CROSS JOIN memory_versions v
+        ON v.edition_id=trail.edition_id AND v.segment_id=trail.segment_id),
+    versions AS (SELECT * FROM held WHERE record_id NOT IN
+        (SELECT continues FROM held WHERE continues IS NOT NULL)) """
+
+
 def install_schema(db):
     existed = db.execute("SELECT 1 FROM sqlite_master WHERE name='memory_versions'").fetchone()
     db.executescript('''CREATE TABLE IF NOT EXISTS memory_versions(
@@ -29,6 +44,8 @@ def install_schema(db):
         saved_by TEXT NOT NULL, activity TEXT NOT NULL, text_changed INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS memory_versions_pair ON memory_versions(edition_id,segment_id,cursor);
     ''')
+    if 'continues' not in {row[1] for row in db.execute('PRAGMA table_info(memory_versions)')}:
+        db.execute('ALTER TABLE memory_versions ADD COLUMN continues TEXT')
     if not existed:
         db.execute("DELETE FROM metadata WHERE key='memory_versions_cursor'")
 
@@ -115,6 +132,27 @@ class TranslationVersions:
                     'ORDER BY cursor DESC LIMIT 1',
                     key,
                 ).fetchone()
+            earlier_id = continues(self.r, db, value)
+            earlier = (
+                earlier_id
+                and db.execute('SELECT * FROM memory_versions WHERE record_id=?', (earlier_id,)).fetchone()
+            )
+            if earlier:
+                # Its passage was only numbered again: the same version, by whoever made it.
+                version = {
+                    **earlier,
+                    'cursor': row['rowid'],
+                    'record_id': row['id'],
+                    'continues': earlier['record_id'],
+                }
+                version.update(edition_id=key[0], segment_id=key[1], version_id=value['text_version_id'])
+                marks = ','.join('?' * len(version))
+                db.execute(
+                    f"INSERT INTO memory_versions({','.join(version)}) VALUES({marks})",
+                    tuple(version.values()),
+                )
+                latest[key] = version
+                continue
             previous = latest[key]
             text_hash = digest(self.text(value))
             changed = previous is None or previous['text_sha256'] != text_hash
@@ -136,6 +174,7 @@ class TranslationVersions:
                     'accepted_suggestion': 'Applied suggestion',
                     'memory_reuse': 'Reused translation',
                 }.get(origin, activity)
+                activity = self._passage_change(provenance) or activity
             if kind == 'draft' and not changed and previous['activity'] == 'Accepted revision':
                 activity = 'Accepted checkpoint'
             ordinal = previous['ordinal'] + 1 if previous else 1
@@ -146,7 +185,7 @@ class TranslationVersions:
                 'activity': activity,
             }
             db.execute(
-                'INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)',
                 (
                     row['rowid'],
                     row['id'],
@@ -166,6 +205,24 @@ class TranslationVersions:
             (str(through),),
         )
 
+    @staticmethod
+    def _passage_change(provenance):
+        """What a passage was split or merged from, for the version that split or merge gave it."""
+        if provenance.get('mode') != 'retain_wording':
+            return None
+        numbers = [origin['segment_id'] for origin in provenance['origins']]
+        named = f'passage {numbers[0]}' if len(numbers) == 1 else f'passages {numbers[0]}–{numbers[-1]}'
+        return {'split': f'Split from {named}', 'merged': f'Merged from {named}'}.get(provenance['relation'])
+
+    def written(self, db, edition_id, segment_id, ordinal):
+        """The version that gave a passage the wording it had at one of its versions."""
+        trail = json.dumps(self.s.carry_forward.trail(db, edition_id, segment_id))
+        return db.execute(
+            _VERSIONS
+            + 'SELECT * FROM versions WHERE ordinal<=? AND text_changed=1 ORDER BY ordinal DESC LIMIT 1',
+            (trail, ordinal),
+        ).fetchone()
+
     def _target(self, db, edition_id, segment_id):
         edition = self.w.edition(db, edition_id)
         self.w.segment(db, edition.text_version_id, segment_id)
@@ -184,7 +241,9 @@ class TranslationVersions:
         pair = 'target_text' in value
         return {
             'record_id': row['record_id'],
-            'cursor': row['cursor'],
+            'translation_edition_id': row['edition_id'],
+            'segment_id': row['segment_id'],
+            'cursor': row['ordinal'],
             'version': row['ordinal'],
             'kind': 'accepted' if pair else 'draft',
             'text': text,
@@ -218,14 +277,11 @@ class TranslationVersions:
                     (edition_id, segment_id),
                 ).fetchone()
             current_id = current[0] if current else None
-            total = db.execute(
-                'SELECT count(*) FROM memory_versions WHERE edition_id=? AND segment_id=?',
-                (edition_id, segment_id),
-            ).fetchone()[0]
+            trail = json.dumps(self.s.carry_forward.trail(db, edition_id, segment_id))
+            total = db.execute(_VERSIONS + 'SELECT count(*) FROM versions', (trail,)).fetchone()[0]
             rows = db.execute(
-                'SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                'AND (?=0 OR cursor<?) ORDER BY cursor DESC LIMIT ?',
-                (edition_id, segment_id, before, before, limit + 1),
+                _VERSIONS + 'SELECT * FROM versions WHERE ?=0 OR ordinal<? ORDER BY ordinal DESC LIMIT ?',
+                (trail, before, before, limit + 1),
             ).fetchall()
             return {
                 'edition_id': edition_id,
@@ -234,23 +290,22 @@ class TranslationVersions:
                 'total': total,
                 'current_id': current_id,
                 'items': [self.describe(db, row, current_id) for row in rows[:limit]],
-                'next_before': rows[limit - 1]['cursor'] if len(rows) > limit else None,
+                'next_before': rows[limit - 1]['ordinal'] if len(rows) > limit else None,
             }
 
     def comparison(self, edition_id, segment_id, record_id):
         with self.r.transaction() as db:
             self._target(db, edition_id, segment_id)
             self.sync(db)
+            trail = json.dumps(self.s.carry_forward.trail(db, edition_id, segment_id))
             row = db.execute(
-                'SELECT * FROM memory_versions WHERE record_id=? AND edition_id=? AND segment_id=?',
-                (record_id, edition_id, segment_id),
+                _VERSIONS + 'SELECT * FROM held WHERE record_id=?', (trail, record_id)
             ).fetchone()
             if row is None:
                 fail('NOT_FOUND', 'This version does not belong to the selected translation pair.', 404)
             previous = db.execute(
-                'SELECT * FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                'AND cursor<? ORDER BY cursor DESC LIMIT 1',
-                (edition_id, segment_id, row['cursor']),
+                _VERSIONS + 'SELECT * FROM versions WHERE ordinal<? ORDER BY ordinal DESC LIMIT 1',
+                (trail, row['ordinal']),
             ).fetchone()
             return {
                 'version': self.describe(db, row, None),
@@ -264,11 +319,11 @@ def register_routes(app, services):
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/versions')
     def history(edition_id: str, segment_id: int, before: int = 0, limit: int = 20):
         page = versions.page(edition_id, segment_id, before, limit)
-        name_versions(services, edition_id, segment_id, page['items'])
+        name_versions(services, edition_id, segment_id, page['items'], versions.written)
         return page
 
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/versions/{record_id}/comparison')
     def compare(edition_id: str, segment_id: int, record_id: str):
         pair = versions.comparison(edition_id, segment_id, record_id)
-        name_versions(services, edition_id, segment_id, [v for v in pair.values() if v])
+        name_versions(services, edition_id, segment_id, [v for v in pair.values() if v], versions.written)
         return pair

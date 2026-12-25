@@ -22,11 +22,11 @@ class PhoneticEditing:
         return source
 
     @staticmethod
-    def _id(version_id, segment_id, client_id):
+    def draft_id(version_id, segment_id, client_id):
         return 'phonetic_draft_' + digest(f'{version_id}:{segment_id}:{client_id}')
 
     def _draft(self, db, version_id, segment_id, client_id):
-        draft_id = self._id(version_id, segment_id, client_id)
+        draft_id = self.draft_id(version_id, segment_id, client_id)
         exists = db.execute('SELECT 1 FROM entities WHERE id=?', (draft_id,)).fetchone()
         if not exists:
             return None, 0
@@ -104,7 +104,7 @@ class PhoneticEditing:
             base_ref = self.r.reference(db, current.phonetic_revision_id)
         value = {
             'schema_version': 1,
-            'draft_id': self._id(request.text_version_id, segment_id, request.client_id),
+            'draft_id': self.draft_id(request.text_version_id, segment_id, request.client_id),
             'project_id': source.project_id,
             'source_edition_id': source_id,
             'text_version_id': request.text_version_id,
