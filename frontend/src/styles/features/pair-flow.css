@@ -117,6 +117,7 @@
      the accent; a choice of place follows the pointer. The passages concerned dim while the library works, and what they
      became is lit for a moment where it stands. */
   .pair-row .source-wrap { position: relative; }
+  .choosing-tibetan :is(.target-wrap, .target-wrap *, .segment-number)::selection { background: transparent; }
   .split-marker { position: absolute; z-index: var(--layer-raised); inline-size: var(--indicator); margin-inline-start: calc(var(--indicator) * -1); background: var(--accent-text); pointer-events: none; }
   .split-marker:focus-visible { outline: var(--indicator) solid var(--selected); outline-offset: 0; }
   .source-text[data-splitting] { cursor: pointer; user-select: none; }

@@ -282,6 +282,7 @@ export function notify(message: string, error = false) {
   box.textContent = message;
   document.querySelector('#notifications')!.append(box);
   setTimeout(() => box.remove(), error ? 14000 : 5000);
+  return box;
 }
 /** A notice with something to press beside it. It returns itself, to take away when it no longer holds. */
 export function notifyAction(message: string, label: string, action: () => unknown, stay = 8000) {

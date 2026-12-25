@@ -174,6 +174,7 @@ class TranslationVersions:
                     'accepted_suggestion': 'Applied suggestion',
                     'memory_reuse': 'Reused translation',
                 }.get(origin, activity)
+                activity = self._passage_change(provenance) or activity
             if kind == 'draft' and not changed and previous['activity'] == 'Accepted revision':
                 activity = 'Accepted checkpoint'
             ordinal = previous['ordinal'] + 1 if previous else 1
@@ -203,6 +204,15 @@ class TranslationVersions:
             'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
             (str(through),),
         )
+
+    @staticmethod
+    def _passage_change(provenance):
+        """What a passage was split or merged from, for the version that split or merge gave it."""
+        if provenance.get('mode') != 'retain_wording':
+            return None
+        numbers = [origin['segment_id'] for origin in provenance['origins']]
+        named = f'passage {numbers[0]}' if len(numbers) == 1 else f'passages {numbers[0]}–{numbers[-1]}'
+        return {'split': f'Split from {named}', 'merged': f'Merged from {named}'}.get(provenance['relation'])
 
     def written(self, db, edition_id, segment_id, ordinal):
         """The version that gave a passage the wording it had at one of its versions."""

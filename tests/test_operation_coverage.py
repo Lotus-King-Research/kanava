@@ -224,7 +224,10 @@ HUMAN_CALLERS = {
         '/api/editions/{edition_id}/segments/{segment_id}/commit',
     ): 'passage_ready.ts:acceptDraft',
     ('POST', '/api/editions/{edition_id}/segments/{segment_id}/fix'): 'workbench_inspector.ts:requestFix',
-    ('POST', '/api/editions/{edition_id}/segments/merge'): 'workbench_text.ts:mergeSelectedPassages',
+    ('POST', '/api/editions/{edition_id}/segments/merge'): 'workbench_passages.ts:changePassages',
+    ('POST', '/api/editions/{edition_id}/segments/split'): 'workbench_passages.ts:changePassages',
+    ('POST', '/api/editions/{edition_id}/segments/undo'): 'workbench_passages.ts:changePassages',
+    ('GET', '/api/editions/{edition_id}/successor'): 'workbench_passages.ts:followPassages',
     (
         'POST',
         '/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions',

@@ -207,6 +207,8 @@ export interface PassageMemory {
   outcome: 'carried' | 'translate' | 'kept';
   reason: string;
   relation: string | null;
+  /** A split, a merge or an undo in Translate made this passage, not a correction of the Tibetan. */
+  change?: 'split' | 'merge' | 'undo';
   parent_segment_ids: number[];
   report_ref: string;
   parent: {translation_edition_id: string; name: string; text_version_id: string};

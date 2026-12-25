@@ -232,6 +232,8 @@ export class WorkbenchText {
     const source = !node ? anchor?.closest<HTMLElement>('.segment-row [data-side="source"]') : null,
       parts = source && this.scroll.contains(source) ? this.chosenTibetan() : [],
       inside = !!source?.contains(selection?.focusNode ?? null);
+    // The English between two passages of Tibetan is not part of what you chose, so it isn't lit.
+    this.scroll.classList.toggle('choosing-tibetan', parts.length > 1);
     if (
       !selection ||
       selection.isCollapsed ||

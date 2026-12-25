@@ -1,10 +1,13 @@
 """Splitting and merging passages where they are read, and undoing either (passage_changes.py)."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from test_carry_forward import ai_review
 from test_research_memory import ResearchCli
 
+from kanava import agent_cli
 from kanava.api import create_app
 from kanava.contracts import (
     ProjectCreate,
@@ -173,7 +176,7 @@ class Book:
 
 @pytest.fixture
 def book(tmp_path):
-    app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver'])
+    app = create_app(tmp_path, enable_workers=False, allowed_hosts=['testserver', '127.0.0.1'])
     with TestClient(app, headers={'X-Kanava-Client': 'test'}) as client:
         yield Book(client, app.state.services)
 
@@ -380,6 +383,25 @@ def test_nothing_more_is_written_to_an_edition_left_behind(book):
     assert now['same'] is True
     divided = book.get(f'successor?segment_id=2&offset={PLACE + 2}', earlier)
     assert (divided['segment_id'], divided['offset'], divided['same']) == (3, 2, False)
+    # Each step on the way says which numbers became which, so the window can move what it holds.
+    book.merge(4, 5)
+    book.undo()
+    steps = book.get('successor?segment_id=4', earlier)['changes']
+    assert steps == [
+        {'kind': 'split', 'before': [2], 'after': [2, 3]},
+        {'kind': 'merge', 'before': [4, 5], 'after': [4]},
+        {'kind': 'undo', 'before': [4], 'after': [4, 5]},
+    ]
+
+
+def test_history_says_what_a_passage_was_split_or_merged_from(book):
+    book.write(4, 'Great wisdom. Great bliss.')
+    book.merge(4, 5)
+    newest = book.get('segments/4/versions')['items'][0]
+    assert (newest['activity'], newest['saved_by']) == ('Merged from passages 4–5', 'reviewer')
+    book.split(4, len(book.passage(4)['segment']['source_text']) // 2)
+    assert book.get('segments/4/versions')['items'][0]['activity'] == 'Split from passage 4'
+    assert book.get('segments/5/versions')['items'][0]['activity'] == 'Split from passage 4'
 
 
 def test_an_edition_left_behind_is_listed_nowhere(book):
@@ -490,3 +512,21 @@ def test_notes_go_with_their_place_and_come_back(book):
     assert book.notes()['on-another-passage'] == (3, 0, 'ཡེ་')
     book.undo()
     assert book.notes() == before
+
+
+def test_the_cli_splits_merges_and_undoes(book, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        agent_cli.httpx, 'Client', lambda **kw: TestClient(book.client.app, base_url=kw['base_url'])
+    )
+
+    def run(command, body):
+        path = tmp_path / f'{command}.json'
+        path.write_text(json.dumps({'operation_id': f'cli-{command}-operation', **body}))
+        assert agent_cli.main(['--no-profile', command, book.edition, '--input', str(path)]) == 0
+        result = json.loads(capsys.readouterr().out)
+        book.edition = result['translation_edition_id']
+        return result['segment_ids']
+
+    assert run('split-passage', {'segment_id': 2, 'offset': PLACE}) == [2, 3]
+    assert run('merge-passages', {'segment_ids': [4, 5]}) == [4]
+    assert run('undo-passage-change', {}) == [4, 5]

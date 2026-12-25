@@ -347,9 +347,8 @@ export class WorkbenchPassages {
   }
   sayChange(this: Workbench, {kind, undid, earlier_segment_ids: before, segment_ids: after}: Changed) {
     this.changeNotice?.remove();
-    this.changeNotice = null;
     if (kind === 'undo') {
-      notify(
+      this.changeNotice = notify(
         undid === 'split'
           ? `Split undone. ${cap(wide(after))} is whole again.`
           : `Merge undone. ${cap(wide(after))} are back.`
