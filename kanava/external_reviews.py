@@ -107,7 +107,7 @@ class ExternalReviews:
         entry = next((item for item in entries if item["segment_id"] == segment_id), None)
         if entry is None:
             fail("REVIEW_SCOPE", "This passage is outside the run's review inventory.")
-        edition = self.w.edition(db, run["translation_edition_id"])
+        edition = self.w.working_edition(db, run["translation_edition_id"])
         if edition.text_version_id != run["text_version_id"]:
             fail("REVIEW_STALE", "The edition now identifies a different source version.", 409)
         return edition, entry
@@ -232,7 +232,7 @@ class ExternalReviews:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            edition = self.w.edition(db, request.translation_edition_id)
+            edition = self.w.working_edition(db, request.translation_edition_id)
             if (
                 edition.project_id != project_id
                 or edition.text_version_id != request.expected_text_version_id
@@ -1216,7 +1216,7 @@ class ExternalReviews:
                 "current_binding": binding,
             }
         except KanavaError as exc:
-            if exc.code not in {"NOT_FOUND", "REVIEW_STALE", "ARTIFACT_MISSING"}:
+            if exc.code not in {"NOT_FOUND", "REVIEW_STALE", "ARTIFACT_MISSING", "EDITION_CONTINUED"}:
                 raise
             return {"input_stale": True, "output_stale": True, "reasons": [exc.code], "current_binding": None}
 

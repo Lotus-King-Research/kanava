@@ -221,124 +221,125 @@ class Phonetics:
         with self.r.transaction() as db:
             if guard:
                 guard(db)
-            source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
-            version_id = source.active_text_version_id if text_version_id is None else text_version_id
-            segment = self.w.segment(db, version_id, segment_id)
-            snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment_id)
-            if snapshot is None:
-                fail('TOKEN_SNAPSHOT_INVALID', 'Phonetics need the Tibetan word boundaries first.')
-            exceptions = self.exceptions(db, source.project_id, source_id)
-            if any(conflict['source'] in segment.source_text for conflict in exceptions['conflicts']):
-                fail('POLICY_CONFLICT', 'Resolve conflicting phonetic exceptions for this source passage.')
-            exceptions_ref = self.r.artifact(db, exceptions)
-            snapshot_ref = self.r.reference(db, snapshot.token_snapshot_id)
-            fingerprint = input_fingerprint(snapshot_ref, self.w.phonetic_ref, exceptions_ref)
-            current = self.current(db, segment.text_version_id, segment_id)
-            if (
-                current
-                and current.profile_ref == self.w.phonetic_ref
-                and self.made_from(db, current, snapshot_ref, exceptions, exceptions_ref)
-            ):
-                return current
-            candidate_id = (
-                "phonetic_candidate_" + digest(f"{segment.text_version_id}:{segment_id}:{fingerprint}")[:32]
-            )
-            if db.execute("SELECT 1 FROM entities WHERE id=?", (candidate_id,)).fetchone():
-                candidate, _ = self.r.entity(db, candidate_id, kind="phonetic_candidate")
-                return self.r.load(db, candidate["record_id"], PhoneticRevision, "phonetic_revision")
-            tokens, units, output, unresolved = snapshot.tokens, [], '', []
-            i = 0
-            while i < len(tokens):
-                token = tokens[i]
-                grouped, replacement, kind = [token], None, 'engine'
-                if token.kind == 'lexical':
-                    # Multiword exceptions win by longest exact source span; no fuzzy relocation.
-                    matches = []
-                    for entry in exceptions['entries']:
-                        for j in range(i, min(len(tokens), i + len(entry['source']) + 1)):
-                            value = segment.source_text[token.start : tokens[j].end].rstrip('་༌ ')
-                            if value == entry['source']:
-                                matches.append((j, entry['phonetic']))
-                            if len(value) > len(entry['source']):
-                                break
-                    if matches:
-                        end, replacement = max(matches, key=lambda item: item[0])
-                        grouped, kind = tokens[i : end + 1], 'exception'
-                if replacement is None:
-                    if token.kind == 'whitespace':
-                        replacement, kind = token.text, 'whitespace'
-                    elif token.kind == 'punctuation' or (
-                        SILENT_LAYOUT_MARKER in token.text and all(c in PUNCTUATION for c in token.text)
-                    ):
-                        replacement = ''.join(PUNCTUATION.get(c, c) for c in token.text)
-                        kind = 'punctuation'
-                    elif token.text == 'ༀ' or any('\u0f40' <= c <= '\u0fbc' for c in token.text):
-                        replacement = word(token.text)
-                    else:
-                        replacement, kind = (
-                            ''.join(
-                                str(ord(c) - 0x0F20) if '\u0f20' <= c <= '\u0f29' else c for c in token.text
-                            ),
-                            'verbatim',
-                        )
-                unknown = kind == 'engine' and (not replacement or '(?)' in replacement)
-                if unknown:
-                    replacement = '[unresolved: ' + token.text + ']'
-                    unresolved.extend(t.token_id for t in grouped if t.kind == 'lexical')
-                if (
-                    kind in {'engine', 'exception', 'verbatim'}
-                    and output
-                    and not output[-1].isspace()
-                    and replacement
-                    and not replacement[0].isspace()
+            return self.generate_in(db, source_id, segment_id, text_version_id)
+
+    def generate_in(self, db, source_id: str, segment_id: int, text_version_id: str | None = None):
+        source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
+        version_id = source.active_text_version_id if text_version_id is None else text_version_id
+        segment = self.w.segment(db, version_id, segment_id)
+        snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment_id)
+        if snapshot is None:
+            fail('TOKEN_SNAPSHOT_INVALID', 'Phonetics need the Tibetan word boundaries first.')
+        exceptions = self.exceptions(db, source.project_id, source_id)
+        if any(conflict['source'] in segment.source_text for conflict in exceptions['conflicts']):
+            fail('POLICY_CONFLICT', 'Resolve conflicting phonetic exceptions for this source passage.')
+        exceptions_ref = self.r.artifact(db, exceptions)
+        snapshot_ref = self.r.reference(db, snapshot.token_snapshot_id)
+        fingerprint = input_fingerprint(snapshot_ref, self.w.phonetic_ref, exceptions_ref)
+        current = self.current(db, segment.text_version_id, segment_id)
+        if (
+            current
+            and current.profile_ref == self.w.phonetic_ref
+            and self.made_from(db, current, snapshot_ref, exceptions, exceptions_ref)
+        ):
+            return current
+        candidate_id = (
+            "phonetic_candidate_" + digest(f"{segment.text_version_id}:{segment_id}:{fingerprint}")[:32]
+        )
+        if db.execute("SELECT 1 FROM entities WHERE id=?", (candidate_id,)).fetchone():
+            candidate, _ = self.r.entity(db, candidate_id, kind="phonetic_candidate")
+            return self.r.load(db, candidate["record_id"], PhoneticRevision, "phonetic_revision")
+        tokens, units, output, unresolved = snapshot.tokens, [], '', []
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            grouped, replacement, kind = [token], None, 'engine'
+            if token.kind == 'lexical':
+                # Multiword exceptions win by longest exact source span; no fuzzy relocation.
+                matches = []
+                for entry in exceptions['entries']:
+                    for j in range(i, min(len(tokens), i + len(entry['source']) + 1)):
+                        value = segment.source_text[token.start : tokens[j].end].rstrip('་༌ ')
+                        if value == entry['source']:
+                            matches.append((j, entry['phonetic']))
+                        if len(value) > len(entry['source']):
+                            break
+                if matches:
+                    end, replacement = max(matches, key=lambda item: item[0])
+                    grouped, kind = tokens[i : end + 1], 'exception'
+            if replacement is None:
+                if token.kind == 'whitespace':
+                    replacement, kind = token.text, 'whitespace'
+                elif token.kind == 'punctuation' or (
+                    SILENT_LAYOUT_MARKER in token.text and all(c in PUNCTUATION for c in token.text)
                 ):
-                    replacement = ' ' + replacement
-                start = len(output)
-                output += replacement
-                units.append(
-                    PhoneticUnit(
-                        source_token_ids=[t.token_id for t in grouped],
-                        source_start=grouped[0].start,
-                        source_end=grouped[-1].end,
-                        output_start=start,
-                        output_end=len(output),
-                        output_text=replacement,
-                        origin=kind,
-                        unresolved=unknown,
+                    replacement = ''.join(PUNCTUATION.get(c, c) for c in token.text)
+                    kind = 'punctuation'
+                elif token.text == 'ༀ' or any('\u0f40' <= c <= '\u0fbc' for c in token.text):
+                    replacement = word(token.text)
+                else:
+                    replacement, kind = (
+                        ''.join(str(ord(c) - 0x0F20) if '\u0f20' <= c <= '\u0f29' else c for c in token.text),
+                        'verbatim',
                     )
+            unknown = kind == 'engine' and (not replacement or '(?)' in replacement)
+            if unknown:
+                replacement = '[unresolved: ' + token.text + ']'
+                unresolved.extend(t.token_id for t in grouped if t.kind == 'lexical')
+            if (
+                kind in {'engine', 'exception', 'verbatim'}
+                and output
+                and not output[-1].isspace()
+                and replacement
+                and not replacement[0].isspace()
+            ):
+                replacement = ' ' + replacement
+            start = len(output)
+            output += replacement
+            units.append(
+                PhoneticUnit(
+                    source_token_ids=[t.token_id for t in grouped],
+                    source_start=grouped[0].start,
+                    source_end=grouped[-1].end,
+                    output_start=start,
+                    output_end=len(output),
+                    output_text=replacement,
+                    origin=kind,
+                    unresolved=unknown,
                 )
-                i += len(grouped)
-            revision = PhoneticRevision(
-                phonetic_revision_id=identity('phonetic_'),
-                text_version_id=segment.text_version_id,
-                segment_id=segment_id,
-                revision=current.revision + 1 if current else 1,
-                parent_revision=current.revision if current else 0,
-                source_token_snapshot_id=snapshot.token_snapshot_id,
-                source_sha256=segment.source_sha256,
-                profile_ref=self.w.phonetic_ref,
-                exceptions_ref=exceptions_ref,
-                input_fingerprint=fingerprint,
-                output_text=output,
-                units=units,
-                unresolved_token_ids=unresolved,
-                origin='engine',
-                actor='lkt-engine',
-                change_reason='Generate from pinned word grouping, engine and exceptions',
-                created_at=now(),
             )
-            # A person's or an agent's explicit correction stays current; the new reading waits as a
-            # candidate.
-            self.store_in(db, revision, promote=not current or current.origin == 'engine')
-            self.r.put_entity(
-                db,
-                candidate_id,
-                "phonetic_candidate",
-                {"schema_version": 1, "record_id": revision.phonetic_revision_id},
-                0,
-                source.project_id,
-            )
-            return revision
+            i += len(grouped)
+        revision = PhoneticRevision(
+            phonetic_revision_id=identity('phonetic_'),
+            text_version_id=segment.text_version_id,
+            segment_id=segment_id,
+            revision=current.revision + 1 if current else 1,
+            parent_revision=current.revision if current else 0,
+            source_token_snapshot_id=snapshot.token_snapshot_id,
+            source_sha256=segment.source_sha256,
+            profile_ref=self.w.phonetic_ref,
+            exceptions_ref=exceptions_ref,
+            input_fingerprint=fingerprint,
+            output_text=output,
+            units=units,
+            unresolved_token_ids=unresolved,
+            origin='engine',
+            actor='lkt-engine',
+            change_reason='Generate from pinned word grouping, engine and exceptions',
+            created_at=now(),
+        )
+        # A person's or an agent's explicit correction stays current; the new reading waits as a
+        # candidate.
+        self.store_in(db, revision, promote=not current or current.origin == 'engine')
+        self.r.put_entity(
+            db,
+            candidate_id,
+            "phonetic_candidate",
+            {"schema_version": 1, "record_id": revision.phonetic_revision_id},
+            0,
+            source.project_id,
+        )
+        return revision
 
     def store_in(self, db, revision: PhoneticRevision, promote: bool = True):
         source = self.w.segment(db, revision.text_version_id, revision.segment_id)
@@ -417,8 +418,7 @@ class Phonetics:
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
             if source.active_text_version_id != text_version_id:
                 fail('TARGET_STALE', 'The phonetic edit belongs to a different source version.', 409)
-            segment = self.w.segment(db, text_version_id, segment_id)
-            current = self.current(db, segment.text_version_id, segment_id)
+            current = self.current(db, text_version_id, segment_id)
             if not current or current.revision != request.expected_revision:
                 fail(
                     'REVISION_CONFLICT',
@@ -427,39 +427,46 @@ class Phonetics:
                 )
             text = strict_text(request.text)
             validate_correction(text, request.reason)
-            snapshot = self.w.load_snapshot(
-                db, current.source_token_snapshot_id, segment.text_version_id, segment_id, 'source'
-            )
             from .storage import editor_actor
 
             actor = editor_actor()
             origin = 'agent' if actor == 'agent' else 'human'
-            revision = current.model_copy(
-                update={
-                    'phonetic_revision_id': identity('phonetic_'),
-                    'revision': current.revision + 1,
-                    'parent_revision': current.revision,
-                    'output_text': text,
-                    'unresolved_token_ids': [],
-                    'origin': origin,
-                    'actor': actor,
-                    'change_reason': request.reason,
-                    'created_at': now(),
-                    'units': [
-                        PhoneticUnit(
-                            source_token_ids=[t.token_id for t in snapshot.tokens],
-                            source_start=0,
-                            source_end=len(segment.source_text),
-                            output_start=0,
-                            output_end=len(text),
-                            output_text=text,
-                            origin=origin,
-                            unresolved=False,
-                        )
-                    ],
-                }
+            revision = self.correct_in(
+                db, current, text, request.reason, origin=origin, actor=actor, created_at=now()
             )
-            self.store_in(db, revision)
             result = revision.model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
+
+    def correct_in(self, db, current: PhoneticRevision, text: str, reason: str, *, origin, actor, created_at):
+        """The passage read aloud as someone wrote it, over all of its words."""
+        snapshot = self.w.load_snapshot(
+            db, current.source_token_snapshot_id, current.text_version_id, current.segment_id, 'source'
+        )
+        revision = current.model_copy(
+            update={
+                'phonetic_revision_id': identity('phonetic_'),
+                'revision': current.revision + 1,
+                'parent_revision': current.revision,
+                'output_text': text,
+                'unresolved_token_ids': [],
+                'origin': origin,
+                'actor': actor,
+                'change_reason': reason,
+                'created_at': created_at,
+                'units': [
+                    PhoneticUnit(
+                        source_token_ids=[t.token_id for t in snapshot.tokens],
+                        source_start=0,
+                        source_end=snapshot.tokens[-1].end,
+                        output_start=0,
+                        output_end=len(text),
+                        output_text=text,
+                        origin=origin,
+                        unresolved=False,
+                    )
+                ],
+            }
+        )
+        self.store_in(db, revision)
+        return revision

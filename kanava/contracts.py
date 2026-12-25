@@ -348,6 +348,9 @@ class Proposal(ArtifactModel):
     reason: str
     policy_snapshot_ref: Hash
     source_token_snapshot_id: Identity | None = None
+    # The suggestion this one continues, where splitting or merging other passages gave its passage a new
+    # number and edition.
+    continues_proposal_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     # The word links a suggestion once carried. A whole generated translation still holds an empty list,
     # which tells it from a partial suggestion (None) where translation memory is indexed.
     proposed_alignment: list[AlignmentGroup] | None = None
@@ -369,6 +372,8 @@ class ReviewResponse(Model):
 
 class ReviewEvent(ArtifactModel):
     reused_from_review_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The review this one is, where splitting or merging other passages gave its passage another number.
+    continues_review_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     review_event_id: Identity
     pair_revision_id: Identity
     revision_sha256: Hash
@@ -882,6 +887,9 @@ class TranslationEdition(ArtifactModel):
     )
     parent_edition_id: Identity | None
     archived: bool = False
+    # The edition this translation goes on in, since passages of its source were split or merged
+    # (passage_changes.py). An edition that has one is archived, keeps its history and is in no list.
+    continued_by: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     created_at: str
 
 
@@ -1590,9 +1598,21 @@ class SourceDraftAction(Model):
     expected_revision: Positive
 
 
+class PassageSplit(Model):
+    operation_id: Identity
+    segment_id: Positive
+    # Where the second passage begins, in the passage's Tibetan. White space at the place belongs to neither.
+    offset: Positive
+
+
 class PassageMerge(Model):
     operation_id: Identity
-    segment_ids: Annotated[list[Positive], Field(min_length=2, max_length=2)]
+    # Passages that follow one another, two or more.
+    segment_ids: Annotated[list[Positive], Field(min_length=2, max_length=100)]
+
+
+class PassageChangeUndo(Model):
+    operation_id: Identity
 
 
 class SourceDraft(ArtifactModel):

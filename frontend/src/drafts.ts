@@ -1,54 +1,25 @@
 import {accountDatabase} from './account';
 import {api, ApiError, clientId, operation, report} from './client';
 import {
+  type Change,
+  content,
+  type EditState,
+  type History,
+  historyOf,
+  recordChange,
+  takeChange
+} from './edit_history';
+import {
   capture,
   extractMarks,
   insertPlainText,
   readText,
   renderText,
-  restoreSelection,
-  type TextSelection
+  restoreSelection
 } from './text';
 import type {PassageStatus} from './passage_state';
 import type {Draft, Mark, Pair, Row} from './types';
 
-interface EditState {
-  text: string;
-  marks: Mark[];
-  source: string | null;
-  selection: TextSelection | null;
-}
-interface Change {
-  before: EditState;
-  after: EditState;
-  kind: string;
-  at: number;
-}
-interface History {
-  undo: Change[];
-  redo: Change[];
-}
-const histories = new Map<string, History>();
-interface Entry {
-  key: string;
-  segment: number;
-  history: History;
-  change: Change;
-}
-const editions = new Map<string, {undo: Entry[]; redo: Entry[]}>();
-export function undoPassage(edition: string, redo = false) {
-  const stack = editions.get(edition)?.[redo ? 'redo' : 'undo'];
-  while (stack?.length) {
-    const entry = stack.at(-1)!;
-    if (
-      histories.get(entry.key) === entry.history &&
-      entry.history[redo ? 'redo' : 'undo'].includes(entry.change)
-    )
-      return entry.segment;
-    stack.pop();
-  }
-  return null;
-}
 interface SaveAttempt {
   op: string;
   state: EditState;
@@ -95,12 +66,6 @@ export async function pendingDrafts(): Promise<Pending[]> {
     request.onerror = () => reject(request.error);
   });
 }
-const content = (state: EditState) =>
-  JSON.stringify([
-    state.text,
-    state.marks.map(m => JSON.stringify([m.start, m.end, m.kind, m.href ?? null])).sort(),
-    state.source
-  ]);
 export class DraftSession {
   sequence: number;
   revision: number;
@@ -139,12 +104,7 @@ export class DraftSession {
       source: row.draft?.source_token_snapshot_id ?? row.head?.source_token_snapshot_id ?? null,
       selection: null
     };
-    this.history = histories.get(this.key) ?? {undo: [], redo: []};
-    const last = this.history.undo.at(-1)?.after;
-    if (last && content(last) !== content(this.stable)) this.history = {undo: [], redo: []};
-    histories.set(this.key, this.history);
-    if (!editions.has(this.editionId)) editions.set(this.editionId, {undo: [], redo: []});
-    if (histories.size > 500) histories.delete(histories.keys().next().value!);
+    this.history = historyOf(this.editionId, this.key, this.stable);
     node.addEventListener('compositionstart', () => {
       this.before = this.snapshot();
       this.composing = true;
@@ -204,29 +164,8 @@ export class DraftSession {
     };
   }
   private remember(before: EditState, after: EditState, kind: string) {
-    if (content(before) === content(after)) return;
-    const last = this.history.undo.at(-1),
-      time = Date.now();
-    const edition = editions.get(this.editionId)!;
-    const group =
-      edition.undo.at(-1)?.change === last &&
-      ['insertText', 'deleteContentBackward', 'deleteContentForward'].includes(kind) &&
-      last?.kind === kind &&
-      time - last.at < 750 &&
-      last.after.selection?.end === before.selection?.start &&
-      content(last.after) === content(before);
-    if (group) {
-      last.after = structuredClone(after);
-      last.at = time;
-    } else {
-      const change = {before: structuredClone(before), after: structuredClone(after), kind, at: time};
-      this.history.undo.push(change);
-      edition.undo.push({key: this.key, segment: this.row.segment.segment_id, history: this.history, change});
-      if (edition.undo.length > 500) edition.undo.shift();
-    }
-    if (this.history.undo.length > 200) this.history.undo.shift();
-    this.history.redo = [];
-    edition.redo = [];
+    const segment = this.row.segment.segment_id;
+    recordChange(this.editionId, this.key, segment, this.history, before, after, kind);
   }
   changed(record = true) {
     if (this.composing) return;
@@ -265,15 +204,8 @@ export class DraftSession {
   }
   undo(redo = false) {
     if (this.composing || this.conflicted) return;
-    const from = redo ? this.history.redo : this.history.undo,
-      to = redo ? this.history.undo : this.history.redo;
-    const change = from.pop();
+    const change: Change | undefined = takeChange(this.editionId, this.history, redo);
     if (!change) return;
-    const edition = editions.get(this.editionId)!;
-    const stack = redo ? edition.redo : edition.undo;
-    const entry = stack.pop();
-    if (entry?.change === change) (redo ? edition.undo : edition.redo).push(entry);
-    to.push(change);
     this.stable = structuredClone(redo ? change.after : change.before);
     this.before = null;
     this.action = redo ? 'redo' : 'undo';

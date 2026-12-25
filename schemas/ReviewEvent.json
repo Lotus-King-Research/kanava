@@ -92,6 +92,20 @@
       "default": null,
       "title": "Reused From Review Id"
     },
+    "continues_review_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Continues Review Id"
+    },
     "review_event_id": {
       "maxLength": 160,
       "minLength": 1,

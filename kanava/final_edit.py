@@ -120,7 +120,7 @@ def _open_comment(db, project_id, version_id, edition_id):
     )
 
 
-def _annotation_state(db, project_id, version_id, edition_id):
+def annotation_state(db, project_id, version_id, edition_id):
     rows = db.execute(
         """SELECT id,record_id FROM entities WHERE project_id=? AND kind='annotation'
         AND coalesce(json_extract(data,'$.text_version_id'),?)=?
@@ -128,6 +128,11 @@ def _annotation_state(db, project_id, version_id, edition_id):
         (project_id, version_id, version_id, edition_id, edition_id),
     ).fetchall()
     return digest(json_bytes([list(row) for row in rows]))
+
+
+# What the open suggestions of a final edit stand on once their passages were numbered again: splitting or
+# merging others gave them another edition (passage_moves.py). Setting on that edition.
+BASIS = 'final_edit_basis'
 
 
 def guard_final_edit_proposal(db, workspace, policies, proposal):
@@ -146,16 +151,24 @@ def guard_final_edit_proposal(db, workspace, policies, proposal):
     edition = workspace.edition(db, proposal.translation_edition_id)
     project, _ = repo.entity(db, edition.project_id, Project, 'project')
     source, _ = repo.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
-    passage = next(p for p in context['passages'] if p['segment_id'] == proposal.segment_id)
     _, format_revision = repo.setting(db, edition.text_version_id, f'formatting:{proposal.segment_id}')
     policy = policies.effective(db, edition)
-    result = db.execute(
-        'SELECT result_ref FROM operations WHERE idempotency_key=?', (proposal.request_id,)
-    ).fetchone()
-    saved = repo.document(db, result[0]) if result else {}
-    notes_ref = saved.get('annotation_state_ref', context.get('annotation_state_ref'))
+    basis, _ = repo.setting(db, edition.translation_edition_id, BASIS, {})
+    if proposal.proposal_id in basis.get('proposals', {}):
+        reviewed_format, policy_ref = basis['proposals'][proposal.proposal_id], basis['policy_ref']
+        notes_ref = basis['annotation_state_ref']
+    elif proposal.continues_proposal_id:
+        reviewed_format = policy_ref = notes_ref = None  # It no longer stood when its passage moved.
+    else:
+        passage = next(p for p in context['passages'] if p['segment_id'] == proposal.segment_id)
+        reviewed_format, policy_ref = passage['formatting_revision'], context['policy_ref']
+        result = db.execute(
+            'SELECT result_ref FROM operations WHERE idempotency_key=?', (proposal.request_id,)
+        ).fetchone()
+        saved = repo.document(db, result[0]) if result else {}
+        notes_ref = saved.get('annotation_state_ref', context.get('annotation_state_ref'))
     notes_changed = (
-        _annotation_state(db, project.project_id, edition.text_version_id, edition.translation_edition_id)
+        annotation_state(db, project.project_id, edition.text_version_id, edition.translation_edition_id)
         != notes_ref
         if notes_ref
         else _open_comment(db, project.project_id, edition.text_version_id, edition.translation_edition_id)
@@ -166,8 +179,8 @@ def guard_final_edit_proposal(db, workspace, policies, proposal):
         or edition.archived
         or edition.source_edition_id != project.selected_source_edition_id
         or source.active_text_version_id != edition.text_version_id
-        or format_revision != passage['formatting_revision']
-        or digest(json_bytes(policy)) != context['policy_ref']
+        or format_revision != reviewed_format
+        or digest(json_bytes(policy)) != policy_ref
         or notes_changed
     ):
         fail(
@@ -371,7 +384,7 @@ class FinalEdits:
             'reference_dictionaries': policy.get('reference_dictionaries'),
             'editorial_notes': list(notes_by_id.values()),
             'external_review_refs': external_refs,
-            'annotation_state_ref': _annotation_state(db, project.project_id, version_id, eid),
+            'annotation_state_ref': annotation_state(db, project.project_id, version_id, eid),
         }
 
     def enqueue_ready(self, db, only_project=None):
@@ -386,6 +399,7 @@ class FinalEdits:
                 "NULL\n"
                 "                AND (? IS NULL OR p.id=?)\n"
                 "                AND json_extract(p.data,'$.archived')=0 AND e.kind='translation_edition'\n"
+                "                AND json_extract(e.data,'$.archived')=0\n"
                 "                AND NOT EXISTS (SELECT 1 FROM settings h WHERE h.scope=p.id AND h.key=?\n"
                 "                    AND json_extract(h.data,'$.cycle')=json_extract(p.data,"
                 "'$.final_edit_cycle'))\n"
@@ -610,7 +624,7 @@ class FinalEdits:
             'stage': stage,
             'proposal_ids': proposals,
             'note_ids': notes,
-            'annotation_state_ref': _annotation_state(db, run.project_id, run.text_version_id, eid),
+            'annotation_state_ref': annotation_state(db, run.project_id, run.text_version_id, eid),
         }
         self.w.audit(db, eid, 'final_edit.completed', {'job_id': run.job_id, **result})
         return result

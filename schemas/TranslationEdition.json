@@ -82,6 +82,20 @@
       "title": "Archived",
       "type": "boolean"
     },
+    "continued_by": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Continued By"
+    },
     "created_at": {
       "title": "Created At",
       "type": "string"

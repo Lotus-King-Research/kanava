@@ -61,7 +61,7 @@ class Research:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
-            edition = self.w.edition(db, request.translation_edition_id)
+            edition = self.w.working_edition(db, request.translation_edition_id)
             if edition.project_id != project_id:
                 fail('TARGET_MISMATCH', 'Research belongs to the selected project and translation edition.')
             segment = self.w.segment(db, edition.text_version_id, request.segment_id)
@@ -428,6 +428,7 @@ class Research:
                 )
                 self.s.editor.add_proposal_in(db, proposal)
                 proposals.append(proposal)
+            self.s.passage_changes.arrived(db, proposals)
             result = self._save_result(
                 db,
                 request,
@@ -484,21 +485,27 @@ class Research:
         with self.r.connection() as db:
             result = self.r.load(db, result_id, ResearchResult, 'research_result')
             context = self._result_context(db, result)
+            asked, _ = self.r.entity(db, result.request_id, kind='research_request')
             return {
                 'result': result.model_dump(),
                 'selection': context['selection'],
                 'references': supplied_references(context),
                 'retrieval': context['retrieval'],
-                'proposals': [
-                    dict(
-                        self.r.load(db, pid),
-                        state=db.execute(
-                            'SELECT state FROM proposal_state WHERE proposal_id=?', (pid,)
-                        ).fetchone()[0],
-                    )
-                    for pid in result.proposal_ids
-                ],
+                'proposals': [self._suggestion(db, asked, pid) for pid in result.proposal_ids],
             }
+
+    def _suggestion(self, db, asked, proposal_id):
+        """A suggestion as it stands where its passage is now (Proposal.continues_proposal_id)."""
+        row = db.execute(
+            """SELECT s.proposal_id,s.state FROM proposal_state s JOIN records r ON r.id=s.proposal_id
+            JOIN artifacts a ON a.hash=r.artifact_ref WHERE s.edition_id=? AND s.segment_id=?
+            AND ? IN (s.proposal_id,json_extract(a.content,'$.continues_proposal_id'))""",
+            (asked['translation_edition_id'], asked['segment_id'], proposal_id),
+        ).fetchone()
+        if row:
+            return dict(self.r.load(db, row['proposal_id']), state=row['state'])
+        # The passage it was made for was split or merged, and there is nothing left to put it in.
+        return dict(self.r.load(db, proposal_id), state='superseded')
 
     def pin(self, result_id):
         # Pin to the retained selection, even if a later draft now exists.
@@ -554,7 +561,8 @@ class Research:
                 'updated_at': now(),
             }
             self.r.put_entity(db, annotation_id, 'annotation', record, 0, result.project_id)
-            return record
+            self.s.passage_changes.catch_up(db, result.project_id, result.text_version_id)
+            return self.r.entity(db, annotation_id, kind='annotation')[0]
 
     def _result_context(self, db, result):
         context = self.r.document(db, result.context_ref)

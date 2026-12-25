@@ -31,9 +31,11 @@ PROCESSING_PRIORITY = "processing_priority"
 
 def listed(editions: list[dict]) -> list[dict]:
     """Editions in the one order they are listed in: by name, then the oldest first. A project opens on the
-    first one of its source."""
+    first one of its source. One that another has taken the place of, since passages were split or merged, is
+    not listed."""
     return sorted(
-        editions, key=lambda e: (e["name"].casefold(), e["created_at"], e["translation_edition_id"])
+        (e for e in editions if not e.get("continued_by")),
+        key=lambda e: (e["name"].casefold(), e["created_at"], e["translation_edition_id"]),
     )
 
 

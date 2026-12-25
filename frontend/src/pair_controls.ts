@@ -1,10 +1,12 @@
 import {button} from './client';
 import {drawIcon, type NavigationIcon} from './navigation_icons';
 
-type Tool = 'boundaries' | 'words' | 'ready' | 'annotations' | 'versions' | 'style';
+type Tool = 'split' | 'merge' | 'boundaries' | 'words' | 'ready' | 'annotations' | 'versions' | 'style';
 // The passage tools draw from the one icon set (navigation_icons.ts): versions are its history, annotations its notes
 // and Words its research, a page under a lens.
 const icons: Record<Tool, NavigationIcon> = {
+  split: 'split',
+  merge: 'merge',
   versions: 'history',
   annotations: 'notes',
   boundaries: 'boundaries',
@@ -13,6 +15,8 @@ const icons: Record<Tool, NavigationIcon> = {
   style: 'style'
 };
 const classes: Record<Tool, string> = {
+  split: 'split-action',
+  merge: 'merge-action',
   ready: 'ready-action',
   boundaries: 'source-word-action',
   annotations: 'annotation-action',
@@ -60,6 +64,14 @@ export function toolbarKey(event: KeyboardEvent, tools: HTMLElement, text: HTMLE
     event.preventDefault();
     items[next].focus();
   }
+}
+/** Split and Merge act at once and hold no state. One that can't act here stays in its place and says why. */
+export function toolReason(control: Element | null, label: string, reason = '') {
+  if (!(control instanceof HTMLElement)) return;
+  control.removeAttribute('aria-pressed');
+  control.setAttribute('aria-label', label);
+  control.setAttribute('aria-disabled', String(!!reason));
+  control.dataset.tooltip = reason || label;
 }
 export function toolState(control: Element | null, pressed: boolean, tooltip?: string) {
   if (!control) return;

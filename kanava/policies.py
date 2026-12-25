@@ -51,6 +51,20 @@ def supplies_entries(policy, chosen, choosing):
     return not choosing or policy["scope"] == "edition" or policy["policy_id"] == chosen
 
 
+# The editions that others have taken the place of, since passages were split or merged. Each keeps the
+# collections its history was made under; the edition that goes on has its own copies, and only those are
+# listed.
+LEFT_BEHIND = (
+    "SELECT id FROM entities WHERE kind='translation_edition' "
+    "AND json_extract(data,'$.continued_by') IS NOT NULL"
+)
+
+
+def listed_collections(repo, db):
+    behind = {row[0] for row in db.execute(LEFT_BEHIND)}
+    return [p for p in repo.entities(db, "policy") if p["scope"] != "edition" or p["scope_id"] not in behind]
+
+
 class Policies:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
@@ -78,7 +92,7 @@ class Policies:
             project, _ = self.r.entity(db, request.scope_id, Project, "project")
             project_id = project.project_id
         else:
-            edition = self.w.edition(db, request.scope_id)
+            edition = self.w.working_edition(db, request.scope_id)
             project_id = edition.project_id
         if shared := SHARED_PROJECT.get():
             if project_id != shared:
@@ -283,7 +297,11 @@ class Policies:
         with self.r.connection() as db:
             db.execute('BEGIN')
             policy, _ = self.r.entity(db, policy_id, kind="policy")
-            editions = self.r.entities(db, "translation_edition")
+            editions = [
+                edition
+                for edition in self.r.entities(db, "translation_edition")
+                if not edition.get("continued_by")
+            ]
             projects = {project['project_id']: project for project in self.r.entities(db, "project")}
             selections = {}
             items = []
@@ -598,11 +616,12 @@ class Policies:
                     }
                     for row in db.execute(
                         "SELECT json_remove(data,'$.entries') data,json_array_length(data,'$.entries') "
-                        "entry_count,version FROM entities WHERE kind='policy' ORDER BY updated_at DESC,"
-                        "id"
+                        "entry_count,version FROM entities WHERE kind='policy' AND NOT "
+                        "(json_extract(data,'$.scope')='edition' AND json_extract(data,'$.scope_id') IN "
+                        f"({LEFT_BEHIND})) ORDER BY updated_at DESC,id"
                     )
                 ]
-            return self.r.entities(db, "policy")
+            return listed_collections(self.r, db)
 
     def import_json(
         self,

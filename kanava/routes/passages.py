@@ -18,8 +18,10 @@ from ..contracts import (
     EditionCreate,
     FormattingInput,
     OptionChoice,
+    PassageChangeUndo,
     PassageFixInput,
     PassageMerge,
+    PassageSplit,
     PointDecision,
     ProposalDecision,
     ReadingPositionSave,
@@ -149,9 +151,21 @@ def register_passage_routes(app, services):
     def save_reading_position(edition_id: str, body: ReadingPositionSave):
         return services.reading.save_position(edition_id, body)
 
+    @app.post('/api/editions/{edition_id}/segments/split')
+    def split_passage(edition_id: str, body: PassageSplit):
+        return services.passage_changes.split(edition_id, body)
+
     @app.post('/api/editions/{edition_id}/segments/merge')
     def merge_passages(edition_id: str, body: PassageMerge):
-        return services.source_editing.merge(edition_id, body)
+        return services.passage_changes.merge(edition_id, body)
+
+    @app.post('/api/editions/{edition_id}/segments/undo')
+    def undo_passage_change(edition_id: str, body: PassageChangeUndo):
+        return services.passage_changes.undo(edition_id, body)
+
+    @app.get('/api/editions/{edition_id}/successor')
+    def edition_successor(edition_id: str, segment_id: int | None = None, offset: int | None = None):
+        return services.passage_changes.place_now(edition_id, segment_id, offset)
 
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/fix")
     def fix_passage(edition_id: str, segment_id: int, body: PassageFixInput):

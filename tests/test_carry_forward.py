@@ -79,10 +79,10 @@ def translate(s, editions, segment_id):
     )
 
 
-def ai_review(s, edition_id, segment_id):
+def ai_review(s, edition_id, segment_id, findings=()):
     """A verified AI review of the exact accepted revision, retained like a native review execution."""
     r = s.workspace.repo
-    value = ReviewResponse(outcome='pass', findings=[])
+    value = ReviewResponse(outcome='changes_requested' if findings else 'pass', findings=list(findings))
     with r.transaction() as db:
         pair = PairRevision.model_validate(s.workspace.head(db, edition_id, segment_id))
         edition = s.workspace.edition(db, edition_id)

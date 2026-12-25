@@ -282,25 +282,26 @@ def name_history(services, edition_id, revisions):
     return revisions
 
 
-def name_versions(services, edition_id, segment_id, versions):
-    """
-    Name who wrote and who saved each version a person wrote or saved. A version that kept its text keeps the
-    author of the version that wrote it; an accepted checkpoint was saved by whoever accepted the revision.
-    """
+def name_versions(services, edition_id, segment_id, versions, written):
+    """Name who wrote and who saved each version a person wrote or saved. A version that kept its text keeps
+    the author of the version that wrote it (`written`); an accepted checkpoint was saved by whoever accepted
+    the revision. A version is in the edition that held its passage then: others may have been split or merged
+    since."""
     with people(services, edition_id=edition_id) as found:
         if not found or not any('reviewer' in (v['author'], v['saved_by']) for v in versions):
             return versions
-        marks, db = found.edition(edition_id), found.db
+        db = found.db
 
-        def saver(record_id, kind, sequence, activity):
+        def saver(place, record_id, kind, sequence, activity):
+            marks = found.edition(place[0])
             if kind == 'accepted':
                 return marks.get(('pair', record_id), found.owner)
-            account = marks.get(('draft', segment_id, sequence))
+            account = marks.get(('draft', place[1], sequence))
             if account is None and activity == 'Accepted checkpoint':
                 base = found.repo.load(db, record_id).get('base_revision')
                 pair = db.execute(
                     'SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',
-                    (edition_id, segment_id, base),
+                    (*place, base),
                 ).fetchone()
                 account = marks.get(('pair', pair[0])) if pair else None
             return account or found.owner
@@ -311,7 +312,11 @@ def name_versions(services, edition_id, segment_id, versions):
                     version,
                     'saved_by',
                     saver(
-                        version['record_id'], version['kind'], version['draft_sequence'], version['activity']
+                        (version['translation_edition_id'], version['segment_id']),
+                        version['record_id'],
+                        version['kind'],
+                        version['draft_sequence'],
+                        version['activity'],
                     ),
                 )
             if version['author'] != 'reviewer':
@@ -320,11 +325,7 @@ def name_versions(services, edition_id, segment_id, versions):
                 if 'saved_by_username' in version:
                     version['author_username'] = version['saved_by_username']
                 continue
-            row = db.execute(
-                'SELECT record_id,activity FROM memory_versions WHERE edition_id=? AND segment_id=? '
-                'AND cursor<=? AND text_changed=1 ORDER BY cursor DESC LIMIT 1',
-                (edition_id, segment_id, version['cursor']),
-            ).fetchone()
+            row = written(db, edition_id, segment_id, version['cursor'])
             if row is None:
                 continue
             record = found.repo.load(db, row['record_id'])
@@ -332,6 +333,7 @@ def name_versions(services, edition_id, segment_id, versions):
                 version,
                 'author',
                 saver(
+                    (row['edition_id'], row['segment_id']),
                     row['record_id'],
                     'accepted' if 'target_text' in record else 'draft',
                     record.get('sequence'),

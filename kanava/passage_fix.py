@@ -57,6 +57,11 @@ class FixStep:
     apply: Callable
 
 
+# The finished correction of a passage that another split or merge only numbered again (passage_moves.py): the
+# job, and the revision it is about now. Setting on the edition, with the passage's number.
+CARRIED = 'passage_fix'
+
+
 class PassageFixes:
     def __init__(self, pipeline):
         self.p = pipeline
@@ -64,13 +69,25 @@ class PassageFixes:
 
     def _latest_job(self, db, edition_id, segment_id, *, active=False):
         states = "AND state IN ('queued','running','paused','blocked','failed')" if active else ""
-        return db.execute(
+        job = db.execute(
             f"""SELECT id, state, error, payload, run_id FROM jobs
             WHERE project_id=(SELECT project_id FROM entities WHERE id=?)
             AND kind='passage_fix' AND json_extract(payload,'$.edition_ids[0]')=?
             AND json_extract(payload,'$.segment_id')=? {states} ORDER BY rowid DESC LIMIT 1""",
             (edition_id, edition_id, segment_id),
         ).fetchone()
+        carried = None
+        if not job and not active:
+            carried, _ = self.r.setting(db, edition_id, f'{CARRIED}:{segment_id}', None)
+        if not carried:
+            return job
+        job = dict(
+            db.execute(
+                'SELECT id, state, error, payload, run_id FROM jobs WHERE id=?', (carried['job_id'],)
+            ).fetchone()
+        )
+        payload = {**json.loads(job['payload']), 'latest_pair_id': carried['pair_revision_id']}
+        return {**job, 'payload': json_bytes(payload).decode()}
 
     def _base(self, db, edition, segment_id, head, draft, current_policy):
         if not head or edition.archived:

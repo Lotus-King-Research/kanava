@@ -189,8 +189,9 @@ class Management:
             # A copy can bind an older source. Never relabel it as the current source.
             new_id = identity('edition_')
             edition = {
-                # A copy is one more translation: it leaves behind a purpose retained on an older edition.
-                **{key: value for key, value in parent.items() if key != 'purpose'},
+                # A copy is one more translation: it leaves behind a purpose retained on an older edition, and
+                # what took that edition's place.
+                **{key: value for key, value in parent.items() if key not in {'purpose', 'continued_by'}},
                 'translation_edition_id': new_id,
                 'name': request.name.strip(),
                 'parent_edition_id': edition_id,
@@ -342,7 +343,13 @@ class Management:
                         fail('TARGET_MISMATCH', 'The workspace draft belongs to another project.')
                 data = prefs.model_dump()
                 version = self.r.save_setting(db, project_id, key, data, request.expected_version)
-            return {'preferences': WorkspacePreferences.model_validate(data).model_dump(), 'version': version}
+            preferences = WorkspacePreferences.model_validate(data)
+            if preferences.editionId:
+                # Splitting or merging passages gave the translation another edition: it opens there.
+                preferences.editionId = self.w.latest_edition(
+                    db, preferences.editionId
+                ).translation_edition_id
+            return {'preferences': preferences.model_dump(), 'version': version}
 
     def source_comparison(self, project_id, version_id, after=0, limit=40):
         with self.r.connection() as db:

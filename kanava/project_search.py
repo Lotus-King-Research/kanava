@@ -60,8 +60,18 @@ class ProjectSearch:
         if prior:
             db.execute('DELETE FROM memory_document_search WHERE rowid=?', (prior['rowid'],))
             db.execute(
-                'UPDATE memory_document_index SET record_id=?,text_hash=?,text=?,binding=? WHERE doc_key=?',
-                (record_id, fingerprint, text, encoded, key),
+                'UPDATE memory_document_index SET edition_id=?,version_id=?,segment_id=?,record_id=?,'
+                'text_hash=?,text=?,binding=? WHERE doc_key=?',
+                (
+                    binding.get('translation_edition_id'),
+                    binding.get('text_version_id'),
+                    binding.get('segment_id'),
+                    record_id,
+                    fingerprint,
+                    text,
+                    encoded,
+                    key,
+                ),
             )
             rowid = prior['rowid']
         else:
@@ -135,6 +145,30 @@ class ProjectSearch:
             )
         return changed
 
+    def _forget(self, db, prefix):
+        """Drop an edition's translation, or a version of the source, from the index."""
+        docs = 'FROM memory_document_index WHERE doc_key>=? AND doc_key<?'
+        keys = (prefix + ':', prefix + ';')
+        db.execute(f'DELETE FROM memory_document_search WHERE rowid IN (SELECT rowid {docs})', keys)
+        return db.execute(f'DELETE {docs}', keys).rowcount > 0
+
+    @staticmethod
+    def _left_behind(db):
+        """The editions that others have taken the place of since passages were split or merged, and the
+        versions of the source only those were made on. The same text is found where it goes on."""
+        editions, behind, used = set(), set(), set()
+        for row in db.execute(
+            """SELECT id,json_extract(data,'$.text_version_id') version,json_extract(data,'$.archived')
+            archived,json_extract(data,'$.continued_by') continued_by FROM entities
+            WHERE kind='translation_edition'"""
+        ):
+            if row['continued_by']:
+                editions.add(row['id'])
+                behind.add(row['version'])
+            elif not row['archived']:
+                used.add(row['version'])
+        return editions, behind - used
+
     def sync(self):
         with self.r.transaction() as db:
             saved = db.execute("SELECT value FROM metadata WHERE key='memory_project_cursor'").fetchone()
@@ -147,10 +181,11 @@ class ProjectSearch:
             if through == after and not reindex_notes:
                 return
             changed, targets, sources, annotations = False, set(), {}, set()
+            left_editions, left_versions = self._left_behind(db)
             records = db.execute(
                 "SELECT id,kind,artifact_ref FROM records WHERE rowid>? AND rowid<=? "
-                "AND kind IN ('source_edition','manifest','pair_revision','draft','annotation') ORDER BY "
-                "rowid",
+                "AND kind IN ('source_edition','manifest','translation_edition','pair_revision','draft',"
+                "'annotation') ORDER BY rowid",
                 (after, through),
             )
             for row in records:
@@ -170,6 +205,14 @@ class ProjectSearch:
                     ).fetchone()
                     if owner:
                         sources.setdefault(version_id, json.loads(owner[0]))
+                elif kind == 'translation_edition':
+                    if value['translation_edition_id'] in left_editions:
+                        changed |= self._forget(db, 'target:' + value['translation_edition_id'])
+                    if value['text_version_id'] in left_versions:
+                        changed |= self._forget(db, 'source:' + value['text_version_id'])
+                    elif not value['archived']:
+                        owner, _ = self.r.entity(db, value['source_edition_id'], kind='source_edition')
+                        sources.setdefault(value['text_version_id'], owner)
                 elif kind in {'draft', 'pair_revision'}:
                     targets.add((value['translation_edition_id'], value['segment_id']))
                 else:
@@ -187,8 +230,11 @@ class ProjectSearch:
                     (NOTE_FIELDS_VERSION,),
                 )
             for version_id, owner in sources.items():
-                changed |= self._source(db, owner, version_id)
+                if version_id not in left_versions:
+                    changed |= self._source(db, owner, version_id)
             for edition_id, segment_id in sorted(targets):
+                if edition_id in left_editions:
+                    continue
                 edition = self.w.edition(db, edition_id)
                 draft = db.execute(
                     'SELECT record_id,data FROM drafts WHERE edition_id=? AND segment_id=?',

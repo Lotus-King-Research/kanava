@@ -77,11 +77,11 @@ test('inline source drafts autosave, reload, split/join and checkpoint exact lin
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
   });
-  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Split at caret', exact: true}).click();
+  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Split here', exact: true}).click();
   await expect(page.locator('[data-segment="1"] .source-split-preview > div')).toHaveCount(2);
   await page
     .locator('[data-segment="1"]')
-    .getByRole('button', {name: 'Join next passage', exact: true})
+    .getByRole('button', {name: 'Merge with next', exact: true})
     .click();
   await saved(page);
   await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
@@ -120,11 +120,11 @@ test('inline source drafts autosave, reload, split/join and checkpoint exact lin
   expect(errors).toEqual([]);
 });
 
-test('Split at caret takes a selection: the text after it becomes the new passage', async ({page}) => {
+test('Split here takes a selection: the text after it becomes the new passage', async ({page}) => {
   const p = await fixture(page),
     target = await edit(page),
     row = page.locator('[data-segment="1"]'),
-    split = row.getByRole('button', {name: 'Split at caret', exact: true}),
+    split = row.getByRole('button', {name: 'Split here', exact: true}),
     parts = row.locator('.source-split-preview > div');
   // The passage as imported, 'བོད་ ཡིག།': a split is a finished edit on its own, with no word corrected.
   const first = 'བོད་',
@@ -173,9 +173,14 @@ test('Split at caret takes a selection: the text after it becomes the new passag
   await select(space, space);
   await split.click();
   expect(await parts.allTextContents()).toEqual([first + ' ', second]);
-  await page.getByLabel('Editorial reason', {exact: true}).fill('Divide two phrases.');
   await saved(page);
-  await checkpoint(page);
+  // No reason typed: finishing asks for it in its own dialog, and says what a split did.
+  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+  await expect(page.getByRole('dialog').getByLabel('Editorial reason', {exact: true})).toHaveValue(
+    'Split passage 1.'
+  );
+  await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
+  await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
   const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json(),
     source = detail.source_editions.find((s: any) => !s.is_original);
   const child = await (await page.request.get(`/api/sources/${source.active_text_version_id}`)).json();
@@ -185,6 +190,39 @@ test('Split at caret takes a selection: the text after it becomes the new passag
   ).json();
   expect(lineage.entries[0]).toMatchObject({parent_segment_ids: [1], child_segment_ids: [1, 2]});
   await expect(page.locator('.pair-row[data-segment="2"] .source-text')).toHaveText(second);
+});
+
+test('Edit source says what is missing, and nothing shows through its bar', async ({page}) => {
+  await fixture(page);
+  const target = await edit(page),
+    finish = page.getByRole('button', {name: 'Finish source edit', exact: true}),
+    asked = page.getByRole('dialog').getByLabel('Editorial reason', {exact: true});
+  await finish.click();
+  await expect(
+    page.getByText('Nothing has changed yet. Split, merge or edit a passage first.', {exact: true})
+  ).toBeVisible();
+  // A changed word needs the editor's own reason; the field is where finishing stopped.
+  await target.fill('བོད་ཡིག།');
+  await saved(page);
+  await finish.click();
+  await expect(asked).toHaveValue('');
+  await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
+  await expect(page.getByText('Say why the source changed, then finish.', {exact: true})).toBeVisible();
+  await expect(asked).toBeFocused();
+  await page.keyboard.press('Escape');
+  // The bar that stays while the passages scroll sits at the top of them, with no gap for text to show through.
+  const gap = await page.locator('.source-edit-host').evaluate(host => {
+    host.style.flex = 'none';
+    host.style.height = '160px';
+    host.scrollTop = 120;
+    const bar = host.querySelector('.reading-toolbar')!;
+    return {
+      scrolled: host.scrollTop,
+      gap: bar.getBoundingClientRect().top - host.getBoundingClientRect().top
+    };
+  });
+  expect(gap.scrolled).toBeGreaterThan(0);
+  expect(gap.gap).toBeCloseTo(0, 0);
 });
 
 test('source undo spans passages and native Tibetan composition never saves an intermediate reading', async ({
@@ -479,9 +517,9 @@ test('an original source object offers neither a split nor a join', async ({page
   await fixture(page);
   await edit(page);
   const row = (id: number) => page.locator(`[data-segment="${id}"]`);
-  await expect(row(2).getByRole('button', {name: 'Split at caret', exact: true})).toBeDisabled();
-  await expect(row(2).getByRole('button', {name: 'Join next passage', exact: true})).toBeDisabled();
+  await expect(row(2).getByRole('button', {name: 'Split here', exact: true})).toBeDisabled();
+  await expect(row(2).getByRole('button', {name: 'Merge with next', exact: true})).toBeDisabled();
   // The text passage before the object may be split, but never joined to the object after it.
-  await expect(row(1).getByRole('button', {name: 'Split at caret', exact: true})).toBeEnabled();
-  await expect(row(1).getByRole('button', {name: 'Join next passage', exact: true})).toBeDisabled();
+  await expect(row(1).getByRole('button', {name: 'Split here', exact: true})).toBeEnabled();
+  await expect(row(1).getByRole('button', {name: 'Merge with next', exact: true})).toBeDisabled();
 });

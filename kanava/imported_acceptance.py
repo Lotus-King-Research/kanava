@@ -430,6 +430,9 @@ def imported_revision(repo, db, revision):
     """For history views: the imported package behind an accepted revision, when it has one."""
     change = repo.document(db, revision['change_record_ref'])
     lineage = repo.document(db, change['lineage_ref']) if change.get('lineage_ref') else {}
+    if lineage.get('continues'):
+        # Its passage was numbered again since. The record it goes on from names what was imported.
+        return imported_revision(repo, db, repo.load(db, lineage['memory_record_id']))
     if lineage.get('kind') not in {'imported_english_alignment', 'imported_english_acceptance'}:
         return None
     return {

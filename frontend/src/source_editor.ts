@@ -237,7 +237,11 @@ export class SourceEditor {
     );
     commands.classList.add('source-edit-commands');
     this.toolbar.append(
-      el('p', 'muted', 'Edit the Tibetan beside the original text.'),
+      el(
+        'p',
+        'muted',
+        'Click where a passage should break and press Split here. Merge with next joins it to the one below. The translation changes only when you finish; ✕ at the top right goes back to it and keeps this draft.'
+      ),
       field('Source name', this.name),
       field('Editorial reason', this.reason),
       commands
@@ -403,31 +407,27 @@ export class SourceEditor {
     if (!item) return;
     const splits = this.passage(id)?.split_offsets ?? [],
       joined = this.content.join_after.includes(id);
-    const split = button(
-      'Split at caret',
-      () => {
-        const selection = capture(item.node);
-        if (!selection)
-          throw new Error('Place the caret in this passage where the new passage should begin.');
-        const text = readText(item.node),
-          at = splitPoint(text, splits, selection);
-        if (at === null)
-          throw new Error(
-            splits.includes(selection.end)
-              ? 'This passage already splits there.'
-              : 'A split needs text on both sides of it.'
-          );
-        const before = this.snapshot();
-        this.setPassage(
-          id,
-          text,
-          [...new Set([...splits, at])].sort((a, b) => a - b)
+    const split = button('Split here', () => {
+      const selection = capture(item.node);
+      if (!selection)
+        throw new Error('Click in this passage where the new one should begin, then press Split here.');
+      const text = readText(item.node),
+        at = splitPoint(text, splits, selection);
+      if (at === null)
+        throw new Error(
+          splits.includes(selection.end)
+            ? 'This passage already splits there.'
+            : 'A split needs text on both sides of it.'
         );
-        this.record(before, id, selection, 'boundary');
-        this.boundaries(id);
-      },
-      'quiet'
-    );
+      const before = this.snapshot();
+      this.setPassage(
+        id,
+        text,
+        [...new Set([...splits, at])].sort((a, b) => a - b)
+      );
+      this.record(before, id, selection, 'boundary');
+      this.boundaries(id);
+    });
     split.onmousedown = event =>
       event.preventDefault(); /* An original source object keeps its boundaries: the library refuses to split or join it, so neither is offered. */
     const fixed = !!this.viewport?.fixedBoundaries(id),
@@ -436,18 +436,14 @@ export class SourceEditor {
     split.title = fixed
       ? 'Original source objects keep their boundaries.'
       : 'The text after the caret, or after the selection, becomes a new passage.';
-    const join = button(
-      joined ? 'Keep separate' : 'Join next passage',
-      () => {
-        const before = this.snapshot();
-        this.content.join_after = this.content.join_after.filter(i => i !== id);
-        if (!joined) this.content.join_after.push(id);
-        this.content.join_after.sort((a, b) => a - b);
-        this.record(before, id, capture(item.node), 'boundary');
-        this.boundaries(id);
-      },
-      'quiet'
-    );
+    const join = button(joined ? 'Keep separate' : 'Merge with next', () => {
+      const before = this.snapshot();
+      this.content.join_after = this.content.join_after.filter(i => i !== id);
+      if (!joined) this.content.join_after.push(id);
+      this.content.join_after.sort((a, b) => a - b);
+      this.record(before, id, capture(item.node), 'boundary');
+      this.boundaries(id);
+    });
     join.disabled = !joined && (!next || fixed || !!this.viewport?.fixedBoundaries(next));
     if (!joined && next && (fixed || this.viewport?.fixedBoundaries(next)))
       join.title = 'Original source objects keep their boundaries.';
@@ -470,14 +466,17 @@ export class SourceEditor {
         cuts = [0, ...splits, chars.length];
       for (let i = 1; i < cuts.length; i++)
         preview.append(el('div', 'tibetan', chars.slice(cuts[i - 1], cuts[i]).join('')));
-      item.controls.append(preview);
+      item.controls.append(
+        el('small', 'muted', `Becomes ${splits.length + 1} passages when you finish.`),
+        preview
+      );
     }
     if (joined)
       item.controls.append(
         el(
           'small',
           'muted',
-          'This passage will join the next; the spacing and punctuation between them are kept.'
+          'Merges with the next passage when you finish; the spacing and punctuation between them are kept.'
         )
       );
   }
@@ -648,10 +647,26 @@ export class SourceEditor {
       )
     );
   }
+  /** What a draft that only splits and merges passages did, as its reason until the editor gives another; merging in
+   * Translate records its own the same way. Empty once a word changed: only the editor knows why. */
+  private boundaryReason() {
+    const {passages, join_after} = this.content;
+    if (passages.some(p => p.text !== this.originals.get(p.segment_id))) return '';
+    const split = passages.map(p => String(p.segment_id)),
+      list = new Intl.ListFormat('en-GB').format(split);
+    return [
+      ...(split.length ? [`Split passage${split.length > 1 ? 's' : ''} ${list}.`] : []),
+      ...join_after.map(id => `Merged passages ${id} and ${id + 1}.`)
+    ].join(' ');
+  }
   async preview() {
     this.metadata();
+    if (!this.content.passages.length && !this.content.join_after.length)
+      throw new Error('Nothing has changed yet. Split, merge or edit a passage first.');
     await this.flush();
     const modal = dialog('Review passages', true);
+    // Finishing needs a reason: one not given yet is asked for here, where the finishing happens.
+    const reason = this.content.reason.trim() ? null : input(this.boundaryReason());
     const summary = el('p', 'muted'),
       rows = el('div', 'source-segment-preview'),
       nav = el('div', 'panel-actions');
@@ -688,9 +703,20 @@ export class SourceEditor {
         'muted',
         'Finishing creates a source version. Existing translations stay with their source version. Unchanged passages keep their English; changed passages and their neighbours are translated again.'
       ),
+      ...(reason
+        ? [field('Editorial reason', reason, 'Why the source changed, kept with the new source version.')]
+        : []),
       button(
         'Finish and translate',
         async () => {
+          if (reason) {
+            if (!reason.value.trim()) {
+              reason.focus();
+              throw new Error('Say why the source changed, then finish.');
+            }
+            this.reason.value = reason.value;
+            this.metadata();
+          }
           await this.flush();
           const result = await api<{carry_forward?: {carried: number; translate: number}[]}>(
             this.path + '/finish',

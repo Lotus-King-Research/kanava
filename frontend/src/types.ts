@@ -62,6 +62,8 @@ export interface ProjectDetail {
   pipeline: import('./project_pipeline').PipelineState;
   source_editions: SourceEdition[];
   editions: Edition[];
+  /** The split or merge that undoing takes back next (passage_changes.py), if there is one. */
+  passage_change?: {kind: 'split' | 'merge'; before: number[]; after: number[]};
 }
 export interface Token {
   token_id: number;

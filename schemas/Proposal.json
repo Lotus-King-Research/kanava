@@ -208,6 +208,20 @@
       "default": null,
       "title": "Source Token Snapshot Id"
     },
+    "continues_proposal_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Continues Proposal Id"
+    },
     "proposed_alignment": {
       "anyOf": [
         {

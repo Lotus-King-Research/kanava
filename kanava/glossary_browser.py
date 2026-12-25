@@ -9,6 +9,7 @@ from .contracts import DictionaryResource, Identity, Model, Offset
 from .errors import KanavaError, fail
 from .glossary_tables import FIELDS, cells, table_state
 from .integrity import strict_text
+from .policies import listed_collections
 from .storage import SHARED_PROJECT
 from .vendor.padma.utils.check_if_wylie import check_if_wylie
 
@@ -51,7 +52,7 @@ def overview(services, project_id, edition_id):
         if edition.project_id != project_id:
             fail('TARGET_MISMATCH', 'Open a translation from this project.')
         choice, version = r.setting(db, project_id, 'glossary_selection', {})
-        policies = r.entities(db, 'policy')
+        policies = listed_collections(r, db)
         effective = services.policies.effective(db, edition)
         applied = {p['policy_id'] for p in effective['collections']}
         selected = choice.get('collection_id') if version else None
@@ -157,7 +158,7 @@ def search(services, project_id, edition_id, query='', collection='all', offset=
         edition = services.workspace.edition(db, edition_id)
         if edition.project_id != project_id:
             fail('TARGET_MISMATCH', 'Search from a translation in this project.')
-        policies = r.entities(db, 'policy')
+        policies = listed_collections(r, db)
         applied = (
             {p['policy_id'] for p in services.policies.effective(db, edition)['collections']}
             if SHARED_PROJECT.get()

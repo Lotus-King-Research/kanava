@@ -155,11 +155,23 @@ _WRITES = {
     "edition-duplicate": _Write(
         "POST", "/api/editions/{edition_id}/duplicate", "EditionDuplicate", "Duplicate a translation edition."
     ),
+    "split-passage": _Write(
+        "POST",
+        "/api/editions/{edition_id}/segments/split",
+        "PassageSplit",
+        "Split a passage at a place in its Tibetan, keeping its translation as drafts.",
+    ),
     "merge-passages": _Write(
         "POST",
         "/api/editions/{edition_id}/segments/merge",
         "PassageMerge",
-        "Merge two adjacent passages, keeping their translation as a draft.",
+        "Merge passages that follow one another, keeping their translation as a draft.",
+    ),
+    "undo-passage-change": _Write(
+        "POST",
+        "/api/editions/{edition_id}/segments/undo",
+        "PassageChangeUndo",
+        "Undo the last split or merge of passages, bringing them back as they were.",
     ),
     "language-add": _Write(
         "POST",

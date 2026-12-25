@@ -243,13 +243,11 @@ def place(services, project_id):
             for edition in current
             if edition['source_edition_id'] == project.get('selected_source_edition_id')
         ] or current
+        last = preferences.get('editionId')
+        if last:
+            last = services.workspace.latest_edition(db, last).translation_edition_id
         chosen = next(
-            (
-                edition
-                for edition in current
-                if edition['translation_edition_id'] == preferences.get('editionId')
-            ),
-            None,
+            (edition for edition in current if edition['translation_edition_id'] == last), None
         ) or (selected[0] if selected else None)
         segment = None
         if chosen:

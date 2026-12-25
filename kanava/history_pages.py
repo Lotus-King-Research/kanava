@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from .errors import fail
-from .imported_acceptance import imported_revision
 from .processing_alerts import latest_alert
 
 
@@ -178,14 +177,8 @@ class HistoryPages:
         with self.r.connection() as db:
             edition = self.s.workspace.edition(db, edition_id)
             self.s.workspace.segment(db, edition.text_version_id, segment_id)
-            rows = db.execute(
-                'SELECT id,revision FROM revisions WHERE edition_id=? AND segment_id=? '
-                'AND (?=0 OR revision<?) ORDER BY revision DESC LIMIT ?',
-                (edition_id, segment_id, before, before, limit + 1),
-            ).fetchall()
-            items = [self.r.load(db, row['id'], kind='pair_revision') for row in rows[:limit]]
-            for item in items:
-                if imported := imported_revision(self.r, db, item):
-                    item['imported'] = imported
-            self.s.editor.attach_ready_history(db, edition_id, segment_id, items)
-            return {'items': items, 'next_before': rows[limit - 1]['revision'] if len(rows) > limit else None}
+            found = self.s.editor.revisions(db, edition_id, segment_id, before, limit + 1)
+            return {
+                'items': found[:limit],
+                'next_before': found[limit - 1]['revision'] if len(found) > limit else None,
+            }

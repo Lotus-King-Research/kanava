@@ -16,11 +16,24 @@ from .policy_matching import PolicyMatcher
 from .storage import SHARED_PROJECT, identity
 
 
+def continues(repo, db, value):
+    """The record a draft or an accepted revision goes on from, where splitting or merging other passages only
+    gave its passage another number (carry_forward.py)."""
+    if value.get('change_record_ref'):
+        change = repo.document(db, value['change_record_ref']) if value['origin'] == 'memory_reuse' else {}
+        ref = change.get('lineage_ref')
+    else:
+        ref = value.get('provenance_ref')
+    return repo.document(db, ref).get('continues') if ref else None
+
+
 class Memory:
     def __init__(self, workspace, policies, editor):
         self.w, self.r, self.p, self.editor = workspace, workspace.repo, policies, editor
         self._compiled_policies = OrderedDict()
         self._compiled_lock = RLock()
+        # The passages of an edition that were in an earlier one (CarryForward.continued).
+        self.continued = lambda _db, _edition_id: []
         with self.r.connection() as db:
             db.executescript(
                 '\n'
@@ -35,6 +48,8 @@ class Memory:
                 '                CREATE TABLE IF NOT EXISTS memory_rank_index(\n'
                 '                  record_id TEXT PRIMARY KEY REFERENCES records(id), policy_ref TEXT, '
                 'created_at TEXT NOT NULL);\n'
+                '                CREATE TABLE IF NOT EXISTS memory_continued(\n'
+                '                  record_id TEXT PRIMARY KEY REFERENCES records(id)) WITHOUT ROWID;\n'
                 '\n'
                 '                CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(search_text, '
                 'tokenize=\'trigram\');\n'
@@ -58,12 +73,21 @@ class Memory:
         through = db.execute('SELECT coalesce(max(rowid),0) FROM records').fetchone()[0]
         for row in db.execute(
             "SELECT rowid,id,kind,artifact_ref FROM records WHERE rowid>? AND rowid<=? "
-            "AND kind IN ('draft','pair_revision','proposal') ORDER BY rowid",
+            "AND kind IN ('draft','pair_revision','proposal','translation_edition') ORDER BY rowid",
             (after, through),
         ).fetchall():
             value = self.r.document(db, row['artifact_ref'])
-            if row['kind'] == 'proposal' and value.get('proposed_alignment') is None:
-                continue  # A partial suggestion is not a translation (Proposal.proposed_alignment).
+            if row['kind'] == 'translation_edition':
+                if value.get('continued_by'):
+                    self._renumber(db, value['continued_by'])
+                continue
+            if row['kind'] == 'proposal':
+                # A partial suggestion is not a translation (Proposal.proposed_alignment), and one that moved
+                # with its passage is found as it was made.
+                if value.get('proposed_alignment') is None or value.get('continues_proposal_id'):
+                    continue
+            elif earlier_id := continues(self.r, db, value):
+                db.execute('INSERT OR IGNORE INTO memory_continued VALUES(?)', (earlier_id,))
             text = value.get('text', value.get('target_text', value.get('new_text', '')))
             if not text.strip():
                 continue
@@ -121,6 +145,19 @@ class Memory:
                 ),
                 (str(rank_through),),
             )
+
+    def _renumber(self, db, edition_id):
+        """Splitting or merging passages made this edition: all that its other passages ever said is found
+        under their numbers in it."""
+        version_id = self.w.edition(db, edition_id).text_version_id
+        db.executemany(
+            'UPDATE memory_index SET edition_id=?,version_id=?,segment_id=? WHERE edition_id=? AND '
+            'segment_id=?',
+            [
+                (edition_id, version_id, number, *earlier)
+                for number, *earlier in self.continued(db, edition_id)
+            ],
+        )
 
     @staticmethod
     @lru_cache(maxsize=65536)
@@ -292,6 +329,10 @@ class Memory:
         if not approximate:
             clauses.append('instr(m.search_text,?)>0')
             args.append(query)
+        # A passage's wording is found where the passage is now, and once. What passages said before they were
+        # split or merged is left behind with their edition.
+        clauses.append('m.record_id NOT IN (SELECT record_id FROM memory_continued)')
+        clauses.append("json_extract(e.data,'$.continued_by') IS NULL")
         if edition_id:
             clauses.append('m.edition_id=?')
             args.append(edition_id)
@@ -478,7 +519,8 @@ class Memory:
         limit, offset = max(1, min(limit, 100)), max(0, offset)
         # Retain every historical source version, including intermediate
         # ancestors. Page the returned hits without retaining the complete hit set.
-        hits, matched = [], 0
+        # Versions that only divide the same text otherwise (a split or a merge) are one text.
+        hits, matched, texts = [], 0, set()
         for source in self.r.entities(db, 'source_edition', SHARED_PROJECT.get()):
             project, _ = self.r.entity(db, source['project_id'], kind='project')
             pending = list(dict.fromkeys([source['base_text_version_id'], source['active_text_version_id']]))
@@ -491,6 +533,9 @@ class Memory:
                 version = self.w.version(db, version_id)
                 if version.parent_text_version_id:
                     pending.append(version.parent_text_version_id)
+                if (source['source_edition_id'], version.source_sha256) in texts:
+                    continue
+                texts.add((source['source_edition_id'], version.source_sha256))
                 position = 0
                 while (position := version.source_text.find(query, position)) >= 0:
                     if offset <= matched < offset + limit:

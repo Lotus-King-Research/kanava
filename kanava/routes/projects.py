@@ -70,6 +70,7 @@ def register_project_routes(app, services, workflow_status):
                     (project_id,),
                 )
             ]
+            change = services.passage_changes.undoable(db, p.selected_source_edition_id)
             return {
                 "project": {**p.model_dump(), "entity_version": version},
                 "pipeline": services.projects.pipeline_settings(db, p),
@@ -80,6 +81,8 @@ def register_project_routes(app, services, workflow_status):
                 "source_editions": r.entities(db, "source_edition", project_id),
                 "language_versions": r.entities(db, "language_version", project_id),
                 "editions": editions,
+                # The last split or merge of passages that Undo takes back in the source in use.
+                **({"passage_change": change} if change else {}),
                 **({"golden_versions": golden_versions} if golden_versions else {}),
                 **({"shared_by": owner} if (owner := request.scope.get("kanava.shared_owner")) else {}),
             }

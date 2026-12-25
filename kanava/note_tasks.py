@@ -78,9 +78,8 @@ class NoteTasks:
         )
 
     def enqueue(self, db, root, edition_id, explicit=False):
-        edition = self.s.note_threads.edition(
-            db, root['project_id'], root.get('translation_edition_id') or edition_id
-        )
+        latest = self.w.latest_edition(db, root.get('translation_edition_id') or edition_id)
+        edition = self.s.note_threads.edition(db, root['project_id'], latest.translation_edition_id)
         project, _ = self.r.entity(db, edition.project_id, Project, 'project')
         if project.archived:
             fail('NOTE_ASSIGNMENT_UNAVAILABLE', 'Restore this project before assigning Translator.')

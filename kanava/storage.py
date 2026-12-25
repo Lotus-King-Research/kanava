@@ -33,6 +33,10 @@ SHARED_PROJECT = ContextVar[str | None]("kanava_shared_project", default=None)
 OPERATION_PROJECT = ContextVar[Callable[[sqlite3.Connection], str | None] | None](
     "kanava_operation_project", default=None
 )
+# What a request to change an edition checks first in each write transaction of its library.
+WRITE_GUARD = ContextVar[tuple["Repository", Callable[[sqlite3.Connection], None]] | None](
+    "kanava_write_guard", default=None
+)
 # Work to run once a transaction() commits, by its connection; dropped when it rolls back.
 _AFTER_COMMIT: dict[int, list] = {}
 
@@ -256,12 +260,15 @@ class Repository:
             db.close()
 
     @contextmanager
-    def transaction(self, busy_ms: int = 30000) -> Iterator[sqlite3.Connection]:
-        """A write transaction. `busy_ms` is how long it waits for another writer before SQLite gives up."""
+    def transaction(self, busy_ms: int = 30000, *, guarded: bool = True) -> Iterator[sqlite3.Connection]:
+        """A write transaction. `busy_ms` is how long it waits for another writer before SQLite gives up. An
+        operation that sees to what WRITE_GUARD checks itself is not `guarded`."""
         with self.connection(busy_ms) as db:
             db.execute("BEGIN IMMEDIATE")
             _AFTER_COMMIT[id(db)] = []
             try:
+                if guarded and (guard := WRITE_GUARD.get()) and guard[0] is self:
+                    guard[1](db)
                 yield db
                 db.commit()
             except BaseException:
@@ -447,6 +454,22 @@ class Repository:
         db.execute(
             "INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
             (event_id, entity_id, kind, ref, now()),
+        )
+        return event_id
+
+    def continue_event(self, db: sqlite3.Connection, entity_id: str, origin, changes: dict) -> str:
+        """Record on another entity what someone already did: still theirs, at the time they did it. Splitting
+        or merging passages renumbers the ones around them, and whoever did that decided nothing about those.
+        `origin` is the earlier event's row; `continued` names that event, and who carried it over when."""
+        data = self.document(db, origin["artifact_ref"])
+        carrier = {"actor": editor_actor(), "created_at": now()}
+        if account := AUDIT_ACCOUNT.get() or getattr(self, "account_id", None):
+            carrier["account_id"] = account
+        data = {**data, **changes, "continued": {"event_id": origin["event_id"], **carrier}}
+        event_id = identity("evt_")
+        db.execute(
+            "INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
+            (event_id, entity_id, origin["kind"], self._authority(db, data), origin["created_at"]),
         )
         return event_id
 

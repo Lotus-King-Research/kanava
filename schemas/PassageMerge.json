@@ -12,7 +12,7 @@
         "minimum": 1,
         "type": "integer"
       },
-      "maxItems": 2,
+      "maxItems": 100,
       "minItems": 2,
       "title": "Segment Ids",
       "type": "array"

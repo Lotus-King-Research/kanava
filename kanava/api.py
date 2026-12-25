@@ -35,6 +35,8 @@ from .management import Management
 from .memory import Memory
 from .note_tasks import NoteTasks
 from .note_threads import NoteThreads
+from .passage_changes import PassageChanges
+from .passage_moves import PassageMoves
 from .phonetic_editing import PhoneticEditing
 from .pipeline import Pipeline
 from .policies import Policies
@@ -78,6 +80,7 @@ from .storage import (
     AUDIT_CREDENTIAL,
     OPERATION_PROJECT,
     SHARED_PROJECT,
+    WRITE_GUARD,
     Repository,
 )
 from .translation import Translations
@@ -116,6 +119,8 @@ class Services:
         self.carry_forward = CarryForward(self)
         self.source_editing.carry_forward = self.carry_forward
         self.editor.memory_status = self.carry_forward.passage
+        self.editor.trail = self.carry_forward.trail
+        self.memory.continued = self.carry_forward.continued
         self.phonetics = self.pipeline.phonetics
         self.phonetic_editing = PhoneticEditing(self)
         self.backups = Backups(self.workspace)
@@ -129,7 +134,10 @@ class Services:
         self.note_threads = NoteThreads(self)
         self.editor.settle_notes = self.note_threads.settle_point_in
         self.note_tasks = NoteTasks(self)
-        self.annotations.on_saved = self.note_tasks.changed
+        self.passage_moves = PassageMoves(self)
+        self.source_editing.passage_moves = self.passage_moves
+        self.passage_changes = PassageChanges(self)
+        self.annotations.on_saved = self.passage_changes.note_saved
         self.external_reviews = ExternalReviews(self)
         self.golden = GoldenEditions(self)
 
@@ -211,6 +219,8 @@ def create_app(
         account_token = AUDIT_ACCOUNT.set(request.scope.get("kanava.account"))
         project_token = SHARED_PROJECT.set(request.scope.get("kanava.shared_project"))
         appearance_token = PERSONAL_LAYERS.set(request.scope.get("kanava.personal_appearance"))
+        writes = keys and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        guard_token = WRITE_GUARD.set(services.passage_changes.write_guard(keys) if writes else None)
         try:
             response = await call_next(request)
         finally:
@@ -220,6 +230,7 @@ def create_app(
             SHARED_PROJECT.reset(project_token)
             OPERATION_PROJECT.reset(operation_token)
             PERSONAL_LAYERS.reset(appearance_token)
+            WRITE_GUARD.reset(guard_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault(

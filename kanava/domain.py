@@ -100,6 +100,25 @@ class Workspace:
     def edition(self, db, edition_id: str) -> TranslationEdition:
         return self.repo.entity(db, edition_id, TranslationEdition, "translation_edition")[0]
 
+    def latest_edition(self, db, edition_id: str) -> TranslationEdition:
+        """The edition, or the one that has taken its place since passages were split or merged."""
+        edition = self.edition(db, edition_id)
+        while edition.continued_by:
+            edition = self.edition(db, edition.continued_by)
+        return edition
+
+    def working_edition(self, db, edition_id: str) -> TranslationEdition:
+        """An edition a request is about to change, or to have something done for: not one that another has
+        taken the place of (passage_changes.py)."""
+        latest = self.latest_edition(db, edition_id)
+        if latest.translation_edition_id != edition_id:
+            fail(
+                "EDITION_CONTINUED",
+                "Passages were split or merged since this edition was opened. It goes on as "
+                f"{latest.translation_edition_id}.",
+            )
+        return latest
+
     def version(self, db, version_id: str) -> TextVersion:
         v = self.repo.load(db, version_id, TextVersion, "text_version")
         artifact = self.repo.load(db, v.source_artifact_id, kind="source_artifact")
