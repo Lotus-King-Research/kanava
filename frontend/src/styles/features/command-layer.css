@@ -85,6 +85,10 @@
   /* Over a selection: formatting in a translation, and a note about the selected words in either script. */
   .selection-bubble { position: fixed; inset: auto; margin: 0; padding: var(--space-1); color: var(--ink); background: var(--overlay); border: 1px solid var(--border); border-radius: var(--radius-container); box-shadow: var(--shadow-popover); }
   .selection-bubble:popover-open { display: flex; gap: 0; }
+  .selection-change { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+  .selection-change svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); color: var(--accent-text); }
+  .split-hint:popover-open { align-items: center; gap: var(--space-3); padding-inline-start: var(--space-3); font-size: var(--text-sm); }
+  .split-hint-keys { color: var(--muted); }
   .selection-bubble > :not([hidden]) ~ .selection-note { margin-inline-start: var(--space-1); box-shadow: inset 1px 0 var(--hairline); }
 
   /* Text size and measure: a brief readout of the new values. */

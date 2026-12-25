@@ -14,12 +14,15 @@ import {
   type readIndexForOpening,
   TextViewport,
   type ReadingIndex,
-  type ViewUnit
+  type ReadingPosition,
+  type ViewUnit,
+  type ViewWindow
 } from './viewport';
 import {renderSourceText, sourceHeader, sourceObject} from './source_content';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
 import {findRanges, markCurrent, markFinds} from './find_marks';
-import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
+import {DraftSession, pendingDrafts, forgetPending} from './drafts';
+import {nextUndo} from './edit_history';
 import {capture, extractMarks, readText, renderText, restoreSelection} from './text';
 import type {Draft, Row, SegmentState} from './types';
 
@@ -32,16 +35,7 @@ const remembered = (key: string) => {
   }
 };
 /** Keys at passage level (navigation mode): Esc from the text lifts you there. */
-const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H / [ ]';
-export interface PassageMergeSelection {
-  editionId: string;
-  ids: number[];
-  operationId: string;
-  bar: HTMLElement;
-  message: HTMLElement;
-  apply: HTMLButtonElement;
-  cancel: HTMLButtonElement;
-}
+const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H S M / [ ]';
 /** The glossary terms Words shows; another window can change them without touching the passage (#335). */
 export const termsKey = (state: SegmentState | null) => JSON.stringify(state?.terms ?? []);
 /** What a rendered tab depends on in a passage's state. */
@@ -233,8 +227,11 @@ export class WorkbenchText {
           ? selection.anchorNode
           : selection?.anchorNode?.parentElement;
     const node = anchor?.closest<HTMLElement>('.target-text[contenteditable="true"]');
-    // A selection in a passage's Tibetan offers a note; one in its translation offers formatting too.
-    const source = !node ? anchor?.closest<HTMLElement>('.segment-row [data-side="source"]') : null;
+    // A selection in a passage's Tibetan offers to split it and a note, one over several passages to merge them, and
+    // one in a translation offers formatting.
+    const source = !node ? anchor?.closest<HTMLElement>('.segment-row [data-side="source"]') : null,
+      parts = source && this.scroll.contains(source) ? this.chosenTibetan() : [],
+      inside = !!source?.contains(selection?.focusNode ?? null);
     if (
       !selection ||
       selection.isCollapsed ||
@@ -244,18 +241,43 @@ export class WorkbenchText {
       [...this.sessions.values()].some(session => session.composing) ||
       (node
         ? document.activeElement !== node || !node.contains(selection.focusNode)
-        : !source || !this.scroll.contains(source) || !source.contains(selection.focusNode))
+        : !parts.length || !!this.splitting || !!this.changing)
     ) {
       this.bubble.hide();
       return;
     }
-    const rect = selection.getRangeAt(0).getBoundingClientRect(),
+    const range = selection.getRangeAt(0);
+    // Over several passages the bubble goes by the end you dragged to.
+    const down = selection.focusNode === range.endContainer,
+      end = parts.length > 1 ? parts[down ? parts.length - 1 : 0].node : null,
+      reach = document.createRange();
+    if (end) {
+      reach.selectNodeContents(end);
+      if (down && end.contains(range.endContainer)) reach.setEnd(range.endContainer, range.endOffset);
+      else if (!down && end.contains(range.startContainer))
+        reach.setStart(range.startContainer, range.startOffset);
+    } else if (source && !inside) {
+      reach.selectNodeContents(source);
+      if (source.contains(range.startContainer)) reach.setStart(range.startContainer, range.startOffset);
+      if (source.contains(range.endContainer)) reach.setEnd(range.endContainer, range.endOffset);
+    }
+    const rect = (reach.collapsed ? range : reach).getBoundingClientRect(),
       bounds = this.scroll.getBoundingClientRect();
     if (!rect.width || rect.bottom < bounds.top || rect.top > bounds.bottom) {
       this.bubble.hide();
       return;
     }
-    this.bubble.show(rect, !!node);
+    const step = this.selectionChange(parts),
+      ids = parts.map(part => part.id);
+    this.bubbleStep = step;
+    this.bubble.show(rect, !!node, {
+      change: step && {
+        kind: step.kind,
+        label: step.kind === 'split' ? 'Split here' : `Merge passages ${ids[0]}–${ids[ids.length - 1]}`
+      },
+      note: !!node || inside,
+      below: !!end && down
+    });
   }
   /** Everyday adjustments act on the text at once, at the layer each value comes from, and say what they did. */
   step(this: Workbench, keys: readonly (readonly [string, number])[], direction: number) {
@@ -387,10 +409,17 @@ export class WorkbenchText {
   async loadRows(
     this: Workbench,
     query = this.searchQuery,
-    opening?: ReturnType<typeof readIndexForOpening>
+    opening?: ReturnType<typeof readIndexForOpening>,
+    still?: {
+      recoveries: Workbench['recoveries'];
+      position: ReadingPosition | null | undefined;
+      windows: ViewWindow[];
+    }
   ) {
     if (!this.edition) return;
-    await this.flush();
+    // A page that takes the place of the one on screen has everything at hand: it waits for nothing (moveTo).
+    if (!still) await this.flush();
+    this.closeSplit();
     // A fresh index includes the rail counts. A prefetched opening can predate the change.
     if (!opening) clearTimeout(this.railTimer);
     const sequence = ++this.loadSequence;
@@ -401,11 +430,11 @@ export class WorkbenchText {
     this.sessions.clear();
     this.phonetics.clear();
     delete this.scroll.dataset.mounted;
-    this.scroll.replaceChildren(el('p', 'muted', 'Loading text…'));
+    if (!still) this.scroll.replaceChildren(el('p', 'muted', 'Loading text…'));
     // The text block's width is settled before the viewport measures a row.
     this.layout.view = this.view === 'editor' ? 'pairs' : 'reader';
     this.layout.update();
-    this.recoveries = await pendingDrafts();
+    this.recoveries = still?.recoveries ?? (await pendingDrafts());
     if (sequence !== this.loadSequence) return;
     const viewportEdition = this.edition.translation_edition_id;
     const viewport = new TextViewport(
@@ -518,7 +547,7 @@ export class WorkbenchText {
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown);
     else delete this.scroll.dataset.review;
     this.viewport = viewport;
-    await viewport.mount(query, this.searchScope, this.passageFilter, opening);
+    await viewport.mount(query, this.searchScope, this.passageFilter, opening, still);
     if (sequence !== this.loadSequence) {
       viewport.dispose();
       return;
@@ -602,140 +631,6 @@ export class WorkbenchText {
   railControls(this: Workbench) {
     this.rail.controls(null);
   }
-  canMergePassages(this: Workbench) {
-    const project = this.project,
-      edition = this.edition;
-    if (
-      !project ||
-      !edition ||
-      this.view !== 'editor' ||
-      this.publishing ||
-      this.fullscreen ||
-      this.top.inert
-    )
-      return false;
-    const source = project.source_editions.find(item => item.source_edition_id === edition.source_edition_id);
-    return (
-      !project.project.archived &&
-      !edition.archived &&
-      !!source &&
-      !source.archived &&
-      source.source_edition_id === project.project.selected_source_edition_id &&
-      source.active_text_version_id === edition.text_version_id
-    );
-  }
-  startPassageMerge(this: Workbench) {
-    if (!this.canMergePassages()) return;
-    if (!this.passageMerge) {
-      const bar = el('div', 'passage-merge-bar'),
-        message = el('span'),
-        apply = button('Merge passages', () => this.mergeSelectedPassages(), 'primary'),
-        cancel = button('Cancel', () => this.stopPassageMerge(), 'quiet');
-      bar.setAttribute('role', 'group');
-      bar.setAttribute('aria-label', 'Merge passages');
-      message.setAttribute('role', 'status');
-      bar.append(message, apply, cancel);
-      this.passageMerge = {
-        editionId: this.edition!.translation_edition_id,
-        ids: [],
-        operationId: operation(),
-        bar,
-        message,
-        apply,
-        cancel
-      };
-    }
-    this.showPassageMerge();
-    const first =
-      this.scroll.querySelector<HTMLElement>('.pair-row.active .segment-number:not(:disabled)') ??
-      this.scroll.querySelector<HTMLElement>('.pair-row .segment-number:not(:disabled)');
-    (first ?? this.passageMerge?.cancel)?.focus({preventScroll: true});
-  }
-  stopPassageMerge(this: Workbench) {
-    this.passageMerge?.bar.remove();
-    this.passageMerge = null;
-    for (const row of this.scroll.querySelectorAll<HTMLElement>('.pair-row')) this.syncPassageMergeRow(row);
-  }
-  showPassageMerge(this: Workbench) {
-    const selection = this.passageMerge;
-    if (!selection) return;
-    if (selection.editionId !== this.edition?.translation_edition_id || !this.canMergePassages()) {
-      this.stopPassageMerge();
-      return;
-    }
-    const [first, second] = selection.ids;
-    selection.apply.disabled = selection.cancel.disabled || !second;
-    selection.message.textContent = second
-      ? `Passages ${first} and ${second} selected.`
-      : first
-        ? `Passage ${first} selected. Select its neighbour.`
-        : 'Select two adjacent passages by number.';
-    if (!selection.bar.isConnected) this.top.append(selection.bar);
-    for (const row of this.scroll.querySelectorAll<HTMLElement>('.pair-row')) this.syncPassageMergeRow(row);
-  }
-  syncPassageMergeRow(this: Workbench, row: HTMLElement) {
-    const number = row.querySelector<HTMLButtonElement>('.segment-number');
-    if (!number) return;
-    const selection = this.passageMerge?.editionId === row.dataset.edition ? this.passageMerge : null;
-    const id = Number(row.dataset.segment);
-    const selected = selection?.ids.includes(id) ?? false;
-    row.classList.toggle('merge-selected', selected);
-    number.disabled = !!selection && !!this.sessions.get(id)?.row.segment.source_content;
-    number.tabIndex = selection ? 0 : -1;
-    if (selection) number.setAttribute('aria-pressed', String(selected));
-    else number.removeAttribute('aria-pressed');
-  }
-  selectPassageForMerge(this: Workbench, id: number) {
-    const selection = this.passageMerge;
-    if (!selection || selection.cancel.disabled) return;
-    const ids = selection.ids;
-    if (ids.includes(id)) selection.ids = ids.filter(value => value !== id);
-    else if (ids.length === 2) return notify('Deselect a passage first.');
-    else if (ids.length === 1 && Math.abs(ids[0] - id) !== 1) return notify('Select two adjacent passages.');
-    else selection.ids = [...ids, id].sort((a, b) => a - b);
-    selection.operationId = operation();
-    this.showPassageMerge();
-    if (selection.ids.length === 2) selection.apply.focus({preventScroll: true});
-  }
-  async mergeSelectedPassages(this: Workbench) {
-    const selection = this.passageMerge,
-      projectId = this.project?.project.project_id;
-    if (!selection || !projectId || selection.ids.length !== 2 || selection.cancel.disabled) return;
-    selection.apply.disabled = selection.cancel.disabled = true;
-    this.scroll.inert = true;
-    try {
-      await this.flush();
-      if (this.passageMerge !== selection) return;
-      const result = await api<{translation_edition_id: string; segment_id: number}>(
-        `/editions/${selection.editionId}/segments/merge`,
-        'POST',
-        {operation_id: selection.operationId, segment_ids: selection.ids}
-      );
-      if (this.passageMerge !== selection) return;
-      await this.jump(async () => {
-        await this.openProject(projectId, {
-          project: projectId,
-          edition: result.translation_edition_id,
-          view: 'editor'
-        });
-        if (this.edition?.translation_edition_id !== result.translation_edition_id) return;
-        if (!this.viewport?.contains(result.segment_id) && this.searching) await this.clearFind();
-        await this.viewport?.jump(result.segment_id);
-        await this.activate(result.segment_id);
-      });
-      if (this.edition?.translation_edition_id === result.translation_edition_id) {
-        this.scroll.inert = false;
-        this.passageLevel(result.segment_id, false);
-        notify('Passages merged. The earlier edition is available in the edition menu.');
-      }
-    } finally {
-      this.scroll.inert = this.top.inert;
-      if (this.passageMerge === selection) {
-        selection.cancel.disabled = false;
-        this.showPassageMerge();
-      }
-    }
-  }
   renderRow(this: Workbench, row: Row, unit: ViewUnit) {
     const eid = this.edition!.translation_edition_id;
     const article = el('article', 'segment-row pair-row');
@@ -755,10 +650,7 @@ export class WorkbenchText {
       marks = el('div', 'passage-marks');
     const number = button(
       String(row.segment.segment_id).padStart(2, '0'),
-      () =>
-        this.passageMerge
-          ? this.selectPassageForMerge(row.segment.segment_id)
-          : this.activate(row.segment.segment_id),
+      () => this.activate(row.segment.segment_id),
       'segment-number'
     );
     number.setAttribute('aria-label', `Select passage ${row.segment.segment_id}`);
@@ -861,7 +753,8 @@ export class WorkbenchText {
       );
       versions.setAttribute('aria-expanded', 'false');
       versions.setAttribute('aria-controls', 'passage-inspector');
-      tools.append(boundaries, words, annotations, versions, ready, style);
+      const [split, merge] = this.changeTools(row.segment.segment_id);
+      tools.append(boundaries, split, merge, words, annotations, versions, ready, style);
       tools.addEventListener('keydown', event => toolbarKey(event, tools, target));
       actions.append(status, tools);
       const conflict = button(
@@ -973,7 +866,6 @@ export class WorkbenchText {
       );
     article.append(rail, sourceWrap, targetWrap);
     this.syncPairControls(article);
-    this.syncPassageMergeRow(article);
     if (row.segment.boundary_uncertain)
       article.title = row.segment.boundary_reason ?? 'Uncertain source boundary';
     this.formatRow(article, row.formatting ?? row.segment.initial_formatting);
@@ -1019,8 +911,18 @@ export class WorkbenchText {
     if (this.undoFlight) await this.undoFlight;
     if (!this.edition || [...this.sessions.values()].some(session => session.composing || session.conflicted))
       return;
-    const id = undoPassage(this.edition.translation_edition_id, redo);
+    const id = nextUndo(this.edition.translation_edition_id, redo);
     if (id === null) return;
+    // A split or a merge comes back in its turn, between what was typed before it and after it.
+    if (typeof id !== 'number') {
+      this.undoFlight = redo ? this.applyStep(id, 'redo') : this.changePassages('undo', {}, 'undo', id, []);
+      try {
+        await this.undoFlight;
+      } finally {
+        this.undoFlight = null;
+      }
+      return;
+    }
     this.undoFlight = (async () => {
       await this.viewport?.jump(id);
       this.sessions.get(id)?.undo(redo);
@@ -1248,7 +1150,7 @@ export class WorkbenchText {
         chosen?.rangeCount &&
         chosen.anchorNode &&
         row &&
-        !row.contains(chosen.anchorNode) &&
+        !chosen.getRangeAt(0).intersectsNode(row) &&
         this.scroll.contains(chosen.anchorNode)
       )
         chosen.removeAllRanges();

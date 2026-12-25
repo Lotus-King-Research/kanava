@@ -66,7 +66,7 @@ export type ReadingPosition = {
   layout: Layout;
 };
 type PositionState = {position: ReadingPosition | null; version: number};
-type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]};
+export type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]};
 export type ReadingIndex = {
   text_version_id: string;
   total: number;
@@ -325,7 +325,14 @@ export class TextViewport {
   contains(id: number) {
     return this.indices.has(id);
   }
-  async mount(query = '', scope = 'all', status = 'all', opening?: ReturnType<typeof readIndexForOpening>) {
+  /** With `still`, the page takes the place of one already on screen: its passages are at hand and it stands there. */
+  async mount(
+    query = '',
+    scope = 'all',
+    status = 'all',
+    opening?: ReturnType<typeof readIndexForOpening>,
+    still?: {position: ReadingPosition | null | undefined; windows: ViewWindow[]}
+  ) {
     const pending = recoveredPosition(this.key);
     const sourceEditor = !!this.editor?.dataPath;
     const url = sourceEditor
@@ -341,7 +348,7 @@ export class TextViewport {
     this.index = index;
     this.version = state.version;
     const recovered = pending?.text_version_id === index.text_version_id;
-    this.position = recovered ? pending : state.position;
+    this.position = still?.position ?? (recovered ? pending : state.position);
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
     if (this.editor && this.position?.side === 'phonetic')
       this.position = {...this.position, side: 'source', offset: 0};
@@ -353,6 +360,9 @@ export class TextViewport {
     const first = index.first_window;
     if (first?.text_version_id === index.text_version_id)
       for (const data of first.units) this.cacheUnit(data, first);
+    for (const shown of still?.windows ?? [])
+      if (shown.text_version_id === index.text_version_id)
+        for (const data of shown.units) this.cacheUnit(data, shown);
     if (this.bare) this.scroll.replaceChildren(this.notice, this.canvas);
     else if (this.controls) {
       this.controls.replaceChildren(this.toolbar);
@@ -1126,6 +1136,22 @@ export class TextViewport {
   }
   location() {
     return this.position;
+  }
+  /** The start of a passage's Tibetan as it stands on screen, or null when none of the passage is in view. */
+  anchor(id: number): ReadingPosition | null {
+    const row = this.mounted.get(id),
+      node = row?.querySelector<HTMLElement>('[data-reader-part="source"]');
+    if (!row || !node || !this.cache.has(id)) return null;
+    const box = row.getBoundingClientRect(),
+      top = this.visibleTop(),
+      y = this.textRange(node, 0).getBoundingClientRect().top || node.getBoundingClientRect().top;
+    if (
+      box.bottom <= top ||
+      box.top >= this.scroll.getBoundingClientRect().bottom ||
+      Math.abs(y - top) > 2000
+    )
+      return null;
+    return {...this.start(id), side: 'source', offset: 0, inset: y - top};
   }
   /** Apply changed filter results while keeping the rows and scroll anchor that still belong to the view. */
   replaceIndex(index: ReadingIndex, next?: number) {

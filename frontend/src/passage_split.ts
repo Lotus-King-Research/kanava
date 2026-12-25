@@ -45,6 +45,7 @@ export class SplitPicker {
   private readonly marker: SplitMarker;
   private readonly hint = el('div', 'selection-bubble split-hint');
   private readonly places: number[];
+  private done = false;
   private readonly away = (event: PointerEvent) => {
     const at = event.target as Node;
     if (!this.source.contains(at) && !this.hint.contains(at)) this.close();
@@ -56,7 +57,7 @@ export class SplitPicker {
     readonly id: number,
     private readonly text: string,
     private readonly choose: (at: number) => void,
-    private readonly closed: () => void
+    private readonly closed: (focused: boolean) => void
   ) {
     this.places = splitPlaces(text);
     this.marker = new SplitMarker(source, row);
@@ -87,6 +88,11 @@ export class SplitPicker {
     addEventListener('scroll', this.follow, {capture: true, passive: true});
     addEventListener('resize', this.follow);
     getSelection()?.removeAllRanges();
+    // A press on the hint leaves the keyboard with the line; focus going anywhere else ends the choice.
+    this.hint.addEventListener('mousedown', event => event.preventDefault());
+    line.addEventListener('blur', () => {
+      if (document.activeElement !== line) this.close();
+    });
     this.show(likelyPlace(text, this.places)!);
     line.focus({preventScroll: true});
   }
@@ -95,7 +101,13 @@ export class SplitPicker {
     const chars = scalars(this.text),
       line = this.marker.node;
     line.setAttribute('aria-valuenow', String(this.places.indexOf(at) + 1));
-    line.setAttribute('aria-valuetext', `Before ${chars.slice(at, at + 24).join('').trim()}`);
+    line.setAttribute(
+      'aria-valuetext',
+      `Before ${chars
+        .slice(at, at + 24)
+        .join('')
+        .trim()}`
+    );
     // The hint stays over the passage, clear of its text, while the line moves in it.
     const box = this.source.getBoundingClientRect(),
       height = this.hint.offsetHeight,
@@ -154,7 +166,8 @@ export class SplitPicker {
     return this.places.indexOf(at);
   }
   close(cancelled = true) {
-    if (!this.hint.isConnected) return;
+    if (this.done) return;
+    this.done = true;
     this.source.removeEventListener('pointermove', this.point);
     this.source.removeEventListener('pointerdown', this.press);
     this.source.removeEventListener('click', this.click);
@@ -165,6 +178,6 @@ export class SplitPicker {
     const focused = this.marker.node === document.activeElement;
     this.hint.remove();
     this.marker.remove();
-    if (cancelled && focused) this.closed();
+    if (cancelled) this.closed(focused);
   }
 }

@@ -9,14 +9,7 @@ import {
   recordChange,
   takeChange
 } from './edit_history';
-import {
-  capture,
-  extractMarks,
-  insertPlainText,
-  readText,
-  renderText,
-  restoreSelection
-} from './text';
+import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection} from './text';
 import type {PassageStatus} from './passage_state';
 import type {Draft, Mark, Pair, Row} from './types';
 
@@ -75,6 +68,8 @@ export class DraftSession {
   dirty = false;
   conflicted = false;
   failed = false;
+  /** Its edition was left behind by a split or merge: the page goes on elsewhere and takes this text along. */
+  private left = false;
   private timer?: number;
   private flight: Promise<void> | null = null;
   private generation = 0;
@@ -234,7 +229,7 @@ export class DraftSession {
       await new Promise<void>(resolve => this.compositionDone.push(resolve));
       return this.flush();
     }
-    if (this.conflicted) return;
+    if (this.conflicted || this.left) return;
     if (this.flight) {
       await this.flight;
       if (this.dirty) await this.flush();
@@ -303,6 +298,12 @@ export class DraftSession {
         // A definitive rejection can be corrected; an uncertain outcome must
         // keep its operation identity and original payload for reconciliation.
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) this.attempt = undefined;
+        if (error instanceof ApiError && error.code === 'EDITION_CONTINUED') {
+          this.left = true;
+          await this.journal().catch(report);
+          this.node.dispatchEvent(new Event('kanava:edition-continued', {bubbles: true}));
+          return;
+        }
         this.conflicted = error instanceof ApiError && error.code === 'DRAFT_CONFLICT';
         this.failed = !this.conflicted;
         this.status.set({activity: this.conflicted ? 'conflict' : 'failed'});
@@ -314,7 +315,7 @@ export class DraftSession {
       }
     })();
     await this.flight;
-    if (this.dirty && !this.conflicted) await this.flush();
+    if (this.dirty && !this.conflicted && !this.left) await this.flush();
   }
   receive(row: Row) {
     if ((row.head?.revision ?? 0) < this.revision || (row.draft?.sequence ?? 0) < this.sequence) return;
@@ -406,4 +407,21 @@ export async function forgetPending(value: Pending) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+/** Text kept in this browser for an edition that a split, a merge or an undo left behind goes to the one after it. */
+export async function moveDrafts(library: string, from: string, to: string, now: (id: number) => number) {
+  for (const value of await pendingDrafts()) {
+    if (value.editionId !== from || (value.library && value.library !== library)) continue;
+    const segmentId = now(value.segmentId);
+    await persist({
+      ...value,
+      key: `${value.library ?? ''}:${value.client ?? ''}:${to}:${segmentId}`,
+      editionId: to,
+      segmentId,
+      attempt: undefined,
+      source: null
+    });
+    await persist(value.key);
+  }
 }
