@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 // Translation memory across a source correction (#47): a localized correction keeps unchanged English with its
 // provenance and offers the earlier wording where the passage or its context changed. Fixture translations are
@@ -8,8 +9,7 @@ const headers = {'X-Kanava-Client': 'carry-forward-tests'};
 const row = (page: Page, id: number) => page.locator(`.pair-row[data-segment="${id}"]`);
 const conversation = (page: Page) => page.locator('#passage-inspector .conversation');
 async function show(page: Page, id: number) {
-  await row(page, id).hover();
-  await row(page, id).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page, id);
   await expect(conversation(page)).toBeVisible();
 }
 async function sources(page: Page) {

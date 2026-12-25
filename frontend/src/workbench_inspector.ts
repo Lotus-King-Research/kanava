@@ -97,19 +97,8 @@ export class WorkbenchInspector {
       const id = Number(row.dataset.segment),
         eid = this.edition?.translation_edition_id;
       const boundaries = this.boundary?.wanted && this.boundary.id === id && this.boundary.eid === eid;
-      // A tool is pressed while its tab shows its passage, or is opening for it.
-      const open = (tab: InspectorTab, focus?: WordsFocus) =>
-        this.tabIntent
-          ? this.tabIntent.tab === tab &&
-            this.tabIntent.id === id &&
-            this.tabIntent.eid === eid &&
-            (focus === undefined || this.tabIntent.focus === focus)
-          : this.inspectorMotion.open &&
-            this.tab === tab &&
-            this.active === id &&
-            (focus === undefined || this.wordsFocus === focus);
-      const words = open('words'),
-        versions = open('history');
+      const words = this.showsTab('words', id, eid),
+        versions = this.showsTab('history', id, eid);
       toolState(
         row.querySelector('.source-word-action'),
         !!boundaries,
@@ -117,13 +106,15 @@ export class WorkbenchInspector {
       );
       toolState(row.querySelector('.words-action'), words, words ? 'Close words' : 'Words');
       toolState(row.querySelector('.version-action'), versions, versions ? 'Close history' : 'History');
-      const notes = open('review');
+      // The note tool opens Options and stands for Review too, which has no tool of its own.
+      const review = this.showsTab('review', id, eid),
+        options = this.showsTab('options', id, eid);
       const control = row.querySelector<HTMLElement>('.annotation-action'),
         count = this.noteCountEdition === eid ? this.noteCounts.get(id) : undefined;
       toolState(
         control,
-        !!notes,
-        (notes ? 'Close review' : 'Review') +
+        review || options,
+        (review ? 'Close review' : options ? 'Close options' : 'Options') +
           (count ? ` · ${count.total} ${count.total === 1 ? 'note' : 'notes'}, ${count.open} open` : '')
       );
       if (control) {
@@ -132,6 +123,16 @@ export class WorkbenchInspector {
       }
       this.syncMarks(row);
     }
+  }
+  /** Whether a tab shows this passage, or is opening for it: its tool is pressed meanwhile. */
+  showsTab(this: Workbench, tab: InspectorTab, id: number, eid: string | undefined) {
+    return this.tabIntent
+      ? this.tabIntent.tab === tab && this.tabIntent.id === id && this.tabIntent.eid === eid
+      : this.inspectorMotion.open && this.tab === tab && this.active === id;
+  }
+  /** The note tool opens the inspector on Options, its first tab, and closes it from there or from Review. */
+  async toggleInspector(this: Workbench, id: number, eid: string) {
+    await this.toggleTab(this.showsTab('review', id, eid) ? 'review' : 'options', id, eid);
   }
   /** A passage's tool opens its tab; the same tool again closes the inspector. */
   async toggleTab(

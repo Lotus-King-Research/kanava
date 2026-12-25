@@ -1,5 +1,6 @@
 import {chooseProject, menuCommand, goToPassage, openSettings} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
+import {showReview} from './view_helpers';
 
 // Stage 3 of the interface roadmap (#7): the passage inspector. One side surface, which only
 // ever shows the selected passage; everything that is not about a passage has its own home.
@@ -115,8 +116,8 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   // Never a second side surface: every passage tool opens a tab of the same inspector.
   await tool(page, 9, 'History');
   await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
-  await tool(page, 9, 'Review');
-  await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
+  await tool(page, 9, 'Options');
+  await expect(tab(page, 'Options')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.inspector-shell')).toHaveCount(1);
   await expect(page.locator('.versions-shell, .versions-panel')).toHaveCount(0);
   await expect(row(page, 9).getByRole('button', {name: 'History', exact: true})).toHaveAttribute(
@@ -179,7 +180,7 @@ test('Mark Ready wraps to the first matching passage still to mark', async ({pag
   await search.fill('is present.');
   await search.press('Enter');
   await expect(page.locator('.pair-row')).toHaveCount(3);
-  await tool(page, 11, 'Review');
+  await showReview(page, 11);
   await expect(title(page)).toHaveText('Passage 11');
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   let release!: () => void, requested!: () => void;
@@ -381,12 +382,12 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     }
   ],
   [
-    'the Review tool opens the conversation',
-    page => tool(page, 4, 'Review'),
+    'the note tool opens Options',
+    page => tool(page, 4, 'Options'),
     async page => {
-      await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
+      await expect(tab(page, 'Options')).toHaveAttribute('aria-selected', 'true');
       await expect(title(page)).toHaveText('Passage 4');
-      await expect(inspector(page).locator('.conversation')).toBeVisible();
+      await expect(inspector(page).locator('.passage-options')).toBeVisible();
     }
   ],
   [
@@ -638,7 +639,7 @@ test('one inspector width, resized by dragging or from the keyboard, and remembe
     await tab(page, 'Words').click();
     expect(await width()).toBe(624);
     await page.reload();
-    await tool(page, 2, 'Review');
+    await tool(page, 2, 'Options');
     await settle(page);
     expect(await width()).toBe(624);
   } finally {

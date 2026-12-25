@@ -10,6 +10,7 @@ import {
 } from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
+import {showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'policy-management-fixture'};
 async function open(page: Page) {
   const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -329,9 +330,7 @@ test('a delayed policy save cannot replace another panel or edition', async ({pa
   await expect(page.getByText('Changes applied.', {exact: true})).toBeVisible();
   await expect(page.locator('.fullscreen-view')).toHaveCount(0);
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
-  const row = page.locator('[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.policy-pane')).toHaveCount(0);
 });
@@ -358,9 +357,7 @@ test('a delayed policy load stays out of the panel opened afterwards', async ({p
   await sent;
   await page.keyboard.press('Escape');
   await expect(page.locator('.fullscreen-view')).toHaveCount(0);
-  const row = page.locator('[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));
   release();
   await delivered;

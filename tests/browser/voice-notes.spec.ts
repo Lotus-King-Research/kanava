@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 // Voice notes: a person records on a passage, another listens. Chromium's fake microphone plays a tone, so the
 // recording is real audio; nothing transcribes it, and the translator is never offered a recording.
@@ -20,9 +21,7 @@ async function open(page: Page) {
   return {pid: p.project.project_id as string, eid};
 }
 async function show(page: Page) {
-  const row = page.locator('.pair-row[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   await expect(conversation(page)).toBeVisible();
 }
 /** After a reload the inspector comes back on the tab it was on. */

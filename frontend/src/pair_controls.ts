@@ -67,7 +67,7 @@ export function toolState(control: Element | null, pressed: boolean, tooltip?: s
   if (control.hasAttribute('aria-expanded')) control.setAttribute('aria-expanded', String(pressed));
   if (tooltip) (control as HTMLElement).dataset.tooltip = tooltip;
 }
-/** The row's Ready ring is status only (weak spots T4): it says whether the passage is Ready and opens its Review tab,
+/** The row's Ready ring is status only (weak spots T4): it says whether the passage is Ready and opens its Options tab,
  * where Mark Ready and Reopen review are. R and ⌘⌥↵ still mark Ready from the row. */
 export function readyState(control: Element | null, ready: boolean) {
   if (!(control instanceof HTMLElement)) return;
@@ -75,5 +75,5 @@ export function readyState(control: Element | null, ready: boolean) {
   control.removeAttribute('aria-pressed');
   control.dataset.ready = String(ready);
   control.setAttribute('aria-label', label);
-  control.dataset.tooltip = `${label} · Review`;
+  control.dataset.tooltip = `${label} · Options`;
 }

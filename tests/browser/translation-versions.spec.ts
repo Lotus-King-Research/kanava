@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
+import {showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'versions-fixture'};
 async function setup(page: Page) {
   const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -146,8 +147,7 @@ test('versions keep an exact edition context and share the one inspector with th
   await saved(page, 'This edition only.');
   await open(page);
   // The conversation replaces History in the same inspector: never a second side surface.
-  await pair(page).hover();
-  await pair(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   await expect(page.locator('#passage-inspector .conversation')).toBeVisible();
   await expect(pane(page)).toHaveCount(0);
   await expect(page.locator('.inspector-shell:not([hidden])')).toHaveCount(1);
@@ -304,8 +304,7 @@ test('mouse opening and closing Versions preserves the exact translation selecti
 test('resizing to a sheet keeps the focused new-thread field and its unfinished message', async ({page}) => {
   await setup(page);
   await open(page);
-  await pair(page).hover();
-  await pair(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const note = page.getByRole('textbox', {name: 'New note', exact: true});
   await note.fill('Unfinished note stays here.');
   await note.focus();

@@ -1,5 +1,6 @@
 import {test, expect} from '@playwright/test';
 import {chooseProject, goToPassage} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 
@@ -21,9 +22,7 @@ test('Mark Ready in the inspector accepts a first draft and marks it Ready', asy
   await chooseProject(page, 'Draft acceptance first draft');
   await goToPassage(page, 1);
   const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
-  const row = page.locator('.pair-row[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const inspector = page.locator('#passage-inspector'),
     ready = inspector.locator('.inspector-ready');
   await expect(ready).toBeDisabled();
@@ -86,9 +85,7 @@ test('On Options, Mark Ready follows the editor (#512)', async ({page}) => {
   await goToPassage(page, 1);
   const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await expect(passage).toHaveText('First draft');
-  const row = page.locator('.pair-row[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const inspector = page.locator('#passage-inspector'),
     ready = inspector.locator('.inspector-ready');
   await inspector.getByRole('tab', {name: /^Options/}).click();
@@ -144,8 +141,7 @@ test('Ready after accepting never undoes another window marking the new revision
     expect(other.ok(), await other.text()).toBeTruthy();
     await route.fulfill({response});
   });
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   await page.locator('#passage-inspector .inspector-ready').click();
   await expect(page.getByText(/^Passage 1 marked Ready\./)).toBeVisible();
   await expect(row).toHaveAttribute('data-ready', 'true');
@@ -165,8 +161,7 @@ test('Accept draft accepts an edit as the next revision and leaves Ready alone',
   await expect(passage).toBeVisible();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const row = page.locator('.pair-row[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const inspector = page.locator('#passage-inspector'),
     accept = inspector.getByRole('button', {name: 'Accept draft', exact: true});
   // An accepted passage has nothing waiting.

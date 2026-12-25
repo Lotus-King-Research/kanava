@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
+import {reloadOnReview, showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'qc-round2'};
 const pane = (page: Page) => page.locator('.glossary-pane');
 const cells = (source = '', target = '') => [source, target, '', '', '', '', '', ''];
@@ -178,11 +179,7 @@ async function notes(page: Page) {
 // A passage's notes are threads in its Review tab, the passage conversation.
 const conversation = (page: Page) => page.locator('#passage-inspector .conversation');
 async function pairNotes(page: Page, id = 1) {
-  await page.locator(`.pair-row[data-segment="${id}"]`).hover();
-  await page
-    .locator(`.pair-row[data-segment="${id}"]`)
-    .getByRole('button', {name: 'Review', exact: true})
-    .click();
+  await showReview(page, id);
   await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${id}`);
   await expect(conversation(page)).toBeVisible();
 }
@@ -216,8 +213,7 @@ test('QC a post acknowledged after returning to its pair preserves the newer uns
   release();
   await ack;
   await page.waitForTimeout(150);
-  await page.reload();
-  await pairNotes(page);
+  await reloadOnReview(page);
   await expect(text).toHaveValue('My next unsent request');
 });
 
@@ -237,6 +233,14 @@ test('QC a slower, older notes answer cannot revert a newer thread assignment', 
       }
     })
   ).json();
+  // Options counts what is open out of sight, reading the notes too: Review's own reads start once it has counted.
+  await page.locator('.pair-row[data-segment="1"]').hover();
+  await page
+    .locator('.pair-row[data-segment="1"]')
+    .getByRole('button', {name: 'Options', exact: true})
+    .click();
+  const review = page.locator('#passage-inspector').getByRole('tab', {name: /^Review/});
+  await expect(review.locator('.tab-count')).toHaveText('1');
   let release!: () => void, arrived!: () => void;
   const held = new Promise<void>(r => (release = r)),
     sent = new Promise<void>(r => (arrived = r));
@@ -248,7 +252,7 @@ test('QC a slower, older notes answer cannot revert a newer thread assignment', 
     await held;
     await route.fulfill({response});
   });
-  await pairNotes(page);
+  await review.click();
   const card = conversation(page).locator(`[data-thread="note:${post.annotation_id}"]`);
   await expect(card).toBeVisible();
   await sent;
@@ -296,8 +300,7 @@ test('QC a duplicate acknowledgement cannot clear a later note after the origina
   release();
   await ack;
   await page.waitForTimeout(150);
-  await page.reload();
-  await pairNotes(page);
+  await reloadOnReview(page);
   await expect(text).toHaveValue('Third, still unsent');
   expect(operations[0]).toBe(operations[1]);
   expect(operations[2]).not.toBe(operations[0]);
