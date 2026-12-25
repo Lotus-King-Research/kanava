@@ -58,10 +58,41 @@ jobs:
       - run: npm run build
         env:
           UV_NO_SYNC: '1'
-      # Python publication tests also use Chromium to render PDFs.
-      - run: npx playwright install --with-deps chromium --only-shell
-        # Usually under a minute, but its apt-get update has stalled here for hours.
+      # Python publication tests also use Chromium to render PDFs. The runner image has every library
+      # Chromium needs but not the fonts `playwright install --with-deps` adds. Their .deb files come
+      # from the cache the Playwright packages workflow saves, not from an Ubuntu mirror.
+      - name: Name the Playwright packages cache
+        id: playwright-packages
+        run: |
+          prefix="playwright-packages-$ImageOS-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$(jq -r '.packages["node_modules/playwright-core"].version' package-lock.json)-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Restore the Playwright packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Without them the next step installs from the mirror, as before the cache.
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          path: ~/playwright-packages
+          key: ${{ steps.playwright-packages.outputs.key }}
+          # Until this runner image has its own cache, the newest other one; the next step checks it.
+          restore-keys: ${{ steps.playwright-packages.outputs.prefix }}
+      - name: Install Chromium and the packages it needs
+        # Seconds from the cache. The --with-deps fallback's apt-get update has stalled here for hours.
         timeout-minutes: 15
+        run: |
+          shopt -s nullglob
+          debs=(~/playwright-packages/*.deb)
+          if (( ${#debs[@]} )); then
+            sudo dpkg --install --skip-same-version --refuse-downgrade "${debs[@]}" ||
+              echo '::warning::dpkg did not install every cached Playwright package'
+          fi
+          if missing=$(scripts/playwright_missing_packages.sh) && [[ -z $missing ]]; then
+            npx playwright install chromium --only-shell
+          else
+            echo "::warning::Installing Playwright packages from the Ubuntu mirror: ${missing//$'\n'/ }"
+            npx playwright install --with-deps chromium --only-shell
+          fi
       - if: matrix.suite == 'python'
         timeout-minutes: 6
         run: uv run --no-sync pytest -ra --ci-shard "$KANAVA_SHARD"
