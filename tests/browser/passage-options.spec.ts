@@ -78,6 +78,43 @@ test('the inspector opens on Options: one card per wording, shown in the passage
   await expect(target(page)).toHaveText('Tibetan text.');
 });
 
+test('the note tool opens the inspector on Options, and closes it from there or from Review', async ({
+  page
+}) => {
+  await open(page);
+  const inspector = page.locator('#passage-inspector'),
+    note = row(page).getByRole('button', {name: 'Options', exact: true}),
+    options = inspector.getByRole('tab', {name: /^Options/}),
+    review = inspector.getByRole('tab', {name: /^Review/});
+  await row(page).hover();
+  await note.click();
+  await expect(options).toHaveAttribute('aria-selected', 'true');
+  await expect(wordings(page)).toBeVisible();
+  await expect(note).toHaveAttribute('aria-pressed', 'true');
+  await row(page).hover();
+  await note.click();
+  await expect(inspector).toBeHidden();
+  await expect(note).toHaveAttribute('aria-pressed', 'false');
+  // Review has no tool of its own: the note tool stands for it too, and the next opening is on Options again.
+  await note.click();
+  await review.click();
+  await expect(inspector.locator('.conversation')).toBeVisible();
+  await expect(note).toHaveAttribute('aria-pressed', 'true');
+  await row(page).hover();
+  await note.click();
+  await expect(inspector).toBeHidden();
+  await note.click();
+  await expect(options).toHaveAttribute('aria-selected', 'true');
+  // Another passage's note tool opens Options there, from Review here.
+  await review.click();
+  await expect(review).toHaveAttribute('aria-selected', 'true');
+  await row(page, 2).hover();
+  await row(page, 2).getByRole('button', {name: 'Options', exact: true}).click();
+  await expect(inspector.locator('.inspector-header .pane-title')).toHaveText('Passage 2');
+  await expect(options).toHaveAttribute('aria-selected', 'true');
+  await expect(row(page, 2).locator('.ready-action')).toHaveAttribute('data-tooltip', 'Not Ready · Options');
+});
+
 test('choosing a wording makes it the working draft, undo steps back, and the keyboard chooses too', async ({
   page
 }) => {

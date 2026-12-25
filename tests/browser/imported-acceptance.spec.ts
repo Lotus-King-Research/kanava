@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {chooseProject, goToPassage, menuCommand} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 
@@ -84,8 +85,7 @@ test('Processing accepts imported English unchanged and without AI, never offeri
   const row = page.locator('.pair-row[data-segment="1"]');
   // Accepted, not Ready: the row no longer reads as a draft.
   await expect(row.locator('.passage-state')).toHaveAttribute('aria-label', 'Translated');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const inspector = page.locator('#passage-inspector');
   // Where the wording came from is part of the passage's story, in History (weak spots Q16).
   await page.getByRole('tab', {name: /^History/}).click();

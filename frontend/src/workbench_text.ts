@@ -850,9 +850,10 @@ export class WorkbenchText {
       style.removeAttribute('aria-pressed');
       style.setAttribute('aria-haspopup', 'menu');
       style.setAttribute('aria-expanded', 'false');
-      const annotations = pairTool('annotations', 'Review', () =>
-        this.toggleTab('review', row.segment.segment_id, eid)
+      const annotations = pairTool('annotations', 'Options', () =>
+        this.toggleInspector(row.segment.segment_id, eid)
       );
+      annotations.dataset.shortcut = this.commands.shortcut('tab.options');
       annotations.setAttribute('aria-expanded', 'false');
       annotations.setAttribute('aria-controls', 'passage-inspector');
       const versions = pairTool('versions', 'History', () =>

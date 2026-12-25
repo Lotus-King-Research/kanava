@@ -1,5 +1,6 @@
 import {test, expect, type Page, type Locator} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
+import {reloadOnReview, showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'assignment-test'};
 // The passage conversation's new thread and the project notes' composer are one composer: whom a note is for is its To choice.
 const to = (root: Locator) => root.getByRole('combobox', {name: 'Send to', exact: true});
@@ -8,11 +9,7 @@ const start = (page: Page) => pane(page).locator('.conv-start');
 const notesComposer = (page: Page) =>
   page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane > .thread-composer');
 async function annotations(page: Page) {
-  await page.locator('.pair-row[data-segment="1"]').hover();
-  await page
-    .locator('.pair-row[data-segment="1"]')
-    .getByRole('button', {name: 'Review', exact: true})
-    .click();
+  await showReview(page);
   await expect(start(page)).toBeVisible();
 }
 async function open(page: Page) {
@@ -49,8 +46,7 @@ test('a new note asks no one until you choose the translator, in a passage and i
     })
   ).toBeVisible();
   // The choice is kept on this device with the unsent note.
-  await page.reload();
-  await annotations(page);
+  await reloadOnReview(page);
   await expect(choice).toHaveValue('translator');
   await choice.selectOption('reviewer');
   const card = await submit(page, 'A note for review.');
@@ -119,8 +115,7 @@ test('saved assignments change without editing the post, and Unassign cancels pe
   await expect(history.locator('.thread-card')).toHaveCount(4);
   await expect(history.locator('.thread-card').first()).toContainText('Unassigned');
   await history.getByRole('button', {name: 'Close', exact: true}).click();
-  await page.reload();
-  await annotations(page);
+  await reloadOnReview(page);
   await expect(pane(page).locator('.conv-thread[data-status]')).toHaveAttribute(
     'data-assigned',
     'unassigned'

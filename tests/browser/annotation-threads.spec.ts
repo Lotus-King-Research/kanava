@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
+import {reloadOnReview, showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'thread-fixture'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -12,8 +13,7 @@ const row = (page: Page, id: number) => page.locator(`.pair-row[data-segment="${
 const pane = (page: Page) => page.locator('#passage-inspector .conversation');
 const title = (page: Page) => page.locator('#passage-inspector .inspector-header .pane-title');
 async function pair(page: Page, id = 1) {
-  await row(page, id).hover();
-  await row(page, id).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page, id);
   await expect(title(page)).toHaveText(`Passage ${id}`);
   await expect(pane(page)).toBeVisible();
 }
@@ -81,7 +81,7 @@ test('pair annotations and project Notes are two views of the same threads', asy
   await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(0);
   await pair(page, 1);
   await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(1);
-  await expect(row(page, 1).getByRole('button', {name: 'Review', exact: true})).toHaveAttribute(
+  await expect(row(page, 1).getByRole('button', {name: 'Options', exact: true})).toHaveAttribute(
     'data-open',
     'true'
   );
@@ -94,14 +94,13 @@ test('annotation toggle is reversible and unfinished text survives another row a
   await pair(page);
   await start(page).fill('Unsent exact é བོད་ draft.');
   await row(page, 1).hover();
-  await row(page, 1).getByRole('button', {name: 'Review', exact: true}).click();
+  await row(page, 1).getByRole('button', {name: 'Options', exact: true}).click();
   await expect(page.locator('.inspector')).toBeHidden();
   await pair(page, 2);
   await expect(start(page)).toHaveValue('');
   await pair(page, 1);
   await expect(start(page)).toHaveValue('Unsent exact é བོད་ draft.');
-  await page.reload();
-  await pair(page, 1);
+  await reloadOnReview(page);
   await expect(start(page)).toHaveValue('Unsent exact é བོད་ draft.');
 });
 
@@ -226,23 +225,19 @@ test('a delayed pair-note response cannot reopen a closed pane or change another
   let release!: () => void, arrived!: () => void;
   const held = new Promise<void>(r => (release = r)),
     sent = new Promise<void>(r => (arrived = r));
-  let first = true;
   await page.route('**/api/projects/*/threads?*', async route => {
-    if (!first) return route.continue();
-    first = false;
     const response = await route.fetch();
     arrived();
     await held;
     await route.fulfill({response});
   });
-  await row(page, 1).hover();
-  await row(page, 1).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page, 1);
   await sent;
   await row(page, 1).hover();
-  await row(page, 1).getByRole('button', {name: 'Review', exact: true}).click();
+  await row(page, 1).getByRole('button', {name: 'Options', exact: true}).click();
   release();
   await expect(page.locator('.inspector')).toBeHidden();
-  await expect(row(page, 1).getByRole('button', {name: 'Review', exact: true})).toHaveAttribute(
+  await expect(row(page, 1).getByRole('button', {name: 'Options', exact: true})).toHaveAttribute(
     'aria-expanded',
     'false'
   );

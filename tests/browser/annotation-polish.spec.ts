@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
+import {showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'annotation-polish'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -11,11 +12,7 @@ async function open(page: Page) {
 const pane = (page: Page) => page.locator('#passage-inspector .conversation');
 const threads = (page: Page) => pane(page).locator('.conv-thread[data-status]');
 async function showPair(page: Page, id = 1) {
-  await page.locator(`.pair-row[data-segment="${id}"]`).hover();
-  await page
-    .locator(`.pair-row[data-segment="${id}"]`)
-    .getByRole('button', {name: 'Review', exact: true})
-    .click();
+  await showReview(page, id);
   await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${id}`);
   await expect(pane(page)).toBeVisible();
 }
@@ -158,7 +155,7 @@ test('a lost original-post edit response is replayed once after reload', async (
   await text.fill('Changed once.');
   await card.getByRole('button', {name: 'Update note', exact: true}).click();
   await expect(card.locator('.thread-compose-status').first()).toContainText('unconfirmed');
-  // A reload reopens the inspector where it was (weak spots X4), so its Review tool is not pressed again: that closes it.
+  // A reload reopens the inspector where it was (weak spots X4), so its note tool is not pressed again: that closes it.
   await expect(page).toHaveURL(/[?&]passage=1(&|$)/);
   await page.reload();
   await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');

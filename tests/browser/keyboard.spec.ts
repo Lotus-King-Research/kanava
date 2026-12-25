@@ -1,5 +1,6 @@
 import {chooseProject, menuCommand} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
+import {reloadOnReview, showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 async function fixture(page: Page) {
   return (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -14,13 +15,6 @@ async function open(page: Page, p: any) {
 }
 const state = async (page: Page, edition: string) =>
   await (await page.request.get(`/api/editions/${edition}/segments/1`)).json();
-/** Opens the inspector's Review tab on passage 1 from its row. */
-async function showReview(page: Page) {
-  const row = page.locator('.pair-row[data-segment="1"]');
-  await row.hover();
-  await row.getByRole('button', {name: 'Review', exact: true}).click();
-  await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
-}
 
 test('Ready shortcuts are suppressed in dialogs and composition and execute only once per keypress', async ({
   page
@@ -110,9 +104,8 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   const after = await state(page, eid);
   expect(after.head.target_text).toBe('Tibetan text.');
   expect(after.ready).toBe(false);
-  await page.reload();
+  await reloadOnReview(page);
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
-  await showReview(page);
   // Declining a suggestion inside a point keeps the wording on the point: it folds to a line, and opens to show the decision.
   const kept = page.locator('#passage-inspector .conv-thread[data-point][data-state=done]');
   await expect(kept.locator('.conv-state')).toHaveText('Kept');

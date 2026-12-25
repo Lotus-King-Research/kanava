@@ -1,7 +1,7 @@
 import {test, expect, type APIResponse, type Response} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {chooseProject, goToPassage, showRail, menuCommand, newProject} from './navigation_helpers';
-import {openPublish} from './view_helpers';
+import {openPublish, showReview} from './view_helpers';
 
 const headers = {'X-Kanava-Client': 'agent-cli'};
 for (const actual of [false, true]) {
@@ -56,9 +56,7 @@ for (const actual of [false, true]) {
     await expect(rail).toContainText(actual ? 'Tantra of the Blazing Lamp' : 'Tibetan.');
     const sid = actual ? 6 : 2;
     await goToPassage(page, sid);
-    const row = page.locator(`.pair-row[data-segment="${sid}"]`);
-    await row.hover();
-    await row.getByRole('button', {name: 'Review', exact: true}).click();
+    await showReview(page, sid);
     const note = page
       .locator('#passage-inspector .conv-thread')
       .filter({hasText: actual ? 'T-001' : 'N-1'})

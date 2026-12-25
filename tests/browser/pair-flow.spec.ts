@@ -68,7 +68,7 @@ test('pair row is text-first with four accessible icon toggles, a Ready state, a
   );
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
-  for (const label of ['Word boundaries', 'Words', 'Review', 'History'])
+  for (const label of ['Word boundaries', 'Words', 'Options', 'History'])
     await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute(
       'aria-pressed',
       'false'

@@ -2,6 +2,7 @@ import {test, expect, type Page} from '@playwright/test';
 import {readFileSync, readdirSync} from 'node:fs';
 import stylelint from 'stylelint';
 import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 // Stage 1 of the interface roadmap: one design system. These checks keep the system from
 // drifting back: text sizes on one scale, spacing on the 4 px grid, chrome rules that meet,
@@ -338,10 +339,7 @@ test('the inspector header is one chrome height under the bar, so their rules li
 
 test('density and interface text size reach every control at their extremes', async ({page}) => {
   await open(page);
-  await tab(page, 'review', async () => {
-    await page.locator('.pair-row[data-segment="1"]').hover();
-    await page.locator('.pair-row[data-segment="1"] .annotation-action').click();
-  });
+  await tab(page, 'review', () => showReview(page));
   const measure = () =>
     page.evaluate(() =>
       [...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')]

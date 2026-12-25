@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
+import {showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'pair-context-qc'};
 async function setup(page: Page) {
   const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -191,8 +192,7 @@ test('QC a new comment does not destroy the original post selection', async ({pa
     return response.json();
   };
   const note = await create('Selected words stay readable.', null);
-  await row(page).hover();
-  await row(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const card = page.locator(`[data-thread="note:${note.annotation_id}"]`);
   await card
     .locator('.conv-message')
@@ -331,7 +331,7 @@ test('QC annotation presence is visibly indicated without an early or duplicate 
     }
   });
   expect(response.ok()).toBe(true);
-  const icon = row(page).getByRole('button', {name: 'Review', exact: true});
+  const icon = row(page).getByRole('button', {name: 'Options', exact: true});
   await row(page).hover();
   await icon.click();
   await expect(icon).toHaveAttribute('data-has-notes', 'true');

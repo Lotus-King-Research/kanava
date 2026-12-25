@@ -42,3 +42,24 @@ export async function restoreHouse(page: Page) {
   });
   expect(restored.ok()).toBeTruthy();
 }
+/** A passage's Review tab, opened from its row: the note tool opens the inspector on Options, and Review is beside it. */
+export async function showReview(page: Page, id = 1) {
+  const row = page.locator(`.pair-row[data-segment="${id}"]`),
+    review = page.locator('#passage-inspector').getByRole('tab', {name: /^Review/});
+  await row.hover();
+  await row.getByRole('button', {name: 'Options', exact: true}).click();
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${id}`);
+  await expect(page.locator('#passage-inspector').getByRole('tab', {name: /^Options/})).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await review.click();
+  await expect(review).toHaveAttribute('aria-selected', 'true');
+}
+/** Reloads with Review open on a passage: the inspector comes back on it, so its tool, which would close it, is left. */
+export async function reloadOnReview(page: Page, id = 1) {
+  await expect(page).toHaveURL(new RegExp(`[?&]passage=${id}(&|$)`));
+  await page.reload();
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${id}`);
+  await expect(page.locator('#passage-inspector .conversation')).toBeVisible();
+}

@@ -1,5 +1,6 @@
 import {expect, test, type APIRequestContext, type Browser, type Page} from '@playwright/test';
 import {textReady} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 // Two people on one shared project (#400): each sees their own work as You and the other's under that person's username.
 // The test server names the account behind a request by the cookie kanava-test-person (scripts/serve_test.py), as hosted
@@ -97,8 +98,7 @@ async function reads(
   await expect(versions(page).locator('.history-event[data-event^="ready:"] .conv-who')).toHaveText(
     other === 'second' ? 'second' : 'You'
   );
-  await row(page).hover();
-  await row(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   const conversation = page.locator('#passage-inspector .conversation'),
     card = conversation.locator(`[data-thread="note:${thread}"]`);
   await expect(card.locator('.conv-message .conv-who')).toHaveText(

@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 // The passage conversation: the Review tab shows what is open on a passage, as threads, and History tells its story
 // (review rounds among the saved versions). The inspector's foot says what is open and whose turn it is. Fixtures are
@@ -26,8 +27,7 @@ const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"
 const conversation = (page: Page) => page.locator('#passage-inspector .conversation');
 const foot = (page: Page) => page.locator('#passage-inspector .inspector-footer');
 async function show(page: Page, id = 1) {
-  await row(page, id).hover();
-  await row(page, id).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page, id);
   await expect(conversation(page)).toBeVisible();
 }
 async function note(page: Page, pid: string, eid: string, body: string, assigned_to = 'reviewer') {
@@ -420,7 +420,7 @@ test('what arrived since you last looked is marked, and your own words never are
   await show(page);
   await expect(conversation(page).locator('.conv-new')).toHaveCount(0);
   await row(page).hover();
-  await row(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await row(page).getByRole('button', {name: 'Options', exact: true}).click();
   await expect(page.locator('.inspector')).toBeHidden();
   await page.waitForTimeout(30);
   await note(page, pid, eid, 'My own new words.');
@@ -428,7 +428,7 @@ test('what arrived since you last looked is marked, and your own words never are
   await expect(conversation(page)).toContainText('My own new words.');
   await expect(conversation(page).locator('.conv-new')).toHaveCount(0);
   await row(page).hover();
-  await row(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await row(page).getByRole('button', {name: 'Options', exact: true}).click();
   await expect(page.locator('.inspector')).toBeHidden();
   // The fixture worker takes the oldest queued job first, so run it until this thread's answer arrives.
   await expect

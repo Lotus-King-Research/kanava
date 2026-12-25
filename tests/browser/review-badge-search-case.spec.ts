@@ -1,5 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
+import {showReview} from './view_helpers';
 
 // #403: the Review tab's count is one number on Review, Words and History: the open threads of the passage's
 // conversation. #404: English is found in any case by Find and Go to (⌘P), and Tibetan exactly, tsheg included.
@@ -61,8 +62,7 @@ test('#403: the Review count is the same open threads on Review, Words and Histo
   ).toHaveLength(1);
   await page.reload();
   await expect(row(page)).toBeVisible();
-  await row(page).hover();
-  await row(page).getByRole('button', {name: 'Review', exact: true}).click();
+  await showReview(page);
   await expect(openThreads(page)).toHaveCount(2);
   await expect(badge(page)).toHaveText('2');
   for (const name of ['Words', 'History', 'Review', 'History', 'Words']) {
