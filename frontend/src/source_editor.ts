@@ -119,12 +119,19 @@ async function adopt(from: string, to: string): Promise<Journal | null> {
     tx.onerror = () => reject(tx.error);
   });
 }
-/** Where a passage splits: at the caret, or after what is selected. A selection that reaches the end of the text has
- * nothing after it, so it becomes the new passage itself. Null where either side would hold no text. */
-function splitPoint(text: string, {start, end}: TextSelection) {
-  const chars = Array.from(text);
+/** Where a passage splits: at the caret, or after what is selected. A selection with no text after it, up to the end or
+ * the next split, becomes the new passage itself. Null where either side would hold no text. */
+function splitPoint(text: string, splits: number[], {start, end}: TextSelection) {
+  const chars = Array.from(text),
+    cuts = [0, ...splits, chars.length];
+  const holdsText = (from: number, to: number) => !!chars.slice(from, to).join('').trim();
   return (
-    [end, start].find(at => [chars.slice(0, at), chars.slice(at)].every(part => part.join('').trim())) ?? null
+    [end, start].find(
+      at =>
+        !cuts.includes(at) &&
+        holdsText(Math.max(0, ...cuts.filter(cut => cut < at)), at) &&
+        holdsText(at, Math.min(chars.length, ...cuts.filter(cut => cut > at)))
+    ) ?? null
   );
 }
 const same = (a: Content, b: Content) => JSON.stringify(a) === JSON.stringify(b);
@@ -403,8 +410,13 @@ export class SourceEditor {
         if (!selection)
           throw new Error('Place the caret in this passage where the new passage should begin.');
         const text = readText(item.node),
-          at = splitPoint(text, selection);
-        if (at === null) throw new Error('A split needs text on both sides of it.');
+          at = splitPoint(text, splits, selection);
+        if (at === null)
+          throw new Error(
+            splits.includes(selection.end)
+              ? 'This passage already splits there.'
+              : 'A split needs text on both sides of it.'
+          );
         const before = this.snapshot();
         this.setPassage(
           id,

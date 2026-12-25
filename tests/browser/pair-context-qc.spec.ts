@@ -1,6 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
-import {showReview} from './view_helpers';
+import {selectView, showReview} from './view_helpers';
 const headers = {'X-Kanava-Client': 'pair-context-qc'};
 async function setup(page: Page) {
   const project = await (await page.request.post('/__test/pairs/project', {headers})).json();
@@ -239,8 +239,8 @@ test('QC an older same-pair response cannot replace a newer passage context', as
     }
   });
   expect(response.ok()).toBe(true);
-  await page.getByRole('button', {name: 'Read', exact: true}).click();
-  await page.getByRole('button', {name: 'Translate', exact: true}).click();
+  await selectView(page, 'reader');
+  await selectView(page, 'editor');
   await row(page).hover();
   await row(page).getByRole('button', {name: 'Words', exact: true}).click();
   const context = page.locator('#passage-inspector .inspector-context'),

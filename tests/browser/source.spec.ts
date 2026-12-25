@@ -155,8 +155,22 @@ test('Split at caret takes a selection: the text after it becomes the new passag
   expect(await parts.allTextContents()).toEqual([first + ' ', second]);
   await row.getByRole('button', {name: 'Clear splits', exact: true}).click();
   await expect(parts).toHaveCount(0);
+  // So does one that runs to the next split.
+  await select(text.length - 1, text.length - 1);
+  await split.click();
+  await select(space + 1, text.length - 1);
+  await split.click();
+  expect(await parts.allTextContents()).toEqual([first + ' ', 'ཡིག', '།']);
+  await row.getByRole('button', {name: 'Clear splits', exact: true}).click();
+  await expect(parts).toHaveCount(0);
   // The space between two phrases selected: the second phrase is the new passage, and the space stays.
   await select(space, space + 1);
+  await split.click();
+  expect(await parts.allTextContents()).toEqual([first + ' ', second]);
+  // A split already there is not made again, and never leaves a part that holds only the space.
+  await split.click();
+  await expect(page.getByText('This passage already splits there.', {exact: true})).toBeVisible();
+  await select(space, space);
   await split.click();
   expect(await parts.allTextContents()).toEqual([first + ' ', second]);
   await page.getByLabel('Editorial reason', {exact: true}).fill('Divide two phrases.');
