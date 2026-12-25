@@ -15,6 +15,8 @@ import {
   operation,
   report
 } from './client';
+import {drawIcon} from './navigation_icons';
+import {moveCuts} from './split_places';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import {TextViewport, type ViewUnit} from './viewport';
 import type {Edition, Row, Segment} from './types';
@@ -73,6 +75,7 @@ interface Mounted {
   row: HTMLElement;
   original: string;
   controls: HTMLElement;
+  was: HTMLElement;
 }
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open(accountDatabase('kanava-source-drafts'), 1);
@@ -149,8 +152,6 @@ export class SourceEditor {
   private recovery = button('Review local recovery', () => this.recover(), 'recovery');
   /** Shown only once a save to the library has failed; a draft that is saving or saved has nothing to retry. */
   private retry = button('Retry source save', () => this.flush(), 'quiet');
-  private name = input();
-  private reason = input();
   private timer = 0;
   private flight: Promise<void> | null = null;
   private generation = 0;
@@ -162,6 +163,8 @@ export class SourceEditor {
   private redoStack: Change[] = [];
   private undoButton: HTMLButtonElement | null = null;
   private redoButton: HTMLButtonElement | null = null;
+  private finishButton: HTMLButtonElement | null = null;
+  private discardButton: HTMLButtonElement | null = null;
   private pendingBefore = new Map<
     number,
     {content: Content; selection: TextSelection | null; kind: string}
@@ -213,39 +216,31 @@ export class SourceEditor {
     this.scroll.classList.remove('reader-view');
     this.scroll.classList.add('source-edit-workspace');
     this.host.classList.add('text-scroll');
-    this.name.value = this.content.name;
-    this.reason.value = this.content.reason;
-    this.name.oninput = () => this.metadata();
-    this.reason.oninput = () => this.metadata();
     this.status.role = 'status';
-    this.status.textContent = 'Source draft · autosaved';
+    this.status.textContent = 'Draft · nothing changes until you finish';
     this.recovery.hidden = true;
     this.retry.hidden = true;
-    // One action bar: Abandon apart at the left, the editing commands, then Finish last, which opens the passages' preview
-    // (one button for it, cohesion C28). Undo and redo wait for something to undo or redo, as Guidelines' do (C27). Where
-    // the draft stands is the place's save line (statusNode), not one more item in this row.
-    this.undoButton = button('Undo source edit', () => this.undo(), 'quiet');
-    this.redoButton = button('Redo source edit', () => this.undo(true), 'quiet');
-    this.syncHistory();
+    // One bar says where you are and holds every action: Discard apart at the left, Undo and Redo, then Finish, which
+    // asks for whatever it needs. Each waits for something to act on. Where the draft stands is the place's save line.
+    const finish = (this.finishButton = button('Finish…', () => this.preview(), 'primary'));
+    finish.setAttribute('aria-label', 'Finish');
+    this.discardButton = button('Discard changes', () => this.confirmAbandon(), 'quiet');
+    this.undoButton = button('Undo', () => this.undo(), 'quiet');
+    this.redoButton = button('Redo', () => this.undo(true), 'quiet');
     const commands = actionBar(
-      apart(button('Abandon source draft', () => this.confirmAbandon(), 'quiet')),
-      this.undoButton,
-      this.redoButton,
+      apart(this.discardButton),
       this.recovery,
       this.retry,
-      button('Finish source edit', () => this.preview(), 'primary')
+      this.undoButton,
+      this.redoButton,
+      finish
     );
     commands.classList.add('source-edit-commands');
     this.toolbar.append(
-      el(
-        'p',
-        'muted',
-        'Click where a passage should break and press Split here. Merge with next joins it to the one below. The translation changes only when you finish; ✕ at the top right goes back to it and keeps this draft.'
-      ),
-      field('Source name', this.name),
-      field('Editorial reason', this.reason),
+      el('p', 'muted', 'Correct the Tibetan here. Your translation stays as it is until you press Finish.'),
       commands
     );
+    this.syncHistory();
     this.viewport = new TextViewport(
       this.host,
       {...this.edition, name: this.content.name},
@@ -254,7 +249,7 @@ export class SourceEditor {
       async () => {},
       {
         dataPath: this.path,
-        label: 'Source draft · base source comparison',
+        label: 'The Tibetan, to correct',
         mount: (row, unit) => this.row(row, unit),
         update: row => row,
         retain: id =>
@@ -264,7 +259,25 @@ export class SourceEditor {
         release: id => this.mounted.delete(id)
       }
     );
+    this.viewport.bare = true;
     await this.viewport.mount();
+    // A long text can be gone through by number.
+    if (this.viewport.total > 100) {
+      const to = input('', 'number'),
+        go = el('form', 'source-edit-go');
+      to.min = '1';
+      to.max = String(this.viewport.total);
+      to.placeholder = 'Passage';
+      to.setAttribute('aria-label', 'Go to passage');
+      const press = button('Go', () => {}, 'quiet');
+      press.type = 'submit';
+      go.append(to, press);
+      go.addEventListener('submit', event => {
+        event.preventDefault();
+        if (to.value) void this.viewport?.jump(Number(to.value)).catch(report);
+      });
+      this.discardButton.after(go);
+    }
     if (passage && passage <= this.viewport.total) await this.viewport.jump(passage);
     this.stored = await adopt(this.libraryId + ':' + this.id, this.key);
     if (this.stored && !same(this.stored.content, this.content)) this.recovery.hidden = false;
@@ -276,26 +289,21 @@ export class SourceEditor {
     row.dataset.segment = String(id);
     row.dataset.format = data.formatting ?? 'body';
     row.dataset.kind = data.segment.type;
-    const left = el('div', 'source-edit-column'),
-      right = el('div', 'source-edit-column');
-    const node = el('div', 'source-text tibetan source-edit-text editable');
+    const column = el('div', 'source-edit-column'),
+      node = el('div', 'source-text tibetan source-edit-text editable');
     node.contentEditable = 'true';
     node.role = 'textbox';
     node.ariaMultiLine = 'true';
     node.lang = 'bo';
     node.dataset.side = 'source';
     node.dataset.readerPart = 'source';
-    node.setAttribute('aria-label', `Source draft passage ${id}`);
-    node.textContent = this.passage(id)?.text ?? data.segment.source_text;
-    const controls = el('div', 'source-boundary-controls');
-    left.append(el('small', 'eyebrow', `DRAFT · ${id}`), node, controls);
-    const base = el('div', 'source-text tibetan', data.segment.source_text);
-    base.lang = 'bo';
-    base.dataset.readerPart = 'target';
-    right.append(el('small', 'eyebrow', 'BASE SOURCE · READ ONLY'), base);
-    row.append(left, right);
-    this.mounted.set(id, {node, row, original: data.segment.source_text, controls});
-    this.boundaries(id);
+    node.setAttribute('aria-label', `Tibetan passage ${id}`);
+    const controls = el('div', 'source-boundary-controls'),
+      was = el('p', 'source-was');
+    column.append(node, was);
+    row.append(el('span', 'source-edit-number', String(id).padStart(2, '0')), column, controls);
+    this.mounted.set(id, {node, row, original: data.segment.source_text, controls, was});
+    this.draw(id);
     node.addEventListener('compositionstart', () => {
       this.pendingBefore.set(id, {content: this.snapshot(), selection: capture(node), kind: 'composition'});
       this.composing.add(id);
@@ -311,6 +319,12 @@ export class SourceEditor {
       if (['historyUndo', 'historyRedo'].includes(event.inputType)) {
         event.preventDefault();
         void this.undo(event.inputType === 'historyRedo').catch(report);
+        return;
+      }
+      const at = this.partEdge(node, event.inputType);
+      if (at !== null) {
+        event.preventDefault();
+        this.unsplit(id, at);
         return;
       }
       this.pendingBefore.set(id, {content: this.snapshot(), selection: capture(node), kind: event.inputType});
@@ -351,11 +365,86 @@ export class SourceEditor {
     const item = this.mounted.get(id);
     if (!item) return;
     const before = this.pendingBefore.get(id) ?? {content: this.snapshot(), selection: null, kind: 'edit'};
-    const text = readText(item.node);
-    const previous = this.passage(id);
-    this.setPassage(id, text, previous?.text === text ? previous.split_offsets : []);
+    const text = readText(item.node),
+      previous = this.passage(id),
+      splits = previous?.split_offsets ?? [];
+    if (splits.length) {
+      // Each part is a line of its own. While the lines are as they were drawn, their lengths say where it divides.
+      const parts = [...item.node.childNodes].filter(part => part.textContent),
+        drawn =
+          parts.length === splits.length + 1 &&
+          parts.every(
+            part => (part as Element).matches?.('.source-part') && !(part as Element).children.length
+          );
+      let total = 0;
+      const places = drawn
+          ? parts.slice(0, -1).map(part => (total += Array.from(part.textContent!).length))
+          : moveCuts(previous!.text, text, splits),
+        whole = [0, ...places, Array.from(text).length],
+        kept = places.filter(
+          (at, i) =>
+            Array.from(text).slice(whole[i], at).join('').trim() &&
+            Array.from(text)
+              .slice(at, whole[i + 2])
+              .join('')
+              .trim()
+        );
+      this.setPassage(id, text, kept);
+      if (!drawn || kept.length !== splits.length) {
+        const selection = capture(item.node);
+        this.draw(id);
+        if (selection) restoreSelection(item.node, selection);
+      }
+    } else this.setPassage(id, text, []);
     this.pendingBefore.delete(id);
     this.record(before.content, id, before.selection, before.kind);
+    this.boundaries(id);
+  }
+  /** Backspace at the start of a part, or Delete at the end of one, takes back the split there. */
+  private partEdge(node: HTMLElement, kind: string): number | null {
+    const back = kind === 'deleteContentBackward';
+    const selection = getSelection();
+    if ((!back && kind !== 'deleteContentForward') || !selection?.isCollapsed) return null;
+    const anchor = selection.anchorNode,
+      part = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest<HTMLElement>(
+        '.source-part'
+      );
+    if (!part || !node.contains(part)) return null;
+    const at = capture(node)!.start;
+    let start = 0;
+    for (const other of node.children) {
+      const end = start + Array.from(other.textContent!).length;
+      if (other === part)
+        return back ? (at === start && start ? start : null) : at === end && part.nextSibling ? end : null;
+      start = end;
+    }
+    return null;
+  }
+  private unsplit(id: number, at?: number) {
+    const item = this.mounted.get(id),
+      now = this.passage(id);
+    if (!item || !now) return;
+    const before = this.snapshot(),
+      selection = capture(item.node);
+    this.setPassage(id, now.text, at === undefined ? [] : now.split_offsets.filter(place => place !== at));
+    this.record(before, id, selection, 'boundary');
+    this.draw(id);
+    if (selection) restoreSelection(item.node, selection);
+  }
+  /** A passage's text as it now stands: whole, or each part it was split into on a line of its own. */
+  private draw(id: number) {
+    const item = this.mounted.get(id);
+    if (!item) return;
+    const now = this.passage(id),
+      text = now?.text ?? item.original,
+      splits = now?.split_offsets ?? [];
+    if (splits.length) {
+      const chars = Array.from(text),
+        cuts = [0, ...splits, chars.length];
+      item.node.replaceChildren(
+        ...cuts.slice(1).map((end, i) => el('span', 'source-part', chars.slice(cuts[i], end).join('')))
+      );
+    } else item.node.textContent = text;
     this.boundaries(id);
   }
   private record(before: Content, id: number | null, selection: TextSelection | null, kind: string) {
@@ -383,9 +472,7 @@ export class SourceEditor {
     this.dirty = true;
     this.generation++;
     this.token = operation();
-    this.status.textContent = this.conflicted
-      ? 'Changed elsewhere · local draft retained'
-      : 'Saving source draft…';
+    this.status.textContent = this.conflicted ? 'Changed elsewhere · local draft retained' : 'Saving…';
     const entry = {
       key: this.key,
       token: this.token,
@@ -396,18 +483,17 @@ export class SourceEditor {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.flush().catch(report), 500);
   }
-  private metadata() {
-    const before = this.snapshot();
-    this.content.name = this.name.value;
-    this.content.reason = this.reason.value;
-    this.record(before, null, null, 'metadata');
-  }
   private boundaries(id: number) {
     const item = this.mounted.get(id);
     if (!item) return;
     const splits = this.passage(id)?.split_offsets ?? [],
       joined = this.content.join_after.includes(id);
-    const split = button('Split here', () => {
+    const tool = (icon: 'split' | 'merge', label: string, act: () => void) => {
+      const control = button('', act, 'quiet');
+      control.append(drawIcon(icon), el('span', '', label));
+      return control;
+    };
+    const split = tool('split', 'Split here', () => {
       const selection = capture(item.node);
       if (!selection)
         throw new Error('Click in this passage where the new one should begin, then press Split here.');
@@ -426,7 +512,8 @@ export class SourceEditor {
         [...new Set([...splits, at])].sort((a, b) => a - b)
       );
       this.record(before, id, selection, 'boundary');
-      this.boundaries(id);
+      this.draw(id);
+      restoreSelection(item.node, {start: at, end: at, text: ''});
     });
     split.onmousedown = event =>
       event.preventDefault(); /* An original source object keeps its boundaries: the library refuses to split or join it, so neither is offered. */
@@ -436,7 +523,7 @@ export class SourceEditor {
     split.title = fixed
       ? 'Original source objects keep their boundaries.'
       : 'The text after the caret, or after the selection, becomes a new passage.';
-    const join = button(joined ? 'Keep separate' : 'Merge with next', () => {
+    const join = tool('merge', joined ? 'Keep separate' : 'Merge with next', () => {
       const before = this.snapshot();
       this.content.join_after = this.content.join_after.filter(i => i !== id);
       if (!joined) this.content.join_after.push(id);
@@ -449,44 +536,19 @@ export class SourceEditor {
       join.title = 'Original source objects keep their boundaries.';
     item.controls.replaceChildren(split, join);
     if (splits.length) {
-      item.controls.append(
-        button(
-          'Clear splits',
-          () => {
-            const before = this.snapshot();
-            this.setPassage(id, readText(item.node), []);
-            this.record(before, id, capture(item.node), 'boundary');
-            this.boundaries(id);
-          },
-          'quiet'
-        )
-      );
-      const preview = el('div', 'source-split-preview');
-      const chars = Array.from(readText(item.node)),
-        cuts = [0, ...splits, chars.length];
-      for (let i = 1; i < cuts.length; i++)
-        preview.append(el('div', 'tibetan', chars.slice(cuts[i - 1], cuts[i]).join('')));
-      item.controls.append(
-        el('small', 'muted', `Becomes ${splits.length + 1} passages when you finish.`),
-        preview
-      );
+      const clear = button('Undo split', () => this.unsplit(id), 'quiet');
+      item.controls.append(clear, el('small', 'muted', `Becomes ${splits.length + 1} passages`));
     }
-    if (joined)
-      item.controls.append(
-        el(
-          'small',
-          'muted',
-          'Merges with the next passage when you finish; the spacing and punctuation between them are kept.'
-        )
-      );
+    item.row.toggleAttribute('data-joined', joined);
+    if (joined) item.controls.append(el('small', 'muted', `Becomes one with passage ${next ?? id + 1}`));
+    const text = this.passage(id)?.text;
+    item.was.hidden = text === undefined || text === item.original;
+    item.was.replaceChildren(el('small', 'muted', 'Before'), el('span', 'tibetan', item.original));
+    (item.was.lastChild as HTMLElement).lang = 'bo';
   }
   private render() {
-    this.name.value = this.content.name;
-    this.reason.value = this.content.reason;
-    for (const [id, item] of this.mounted) {
-      item.node.textContent = this.passage(id)?.text ?? item.original;
-      this.boundaries(id);
-    }
+    for (const id of this.mounted.keys()) this.draw(id);
+    this.syncHistory();
   }
   async undo(redo = false) {
     if (this.composing.size || this.conflicted) return;
@@ -536,7 +598,7 @@ export class SourceEditor {
         if (generation === this.generation) {
           this.dirty = false;
           await journal(this.key, null, token);
-          if (generation === this.generation) this.status.textContent = 'Source draft saved';
+          if (generation === this.generation) this.status.textContent = 'Draft saved';
         }
         this.retry.hidden = true;
         if (this.alive) this.saved();
@@ -546,7 +608,7 @@ export class SourceEditor {
         this.retry.hidden = this.conflicted;
         this.status.textContent = this.conflicted
           ? 'Changed elsewhere · local draft retained'
-          : 'Not saved to library · draft stored in this browser';
+          : 'Not saved to library · kept in this browser';
         this.stored = await journal(this.key);
         this.recovery.hidden = false;
         throw error;
@@ -639,7 +701,7 @@ export class SourceEditor {
           this.render();
           await journal(this.key, null);
           this.recovery.hidden = true;
-          this.status.textContent = 'Source draft saved';
+          this.status.textContent = 'Draft saved';
           modal.close();
           if (current.state !== 'editing') await this.close();
         },
@@ -647,47 +709,57 @@ export class SourceEditor {
       )
     );
   }
-  /** What a draft that only splits and merges passages did, as its reason until the editor gives another; merging in
-   * Translate records its own the same way. Empty once a word changed: only the editor knows why. */
-  private boundaryReason() {
-    const {passages, join_after} = this.content;
-    if (passages.some(p => p.text !== this.originals.get(p.segment_id))) return '';
-    const split = passages.map(p => String(p.segment_id)),
-      list = new Intl.ListFormat('en-GB').format(split);
+  /** What the draft did, as its reason until the editor gives another; a split or a merge in Translate records its own
+   * the same way. */
+  private changeReason() {
+    const {passages, join_after} = this.content,
+      list = (found: SourcePassage[]) =>
+        `passage${found.length > 1 ? 's' : ''} ${new Intl.ListFormat('en-GB').format(found.map(p => String(p.segment_id)))}`,
+      corrected = passages.filter(p => p.text !== this.originals.get(p.segment_id)),
+      split = passages.filter(p => p.split_offsets.length);
     return [
-      ...(split.length ? [`Split passage${split.length > 1 ? 's' : ''} ${list}.`] : []),
+      ...(corrected.length ? [`Corrected ${list(corrected)}.`] : []),
+      ...(split.length ? [`Split ${list(split)}.`] : []),
       ...join_after.map(id => `Merged passages ${id} and ${id + 1}.`)
     ].join(' ');
   }
   async preview() {
-    this.metadata();
-    if (!this.content.passages.length && !this.content.join_after.length)
-      throw new Error('Nothing has changed yet. Split, merge or edit a passage first.');
+    if (!this.changedAnything) throw new Error('Nothing has changed yet.');
     await this.flush();
-    const modal = dialog('Review passages', true);
-    // Finishing needs a reason: one not given yet is asked for here, where the finishing happens.
-    const reason = this.content.reason.trim() ? null : input(this.boundaryReason());
-    const summary = el('p', 'muted'),
+    const modal = dialog('Finish editing the Tibetan', true);
+    const reason = input(this.content.reason.trim() || this.changeReason()),
+      name = input(this.content.name);
+    const summary = el('p', ''),
       rows = el('div', 'source-segment-preview'),
-      nav = el('div', 'panel-actions');
-    modal.append(summary, rows, nav);
+      nav = el('div', 'panel-actions'),
+      all = el('details'),
+      heading = el('summary', '', 'See every passage');
+    all.append(heading, rows, nav);
     const load = async (after = 0) => {
       const result = await api<{
         total: number;
-        source_scalars: number;
         segmentation_pending: boolean;
         rows: {segment: Segment; parent_segment_ids: number[]}[];
         next_after: number | null;
       }>(this.path + '/preview?after=' + after);
       if (!modal.isConnected) return;
+      const was = this.viewport?.total;
       summary.textContent = result.segmentation_pending
-        ? `${result.source_scalars} Tibetan characters · passage division pending`
-        : `${result.total} passages · ${result.source_scalars} Tibetan characters`;
+        ? 'The text is divided into passages after you finish.'
+        : was && was !== result.total
+          ? `${passages(was)} become ${result.total}.`
+          : `The text keeps its ${passages(result.total)}.`;
       rows.replaceChildren();
       for (const row of result.rows) {
-        const item = el('section');
+        const item = el('section'),
+          from = row.parent_segment_ids.join(', ');
         item.append(
-          el('small', 'eyebrow', `NEW ${row.segment.segment_id} · FROM ${row.parent_segment_ids.join(', ')}`),
+          el(
+            'small',
+            'muted',
+            `Passage ${row.segment.segment_id}` +
+              (from === String(row.segment.segment_id) ? '' : ` · was ${from}`)
+          ),
           el('div', 'tibetan', row.segment.source_text)
         );
         rows.append(item);
@@ -698,55 +770,75 @@ export class SourceEditor {
     };
     await load();
     modal.append(
+      summary,
       el(
         'p',
         'muted',
-        'Finishing creates a source version. Existing translations stay with their source version. Unchanged passages keep their English; changed passages and their neighbours are translated again.'
+        'The passages you changed, and the ones beside them, are translated again. Every other passage keeps its English. The Tibetan and translation you have now are kept too.'
       ),
-      ...(reason
-        ? [field('Editorial reason', reason, 'Why the source changed, kept with the new source version.')]
+      ...(this.content.join_after.length || this.content.passages.some(p => p.split_offsets.length)
+        ? [
+            el(
+              'p',
+              'muted',
+              'To split or merge passages and keep their English, use Split and Merge in Translate instead.'
+            )
+          ]
         : []),
-      button(
-        'Finish and translate',
-        async () => {
-          if (reason) {
-            if (!reason.value.trim()) {
-              reason.focus();
-              throw new Error('Say why the source changed, then finish.');
-            }
-            this.reason.value = reason.value;
-            this.metadata();
-          }
-          await this.flush();
-          const result = await api<{carry_forward?: {carried: number; translate: number}[]}>(
-            this.path + '/finish',
-            'POST',
-            {operation_id: operation(), expected_revision: this.draft.entity_version}
-          );
-          await journal(this.key, null);
-          modal.close();
-          await this.close();
-          const carry = result.carry_forward ?? [];
-          if (carry.some(item => item.carried)) notify(carryNotice(carry));
-        },
-        'primary'
+      all,
+      field('Reason for the change', reason),
+      field('Name of the corrected source', name),
+      dialogActions(
+        button(
+          'Finish and translate',
+          async () => {
+            const before = this.snapshot();
+            this.content.reason = reason.value.trim() || this.changeReason();
+            this.content.name = name.value.trim() || this.content.name;
+            this.record(before, null, null, 'metadata');
+            await this.flush();
+            const result = await api<{carry_forward?: {carried: number; translate: number}[]}>(
+              this.path + '/finish',
+              'POST',
+              {operation_id: operation(), expected_revision: this.draft.entity_version}
+            );
+            await journal(this.key, null);
+            modal.close();
+            await this.close();
+            const carry = result.carry_forward ?? [];
+            if (carry.some(item => item.carried)) notify(carryNotice(carry));
+          },
+          'primary'
+        )
       )
     );
+  }
+  /** The first passage the draft changes; it keeps its number when the draft is finished. */
+  get place(): number | undefined {
+    const ids = [...this.content.passages.map(p => p.segment_id), ...this.content.join_after];
+    return ids.length ? Math.min(...ids) : undefined;
+  }
+  private get changedAnything() {
+    return this.content.passages.length > 0 || this.content.join_after.length > 0;
   }
   private syncHistory() {
     if (this.undoButton && this.redoButton) {
       this.undoButton.disabled = !this.history.length;
       this.redoButton.disabled = !this.redoStack.length;
+      for (const control of [this.finishButton!, this.discardButton!]) {
+        control.disabled = !this.changedAnything;
+        control.title = this.changedAnything ? '' : 'Nothing has changed yet';
+      }
     }
   }
-  /** Abandon asks first, as Archive edition and Archive project do (cohesion C29): it discards the whole draft. */
+  /** Discarding asks first, as Archive edition and Archive project do (cohesion C29): it discards the whole draft. */
   private confirmAbandon() {
-    const modal = dialog('Abandon this source draft?');
+    const modal = dialog('Discard your changes?');
     modal.append(
-      el('p', '', 'Every change in this draft is discarded. The source stays as it was.'),
+      el('p', '', 'The Tibetan goes back to what it was when you opened it here.'),
       dialogActions(
         button(
-          'Abandon source draft',
+          'Discard changes',
           async () => {
             modal.close();
             await this.abandon();

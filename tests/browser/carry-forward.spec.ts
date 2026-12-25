@@ -48,12 +48,12 @@ test('a localized source correction keeps unchanged English with its provenance 
 
   await sources(page);
   await page.getByRole('button', {name: 'Edit source', exact: true}).click();
-  const line = page.getByRole('textbox', {name: 'Source draft passage 3', exact: true});
+  const line = page.getByRole('textbox', {name: 'Tibetan passage 3', exact: true});
   await line.fill('སེམས་ ཉིད་ཀྱི།');
-  await page.getByLabel('Editorial reason', {exact: true}).fill('Correct the reading of line three.');
-  await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');
-  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
-  await expect(page.getByRole('dialog')).toContainText('Unchanged passages keep their English');
+  await expect(page.locator('.source-edit-status')).toHaveText('Draft saved');
+  await page.getByRole('button', {name: 'Finish', exact: true}).click();
+  await page.getByLabel('Reason for the change', {exact: true}).fill('Correct the reading of line three.');
+  await expect(page.getByRole('dialog')).toContainText('Every other passage keeps its English');
   await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
   await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
   // Both new editions are counted. Three passages in each could not keep their English; only one of them changed, so
@@ -279,10 +279,10 @@ test('Finish names what every new edition kept and left for translation, never o
   });
   await sources(page);
   await page.getByRole('button', {name: 'Edit source', exact: true}).click();
-  await page.getByRole('textbox', {name: 'Source draft passage 3', exact: true}).fill('སེམས་ ཉིད་ཀྱི།');
-  await page.getByLabel('Editorial reason', {exact: true}).fill('Correct the reading of line three.');
-  await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');
-  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Tibetan passage 3', exact: true}).fill('སེམས་ ཉིད་ཀྱི།');
+  await expect(page.locator('.source-edit-status')).toHaveText('Draft saved');
+  await page.getByRole('button', {name: 'Finish', exact: true}).click();
+  await page.getByLabel('Reason for the change', {exact: true}).fill('Correct the reading of line three.');
   await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
   await expect(
     page.locator('#notifications .notice').filter({
@@ -306,10 +306,10 @@ test('after Finish advances a derived source, Processing translates its current 
   const correct = async (text: string, source = 0) => {
     await sources(page);
     await page.getByRole('button', {name: 'Edit source', exact: true}).nth(source).click();
-    await page.getByRole('textbox', {name: 'Source draft passage 3', exact: true}).fill(text);
-    await page.getByLabel('Editorial reason', {exact: true}).fill('Correct the reading of line three.');
-    await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');
-    await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+    await page.getByRole('textbox', {name: 'Tibetan passage 3', exact: true}).fill(text);
+    await expect(page.locator('.source-edit-status')).toHaveText('Draft saved');
+    await page.getByRole('button', {name: 'Finish', exact: true}).click();
+    await page.getByLabel('Reason for the change', {exact: true}).fill('Correct the reading of line three.');
     await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
     await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
   };

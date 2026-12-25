@@ -83,7 +83,8 @@ export async function sourcePlace(
 async function endSourceEdit(this: Workbench) {
   if (!this.project) return;
   const id = this.project.project.project_id,
-    editor = this.sourceEditor;
+    editor = this.sourceEditor,
+    passage = editor?.place;
   await editor?.flush().catch(report);
   // The text under Edit source changes to the new source first, then Edit source closes over it, as Close does.
   const place = this.fullscreen?.name === 'source' ? this.fullscreen : null;
@@ -97,5 +98,10 @@ async function endSourceEdit(this: Workbench) {
   }
   this.rememberView();
   await this.openProject(id);
+  // Back where the work was, not at the top of the text.
+  if (passage && this.viewport?.contains(passage)) {
+    await this.viewport.jump(passage);
+    if (this.view === 'editor') await this.activate(passage);
+  }
   if (place && this.fullscreen === place) await this.closePlace();
 }

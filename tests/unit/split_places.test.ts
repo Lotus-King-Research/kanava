@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {likelyPlace, splitPlace, splitPlaces} from '../../frontend/src/split_places';
+import {likelyPlace, splitPlace, splitPlaces, moveCuts} from '../../frontend/src/split_places';
 
 const line = 'བདག་ཡིད་དྭངས་བས་སྐྱབས་སུ་མཆི༔ ལན་གསུམ༔';
 const parts = (text: string, at: number | null) =>
@@ -23,10 +23,7 @@ describe('where a passage can divide', () => {
 
 describe('where a selection divides its passage', () => {
   it('is after it: the space the translator marked', () => {
-    expect(parts(line, splitPlace(line, chosen(line, ' ')))).toEqual([
-      'བདག་ཡིད་དྭངས་བས་སྐྱབས་སུ་མཆི༔ ',
-      'ལན་གསུམ༔'
-    ]);
+    expect(parts(line, splitPlace(line, chosen(line, ' ')))).toEqual(['བདག་ཡིད་དྭངས་བས་སྐྱབས་སུ་མཆི༔ ', 'ལན་གསུམ༔']);
   });
   it('is at the end of the syllable the selection ends in', () => {
     expect(parts(line, splitPlace(line, chosen(line, 'ཡི')))?.[1]).toMatch(/^དྭངས་/u);
@@ -45,4 +42,10 @@ describe('the place offered first', () => {
     expect(parts('ཀ་ཁ་ག་ང་', likelyPlace('ཀ་ཁ་ག་ང་'))?.[1]).toBe('ག་ང་');
     expect(likelyPlace('བཀྲ།')).toBeNull();
   });
+});
+
+it('an edit moves the divisions after it and drops one inside what it replaced', () => {
+  expect(moveCuts('ཀཁགང', 'ཀXཁགང', [1, 3])).toEqual([1, 4]);
+  expect(moveCuts('ཀཁགང', 'ཀང', [2])).toEqual([]);
+  expect(moveCuts('ཀཁགང', 'ཀཁགངཅ', [2])).toEqual([2]);
 });

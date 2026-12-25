@@ -302,7 +302,7 @@ export class WorkbenchPassages {
     } catch (error) {
       if (error instanceof ApiError && error.status < 500) this.changeAttempt = null;
       if (error instanceof ApiError && error.code === 'DRAFT_CONFLICT') {
-        notifyAction(error.message, 'Open Edit source', () => this.openFullscreen('source'), 12000);
+        notifyAction(error.message, 'Open Edit source', () => this.editSource(), 12000);
         return;
       }
       if (error instanceof ApiError && error.code === 'EDITION_CONTINUED') void this.followPassages();

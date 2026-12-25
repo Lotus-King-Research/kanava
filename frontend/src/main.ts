@@ -3606,9 +3606,10 @@ export class Workbench {
     return this.openFullscreen('notes');
   }
   /** Edit source: the project's source draft, resumed, or started from the source edition the text reads. */
-  private async editSource() {
+  async editSource() {
     if (!this.project || !this.edition || this.project.project.archived) return;
-    await this.openFullscreen('source');
+    // It opens where you are, when the draft is of the text on screen.
+    await this.openFullscreen('source', {passage: this.active ?? this.viewport?.location()?.segment_id});
   }
   async startSourceDraft(draft: SourceDraftState, passage?: number) {
     if (!this.project || draft.project_id !== this.project.project.project_id) return;

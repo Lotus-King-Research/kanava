@@ -815,13 +815,13 @@ test.describe('Stage 0 · defects', () => {
     await chooseProject(page, new RegExp(p.project.title));
     await menuCommand(page, 'Edit source');
     const place = page.getByRole('region', {name: 'Edit source', exact: true});
-    await expect(place.getByRole('textbox', {name: 'Source draft passage 1', exact: true})).toBeVisible();
+    await expect(place.getByRole('textbox', {name: 'Tibetan passage 1', exact: true})).toBeVisible();
     const retry = place.getByRole('button', {name: 'Retry source save', exact: true});
     await expect(retry).toBeHidden();
     await page.route('**/api/source-drafts/*', route =>
       route.request().method() === 'PUT' ? route.fulfill({status: 503, body: '{}'}) : route.continue()
     );
-    const text = place.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+    const text = place.getByRole('textbox', {name: 'Tibetan passage 1', exact: true});
     await text.click();
     await page.keyboard.press('End');
     await page.keyboard.type('ཀ');

@@ -101,13 +101,12 @@ test('C27, C28, C29: Edit source undoes what there is, finishes through one prev
   await chooseProject(page, new RegExp(p.project.title));
   await menuCommand(page, 'Edit source');
   const place = page.getByRole('region', {name: 'Edit source', exact: true});
-  const undo = place.getByRole('button', {name: 'Undo source edit', exact: true}),
-    redo = place.getByRole('button', {name: 'Redo source edit', exact: true});
+  const undo = place.getByRole('button', {name: 'Undo', exact: true}),
+    redo = place.getByRole('button', {name: 'Redo', exact: true});
   await expect(undo).toBeDisabled();
   await expect(redo).toBeDisabled();
   await expect(place.getByRole('button', {name: 'Preview passages', exact: true})).toHaveCount(0);
-  await expect(place.getByLabel('Source name', {exact: true})).toBeVisible();
-  const first = page.getByRole('textbox', {name: 'Source draft passage 1', exact: true});
+  const first = page.getByRole('textbox', {name: 'Tibetan passage 1', exact: true});
   await first.click();
   await page.keyboard.press('End');
   await page.keyboard.type('ཀ');
@@ -115,14 +114,15 @@ test('C27, C28, C29: Edit source undoes what there is, finishes through one prev
   await undo.click();
   await expect(redo).toBeEnabled();
   await expect(undo).toBeDisabled();
-  // Abandon asks first; keeping the draft leaves the place as it was.
-  await place.getByRole('button', {name: 'Abandon source draft', exact: true}).click();
-  const confirm = page.getByRole('dialog', {name: 'Abandon this source draft?', exact: true});
-  await expect(confirm).toContainText('Every change in this draft is discarded.');
+  // Discarding asks first; keeping the draft leaves the place as it was.
+  await redo.click();
+  await place.getByRole('button', {name: 'Discard changes', exact: true}).click();
+  const confirm = page.getByRole('dialog', {name: 'Discard your changes?', exact: true});
+  await expect(confirm).toContainText('goes back to what it was');
   await page.keyboard.press('Escape');
   await expect(confirm).toHaveCount(0);
   await expect(place).toBeVisible();
-  await place.getByRole('button', {name: 'Abandon source draft', exact: true}).click();
-  await confirm.getByRole('button', {name: 'Abandon source draft', exact: true}).click();
+  await place.getByRole('button', {name: 'Discard changes', exact: true}).click();
+  await confirm.getByRole('button', {name: 'Discard changes', exact: true}).click();
   await expect(place).toHaveCount(0);
 });

@@ -43,3 +43,17 @@ export function likelyPlace(text: string, places = splitPlaces(text)): number | 
     )[0] ?? null
   );
 }
+
+/** Where a text's divisions are after an edit: one in what was replaced is gone, one after it moves along. */
+export function moveCuts(before: string, after: string, cuts: number[]): number[] {
+  const a = Array.from(before),
+    b = Array.from(after),
+    most = Math.min(a.length, b.length);
+  let start = 0,
+    end = 0;
+  while (start < most && a[start] === b[start]) start++;
+  while (end < most - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return cuts.flatMap(cut =>
+    cut <= start ? [cut] : cut >= a.length - end ? [cut + b.length - a.length] : []
+  );
+}

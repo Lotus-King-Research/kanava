@@ -83,6 +83,7 @@ test('the menu holds each thing once, in sections, with keyboard navigation and 
   page
 }) => {
   await open(page);
+  await page.locator('.pair-row[data-segment="1"] .target-text').click();
   const trigger = page.getByRole('button', {name: 'Application menu', exact: true});
   await trigger.focus();
   await trigger.press('Enter');
